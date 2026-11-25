@@ -53,13 +53,21 @@ public final class SimulationPlanner {
         for (TenantDiscovery.DiscoveredProduct product : TenantDiscovery.discover(platform, config.tenants(),
                 config.maxDevicesPerProduct(), demoProductKeys, config.excludedProducts())) {
             for (DeviceCredentials credentials : product.devices()) {
+                DeviceOverrides overrides = new DeviceOverrides(pacMax(product.properties()));
+                ReadingSource base = new ThingModelReadingSource(product.properties(), credentials.deviceKey(), zone);
                 devices.add(new SimulatedDevice(credentials, product.format(),
-                        new ThingModelReadingSource(product.properties(), credentials.deviceKey(), zone)));
+                        overrides.wrap(base, product.productName()), product.productName(), overrides));
             }
             log.info("Simulating {} devices of product '{}' ({}) in tenant {} with {} payloads",
                     product.devices().size(), product.productName(), product.productKey(), product.tenantCode(),
                     product.format().codec());
         }
         return devices;
+    }
+
+    /** 物模型中 pac 测点的上限，供逆变器有功限值换算；没有则为 null。 */
+    private static Double pacMax(List<PropertyDef> properties) {
+        return properties.stream().filter(p -> "pac".equals(p.identifier())).map(PropertyDef::maxValue)
+                .filter(java.util.Objects::nonNull).findFirst().orElse(null);
     }
 }

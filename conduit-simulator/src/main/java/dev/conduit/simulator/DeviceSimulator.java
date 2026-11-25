@@ -138,7 +138,8 @@ public class DeviceSimulator {
                 PendingReportQueue queue = new PendingReportQueue(maxPending);
                 AtomicInteger completed = new AtomicInteger();
                 queues.add(queue);
-                clients.add(connect(device.credentials(), connected, id -> {
+                CommandResponder responder = new CommandResponder(java.time.Clock.systemUTC(), new java.util.Random());
+                clients.add(connect(device.credentials(), connected, scheduler, device, responder, id -> {
                     if (queue.acknowledge(id)) {
                         int totalDone = doneMessages.incrementAndGet();
                         log.debug("Platform ack received: deviceKey={} id={} pending={} totalDone={}",
@@ -235,12 +236,15 @@ public class DeviceSimulator {
      *
      * @throws IllegalStateException 重试次数用尽
      */
-    private Mqtt5AsyncClient connect(DeviceCredentials d, List<Mqtt5AsyncClient> connected, Consumer<String> onAck)
+    private Mqtt5AsyncClient connect(DeviceCredentials d, List<Mqtt5AsyncClient> connected,
+                                     ScheduledExecutorService scheduler, SimulatedDevice device,
+                                     CommandResponder responder, Consumer<String> onAck)
             throws InterruptedException {
         return connectRetry.call("device " + d.deviceKey() + " to " + host + ":" + port, () -> {
             CompletableFuture<Void> firstSubscription = new CompletableFuture<>();
             AtomicReference<Mqtt5AsyncClient> reference = new AtomicReference<>();
-            Mqtt5AsyncClient client = buildClient(d, reference, firstSubscription, onAck);
+            Mqtt5AsyncClient client = buildClient(d, reference, firstSubscription, onAck,
+                    new CommandHandler(scheduler, device, responder));
             reference.set(client);
             try {
                 client.connectWith().cleanStart(false).sessionExpiryInterval(SESSION_EXPIRY_SECONDS).send()
@@ -258,7 +262,8 @@ public class DeviceSimulator {
 
     /** 构造一台设备的 MQTT5 客户端；每次连接都安装回执订阅，避免会话丢失后停止接收回执。 */
     private Mqtt5AsyncClient buildClient(DeviceCredentials d, AtomicReference<Mqtt5AsyncClient> reference,
-                                         CompletableFuture<Void> firstSubscription, Consumer<String> onAck) {
+                                         CompletableFuture<Void> firstSubscription, Consumer<String> onAck,
+                                         CommandHandler commands) {
         String ackTopic = "conduit/%s/%s/down/ack".formatted(d.productKey(), d.deviceKey());
         return MqttClient.builder().useMqttVersion5()
                 .identifier(d.deviceKey())
@@ -271,6 +276,7 @@ public class DeviceSimulator {
                                 new IllegalStateException("MQTT client unavailable while subscribing"));
                         return;
                     }
+                    subscribeForCommands(client, d, commands);
                     subscribeForAcks(client, ackTopic, d.deviceKey(), onAck).whenComplete((ignored, error) -> {
                         if (error == null) {
                             firstSubscription.complete(null);
@@ -297,6 +303,56 @@ public class DeviceSimulator {
                     requireGranted(ack);
                     return null;
                 });
+    }
+
+    /** 每次连接（含自动重连）都订阅指令下行 topic（QoS 1）；订阅失败只记 WARN，不影响上报。 */
+    private void subscribeForCommands(Mqtt5AsyncClient client, DeviceCredentials d, CommandHandler commands) {
+        String topic = "conduit/%s/%s/down/service".formatted(d.productKey(), d.deviceKey());
+        client.subscribeWith().topicFilter(topic).qos(MqttQos.AT_LEAST_ONCE)
+                .callback(publish -> commands.onCommand(client, publish.getPayloadAsBytes()))
+                .send().whenComplete((ack, error) -> {
+                    if (error != null) {
+                        log.warn("Device {} could not subscribe to commands: {}", d.deviceKey(), error.getMessage());
+                    } else if (ack.getReasonCodes().stream().anyMatch(Mqtt5SubAckReasonCode::isError)) {
+                        log.warn("Device {} command subscription rejected: {}", d.deviceKey(), ack.getReasonCodes());
+                    }
+                });
+    }
+
+    /**
+     * 一台设备的指令处理：收到下发后在调度器上延迟 200～800 ms 交给 {@link CommandResponder}，
+     * 有回执则用同一个客户端以 QoS 1 发到 up/reply。
+     */
+    private final class CommandHandler {
+        private final ScheduledExecutorService scheduler;
+        private final SimulatedDevice device;
+        private final CommandResponder responder;
+
+        CommandHandler(ScheduledExecutorService scheduler, SimulatedDevice device, CommandResponder responder) {
+            this.scheduler = scheduler;
+            this.device = device;
+            this.responder = responder;
+        }
+
+        /** 收到一条下发；调度器已关闭（模拟结束）时忽略。 */
+        void onCommand(Mqtt5AsyncClient client, byte[] payload) {
+            DeviceCredentials d = device.credentials();
+            String replyTopic = "conduit/%s/%s/up/reply".formatted(d.productKey(), d.deviceKey());
+            try {
+                scheduler.schedule(() -> {
+                    try {
+                        responder.handle(device.productName(), payload, device.overrides()).ifPresent(reply -> {
+                            log.debug("Replying to command: deviceKey={} bytes={}", d.deviceKey(), reply.length);
+                            publish(client, d.deviceKey(), replyTopic, reply);
+                        });
+                    } catch (RuntimeException e) {
+                        log.warn("Command handling failed for {}", d.deviceKey(), e);
+                    }
+                }, responder.replyDelayMillis(), TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                log.debug("Scheduler closed, dropping command for {}", d.deviceKey());
+            }
+        }
     }
 
     /** 任一 SUBACK 错误码都视为订阅失败。 */

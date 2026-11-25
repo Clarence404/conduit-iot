@@ -7,9 +7,17 @@ import java.util.Map;
  *
  * @param credentials MQTT 凭据（含产品 Key，用于拼 topic）
  * @param format      上报载荷格式
- * @param readings    每次上报的读数来源
+ * @param readings    每次上报的读数来源（已叠加 {@code overrides}）
+ * @param productName 产品名称，决定指令响应与读数覆盖的行为；未知时为空串
+ * @param overrides   指令会改变的设备状态，与 {@code readings} 共用同一份
  */
-public record SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings) {
+public record SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings,
+                              String productName, DeviceOverrides overrides) {
+
+    /** 不区分产品的设备：产品名为空串，指令只做通用响应，读数不受覆盖。 */
+    public SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings) {
+        this(credentials, format, readings, "", new DeviceOverrides());
+    }
 
     /**
      * 演示产品的设备：三相电表读数（{@link ReadingGenerator}，种子为 deviceKey 的哈希），

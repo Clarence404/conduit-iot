@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.util.Collection;
 import java.util.List;
@@ -60,4 +62,13 @@ public interface DeviceMapper extends BaseMapper<Device> {
         }
         return selectList(query);
     }
+
+    /**
+     * 在事务中锁定设备行，串行化同一设备的指令下发（保证未结束指令数上限）。
+     * id 须来自已经过租户与范围过滤的查询；租户拦截器仍会追加 tenant_id 条件。
+     *
+     * @return 设备 id；行不存在（或已被删除）时为 null
+     */
+    @Select("select id from device where id = #{id} for update")
+    Long lockById(@Param("id") long id);
 }

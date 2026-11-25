@@ -53,4 +53,35 @@ class PermissionGateFilterTest {
         assertThat(PermissionGateFilter.permission("/api/v1/products/pk/services",false)).isEqualTo("product.manage");
         assertThat(PermissionGateFilter.permission("/api/v1/products/pk/services/reboot",false)).isEqualTo("product.manage");
     }
+    @Test void commandPathsMapToCommandAndReadPermissions() {
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/commands",false)).isEqualTo("device.command");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/commands",true)).isEqualTo("device.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/commands/c-x",true)).isEqualTo("device.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/reset-secret",false)).isEqualTo("device.secret.rotate");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1",false)).isEqualTo("device.manage");
+    }
+    /** enforce：完全没有 device.command 的身份下发得 403（只按身份权限判定，不查设备，不泄露设备是否存在）；有权限的身份放行到服务层再按范围查设备。 */
+    @Test void commandIssueWithoutPermissionAnywhereIs403InEnforceMode() throws Exception {
+        var actor=actor();
+        var service=mock(AuthorizationService.class);
+        when(service.enforcing()).thenReturn(true);
+        var viewer=new AuthorizedScope.Grant("VIEWER","TENANT",null,null,PermissionCatalog.ROLES.get("VIEWER").permissions());
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(viewer),true));
+        var chain=mock(FilterChain.class);
+        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var response=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("POST","/api/v1/devices/dk1/commands"),response,chain);
+        assertThat(response.getStatus()).isEqualTo(403);
+        verifyNoInteractions(chain);
+        // 读指令记录仍按资源规则：有 device.read 即放行
+        var read=new MockHttpServletRequest("GET","/api/v1/devices/dk1/commands");
+        filter.doFilter(read,new MockHttpServletResponse(),chain);
+        verify(chain).doFilter(eq(read),any());
+        // 有 device.command（哪怕在别的站点）就放行，由服务层按范围查设备决定 404
+        var operator=new AuthorizedScope.Grant("OPERATOR","SITE",2L,3L,PermissionCatalog.ROLES.get("OPERATOR").permissions());
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(operator),true));
+        var post=new MockHttpServletRequest("POST","/api/v1/devices/dk1/commands");
+        filter.doFilter(post,new MockHttpServletResponse(),chain);
+        verify(chain).doFilter(eq(post),any());
+    }
 }

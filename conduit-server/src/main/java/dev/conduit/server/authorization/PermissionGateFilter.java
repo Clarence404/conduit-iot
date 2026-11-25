@@ -35,7 +35,10 @@ public class PermissionGateFilter extends OncePerRequestFilter {
             if(authorization.enforcing()) {
                 if(!allowed) {
                     // 直接资源访问统一404；集合/动作入口403。
-                    boolean resource=path.matches("/api/v1/(devices|products|projects|sites|assets|customers)/[^/]+.*");
+                    // 下发指令是动作入口：身份在任何范围都没有 device.command 时 403（只看身份权限、不查设备，不泄露设备是否存在）；
+                    // 有该权限但设备不在其范围内时照常404。
+                    boolean commandWithoutPermission="device.command".equals(permission) && !scope.any(permission);
+                    boolean resource=!commandWithoutPermission && path.matches("/api/v1/(devices|products|projects|sites|assets|customers)/[^/]+.*");
                     throw resource ? ApiException.notFound("资源不存在") : AuthorizationService.forbidden();
                 }
                 AuthorizationContext.set(scope,permission);
@@ -55,6 +58,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.matches("/api/v1/projects/[^/]+/members(?:/.*)?")) return "project.member.manage";
         if(path.startsWith("/api/v1/users")) return path.endsWith("/bindings") ? "role.manage" : read ? "member.read" : "member.manage";
         if(path.startsWith("/api/v1/devices/")) {
+            // 设备指令：下发需要 device.command，查询指令记录与设备详情同为 device.read
+            if(path.endsWith("/commands") || path.contains("/commands/")) return read ? "device.read" : "device.command";
             if(path.endsWith("/latest")) return "telemetry.latest.read";
             if(path.endsWith("/history")) return "telemetry.history.read";
             if(path.endsWith("/reset-secret")) return "device.secret.rotate";

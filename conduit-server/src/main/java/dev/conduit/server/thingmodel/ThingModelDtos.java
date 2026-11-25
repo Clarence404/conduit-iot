@@ -55,4 +55,30 @@ public final class ThingModelDtos {
                     p.getUpdatedAt());
         }
     }
+
+    /** 服务输入参数请求；dataType 用字符串接收，非法值作为校验错误返回。required 缺省为 true。 */
+    public record ServiceParamRequest(String identifier, String name, String dataType, Boolean required,
+                                      Double min, Double max, Integer decimals,
+                                      List<EnumItemRequest> enumItems, String unit) {
+    }
+
+    /** 服务定义的新增、修改请求；timeoutSeconds 缺省 10。 */
+    public record ServiceRequest(String identifier, String name, String description,
+                                 List<ServiceParamRequest> inputParams, Integer timeoutSeconds) {
+
+        /** 复制一份并替换标识（修改服务时以路径参数为准）。 */
+        ServiceRequest withIdentifier(String id) {
+            return new ServiceRequest(id, name, description, inputParams, timeoutSeconds);
+        }
+    }
+
+    /** 服务定义的响应视图。 */
+    public record ServiceView(String identifier, String name, String description, List<ServiceParam> inputParams,
+                              int timeoutSeconds, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+
+        static ServiceView of(ServiceDefinition s) {
+            return new ServiceView(s.getIdentifier(), s.getName(), s.getDescription(), s.getInputParams(),
+                    s.getTimeoutSeconds(), s.getCreatedAt(), s.getUpdatedAt());
+        }
+    }
 }

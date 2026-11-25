@@ -48,4 +48,9 @@ class PermissionGateFilterTest {
         assertThatThrownBy(()->filter.doFilter(request,new MockHttpServletResponse(),chain)).isInstanceOf(jakarta.servlet.ServletException.class);
         assertThat(AuthorizationContext.current()).isNull();
     }
+    @Test void serviceDefinitionPathsMapToProductPermissions() {
+        assertThat(PermissionGateFilter.permission("/api/v1/products/pk/services",true)).isEqualTo("product.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/products/pk/services",false)).isEqualTo("product.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/products/pk/services/reboot",false)).isEqualTo("product.manage");
+    }
 }

@@ -63,11 +63,21 @@ final class PropertyRules {
         if (r.description() != null && r.description().length() > MAX_DESCRIPTION) {
             errors.add("说明最长 256 个字符");
         }
-        if (r.decimals() != null && (r.decimals() < 0 || r.decimals() > 6)) {
+        errors.addAll(checkConstraints(type, r.minValue(), r.maxValue(), r.decimals(), r.enumItems()));
+        return errors;
+    }
+
+    /**
+     * 校验数值约束与枚举项（属性与服务输入参数共用）：小数位 0～6；范围只允许数值类型、须有限且 min ≤ max；
+     * 枚举类型须有合法枚举项，其他类型不得带枚举项。type 为 null（类型本身非法）时只检查与类型无关的部分。
+     * 返回错误列表，为空表示合法。
+     */
+    static List<String> checkConstraints(DataType type, Double min, Double max, Integer decimals,
+                                         List<EnumItemRequest> enumItems) {
+        List<String> errors = new ArrayList<>();
+        if (decimals != null && (decimals < 0 || decimals > 6)) {
             errors.add("小数位数须在 0～6 之间");
         }
-        Double min = r.minValue();
-        Double max = r.maxValue();
         if ((min != null || max != null) && type != null && type != DataType.DOUBLE && type != DataType.INT) {
             errors.add("只有数值类型可以设置范围");
         }
@@ -76,7 +86,7 @@ final class PropertyRules {
         } else if (min != null && max != null && min > max) {
             errors.add("最小值不能大于最大值");
         }
-        List<EnumItemRequest> items = r.enumItems() == null ? List.of() : r.enumItems();
+        List<EnumItemRequest> items = enumItems == null ? List.of() : enumItems;
         if (type == DataType.ENUM) {
             errors.addAll(checkEnumItems(items));
         } else if (type != null && !items.isEmpty()) {

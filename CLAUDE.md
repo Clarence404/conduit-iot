@@ -430,7 +430,7 @@
 - 独立的单个守护线程，与合批提交器互不阻塞，循环捕获 `Throwable`。相位 `Integer.MAX_VALUE`，分配器为 `MAX_VALUE − 1`：停止时先停下发，再停适配器。
 
 *状态与改写*（原则：只有确定证据才判 NOT_SENT「确定没执行」，其余不确定一律 TIMED_OUT「结果未知」，之后更确定的证据可改写）
-- 终态 SUCCEEDED、FAILED、NOT_SENT；TIMED_OUT 是暂定终态。
+- 终态 SUCCEEDED、FAILED；NOT_SENT 与 TIMED_OUT 是暂定终态：之后到达的 SENT 报告或设备回执仍可改写（界面轮询到它们即停，改写后需手动刷新才能看到）。
 - 回执任何时候到达都改为 SUCCEEDED / FAILED；超时或 NOT_SENT 之后到达的标 `late_reply`，推翻 NOT_SENT 时记 WARN。
 - NOT_SENT 报告只改 PENDING 或「没有 `sent_at` 的 TIMED_OUT」。SENT 报告改 PENDING、「没有 `sent_at` 的 TIMED_OUT」与 **NOT_SENT**（已发出比没发出更确定；同一指令的报告可能被流水线乱序或重投处理，推翻 NOT_SENT 时记 WARN）；发出时刻已过期则直接记 TIMED_OUT。两者都填 `sent_at`、清空 `failure_reason`。UNKNOWN 报告只把 PENDING 改为 TIMED_OUT。同一状态的重复报告与回执不改字段。
 - 状态更新是带源状态条件的乐观 UPDATE，最多 5 轮，仍失败抛可恢复异常。

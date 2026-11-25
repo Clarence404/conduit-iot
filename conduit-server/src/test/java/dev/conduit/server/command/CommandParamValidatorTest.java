@@ -87,6 +87,16 @@ class CommandParamValidatorTest {
     }
 
     @Test
+    void hugeNumberIsRejectedNotCrashed() {
+        assertThat(error(List.of(p("d", DataType.DOUBLE, false, null, null, null, null)), "{\"d\":1e400}"))
+                .isEqualTo("参数 d：必须是数值");
+        assertThat(error(List.of(p("n", DataType.INT, false, null, null, null, null)), "{\"n\":1e400}"))
+                .isEqualTo("参数 n：必须是整数");
+        assertThat(error(List.of(p("m", DataType.ENUM, false, null, null, null, List.of(new EnumItem(1, "a")))),
+                "{\"m\":1e400}")).isEqualTo("参数 m：必须是枚举值之一");
+    }
+
+    @Test
     void rangeChecked() {
         List<ServiceParam> defs = List.of(p("n", DataType.INT, false, 1.0, 5.0, null, null));
         assertThat(error(defs, "{\"n\":0}")).isEqualTo("参数 n：不能小于 1");

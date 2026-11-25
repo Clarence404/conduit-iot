@@ -93,7 +93,8 @@ public final class CommandParamValidator {
                 return inRange(def, BigDecimal.valueOf(n), errors) ? (Object) n : null;
             }
             case DOUBLE: {
-                if (!v.isNumber()) {
+                // 1e400 之类会被解析为 Infinity 的 DoubleNode，decimalValue() 会抛 NumberFormatException
+                if (!v.isNumber() || (v.isDouble() && !Double.isFinite(v.doubleValue()))) {
                     errors.add(msg(def, "必须是数值"));
                     return null;
                 }

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
  * 设备详情页：上方设备信息卡（名称、在线与启用状态、所属产品、设备 Key、最后上报、创建日期，「连接参数」弹窗与「编辑」，「编辑」只对可写身份显示）；
- * 下方「最新值 | 历史」两个标签页，标签与 ?tab= 同步（router.replace，不产生历史记录）。
+ * 下方「最新值 | 历史 | 控制」三个标签页，标签与 ?tab= 同步（router.replace，不产生历史记录）。
  * 最新值每 5 秒轮询，交给 LatestValuesPanel 以卡片或表格展示；点击卡片切到历史标签并只选中该测点（?tab=history&props=Ua）。
- * HistoryPanel 只在历史标签激活时挂载，从 ?props= 读取初始选中。设备名称写入面包屑与浏览器标题；
+ * HistoryPanel 只在历史标签激活时挂载，从 ?props= 读取初始选中。CommandPanel（下发指令与指令记录）只在控制标签激活时挂载，
+ * 离开标签即卸载，其轮询随之停止；能否下发取设备行权限 device.command，没有行权限时回退到 usePermission().can('device.command')。设备名称写入面包屑与浏览器标题；
  * 物模型用于判断卡片是数值还是状态量，取不到时按值本身判断。
  * 路由从一台设备切到另一台时组件会被复用：deviceKey 变化时先清掉面包屑里的旧名称与页面状态再加载新设备，旧设备的迟到响应被丢弃。
  */
@@ -26,6 +27,7 @@ import DeviceInfoCard from '@/components/DeviceInfoCard.vue'
 import ConnectionDialog from '@/components/ConnectionDialog.vue'
 import LatestValuesPanel from '@/components/LatestValuesPanel.vue'
 import HistoryPanel from '@/components/HistoryPanel.vue'
+import CommandPanel from '@/components/CommandPanel.vue'
 
 // 不能叫 key：key 是 Vue 保留属性，不会作为 prop 传入
 const props = defineProps<{ deviceKey: string }>()
@@ -33,8 +35,11 @@ const props = defineProps<{ deviceKey: string }>()
 const route = useRoute()
 const router = useRouter()
 const { setName } = useBreadcrumb()
-const { canWrite: legacyCanWrite } = usePermission()
+const { canWrite: legacyCanWrite, can } = usePermission()
 const canWrite = computed(() => device.value?.permissions ? device.value.permissions.includes('device.manage') : legacyCanWrite.value)
+const canCommand = computed(() =>
+  device.value?.permissions ? device.value.permissions.includes('device.command') : can('device.command'),
+)
 
 // 当前标签与 ?tab= 同步；用 replace 切换，不产生历史记录
 const activeTab = computed<DeviceTab>({
@@ -256,6 +261,15 @@ usePolling(loadLatest, 5000)
             :device-key="device.deviceKey"
             :product-key="device.productKey"
             :initial-props="historyProps"
+          />
+        </el-tab-pane>
+        <el-tab-pane label="控制" name="control">
+          <CommandPanel
+            v-if="activeTab === 'control'"
+            :device-key="device.deviceKey"
+            :product-key="device.productKey"
+            :online="device.online"
+            :can-command="canCommand"
           />
         </el-tab-pane>
       </el-tabs>

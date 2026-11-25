@@ -23,6 +23,11 @@ describe('deadText', () => {
     expect(deadText(null)).toBe('暂不可用')
   })
 
+  it('labels the command reply reasons', () => {
+    expect(reasonLabel('INVALID_REPLY')).toBe('回执格式不合法')
+    expect(reasonLabel('UNKNOWN_COMMAND')).toBe('回执对应的指令不存在')
+  })
+
   it('keeps an unknown reason code as it is', () => {
     expect(reasonLabel('SOMETHING_NEW')).toBe('SOMETHING_NEW')
     expect(deadText({ total: 2, byReason: { SOMETHING_NEW: 2 } })).toBe('SOMETHING_NEW 2')

@@ -2,7 +2,7 @@
 /**
  * 物模型属性的新增/编辑对话框。
  * property 为 null 时新增，否则编辑（此时标识与数据类型不可改）。v-model 控制显隐，每次打开都重置表单；
- * 保存成功后关闭并触发 saved 事件，由父组件刷新列表。
+ * 保存成功后关闭并触发 saved 事件，由父组件刷新列表。单位、范围、小数位与枚举项由 ConstraintFields 编辑（与服务参数共用）。
  */
 
 import { computed, ref, watch } from 'vue'
@@ -10,6 +10,7 @@ import { ElMessage } from 'element-plus'
 import { thingModelApi } from '@/api/thingModel'
 import { problemMessage } from '@/api/errors'
 import type { PropertyRequest, PropertyView } from '@/api/types'
+import ConstraintFields from './ConstraintFields.vue'
 import {
   DATA_TYPES,
   INT_ENUM_HINT,
@@ -35,14 +36,6 @@ watch(visible, (open) => {
     form.value = props.property ? formFromProperty(props.property) : emptyForm()
   }
 })
-
-function addEnumItem() {
-  form.value.enumItems.push({ value: '', label: '' })
-}
-
-function removeEnumItem(index: number) {
-  form.value.enumItems.splice(index, 1)
-}
 
 /**
  * 校验并保存：先把表单转成请求体（格式错误只做提示、不发请求），再按新增/编辑调用接口。
@@ -97,30 +90,7 @@ async function save() {
         show-icon
         class="hint"
       />
-      <el-form-item label="单位">
-        <el-input v-model="form.unit" maxlength="16" />
-      </el-form-item>
-      <template v-if="visibility.range">
-        <el-form-item label="最小值">
-          <el-input v-model="form.minValue" placeholder="不限" />
-        </el-form-item>
-        <el-form-item label="最大值">
-          <el-input v-model="form.maxValue" placeholder="不限" />
-        </el-form-item>
-      </template>
-      <el-form-item v-if="visibility.decimals" label="小数位数">
-        <el-input v-model="form.decimals" placeholder="0～6，不填则不格式化" />
-      </el-form-item>
-      <el-form-item v-if="visibility.enumItems" label="枚举项" required>
-        <div class="enum-items">
-          <div v-for="(item, index) in form.enumItems" :key="index" class="enum-row">
-            <el-input v-model="item.value" placeholder="值（整数）" class="enum-value" />
-            <el-input v-model="item.label" placeholder="名称" />
-            <el-button link type="danger" @click="removeEnumItem(index)">删除</el-button>
-          </div>
-          <el-button link type="primary" @click="addEnumItem">添加枚举项</el-button>
-        </div>
-      </el-form-item>
+      <ConstraintFields v-model="form" />
       <el-form-item label="说明">
         <el-input v-model="form.description" type="textarea" maxlength="256" />
       </el-form-item>
@@ -135,20 +105,5 @@ async function save() {
 <style scoped>
 .hint {
   margin-bottom: 18px;
-}
-.enum-items {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-}
-.enum-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.enum-value {
-  width: 120px;
-  flex: none;
 }
 </style>

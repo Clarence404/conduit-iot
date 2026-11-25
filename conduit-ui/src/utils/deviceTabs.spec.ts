@@ -1,4 +1,4 @@
-/** deviceTabs 的单元测试：?tab= 与设备详情标签互转、离开历史标签去掉 ?props=、卡片跳转 query、?props= 解析 */
+/** deviceTabs 的单元测试：?tab= 与设备详情标签互转（含控制标签）、离开历史标签去掉 ?props=、卡片跳转 query、?props= 解析 */
 import { describe, expect, it } from 'vitest'
 import { deviceTabFromQuery, deviceTabQuery, historyQuery, propsFromQuery } from './deviceTabs'
 
@@ -6,6 +6,7 @@ describe('deviceTabFromQuery', () => {
   it('accepts the known tabs', () => {
     expect(deviceTabFromQuery('latest')).toBe('latest')
     expect(deviceTabFromQuery('history')).toBe('history')
+    expect(deviceTabFromQuery('control')).toBe('control')
   })
 
   it('defaults to latest for missing or unknown values', () => {
@@ -23,6 +24,10 @@ describe('deviceTabFromQuery', () => {
 describe('deviceTabQuery', () => {
   it('sets the tab and keeps other query params', () => {
     expect(deviceTabQuery({ foo: 'bar' }, 'history')).toEqual({ foo: 'bar', tab: 'history' })
+  })
+
+  it('writes the control tab and drops props on the way', () => {
+    expect(deviceTabQuery({ tab: 'history', props: 'Ua' }, 'control')).toEqual({ tab: 'control' })
   })
 
   it('drops the param for the default tab', () => {

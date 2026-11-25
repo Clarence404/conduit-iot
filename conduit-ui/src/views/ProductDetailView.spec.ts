@@ -11,6 +11,7 @@ import PropertyDialog from '@/components/PropertyDialog.vue'
 import { productApi } from '@/api/products'
 import { codecApi } from '@/api/codecs'
 import { thingModelApi } from '@/api/thingModel'
+import { serviceApi } from '@/api/services'
 import { deviceApi } from '@/api/devices'
 import type { ProductView, PropertyView, UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
@@ -29,6 +30,7 @@ vi.mock('@/api/thingModel', () => ({
     importModel: vi.fn(),
   },
 }))
+vi.mock('@/api/services', () => ({ serviceApi: { list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() } }))
 vi.mock('@/api/devices', () => ({
   deviceApi: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), resetSecret: vi.fn(), remove: vi.fn(), latest: vi.fn() },
 }))
@@ -276,5 +278,59 @@ describe('ProductDetailView', () => {
     const admin = await mountAt('/products/pk1?tab=model', {}, { role: 'TENANT_ADMIN' })
     expect(admin.wrapper.text()).toContain('未定义物模型时按 V0.1 规则')
     admin.wrapper.unmount()
+  })
+
+  describe('services sub-tab', () => {
+    const service = {
+      identifier: 'setValve',
+      name: '阀门控制',
+      description: null,
+      timeoutSeconds: 10,
+      createdAt: '2026-11-25T00:00:00Z',
+      updatedAt: '2026-11-25T00:00:00Z',
+      inputParams: [
+        { identifier: 'open', name: '开阀', dataType: 'BOOL' as const, required: true, min: null, max: null, decimals: null, enumItems: null, unit: null },
+      ],
+    }
+
+    it('opens the services list from ?model=services and loads it only then', async () => {
+      vi.mocked(serviceApi.list).mockResolvedValue([service])
+      const props = await mountAt('/products/pk1?tab=model')
+      expect(serviceApi.list).not.toHaveBeenCalled()
+      props.wrapper.unmount()
+
+      const { wrapper, replace } = await mountAt('/products/pk1?tab=model&model=services')
+      expect(serviceApi.list).toHaveBeenCalledWith('pk1')
+      expect(wrapper.text()).toContain('阀门控制')
+      expect(wrapper.text()).toContain('setValve')
+      const labels = wrapper.findAll('button').map((b) => b.text())
+      expect(labels).toContain('新增服务')
+
+      await wrapper.find('#tab-properties').trigger('click')
+      await settle()
+      expect(replace).toHaveBeenCalledWith({ query: { tab: 'model' } })
+      wrapper.unmount()
+    })
+
+    it('hides service writes from a viewer', async () => {
+      vi.mocked(serviceApi.list).mockResolvedValue([service])
+      const { wrapper } = await mountAt('/products/pk1?tab=model&model=services', {}, { role: 'TENANT_VIEWER' })
+
+      expect(wrapper.text()).toContain('阀门控制')
+      const labels = wrapper.findAll('button').map((b) => b.text())
+      for (const hidden of ['新增服务', '编辑', '删除']) {
+        expect(labels).not.toContain(hidden)
+      }
+      wrapper.unmount()
+    })
+
+    it('guides an admin to create the first service', async () => {
+      vi.mocked(serviceApi.list).mockResolvedValue([])
+      const { wrapper } = await mountAt('/products/pk1?tab=model&model=services')
+      const empty = wrapper.findAll('.el-empty').find((e) => e.text().includes('暂无服务'))
+      expect(empty).toBeDefined()
+      expect(empty!.findAll('button').map((b) => b.text())).toContain('新增服务')
+      wrapper.unmount()
+    })
   })
 })

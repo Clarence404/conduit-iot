@@ -94,6 +94,65 @@ export interface ThingModelDocument {
 
 export type ImportMode = 'merge' | 'replace'
 
+/** 服务输入参数（与服务端 ServiceParam 一致）；约束字段含义与属性相同 */
+export interface ServiceParam {
+  identifier: string
+  name: string
+  dataType: DataType
+  /** 下发时是否必填 */
+  required: boolean
+  min: number | null
+  max: number | null
+  /** 小数位数，仅 DOUBLE 使用 */
+  decimals: number | null
+  /** 枚举项，仅 ENUM 使用 */
+  enumItems: EnumItem[] | null
+  unit: string | null
+}
+
+/** 服务定义的新增、修改请求（与服务端 ServiceRequest 一致）；timeoutSeconds 5～60 */
+export interface ServiceRequest {
+  identifier: string
+  name: string
+  description: string | null
+  inputParams: ServiceParam[]
+  timeoutSeconds: number
+}
+
+/** 服务定义 */
+export interface ServiceView extends ServiceRequest {
+  createdAt: string
+  updatedAt: string
+}
+
+/** 指令状态（spec 5.3） */
+export type CommandStatus = 'PENDING' | 'SENT' | 'SUCCEEDED' | 'FAILED' | 'TIMED_OUT' | 'NOT_SENT'
+
+/** 指令记录（与服务端 CommandView 一致）；时间为 ISO 字符串 */
+export interface CommandView {
+  id: string
+  service: string
+  /** 服务当前的显示名称；服务定义已删除时为 null */
+  serviceName: string | null
+  params: Record<string, unknown>
+  status: CommandStatus
+  /** NOT_SENT / TIMED_OUT 的原因 */
+  failureReason: string | null
+  createdByName: string | null
+  /** 是否由代入租户的平台管理员发起 */
+  impersonated: boolean
+  createdAt: string
+  sentAt: string | null
+  finishedAt: string | null
+  expiresAt: string | null
+  /** 设备回执码；0 成功，-1 设备判定已过期未执行，未回执为 null */
+  replyCode: number | null
+  replyMessage: string | null
+  replyData: unknown
+  /** 回执在超时或判定未发送之后才到 */
+  lateReply: boolean
+}
+
 export type DeviceStatus = 'ENABLED' | 'DISABLED'
 
 export interface DeviceView {

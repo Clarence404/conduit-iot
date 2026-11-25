@@ -16,6 +16,8 @@ const REASON_LABELS: Record<string, string> = {
   MAX_DELIVERY_EXCEEDED: '超过投递次数',
   PROCESSING_ERROR: '处理出错',
   UNKNOWN_CODEC: '未知解码器',
+  INVALID_REPLY: '回执格式不合法',
+  UNKNOWN_COMMAND: '回执对应的指令不存在',
 }
 
 /** 死信原因的中文名称；未知原因原样显示 */

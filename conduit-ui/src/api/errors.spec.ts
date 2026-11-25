@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AxiosError, type AxiosResponse } from 'axios'
-import { problemErrors, problemMessage } from './errors'
+import { problemCode, problemErrors, problemMessage } from './errors'
 
 function axiosError(response?: Partial<AxiosResponse>) {
   const error = new AxiosError('boom')
@@ -44,5 +44,17 @@ describe('problemErrors', () => {
   it('returns an empty list when there is no errors array', () => {
     expect(problemErrors(axiosError({ status: 400, data: { detail: 'x' } }))).toEqual([])
     expect(problemErrors(new Error('x'))).toEqual([])
+  })
+})
+
+describe('problemCode', () => {
+  it('reads the stable code of a ProblemDetail', () => {
+    expect(problemCode(axiosError({ status: 409, data: { detail: '设备不在线', code: 'DEVICE_OFFLINE' } }))).toBe('DEVICE_OFFLINE')
+  })
+
+  it('is null without a code or for non-HTTP errors', () => {
+    expect(problemCode(axiosError({ status: 400, data: { detail: 'x' } }))).toBeNull()
+    expect(problemCode(axiosError())).toBeNull()
+    expect(problemCode(new Error('x'))).toBeNull()
   })
 })

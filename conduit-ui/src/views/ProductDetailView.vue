@@ -3,9 +3,11 @@
  * 产品详情页：页头显示产品名称、产品 Key（可复制）与设备数（在线/总数），产品名称同时写入面包屑与浏览器标题；
  * 下方用 ?tab= 区分三个标签（router.replace 切换，不产生历史记录）：
  * - 基本信息：编辑名称、描述、解码器；
- * - 物模型：属性的增删改、整体导入导出；属性一次取回，前端分页（useTable，默认每页 10 条，删除后页码自动修正）；
+ * - 物模型：内分「属性」「服务」两个子标签，子标签与 ?model= 同步（默认属性，不写入地址栏）；
+ *   属性的增删改、整体导入导出，属性一次取回，前端分页（useTable，默认每页 10 条，删除后页码自动修正）；
+ *   服务由 ServiceListPanel 列出与编辑，只在服务子标签激活时挂载；
  * - 设备：该产品下的设备，服务端分页（useTable），每次切到该标签都重新加载以保持在线状态最新。
- * 写操作（保存基本信息、新增/编辑/删除/导入属性、去新建设备）只对可写身份显示（usePermission().canWrite），导出对所有人可用。
+ * 写操作（保存基本信息、新增/编辑/删除/导入属性、新增/编辑/删除服务、去新建设备）只对可写身份（product.manage）显示，导出对所有人可用。
  */
 
 import { computed, onMounted, reactive, ref, watch } from 'vue'
@@ -22,7 +24,7 @@ import { dataTypeLabel, formatRange } from '@/utils/thingModel'
 import { formatCount, formatDateTime } from '@/utils/format'
 import { copyText } from '@/utils/clipboard'
 import { PAGE_SIZES, pageSlice } from '@/utils/pagination'
-import { tabFromQuery, tabQuery, type ProductTab } from '@/utils/productTabs'
+import { modelTabFromQuery, modelTabQuery, tabFromQuery, tabQuery, type ModelTab, type ProductTab } from '@/utils/productTabs'
 import { downloadJson } from '@/utils/download'
 import { useTable } from '@/composables/useTable'
 import { useBreadcrumb } from '@/composables/useBreadcrumb'
@@ -32,6 +34,7 @@ import OnlineDot from '@/components/OnlineDot.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
 import PropertyDialog from '@/components/PropertyDialog.vue'
 import ThingModelImportDialog from '@/components/ThingModelImportDialog.vue'
+import ServiceListPanel from '@/components/ServiceListPanel.vue'
 
 const props = defineProps<{ productKey: string }>()
 
@@ -46,6 +49,13 @@ const activeTab = computed<ProductTab>({
   get: () => tabFromQuery(route.query.tab),
   set: (tab) => {
     void router.replace({ query: tabQuery(route.query, tab) })
+  },
+})
+// 物模型子标签与 ?model= 同步，同样用 replace
+const modelTab = computed<ModelTab>({
+  get: () => modelTabFromQuery(route.query.model),
+  set: (tab) => {
+    void router.replace({ query: modelTabQuery(route.query, tab) })
   },
 })
 
@@ -272,55 +282,62 @@ onMounted(() => {
         </el-tab-pane>
 
         <el-tab-pane label="物模型" name="model">
-          <div class="toolbar">
-            <span class="cd-muted">共 {{ properties.length }} 个属性（上限 200）</span>
-            <div>
-              <el-button v-if="canWrite" @click="importVisible = true">导入</el-button>
-              <el-button @click="exportModel">导出</el-button>
-              <el-button v-if="canWrite" type="primary" @click="openCreate">新增属性</el-button>
-            </div>
-          </div>
-          <el-table v-loading="fetchingProperties" :data="pagedProperties">
-            <el-table-column prop="identifier" label="标识" width="160" />
-            <el-table-column prop="name" label="名称" min-width="140" />
-            <el-table-column label="类型" width="100">
-              <template #default="{ row }">{{ dataTypeLabel(row.dataType) }}</template>
-            </el-table-column>
-            <el-table-column label="单位" width="90">
-              <template #default="{ row }">{{ row.unit ?? '—' }}</template>
-            </el-table-column>
-            <el-table-column label="范围" width="160">
-              <template #default="{ row }">{{ formatRange(row.minValue, row.maxValue) }}</template>
-            </el-table-column>
-            <el-table-column label="小数位数" width="100">
-              <template #default="{ row }">{{ row.decimals ?? '—' }}</template>
-            </el-table-column>
-            <el-table-column v-if="canWrite" label="操作" width="140">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-                <el-button link type="danger" @click="remove(row)">删除</el-button>
-              </template>
-            </el-table-column>
-            <template #empty>
-              <el-empty v-if="propertiesFailed" description="加载失败，点击重试">
-                <el-button type="primary" @click="loadProperties">重试</el-button>
-              </el-empty>
-              <el-empty v-else :description="canWrite ? '暂无属性：未定义物模型时按 V0.1 规则接收数据（数值一律浮点）' : '暂无属性'">
-                <el-button v-if="canWrite" type="primary" @click="openCreate">新增属性</el-button>
-                <el-button v-if="canWrite" @click="importVisible = true">导入物模型</el-button>
-              </el-empty>
-            </template>
-          </el-table>
-          <el-pagination
-            v-model:current-page="propertyPage"
-            v-model:page-size="propertySize"
-            class="cd-pager"
-            layout="total, sizes, prev, pager, next"
-            :page-sizes="PAGE_SIZES"
-            :total="propertyTotal"
-            @current-change="onPropertyPageChange"
-            @size-change="onPropertySizeChange"
-          />
+          <el-tabs v-model="modelTab" class="model-tabs">
+            <el-tab-pane label="属性" name="properties">
+              <div class="toolbar">
+                <span class="cd-muted">共 {{ properties.length }} 个属性（上限 200）</span>
+                <div>
+                  <el-button v-if="canWrite" @click="importVisible = true">导入</el-button>
+                  <el-button @click="exportModel">导出</el-button>
+                  <el-button v-if="canWrite" type="primary" @click="openCreate">新增属性</el-button>
+                </div>
+              </div>
+              <el-table v-loading="fetchingProperties" :data="pagedProperties">
+                <el-table-column prop="identifier" label="标识" width="160" />
+                <el-table-column prop="name" label="名称" min-width="140" />
+                <el-table-column label="类型" width="100">
+                  <template #default="{ row }">{{ dataTypeLabel(row.dataType) }}</template>
+                </el-table-column>
+                <el-table-column label="单位" width="90">
+                  <template #default="{ row }">{{ row.unit ?? '—' }}</template>
+                </el-table-column>
+                <el-table-column label="范围" width="160">
+                  <template #default="{ row }">{{ formatRange(row.minValue, row.maxValue) }}</template>
+                </el-table-column>
+                <el-table-column label="小数位数" width="100">
+                  <template #default="{ row }">{{ row.decimals ?? '—' }}</template>
+                </el-table-column>
+                <el-table-column v-if="canWrite" label="操作" width="140">
+                  <template #default="{ row }">
+                    <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                    <el-button link type="danger" @click="remove(row)">删除</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <el-empty v-if="propertiesFailed" description="加载失败，点击重试">
+                    <el-button type="primary" @click="loadProperties">重试</el-button>
+                  </el-empty>
+                  <el-empty v-else :description="canWrite ? '暂无属性：未定义物模型时按 V0.1 规则接收数据（数值一律浮点）' : '暂无属性'">
+                    <el-button v-if="canWrite" type="primary" @click="openCreate">新增属性</el-button>
+                    <el-button v-if="canWrite" @click="importVisible = true">导入物模型</el-button>
+                  </el-empty>
+                </template>
+              </el-table>
+              <el-pagination
+                v-model:current-page="propertyPage"
+                v-model:page-size="propertySize"
+                class="cd-pager"
+                layout="total, sizes, prev, pager, next"
+                :page-sizes="PAGE_SIZES"
+                :total="propertyTotal"
+                @current-change="onPropertyPageChange"
+                @size-change="onPropertySizeChange"
+              />
+            </el-tab-pane>
+            <el-tab-pane label="服务" name="services">
+              <ServiceListPanel v-if="modelTab === 'services'" :product-key="productKey" :can-write="canWrite" />
+            </el-tab-pane>
+          </el-tabs>
         </el-tab-pane>
 
         <el-tab-pane label="设备" name="devices">

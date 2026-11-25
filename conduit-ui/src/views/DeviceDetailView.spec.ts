@@ -10,6 +10,7 @@ import DeviceDetailView from './DeviceDetailView.vue'
 import HistoryPanel from '@/components/HistoryPanel.vue'
 import LatestValuesPanel from '@/components/LatestValuesPanel.vue'
 import ConnectionDialog from '@/components/ConnectionDialog.vue'
+import CommandPanel from '@/components/CommandPanel.vue'
 import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
 import { thingModelApi } from '@/api/thingModel'
@@ -28,6 +29,8 @@ vi.mock('@/api/history', () => ({ historyApi: { query: vi.fn() } }))
 vi.mock('@/api/thingModel', () => ({
   thingModelApi: { list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), exportModel: vi.fn(), importModel: vi.fn() },
 }))
+vi.mock('@/api/commands', () => ({ commandApi: { issue: vi.fn(), list: vi.fn(), get: vi.fn() } }))
+vi.mock('@/api/services', () => ({ serviceApi: { list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() } }))
 vi.mock('@/utils/echarts', () => ({ echarts: { init: vi.fn(), connect: vi.fn(), disconnect: vi.fn() } }))
 
 function device(patch: Partial<DeviceView> = {}): DeviceView {
@@ -52,7 +55,7 @@ async function mountAt(path: string, user: Partial<UserView> = {}) {
   const push = vi.spyOn(router, 'push')
   const wrapper = mount(DeviceDetailView, {
     props: { deviceKey: 'dk1' },
-    global: { plugins: [pinia, router, ElementPlus], stubs: { HistoryPanel: true, LatestValuesPanel: true } },
+    global: { plugins: [pinia, router, ElementPlus], stubs: { HistoryPanel: true, LatestValuesPanel: true, CommandPanel: true } },
     attachTo: document.body,
   })
   await settle()
@@ -137,6 +140,47 @@ describe('DeviceDetailView', () => {
     expect(router.currentRoute.value.query).toEqual({ tab: 'history', props: 'Ua' })
     expect(wrapper.findComponent(HistoryPanel).props('initialProps')).toEqual(['Ua'])
     wrapper.unmount()
+  })
+
+  it('opens the control tab from the query and passes the device, online state and command permission', async () => {
+    const { wrapper } = await mountAt('/devices/dk1?tab=control')
+
+    expect(activeTabLabel(wrapper)).toBe('控制')
+    const panel = wrapper.findComponent(CommandPanel)
+    expect(panel.props('deviceKey')).toBe('dk1')
+    expect(panel.props('productKey')).toBe('pk1')
+    expect(panel.props('online')).toBe(true)
+    expect(panel.props('canCommand')).toBe(true)
+    expect(wrapper.findComponent(LatestValuesPanel).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('unmounts the control panel when leaving the control tab, so its polling stops', async () => {
+    const { wrapper } = await mountAt('/devices/dk1?tab=control')
+    expect(wrapper.findComponent(CommandPanel).exists()).toBe(true)
+
+    await wrapper.find('#tab-latest').trigger('click')
+    await settle()
+
+    expect(wrapper.findComponent(CommandPanel).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('takes the command permission from the device row, falling back to the role', async () => {
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ permissions: ['device.read', 'device.manage'] }))
+    const row = await mountAt('/devices/dk1?tab=control')
+    expect(row.wrapper.findComponent(CommandPanel).props('canCommand')).toBe(false)
+    row.wrapper.unmount()
+
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ permissions: ['device.read', 'device.command'] }))
+    const granted = await mountAt('/devices/dk1?tab=control', { role: 'TENANT_VIEWER' })
+    expect(granted.wrapper.findComponent(CommandPanel).props('canCommand')).toBe(true)
+    granted.wrapper.unmount()
+
+    vi.mocked(deviceApi.get).mockResolvedValue(device())
+    const viewer = await mountAt('/devices/dk1?tab=control', { role: 'TENANT_VIEWER' })
+    expect(viewer.wrapper.findComponent(CommandPanel).props('canCommand')).toBe(false)
+    viewer.wrapper.unmount()
   })
 
   it('opens the connection dialog from the info card', async () => {

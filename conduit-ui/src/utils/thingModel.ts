@@ -1,9 +1,18 @@
 /**
- * 物模型相关的前端逻辑：数据类型选项、属性表单与请求体的互相转换及校验、显示格式化。
- * 表单里数值都用字符串保存，转换时才解析并校验。
+ * 物模型相关的前端逻辑：数据类型选项、属性与服务表单和请求体的互相转换及校验、显示格式化。
+ * 表单里数值都用字符串保存，转换时才解析并校验。属性与服务参数共用同一套类型约束（单位、范围、小数位、枚举项）。
  */
 
-import type { CodecView, DataType, PropertyRequest, PropertyView } from '@/api/types'
+import type {
+  CodecView,
+  DataType,
+  EnumItem,
+  PropertyRequest,
+  PropertyView,
+  ServiceParam,
+  ServiceRequest,
+  ServiceView,
+} from '@/api/types'
 
 /** 数据类型下拉选项（值与服务端 DataType 一致）。 */
 export const DATA_TYPES: { value: DataType; label: string }[] = [
@@ -44,16 +53,20 @@ export function fieldVisibility(type: DataType): FieldVisibility {
   }
 }
 
-/** 弹窗表单：数值字段用字符串，便于区分「未填写」与 0 */
-export interface PropertyForm {
-  identifier: string
-  name: string
+/** 类型约束表单（属性与服务参数共用，由 ConstraintFields 组件编辑）：数值字段用字符串，便于区分「未填写」与 0 */
+export interface ConstraintForm {
   dataType: DataType
   unit: string
   minValue: string
   maxValue: string
   decimals: string
   enumItems: { value: string; label: string }[]
+}
+
+/** 属性弹窗表单 */
+export interface PropertyForm extends ConstraintForm {
+  identifier: string
+  name: string
   description: string
 }
 
@@ -79,12 +92,7 @@ export function formFromProperty(p: PropertyView): PropertyForm {
   return {
     identifier: p.identifier,
     name: p.name,
-    dataType: p.dataType,
-    unit: p.unit ?? '',
-    minValue: text(p.minValue),
-    maxValue: text(p.maxValue),
-    decimals: text(p.decimals),
-    enumItems: (p.enumItems ?? []).map((i) => ({ value: String(i.value), label: i.label })),
+    ...constraintForm(p.dataType, p.unit, p.minValue, p.maxValue, p.decimals, p.enumItems),
     description: p.description ?? '',
   }
 }
@@ -117,16 +125,22 @@ function optionalInteger(s: string, label: string): number | null {
   return n
 }
 
-/** 表单转请求：隐藏的字段一律为 null；格式错误抛出 Error（message 可直接提示用户） */
-export function toPropertyRequest(f: PropertyForm): PropertyRequest {
+/** 解析后的类型约束 */
+interface Constraints {
+  unit: string | null
+  min: number | null
+  max: number | null
+  decimals: number | null
+  enumItems: EnumItem[] | null
+}
+
+/** 解析类型约束：按数据类型隐藏的字段一律为 null；格式错误抛出 Error（message 可直接提示用户） */
+function parseConstraints(f: ConstraintForm): Constraints {
   const v = fieldVisibility(f.dataType)
   return {
-    identifier: f.identifier.trim(),
-    name: f.name.trim(),
-    dataType: f.dataType,
     unit: blankToNull(f.unit),
-    minValue: v.range ? optionalNumber(f.minValue, '最小值') : null,
-    maxValue: v.range ? optionalNumber(f.maxValue, '最大值') : null,
+    min: v.range ? optionalNumber(f.minValue, '最小值') : null,
+    max: v.range ? optionalNumber(f.maxValue, '最大值') : null,
     decimals: v.decimals ? optionalInteger(f.decimals, '小数位数') : null,
     enumItems: v.enumItems
       ? f.enumItems.map((item, i) => {
@@ -137,7 +151,127 @@ export function toPropertyRequest(f: PropertyForm): PropertyRequest {
           return { value, label: item.label.trim() }
         })
       : null,
+  }
+}
+
+/** 已有约束转表单字段：null 变空串，枚举值转字符串 */
+function constraintForm(
+  dataType: DataType,
+  unit: string | null,
+  min: number | null,
+  max: number | null,
+  decimals: number | null,
+  enumItems: EnumItem[] | null,
+): ConstraintForm {
+  return {
+    dataType,
+    unit: unit ?? '',
+    minValue: text(min),
+    maxValue: text(max),
+    decimals: text(decimals),
+    enumItems: (enumItems ?? []).map((i) => ({ value: String(i.value), label: i.label })),
+  }
+}
+
+/** 表单转请求：隐藏的字段一律为 null；格式错误抛出 Error（message 可直接提示用户） */
+export function toPropertyRequest(f: PropertyForm): PropertyRequest {
+  const c = parseConstraints(f)
+  return {
+    identifier: f.identifier.trim(),
+    name: f.name.trim(),
+    dataType: f.dataType,
+    unit: c.unit,
+    minValue: c.min,
+    maxValue: c.max,
+    decimals: c.decimals,
+    enumItems: c.enumItems,
     description: blankToNull(f.description),
+  }
+}
+
+/** 服务最多的输入参数个数（与服务端一致） */
+export const MAX_SERVICE_PARAMS = 16
+/** 服务超时秒数的范围与默认值（与服务端一致） */
+export const SERVICE_TIMEOUT = { min: 5, max: 60, default: 10 } as const
+
+/** 服务参数表单 */
+export interface ServiceParamForm extends ConstraintForm {
+  identifier: string
+  name: string
+  required: boolean
+}
+
+/** 服务弹窗表单；timeoutSeconds 由数字框编辑，直接是数字 */
+export interface ServiceForm {
+  identifier: string
+  name: string
+  description: string
+  timeoutSeconds: number
+  inputParams: ServiceParamForm[]
+}
+
+/** 新增参数时的空表单：浮点数、必填 */
+export function emptyParamForm(): ServiceParamForm {
+  return {
+    identifier: '',
+    name: '',
+    required: true,
+    ...constraintForm('DOUBLE', null, null, null, null, null),
+  }
+}
+
+/** 新增服务时的空表单：无参数，超时 10 秒 */
+export function emptyServiceForm(): ServiceForm {
+  return { identifier: '', name: '', description: '', timeoutSeconds: SERVICE_TIMEOUT.default, inputParams: [] }
+}
+
+/** 已有服务转编辑表单 */
+export function formFromService(s: ServiceView): ServiceForm {
+  return {
+    identifier: s.identifier,
+    name: s.name,
+    description: s.description ?? '',
+    timeoutSeconds: s.timeoutSeconds,
+    inputParams: s.inputParams.map((p) => ({
+      identifier: p.identifier,
+      name: p.name,
+      required: p.required,
+      ...constraintForm(p.dataType, p.unit, p.min, p.max, p.decimals, p.enumItems),
+    })),
+  }
+}
+
+/**
+ * 服务表单转请求体（字段与服务端 ServiceRequest 一致）：标识、名称去空白，描述空串为 null，
+ * 参数按类型解析约束；格式错误抛出 Error，message 以「参数 N」开头，可直接提示用户。其余规则（标识格式、唯一性等）由服务端校验。
+ */
+export function toServiceRequest(f: ServiceForm): ServiceRequest {
+  const inputParams: ServiceParam[] = f.inputParams.map((p, i) => {
+    let c: Constraints
+    try {
+      c = parseConstraints(p)
+    } catch (e) {
+      throw new Error(`参数 ${i + 1}（${p.identifier.trim() || '未命名'}）：${(e as Error).message}`)
+    }
+    return {
+      identifier: p.identifier.trim(),
+      name: p.name.trim(),
+      dataType: p.dataType,
+      required: p.required,
+      unit: c.unit,
+      min: c.min,
+      max: c.max,
+      // 小数位只对 DOUBLE 参数有意义：INT 参数即使表单里残留了值也不提交
+      decimals: p.dataType === 'DOUBLE' ? c.decimals : null,
+      enumItems: c.enumItems,
+    }
+  })
+  return {
+    identifier: f.identifier.trim(),
+    name: f.name.trim(),
+    description: blankToNull(f.description),
+    inputParams,
+    timeoutSeconds: f.timeoutSeconds,
   }
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { tabFromQuery, tabQuery } from './productTabs'
+import { modelTabFromQuery, modelTabQuery, tabFromQuery, tabQuery } from './productTabs'
 
 describe('tabFromQuery', () => {
   it('accepts the known tabs', () => {
@@ -29,5 +29,25 @@ describe('tabQuery', () => {
 
   it('drops the param for the default tab', () => {
     expect(tabQuery({ tab: 'model', foo: 'bar' }, 'basic')).toEqual({ foo: 'bar' })
+  })
+
+  it('drops the inner model tab when leaving the model tab', () => {
+    expect(tabQuery({ tab: 'model', model: 'services' }, 'devices')).toEqual({ tab: 'devices' })
+    expect(tabQuery({ model: 'services' }, 'model')).toEqual({ tab: 'model', model: 'services' })
+  })
+})
+
+describe('model sub-tab', () => {
+  it('parses ?model= with properties as the default', () => {
+    expect(modelTabFromQuery('services')).toBe('services')
+    expect(modelTabFromQuery('properties')).toBe('properties')
+    expect(modelTabFromQuery(undefined)).toBe('properties')
+    expect(modelTabFromQuery('events')).toBe('properties')
+    expect(modelTabFromQuery(['services', 'properties'])).toBe('services')
+  })
+
+  it('writes services and drops the default', () => {
+    expect(modelTabQuery({ tab: 'model' }, 'services')).toEqual({ tab: 'model', model: 'services' })
+    expect(modelTabQuery({ tab: 'model', model: 'services' }, 'properties')).toEqual({ tab: 'model' })
   })
 })

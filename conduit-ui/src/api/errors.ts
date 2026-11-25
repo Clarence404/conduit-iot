@@ -17,6 +17,15 @@ export function problemMessage(error: unknown): string {
   return error instanceof Error ? error.message : '未知错误'
 }
 
+/** ProblemDetail 的稳定错误码（code 属性，如 DEVICE_OFFLINE）；没有时返回 null。按码区分处理，不匹配可能变动的中文提示。 */
+export function problemCode(error: unknown): string | null {
+  if (!isAxiosError(error)) {
+    return null
+  }
+  const code = (error.response?.data as { code?: unknown } | undefined)?.code
+  return typeof code === 'string' && code ? code : null
+}
+
 /** ProblemDetail.errors 中的一项：identifier 为出错的属性标识（可能没有），message 为错误原因。 */
 export interface ProblemFieldError {
   identifier: string | null

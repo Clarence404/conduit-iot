@@ -11,5 +11,9 @@ public enum MessageType {
     /** 设备上线（来自 EMQX 连接事件），更新在线状态。 */
     PRESENCE_CONNECTED,
     /** 设备下线（来自 EMQX 断开事件），更新在线状态。 */
-    PRESENCE_DISCONNECTED
+    PRESENCE_DISCONNECTED,
+    /** 设备对下发指令的回复（up/reply），server 据此推进指令状态。 */
+    COMMAND_REPLY,
+    /** transport 报告某条指令的下发结果（已发出 / 未发出 / 未知）。 */
+    COMMAND_DISPATCH
 }

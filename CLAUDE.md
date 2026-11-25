@@ -424,16 +424,17 @@
 - 每条下发记一行 INFO（指令 id、设备、服务、操作人），不记参数值与回执 `data`。
 
 *transport 分发*（`DownlinkDispatcher`）
-- 消费组 `conduit-transport-down`，消费者名为 instanceId。本实例没有已连接的身份时不读也不认领；否则每轮先认领空闲 ≥ 10 秒的条目，再读新条目。
-- 轮流选一个已连接的身份发布，带 MQTT 5 消息过期间隔（剩余有效期向上取整，至少 1 秒）。PUBACK 成功报 SENT；无匹配订阅者报 NOT_SENT(`NO_SUBSCRIBER`)；已过期：首次投递报 NOT_SENT(`EXPIRED_BEFORE_SEND`)，认领来的报 UNKNOWN(`TAKEOVER_UNKNOWN`)——前一个实例可能已发出。
+- 消费组 `conduit-transport-down`，消费者名为 instanceId。本实例没有已连接的身份时不读也不认领；否则每轮先认领空闲 ≥ 30 秒（`claim-idle` 默认值，须大于等 PUBACK 的 10 秒，否则发布还在等待时就被别的实例重发）的条目，再读新条目。
+- 轮流选一个已连接的身份发布，带 MQTT 5 消息过期间隔（剩余有效期向上取整，至少 1 秒）。PUBACK 成功报 SENT；无匹配订阅者：首次投递报 NOT_SENT(`NO_SUBSCRIBER`)；已过期：首次投递报 NOT_SENT(`EXPIRED_BEFORE_SEND`)。**认领来的条目（投递次数 > 1）无订阅者或已过期都报 UNKNOWN(`TAKEOVER_UNKNOWN`)**——前一个实例可能已发出、设备收到后才断开，不能断言没执行。
 - 发送报告 `COMMAND_DISPATCH` 写入上行流成功后才 ack 下行条目；发布异常或 10 秒无 PUBACK 不 ack，留给认领重试。格式不合法的下行条目记 ERROR、ack 后跳过。
 - 独立的单个守护线程，与合批提交器互不阻塞，循环捕获 `Throwable`。相位 `Integer.MAX_VALUE`，分配器为 `MAX_VALUE − 1`：停止时先停下发，再停适配器。
 
 *状态与改写*（原则：只有确定证据才判 NOT_SENT「确定没执行」，其余不确定一律 TIMED_OUT「结果未知」，之后更确定的证据可改写）
 - 终态 SUCCEEDED、FAILED、NOT_SENT；TIMED_OUT 是暂定终态。
 - 回执任何时候到达都改为 SUCCEEDED / FAILED；超时或 NOT_SENT 之后到达的标 `late_reply`，推翻 NOT_SENT 时记 WARN。
-- SENT 报告与 NOT_SENT 报告只改 PENDING 或「没有 `sent_at` 的 TIMED_OUT」；SENT 报告到达时已过期则直接记 TIMED_OUT 并填 `sent_at`。UNKNOWN 报告只把 PENDING 改为 TIMED_OUT。同一状态的重复报告与回执不改字段。
-- 状态更新是带源状态条件的乐观 UPDATE，最多 5 轮，仍失败抛可恢复异常，由流水线原地退避重试（不 ack）。回执按租户（取自身份缓存）+ 设备 + id 匹配，防止设备伪造他人指令 id。
+- NOT_SENT 报告只改 PENDING 或「没有 `sent_at` 的 TIMED_OUT」。SENT 报告改 PENDING、「没有 `sent_at` 的 TIMED_OUT」与 **NOT_SENT**（已发出比没发出更确定；同一指令的报告可能被流水线乱序或重投处理，推翻 NOT_SENT 时记 WARN）；发出时刻已过期则直接记 TIMED_OUT。两者都填 `sent_at`、清空 `failure_reason`。UNKNOWN 报告只把 PENDING 改为 TIMED_OUT。同一状态的重复报告与回执不改字段。
+- 状态更新是带源状态条件的乐观 UPDATE，最多 5 轮，仍失败抛可恢复异常。
+- **指令消息不阻塞遥测入库**：流水线先写本批属性并 ack，再处理同批的回执与发送报告；遇可恢复错误（PostgreSQL 不可用、乐观并发连续失败）不原地重试，该条不 ack、不进死信，空闲 60 秒后由认领重投。PostgreSQL 故障期间回执只能等重投，超过最大投递次数（5）进死信 `MAX_DELIVERY_EXCEEDED`，该指令由清扫记为 TIMED_OUT（结果未知）。回执按租户（取自身份缓存）+ 设备 + id 匹配，防止设备伪造他人指令 id。
 
 *清扫*（`CommandSweeper`，自带守护线程）
 - 每 2 秒：SENT 且已过期 → TIMED_OUT；PENDING 且过期超过宽限期（`conduit.command.dispatch-grace`，默认 30 秒）→ TIMED_OUT(`NO_DISPATCH_REPORT`)。清扫从不产生 NOT_SENT。
@@ -441,7 +442,7 @@
 
 *权限与界面*
 - 下发 `device.command`，查询 `device.read`；服务定义读 `product.read`、写 `product.manage`。enforce 下范围外或无权一律 404（同重置密钥）；shadow 下按旧路径矩阵（租户管理员可下发，只读不可）。
-- 设备详情「控制」标签（`?tab=control`）：按参数定义生成表单，发送后每秒轮询该条直到终态（最长服务超时 + 5 秒）；指令记录中 TIMED_OUT 显示「结果未知」、NOT_SENT 显示「未下发」及原因。只读身份隐藏发送区。
+- 设备详情「控制」标签（`?tab=control`）：按参数定义生成表单，发送后每秒轮询该条直到终态（最长服务超时 + 35 秒，覆盖清扫的 30 秒宽限期）；指令记录中 TIMED_OUT 显示「结果未知」、NOT_SENT 显示「未下发」及原因。只读身份隐藏发送区。
 - 产品物模型分「属性 / 服务」子标签（`?model=properties|services`）。
 
 *演示*
@@ -650,6 +651,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-11-19：**transport 身份池多活**实施，取代单活多备：所有实例同时工作，经 Redis 租约分摊 K = 64 个身份，按字典序位置精确配额（各实例相差不超过 1）；共享订阅分发改为 `round_robin`；transport zone 单连接会话队列 1.5 万（合计约 96 万条）；实例内合批写总线；K 只增不减；不支持新旧版本混跑（`2026-11-17-conduit-transport-multi-active-design.md`、`docs/test-reports/2026-11-19-transport-multi-active.md`）。
 - 2026-11-19（终审修复）：合批线程捕获 `Throwable` 并计数，Java 镜像 `ExitOnOutOfMemoryError`；身份启动失败改为按身份退避、由检查重新提交；非法 K 保持当前值；检测到旧选主键时不抢身份；回退到 K = 1 或旧版必须先清掉多出的会话（spec 第 8 节、两个部署包 README）。
 - 2026-11-25 V0.4-A1：单设备指令。物模型增加服务；下行走 server → 下行流 `conduit:stream:down` → transport → EMQX（方案 B，为以后的非 MQTT 适配器复用），回执沿上行链路；只有确定证据才判 NOT_SENT，其余为 TIMED_OUT（结果未知）且可被后到的证据改写；只对在线设备下发、不排队、不取消；授权跟随全局模式；清扫用 `callAsSystemQuietly`（跨租户 INFO 规则的唯一例外）。A2 影子、A3 批量另写 spec（`2026-11-25-conduit-v0.4a1-device-commands-design.md`、`docs/test-reports/2026-11-25-v0.4a1-device-commands.md`）。
+- 2026-11-25 V0.4-A1 终审修复：认领来的条目无订阅者报 UNKNOWN 而非 NOT_SENT；SENT 报告可推翻 NOT_SENT（记 WARN）；流水线先写属性再处理指令消息，指令更新遇可恢复错误不原地重试、等认领重投，PostgreSQL 故障不再阻塞遥测入库；下行认领空闲默认 30 秒（大于 PUBACK 等待 10 秒）（spec 5.3、6.3、6.5）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

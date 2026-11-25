@@ -15,7 +15,7 @@ import java.util.Map;
 
 /**
  * 指令参数校验：按服务定义的输入参数检查下发请求中的参数值，并规范化为后续可直接存储、下发的类型。
- * 无状态工具类。
+ * DOUBLE 只接受有限数字（不接受超出 double 范围的数字，舍入后溢出也拒绝）。无状态工具类。
  */
 public final class CommandParamValidator {
 
@@ -28,7 +28,7 @@ public final class CommandParamValidator {
     /**
      * 校验并规范化参数。
      * <p>规则：params 为 null 或 JSON null 视为 {}；不是对象则报错；值为 JSON null 视同未提供；
-     * INT 只接受 JSON 整数（1.0 也拒绝）；DOUBLE 接受任意数字并按 decimals 四舍五入（HALF_UP），
+     * INT 只接受 JSON 整数（1.0 也拒绝）；DOUBLE 只接受有限数字（超出 double 范围、舍入后溢出都拒绝）并按 decimals 四舍五入（HALF_UP），
      * 上下限在舍入后判断；ENUM 接受匹配枚举项的整数；TEXT 不超过 256 字符。
      *
      * @param defs   服务的输入参数定义

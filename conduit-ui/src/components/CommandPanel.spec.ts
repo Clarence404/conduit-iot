@@ -1,6 +1,6 @@
 /**
  * CommandPanel 组件测试：无下发权限时不渲染发送区、离线禁用发送并提示（含接口返回 DEVICE_OFFLINE）、按参数类型生成控件、
- * 发送后插入列表顶部并每秒轮询到终态即停、超过有效期 + 5 秒也停、卸载与切换设备后不再请求（假计时器）、
+ * 发送后插入列表顶部并每秒轮询到终态即停、超过有效期 + 35 秒（覆盖清扫的 30 秒宽限期）也停、卸载与切换设备后不再请求（假计时器）、
  * 产品没有服务时显示跳到物模型「服务」标签的引导按钮；下发未返回时卸载不再插行与轮询；接口离线提示 10 秒后解除；
  * 浮点参数按小数位取步长与精度。
  */
@@ -198,21 +198,26 @@ describe('CommandPanel', () => {
     wrapper.unmount()
   })
 
-  it('stops polling after the service timeout plus 5 seconds', async () => {
+  it('keeps polling through the sweeper grace and stops after the service timeout plus 35 seconds', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     vi.mocked(commandApi.issue).mockResolvedValue(command())
-    vi.mocked(commandApi.get).mockResolvedValue(command({ status: 'SENT' }))
+    vi.mocked(commandApi.get).mockResolvedValue(command({ status: 'PENDING' }))
     const { wrapper, vm } = await mountPanel()
 
     vm.values.open = true
     await vm.send()
     await flushPromises()
+    // 服务超时 10 秒：PENDING 要再等清扫的 30 秒宽限期才会变为结果未知，40 秒时仍在轮询
+    for (let i = 0; i < 40; i++) {
+      await vi.advanceTimersByTimeAsync(1000)
+    }
+    expect(vi.mocked(commandApi.get).mock.calls.length).toBeGreaterThanOrEqual(39)
     for (let i = 0; i < 20; i++) {
       await vi.advanceTimersByTimeAsync(1000)
     }
     const calls = vi.mocked(commandApi.get).mock.calls.length
-    expect(calls).toBeGreaterThanOrEqual(14)
-    expect(calls).toBeLessThanOrEqual(15)
+    expect(calls).toBeGreaterThanOrEqual(44)
+    expect(calls).toBeLessThanOrEqual(45)
     wrapper.unmount()
   })
 

@@ -7,7 +7,7 @@
  *   接口返回的离线提示 10 秒后或下次尝试发送时自动解除。数字框按小数位取步长与精度。
  *   产品没有服务时显示空状态，引导到产品物模型的「服务」子标签。
  * - 指令记录用 useTable 服务端分页，可按状态筛选。发送成功后把该条插到列表顶部，
- *   并每 1 秒轮询它一次（setTimeout 链，同一条同时最多一个请求），到终态或超过「服务超时 + 5 秒」即停；TIMED_OUT 之后仍可能被改写，靠手动查询刷新。
+ *   并每 1 秒轮询它一次（setTimeout 链，同一条同时最多一个请求），到终态或超过「服务超时 + 35 秒」（覆盖清扫的 30 秒宽限期）即停；TIMED_OUT 之后仍可能被改写，靠手动查询刷新。
  * - 计时器在卸载（离开控制标签、离开页面）和 deviceKey 变化时全部清除；已在途的请求（含尚未返回的下发）按代数丢弃，
  *   不写回页面、不开始轮询。
  */
@@ -27,9 +27,12 @@ import FilterBar from './FilterBar.vue'
 
 const props = defineProps<{ deviceKey: string; productKey: string; online: boolean; canCommand: boolean }>()
 
-/** 轮询间隔与终态之外的额外等待 */
+/**
+ * 轮询间隔与服务超时之外的额外等待：35 秒 = server 清扫 PENDING 的 30 秒宽限期 + 5 秒余量。
+ * 发送报告迟迟不到时，PENDING 要过了宽限期才变为「结果未知」，早停会让表格停在「待发送」。
+ */
 const POLL_INTERVAL_MS = 1000
-const POLL_GRACE_SECONDS = 5
+const POLL_GRACE_SECONDS = 35
 /** 接口返回 DEVICE_OFFLINE 后的离线提示保持多久：设备可能已重连，页面上的在线状态又不轮询，过后允许再试 */
 const OFFLINE_HINT_MS = 10_000
 
@@ -76,7 +79,7 @@ function stopPolling() {
 }
 
 /**
- * 每秒查询一次该指令并就地刷新表格行，直到终态或超过 deadline（服务超时 + 5 秒）。
+ * 每秒查询一次该指令并就地刷新表格行，直到终态或超过 deadline（服务超时 + 35 秒）。
  * 查询失败不停止，下一秒再试；切换设备或卸载后（代数变化）不再请求、不再写页面。
  */
 function poll(id: string, timeoutSeconds: number) {

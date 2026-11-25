@@ -190,7 +190,7 @@ curl -s -X POST "$API/api/v1/devices" -H "Authorization: Bearer $TOKEN" \
 |---|---|---|
 | `PENDING` / `SENT` | 待发送 / 已发送 | 平台已受理 / EMQX 已确认收到发布 |
 | `SUCCEEDED` / `FAILED` | 成功 / 失败 | 设备回执 `code = 0` / 非 0（含 `-1`） |
-| `NOT_SENT` | 未下发 | 确定没发出：发送前已过期（`EXPIRED_BEFORE_SEND`）或设备没有订阅下发 topic（`NO_SUBSCRIBER`） |
+| `NOT_SENT` | 未下发 | 确定没发出：发送前已过期（`EXPIRED_BEFORE_SEND`）或首次发布时设备没有订阅下发 topic（`NO_SUBSCRIBER`）；之后若收到已发出的报告或设备回执，仍会改为已发送或成功 / 失败 |
 | `TIMED_OUT` | 结果未知 | 到期没收到回执，设备可能执行了也可能没有；之后到达的回执仍会把它改为成功或失败，回执栏注明「超时后回执」 |
 
 因此「结果未知」不等于「没执行」，重试前应先确认设备状态，或依靠设备按 `id` 去重。指令记录保留 90 天，在设备详情的「控制」标签查看。

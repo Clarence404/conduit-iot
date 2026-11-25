@@ -1,11 +1,12 @@
 /**
  * CommandPanel 组件测试：无下发权限时不渲染发送区、离线禁用发送并提示（含接口返回 DEVICE_OFFLINE）、按参数类型生成控件、
  * 发送后插入列表顶部并每秒轮询到终态即停、超过有效期 + 5 秒也停、卸载与切换设备后不再请求（假计时器）、
- * 产品没有服务时显示跳到物模型「服务」标签的引导按钮。
+ * 产品没有服务时显示跳到物模型「服务」标签的引导按钮；下发未返回时卸载不再插行与轮询；接口离线提示 10 秒后解除；
+ * 浮点参数按小数位取步长与精度。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElInputNumber } from 'element-plus'
 import { AxiosError, AxiosHeaders } from 'axios'
 import CommandPanel from './CommandPanel.vue'
 import { commandApi } from '@/api/commands'
@@ -263,6 +264,97 @@ describe('CommandPanel', () => {
       params: { productKey: 'pk1' },
       query: { tab: 'model', model: 'services' },
     })
+    wrapper.unmount()
+  })
+
+  it('neither inserts nor polls when the panel unmounts while the issue is pending', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    let resolveIssue: (c: CommandView) => void = () => {}
+    vi.mocked(commandApi.issue).mockReturnValue(new Promise<CommandView>((r) => (resolveIssue = r)))
+    vi.mocked(commandApi.get).mockResolvedValue(command({ status: 'SENT' }))
+    const { wrapper, vm } = await mountPanel()
+
+    vm.values.open = true
+    const sending = vm.send()
+    wrapper.unmount()
+    resolveIssue(command())
+    await sending
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(10000)
+
+    expect(commandApi.get).not.toHaveBeenCalled()
+  })
+
+  it('does not poll when the panel unmounts while reloading page 1 after a send from another page', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.mocked(commandApi.issue).mockResolvedValue(command())
+    vi.mocked(commandApi.get).mockResolvedValue(command({ status: 'SENT' }))
+    const { wrapper, vm } = await mountPanel()
+    ;(wrapper.vm as unknown as { statusFilter: string }).statusFilter = 'FAILED'
+    let resolveList: (v: { items: CommandView[]; total: number; page: number; size: number }) => void = () => {}
+    vi.mocked(commandApi.list).mockReturnValue(new Promise((r) => (resolveList = r)))
+
+    vm.values.open = true
+    const sending = vm.send()
+    await flushPromises()
+    wrapper.unmount()
+    resolveList({ items: [command()], total: 1, page: 1, size: 10 })
+    await sending
+    await vi.advanceTimersByTimeAsync(10000)
+
+    expect(commandApi.get).not.toHaveBeenCalled()
+  })
+
+  it('clears the DEVICE_OFFLINE hint after 10 seconds so sending is possible again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.mocked(commandApi.issue).mockRejectedValueOnce(conflict('DEVICE_OFFLINE'))
+    const { wrapper, vm } = await mountPanel()
+
+    vm.values.open = true
+    await vm.send()
+    await flushPromises()
+    const button = () => wrapper.find('[data-test="command-submit"]')
+    expect(wrapper.text()).toContain('设备离线，无法下发')
+    expect(button().attributes('disabled')).toBeDefined()
+
+    await vi.advanceTimersByTimeAsync(9000)
+    await flushPromises()
+    expect(wrapper.text()).toContain('设备离线，无法下发')
+
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('设备离线，无法下发')
+    expect(button().attributes('disabled')).toBeUndefined()
+
+    vi.mocked(commandApi.issue).mockResolvedValueOnce(command({ status: 'SUCCEEDED' }))
+    await vm.send()
+    expect(commandApi.issue).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('derives the DOUBLE step and precision from decimals', async () => {
+    const param = (identifier: string, decimals: number | null) => ({
+      identifier,
+      name: identifier,
+      dataType: 'DOUBLE' as const,
+      required: false,
+      min: null,
+      max: null,
+      decimals,
+      enumItems: null,
+      unit: null,
+    })
+    vi.mocked(serviceApi.list).mockResolvedValue([
+      { ...valve, inputParams: [param('d0', 0), param('d2', 2), param('dn', null), valve.inputParams[2]] },
+    ])
+    const { wrapper } = await mountPanel()
+
+    const input = (id: string) => wrapper.find(`[data-test="param-${id}"]`).findComponent(ElInputNumber)
+    expect(input('d0').props()).toMatchObject({ step: 1, precision: 0 })
+    expect(input('d2').props()).toMatchObject({ step: 0.01, precision: 2 })
+    expect(input('dn').props('step')).toBe(0.1)
+    expect(input('dn').props('precision')).toBeUndefined()
+    expect(input('percent').props()).toMatchObject({ step: 1, precision: 0 })
     wrapper.unmount()
   })
 })

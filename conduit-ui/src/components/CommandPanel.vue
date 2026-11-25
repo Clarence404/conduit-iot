@@ -3,11 +3,13 @@
  * 设备详情「控制」标签（spec 7.2）：上方发送区，下方指令记录。
  * - 发送区只在 canCommand（device.command）为真时渲染，只读身份只看记录（隐藏，不禁用）。
  *   选服务后按参数定义生成表单：BOOL 单选、ENUM 下拉、INT / DOUBLE 数字框（带上下限、单位）、TEXT 输入框；只提交填了的参数，
- *   必填、范围等由服务端校验并一次列出全部错误。设备离线（online 为假，或接口返回 DEVICE_OFFLINE）时发送按钮禁用并提示「设备离线，无法下发」。
+ *   必填、范围等由服务端校验并一次列出全部错误。设备离线（online 为假，或接口返回 DEVICE_OFFLINE）时发送按钮禁用并提示「设备离线，无法下发」；
+ *   接口返回的离线提示 10 秒后或下次尝试发送时自动解除。数字框按小数位取步长与精度。
  *   产品没有服务时显示空状态，引导到产品物模型的「服务」子标签。
  * - 指令记录用 useTable 服务端分页，可按状态筛选。发送成功后把该条插到列表顶部，
  *   并每 1 秒轮询它一次（setTimeout 链，同一条同时最多一个请求），到终态或超过「服务超时 + 5 秒」即停；TIMED_OUT 之后仍可能被改写，靠手动查询刷新。
- * - 计时器在卸载（离开控制标签、离开页面）和 deviceKey 变化时全部清除；已在途的请求按代数丢弃，不写回页面。
+ * - 计时器在卸载（离开控制标签、离开页面）和 deviceKey 变化时全部清除；已在途的请求（含尚未返回的下发）按代数丢弃，
+ *   不写回页面、不开始轮询。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -28,6 +30,8 @@ const props = defineProps<{ deviceKey: string; productKey: string; online: boole
 /** 轮询间隔与终态之外的额外等待 */
 const POLL_INTERVAL_MS = 1000
 const POLL_GRACE_SECONDS = 5
+/** 接口返回 DEVICE_OFFLINE 后的离线提示保持多久：设备可能已重连，页面上的在线状态又不轮询，过后允许再试 */
+const OFFLINE_HINT_MS = 10_000
 
 const STATUS_OPTIONS: { value: CommandStatus; label: string }[] = [
   { value: 'PENDING', label: '待发送' },
@@ -46,8 +50,9 @@ const servicesFailed = ref(false)
 const selected = ref('')
 const values = ref<Record<string, unknown>>({})
 const sending = ref(false)
-// 接口返回 DEVICE_OFFLINE：在线状态在页面上还没变时同样提示离线
+// 接口返回 DEVICE_OFFLINE：在线状态在页面上还没变时同样提示离线；10 秒后或下次尝试发送时自动解除
 const offlineFromApi = ref(false)
+let offlineTimer: ReturnType<typeof setTimeout> | undefined
 const statusFilter = ref<CommandStatus | ''>('')
 
 const currentService = computed(() => services.value.find((s) => s.identifier === selected.value) ?? null)
@@ -98,6 +103,22 @@ function poll(id: string, timeoutSeconds: number) {
   schedule()
 }
 
+/** 记下接口返回的离线：显示提示，10 秒后自动解除 */
+function markOffline() {
+  clearOffline()
+  offlineFromApi.value = true
+  offlineTimer = setTimeout(clearOffline, OFFLINE_HINT_MS)
+}
+
+/** 解除接口返回的离线提示并清掉它的计时器 */
+function clearOffline() {
+  if (offlineTimer !== undefined) {
+    clearTimeout(offlineTimer)
+    offlineTimer = undefined
+  }
+  offlineFromApi.value = false
+}
+
 /** 用最新的记录替换表格中同 id 的行；不在当前页时忽略 */
 function replaceRow(next: CommandView) {
   const i = items.value.findIndex((c) => c.id === next.id)
@@ -142,6 +163,16 @@ function numberHint(p: ServiceParam): string {
   return [range, p.unit ?? ''].filter(Boolean).join(' ')
 }
 
+/**
+ * 数字框的步长与精度：INT 步长 1、精度 0；DOUBLE 按小数位 n 取步长 10^-n、精度 n，没有小数位时步长 0.1、不固定精度
+ * （步长的小数位多于精度时 Element Plus 会告警）。
+ */
+function numberInput(p: ServiceParam): { step: number; precision: number | undefined } {
+  if (p.dataType === 'INT') return { step: 1, precision: 0 }
+  if (p.decimals === null || p.decimals === undefined) return { step: 0.1, precision: undefined }
+  return { step: Number((10 ** -p.decimals).toFixed(p.decimals)), precision: p.decimals }
+}
+
 /** 只收集填了的参数（未选、清空、空串都不提交），由服务端按定义校验必填与范围 */
 function collectParams(service: ServiceView): Record<string, unknown> {
   const out: Record<string, unknown> = {}
@@ -156,15 +187,18 @@ function collectParams(service: ServiceView): Record<string, unknown> {
 /**
  * 下发当前服务。成功后把记录插到列表顶部（不在第 1 页或有筛选时回到第 1 页、清筛选重新加载）并开始轮询；
  * DEVICE_OFFLINE 显示离线提示；COMMAND_DISPATCH_UNCERTAIN 表示记录已建、结果未知，提示后刷新列表；其他错误提示服务端原因。
+ * 等待响应期间面板被卸载或切换了设备（代数变化）时，什么都不做：不插行、不轮询、不提示。
  */
 async function send() {
+  clearOffline()
   const service = currentService.value
   if (!service || sending.value || offline.value) return
   const key = props.deviceKey
+  const gen = generation
   sending.value = true
   try {
     const issued = await commandApi.issue(key, service.identifier, collectParams(service))
-    if (key !== props.deviceKey) return
+    if (gen !== generation) return
     ElMessage.success('已下发')
     if (page.value === 1 && !statusFilter.value) {
       items.value = [issued, ...items.value.filter((c) => c.id !== issued.id)].slice(0, size.value)
@@ -172,13 +206,14 @@ async function send() {
     } else {
       statusFilter.value = ''
       await search()
+      if (gen !== generation) return
     }
     poll(issued.id, service.timeoutSeconds)
   } catch (e) {
-    if (key !== props.deviceKey) return
+    if (gen !== generation) return
     const code = problemCode(e)
     if (code === 'DEVICE_OFFLINE') {
-      offlineFromApi.value = true
+      markOffline()
     } else if (code === 'COMMAND_DISPATCH_UNCERTAIN') {
       ElMessage.warning(problemMessage(e))
       void load()
@@ -186,7 +221,7 @@ async function send() {
       ElMessage.error(problemMessage(e))
     }
   } finally {
-    if (key === props.deviceKey) sending.value = false
+    if (gen === generation) sending.value = false
   }
 }
 
@@ -205,7 +240,7 @@ watch(
   () => props.deviceKey,
   () => {
     stopPolling()
-    offlineFromApi.value = false
+    clearOffline()
     sending.value = false
     values.value = {}
     statusFilter.value = ''
@@ -216,16 +251,17 @@ watch(() => props.productKey, () => void loadServices())
 // 页面上的在线状态变了，以它为准
 watch(
   () => props.online,
-  () => {
-    offlineFromApi.value = false
-  },
+  () => clearOffline(),
 )
 
 onMounted(() => {
   void loadServices()
   void load()
 })
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(() => {
+  stopPolling()
+  clearOffline()
+})
 </script>
 
 <template>
@@ -272,8 +308,8 @@ onBeforeUnmount(stopPolling)
                 @update:model-value="(v: number | undefined) => (values[p.identifier] = v)"
                 :min="p.min ?? undefined"
                 :max="p.max ?? undefined"
-                :precision="p.dataType === 'INT' ? 0 : (p.decimals ?? undefined)"
-                :step="p.dataType === 'INT' ? 1 : 0.1"
+                :precision="numberInput(p).precision"
+                :step="numberInput(p).step"
                 controls-position="right"
                 class="param-input"
               />

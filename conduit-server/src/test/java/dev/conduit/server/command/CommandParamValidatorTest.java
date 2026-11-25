@@ -97,6 +97,15 @@ class CommandParamValidatorTest {
     }
 
     @Test
+    void hugeIntegerLiteralForDoubleIsRejected() {
+        String big = "9".repeat(400);
+        assertThat(error(List.of(p("d", DataType.DOUBLE, false, null, null, null, null)), "{\"d\":" + big + "}"))
+                .isEqualTo("参数 d：必须是数值");
+        assertThat(error(List.of(p("d", DataType.DOUBLE, false, null, null, 2, null)), "{\"d\":" + big + "}"))
+                .isEqualTo("参数 d：必须是数值");
+    }
+
+    @Test
     void rangeChecked() {
         List<ServiceParam> defs = List.of(p("n", DataType.INT, false, 1.0, 5.0, null, null));
         assertThat(error(defs, "{\"n\":0}")).isEqualTo("参数 n：不能小于 1");

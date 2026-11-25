@@ -93,8 +93,9 @@ public final class CommandParamValidator {
                 return inRange(def, BigDecimal.valueOf(n), errors) ? (Object) n : null;
             }
             case DOUBLE: {
-                // 1e400 之类会被解析为 Infinity 的 DoubleNode，decimalValue() 会抛 NumberFormatException
-                if (!v.isNumber() || (v.isDouble() && !Double.isFinite(v.doubleValue()))) {
+                // 1e400 会解析为 Infinity 的 DoubleNode（decimalValue() 抛异常），400 位整数是 BigIntegerNode
+                // （doubleValue() 为 Infinity）；任何数值节点都要先确认能表示为有限 double
+                if (!v.isNumber() || !Double.isFinite(v.doubleValue())) {
                     errors.add(msg(def, "必须是数值"));
                     return null;
                 }
@@ -102,7 +103,12 @@ public final class CommandParamValidator {
                 if (def.decimals() != null) {
                     d = d.setScale(def.decimals(), RoundingMode.HALF_UP);
                 }
-                return inRange(def, d, errors) ? (Object) d.doubleValue() : null;
+                double out = d.doubleValue();
+                if (!Double.isFinite(out)) {
+                    errors.add(msg(def, "必须是数值"));
+                    return null;
+                }
+                return inRange(def, d, errors) ? (Object) out : null;
             }
             case ENUM: {
                 if (!v.isIntegralNumber() || !v.canConvertToLong() || !isEnumValue(def, v.longValue())) {

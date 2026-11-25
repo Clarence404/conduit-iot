@@ -101,6 +101,7 @@ class CommandServiceTest {
         def.setInputParams(List.of(new ServiceParam("open", "开关", DataType.BOOL, true, null, null, null, null, null)));
         when(serviceDefinitions.find("pk1", "setValve")).thenReturn(Optional.of(def));
         when(presence.get("dk1")).thenReturn(Optional.of(new Presence(true, 1L, "")));
+        when(deviceMapper.lockById(11L)).thenReturn(11L);
         when(commands.selectCount(any())).thenReturn(0L);
         when(downlink.publish(any())).thenReturn("1-0");
     }
@@ -222,6 +223,17 @@ class CommandServiceTest {
                 () -> service.issue(admin, "dk1", request("setValve", "{\"open\":true}")));
         assertCode(e, HttpStatus.CONFLICT, "TOO_MANY_PENDING");
         verify(deviceMapper).lockById(11L);
+        verify(commands, never()).insert(any(DeviceCommand.class));
+        verify(downlink, never()).publish(any());
+    }
+
+    @Test
+    void deviceGoneBeforeLockIs404WithoutRecord() {
+        when(deviceMapper.lockById(11L)).thenReturn(null);
+        ApiException e = assertThrows(ApiException.class,
+                () -> service.issue(admin, "dk1", request("setValve", "{\"open\":true}")));
+        assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(e.getMessage()).isEqualTo("设备不存在: dk1");
         verify(commands, never()).insert(any(DeviceCommand.class));
         verify(downlink, never()).publish(any());
     }

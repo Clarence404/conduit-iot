@@ -20,7 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * enforce 授权模式下的指令下发：按 device.command 与项目 / 站点范围执行。
- * 运维人员绑定在另一站点 → 404（范围外设备）；只读成员（任何范围都没有 device.command）→ 403，但可读指令记录；
+ * 运维人员绑定在另一站点 → 404（范围外设备）；只读成员（没有 device.command）→ 404（与其他设备写操作一致），但可读指令记录；
  * 运维人员绑定在设备所在站点 → 202；跨租户设备 → 404。
  */
 @SpringBootTest(properties = "conduit.authorization.mode=enforce")
@@ -89,9 +89,9 @@ class CommandApiEnforceIT extends IntegrationTestBase {
     }
 
     @Test
-    void viewerWithoutCommandPermissionGets403ButCanReadRecords() throws Exception {
+    void viewerWithoutCommandPermissionGets404ButCanReadRecords() throws Exception {
         String viewer = bearer(login(createUser(defaultTenantId(), Roles.TENANT_VIEWER, false), TEST_PASSWORD));
-        issue(viewer, device.deviceKey()).andExpect(status().isForbidden());
+        issue(viewer, device.deviceKey()).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/devices/{dk}/commands", device.deviceKey()).header(HttpHeaders.AUTHORIZATION, viewer))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
         assertThat(commandCount(device.deviceKey())).isZero();

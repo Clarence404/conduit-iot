@@ -35,10 +35,7 @@ public class PermissionGateFilter extends OncePerRequestFilter {
             if(authorization.enforcing()) {
                 if(!allowed) {
                     // 直接资源访问统一404；集合/动作入口403。
-                    // 下发指令是动作入口：身份在任何范围都没有 device.command 时 403（只看身份权限、不查设备，不泄露设备是否存在）；
-                    // 有该权限但设备不在其范围内时照常404。
-                    boolean commandWithoutPermission="device.command".equals(permission) && !scope.any(permission);
-                    boolean resource=!commandWithoutPermission && path.matches("/api/v1/(devices|products|projects|sites|assets|customers)/[^/]+.*");
+                    boolean resource=path.matches("/api/v1/(devices|products|projects|sites|assets|customers)/[^/]+.*");
                     throw resource ? ApiException.notFound("资源不存在") : AuthorizationService.forbidden();
                 }
                 AuthorizationContext.set(scope,permission);

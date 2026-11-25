@@ -121,7 +121,10 @@ public class CommandService {
 
         tx.execute(status -> {
             // 锁设备行后再计数：并发下发同一设备时串行，不会同时越过上限
-            deviceMapper.lockById(device.getId());
+            // 锁不到（require 之后设备被删除，或在 enforce 下被移出操作者范围）：按设备不存在处理，不建记录
+            if (deviceMapper.lockById(device.getId()) == null) {
+                throw ApiException.notFound("设备不存在: " + device.getDeviceKey());
+            }
             Long pending = commands.selectCount(new LambdaQueryWrapper<DeviceCommand>()
                     .eq(DeviceCommand::getDeviceId, device.getId())
                     .in(DeviceCommand::getStatus, DeviceCommand.PENDING, DeviceCommand.SENT));

@@ -60,8 +60,8 @@ class PermissionGateFilterTest {
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/reset-secret",false)).isEqualTo("device.secret.rotate");
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1",false)).isEqualTo("device.manage");
     }
-    /** enforce：完全没有 device.command 的身份下发得 403（只按身份权限判定，不查设备，不泄露设备是否存在）；有权限的身份放行到服务层再按范围查设备。 */
-    @Test void commandIssueWithoutPermissionAnywhereIs403InEnforceMode() throws Exception {
+    /** enforce：没有 device.command 的身份下发指令与其他设备写操作一样得 404；有权限的身份放行到服务层再按范围查设备。 */
+    @Test void commandIssueWithoutPermissionIs404InEnforceMode() throws Exception {
         var actor=actor();
         var service=mock(AuthorizationService.class);
         when(service.enforcing()).thenReturn(true);
@@ -71,7 +71,7 @@ class PermissionGateFilterTest {
         var filter=new PermissionGateFilter(service,new ObjectMapper());
         var response=new MockHttpServletResponse();
         filter.doFilter(new MockHttpServletRequest("POST","/api/v1/devices/dk1/commands"),response,chain);
-        assertThat(response.getStatus()).isEqualTo(403);
+        assertThat(response.getStatus()).isEqualTo(404);
         verifyNoInteractions(chain);
         // 读指令记录仍按资源规则：有 device.read 即放行
         var read=new MockHttpServletRequest("GET","/api/v1/devices/dk1/commands");

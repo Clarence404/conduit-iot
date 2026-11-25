@@ -403,7 +403,7 @@ cd conduit-ui && npm install && npm test && npm run dev
 
 ## 端到端测试：故障场景不丢数据
 
-`conduit-e2e`（`-Pe2e` 时才参与构建）在完全独立的临时环境中验证故障与 transport 扩缩容下数据不丢。Testcontainers 在 Docker 宿主机上起 PostgreSQL 16.8、Redis 7.4.2、InfluxDB 3.12.0-core，以及 EMQX 5.10.5（端口随机，与 `conduit` 开发环境互不影响）；测试机本地以 jar 启动 1 个 server 与 3 个 transport，3 个 transport 按身份池多活同时工作（初始 K = 16，比部署默认 64 小，缩短再平衡时间）。每个场景新建产品「e2e 场景 N 电表」与 10 台设备，每台发送 50 条（场景 6 为 200 条），发送中途注入故障：
+`conduit-e2e`（`-Pe2e` 时才参与构建）在完全独立的临时环境中验证故障与 transport 扩缩容下数据不丢。Testcontainers 在 Docker 宿主机上起 PostgreSQL 16.8、Redis 7.4.2、InfluxDB 3.12.0-core，以及 EMQX 5.10.5（端口随机，与 `conduit` 开发环境互不影响）；测试机本地以 jar 启动 1 个 server 与 3 个 transport，3 个 transport 按身份池多活同时工作（初始 K = 16，比部署默认 64 小，缩短再平衡时间）。场景 1～9 新建产品「e2e 场景 N 电表」与 10 台设备，每台发送 50 条（场景 6 为 200 条），发送中途注入故障；场景 10 验证设备指令：
 
 | 场景 | 故障 | 验证的机制 |
 |---|---|---|
@@ -417,8 +417,9 @@ cd conduit-ui && npm install && npm test && npm run dev
 | 7 | 负载下从 3 个缩到 1 个（正常停止） | 停止的实例释放身份，剩下的实例接手 |
 | 8 | 同时强制结束 2 个 transport | 剩下的实例接手全部身份 |
 | 9 | 负载下把 K 从 16 调到 32 | 各实例抢占新身份，新会话自动加入共享组 |
+| 10 | 对 1 台会回执的设备下发 20 条指令（服务超时 60 秒），第 6～10 条集中下发后立即强制结束一个 transport | 未确认的下行条目空闲 10 秒后被其他实例认领重发，设备按 `id` 去重 |
 
-每个场景断言 InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 `conduit-server` 没有待确认消息，最后全部身份都有存活实例持有、各实例持有数相差不超过 1；结束时删除所建产品与设备。口令与 token 每次运行随机生成。
+场景 1～9 断言 InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 `conduit-server` 没有待确认消息，最后全部身份都有存活实例持有、各实例持有数相差不超过 1；场景 10 断言 20 条指令全部 SUCCEEDED、设备对每个 `id` 只执行一次，结束时重启被结束的 transport；结束时删除所建产品与设备。口令与 token 每次运行随机生成。
 
 ```bash
 mvn -B -DskipTests install                                    # 先打包 server / transport jar 并安装模拟器

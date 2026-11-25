@@ -148,7 +148,7 @@ curl -s -X POST "$API/api/v1/devices" -H "Authorization: Bearer $TOKEN" \
 
 ### 6.1 订阅与下发格式
 
-设备连接后订阅 `conduit/{productKey}/{deviceKey}/down/service`，QoS 1。平台以 QoS 1 发布，并带 MQTT 5 消息过期间隔（等于剩余有效期），设备刚离线时指令在 EMQX 会话里到期即丢弃，不会在设备很久之后上线时才送达。
+设备连接后订阅 `conduit/{productKey}/{deviceKey}/down/service`，QoS 1。平台以 QoS 1 发布，并带 MQTT 5 消息过期间隔（等于剩余有效期），使用持久会话（`cleanStart=false` / `clean_session=false`）的设备刚离线时，指令在 EMQX 会话里到期即丢弃，不会在设备很久之后上线时才送达；不保留会话的设备离线后不会收到任何指令。
 
 ```json
 { "id": "c-01JD3K9QZ7X4N2V8M5T6R1B0AC", "service": "setValve", "params": { "open": false }, "ts": 1764000000000, "expiresAt": 1764000010000 }
@@ -164,7 +164,7 @@ curl -s -X POST "$API/api/v1/devices" -H "Authorization: Bearer $TOKEN" \
 
 设备必须遵守：
 
-- **按 `id` 去重**：同一 `id` 可能收到不止一次（transport 宕机后由其他实例重发）。已执行过的 `id` 不再执行，直接重发上次的回执。至少缓存最近一段时间（不短于最长超时 60 秒）的 `id` 与回执。
+- **按 `id` 去重**：同一 `id` 可能收到不止一次（transport 宕机后由其他实例重发）。已执行过的 `id` 不再执行，直接重发上次的回执。`id` 与回执至少缓存 60 秒（最长超时），建议更长：设备时钟有偏差时，首次收到的时刻可能已晚于 `expiresAt`。
 - **过期不执行**：收到时已过 `expiresAt` 的指令不执行，回执 `code = -1`。设备时钟偏差大时应先校时。
 
 ### 6.2 回执
@@ -232,9 +232,13 @@ def on_message(client, userdata, message):
 
 client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=DEVICE_KEY)
 client.username_pw_set(DEVICE_KEY, SECRET)
+def on_connect(client, userdata, flags, reason_code, properties):
+    if not reason_code.is_failure:
+        client.subscribe(DOWN, qos=1)    # 每次（重）连接后都订阅：不保留会话时重连会丢掉订阅
+
+client.on_connect = on_connect
 client.on_message = on_message
 client.connect(HOST, PORT, keepalive=60)
-client.subscribe(DOWN, qos=1)
 client.loop_forever()
 ```
 
@@ -265,12 +269,11 @@ HOST, PORT = "<docker-host>", 1883
 PRODUCT_KEY, DEVICE_KEY, SECRET = "<productKey>", "<deviceKey>", "<deviceSecret>"
 TOPIC = f"conduit/{PRODUCT_KEY}/{DEVICE_KEY}/up/property"
 
-client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=DEVICE_KEY)
-client.username_pw_set(DEVICE_KEY, SECRET)
-client.connect(HOST, PORT, keepalive=60)
-client.loop_start()
-
 pending = load_pending_from_local_storage()
+
+def on_connect(client, userdata, flags, reason_code, properties):
+    if not reason_code.is_failure:       # 每次（重）连接后都订阅：不保留会话时重连会丢掉订阅
+        client.subscribe(f"conduit/{PRODUCT_KEY}/{DEVICE_KEY}/down/ack", qos=0)
 
 def on_message(client, userdata, message):
     ack_id = json.loads(message.payload)["id"]
@@ -278,8 +281,12 @@ def on_message(client, userdata, message):
         del pending[ack_id]
         persist_pending(pending)
 
+client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=DEVICE_KEY)
+client.username_pw_set(DEVICE_KEY, SECRET)
+client.on_connect = on_connect
 client.on_message = on_message
-client.subscribe(f"conduit/{PRODUCT_KEY}/{DEVICE_KEY}/down/ack", qos=0)
+client.connect(HOST, PORT, keepalive=60)
+client.loop_start()
 
 while True:
     message_id = next_monotonic_id()

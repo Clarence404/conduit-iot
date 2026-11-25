@@ -1,5 +1,8 @@
 package dev.conduit.transport.adapter;
 
+import dev.conduit.transport.downlink.DispatchOutcome;
+
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -34,4 +37,18 @@ public interface ProtocolAdapter {
 
     /** 连接已断开且不会自行恢复（断线、会话被接管等），需由调用方 stop 后重新 start。 */
     boolean needsRestart();
+
+    /**
+     * 经本适配器的连接向设备下发一条消息（QoS 1，带 MQTT 5 消息过期间隔），供下行指令使用。
+     * 默认实现不支持下发，返回以 {@link UnsupportedOperationException} 异常完成的 future。
+     *
+     * @param topic         完整 topic，如 {@code conduit/{pk}/{dk}/down/service}
+     * @param payload       报文
+     * @param expirySeconds 消息过期间隔（秒，至少 1）：设备离线但会话仍在时，到期即被 broker 丢弃
+     * @return broker 的应答结论；未连接、PUBACK 错误码、断线等以异常完成
+     */
+    default CompletableFuture<DispatchOutcome> publishDownlink(String topic, byte[] payload, long expirySeconds) {
+        return CompletableFuture.failedFuture(
+                new UnsupportedOperationException(name() + " does not support downlink publishing"));
+    }
 }

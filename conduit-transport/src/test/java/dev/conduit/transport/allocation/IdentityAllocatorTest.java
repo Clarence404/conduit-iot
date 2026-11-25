@@ -158,6 +158,42 @@ class IdentityAllocatorTest {
     }
 
     @Test
+    void connectedAdaptersListsOnlyHeldAndConnectedAdaptersInIdentityOrder() {
+        store.members = 1;
+        store.pool = 4;
+        assertThat(allocator.connectedAdapters()).isEmpty();
+        allocator.tick();
+        assertThat(allocator.connectedAdapters()).containsExactly(
+                adapters.get(0), adapters.get(1), adapters.get(2), adapters.get(3));
+
+        adapters.get(2).dropConnection();
+        assertThat(allocator.connectedAdapters()).containsExactly(adapters.get(0), adapters.get(1), adapters.get(3));
+
+        store.owners.put(1, "other");
+        allocator.tick();
+        assertThat(allocator.connectedAdapters()).doesNotContain(adapters.get(1)).contains(adapters.get(0));
+    }
+
+    @Test
+    void connectedAdaptersExcludesAnAdapterThatIsStillConnectedButNoLongerHeld() {
+        store.members = 1;
+        store.pool = 2;
+        allocator.tick();
+        // 模拟适配器停止前的窗口：身份已移出持有表，但连接状态尚未更新
+        adapters.get(1).connected = true;
+        store.owners.put(1, "other");
+        allocator.tick();
+        adapters.get(1).connected = true;
+
+        assertThat(allocator.connectedAdapters()).containsExactly(adapters.get(0));
+    }
+
+    @Test
+    void runsInALowerLifecyclePhaseThanTheDefaultSoDependentsStopFirst() {
+        assertThat(allocator.getPhase()).isEqualTo(IdentityAllocator.PHASE).isLessThan(Integer.MAX_VALUE);
+    }
+
+    @Test
     void renewErrorStopsTheAdapter() {
         store.members = 1;
         store.pool = 4;

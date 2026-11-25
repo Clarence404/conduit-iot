@@ -72,6 +72,37 @@ class RedisDownlinkBusIT {
     }
 
     @Test
+    void aMalformedEntryIsAckedAndSkippedWithoutPoisoningTheBatch() {
+        bus.publish(cmd("c-1"));
+        redis.opsForStream().add(KEY, java.util.Map.of("cid", "c-bad", "pk", "pk1"));
+        bus.publish(cmd("c-2"));
+
+        List<DownlinkDelivery> got = bus.read(GROUP, "a", 10, Duration.ofMillis(200));
+
+        assertThat(got).extracting(d -> d.command().commandId()).containsExactly("c-1", "c-2");
+        // 坏条目已被 ack，不会留在待确认列表里被反复认领
+        assertThat(redis.opsForStream().pending(KEY, GROUP).getTotalPendingMessages()).isEqualTo(2);
+        bus.ack(GROUP, got.stream().map(DownlinkDelivery::id).toList());
+        assertThat(bus.claimStale(GROUP, "b", Duration.ZERO, 10)).isEmpty();
+    }
+
+    @Test
+    void aMalformedClaimedEntryIsAckedAndSkipped() {
+        redis.opsForStream().add(KEY, java.util.Map.of("cid", "c-bad", "expiresAt", "x"));
+        bus.publish(cmd("c-1"));
+        // 模拟旧版本读到坏条目后未 ack 就崩溃：直接用 XREADGROUP 读走，留在待确认列表
+        redis.opsForStream().read(org.springframework.data.redis.connection.stream.Consumer.from(GROUP, "old"),
+                org.springframework.data.redis.connection.stream.StreamReadOptions.empty().count(10),
+                org.springframework.data.redis.connection.stream.StreamOffset.create(KEY,
+                        org.springframework.data.redis.connection.stream.ReadOffset.lastConsumed()));
+
+        List<DownlinkDelivery> claimed = bus.claimStale(GROUP, "b", Duration.ZERO, 10);
+
+        assertThat(claimed).extracting(d -> d.command().commandId()).containsExactly("c-1");
+        assertThat(redis.opsForStream().pending(KEY, GROUP).getTotalPendingMessages()).isEqualTo(1);
+    }
+
+    @Test
     void unackedEntryIsClaimedByAnotherConsumerWithCountTwo() {
         bus.publish(cmd("c-1"));
         bus.read(GROUP, "a", 10, Duration.ofMillis(200));

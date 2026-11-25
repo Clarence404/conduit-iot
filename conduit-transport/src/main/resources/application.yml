@@ -60,6 +60,21 @@ conduit:
       # 存活实例数超过 K × 该比例时告警，提示调大 K
       pool-alert-ratio: 0.5
 
+    # 下行指令（V0.4-A1）：以消费组读 Redis 下行流 conduit:stream:down，经本实例已连接的身份以 QoS 1 发布给设备，
+    # 结果（已发出 / 无订阅者 / 发送前过期 / 接手后无法确认）写回上行流后才 ack。本实例没有已连接的身份时不读，
+    # 条目留给其他实例。消费者名为本实例的 instanceId
+    downlink:
+      # false 时不消费下行流（下发的指令会停在 PENDING，由 server 清扫判为结果未知）
+      enabled: ${TRANSPORT_DOWNLINK_ENABLED:true}
+      # 消费组，所有 transport 实例共用；与 server 约定的名字一致，勿改
+      group: conduit-transport-down
+      # 每次认领 / 读取的最多条数
+      batch: 32
+      # 读流最长阻塞时间，也是无已连接身份时的空转间隔；必须小于 spring.data.redis.timeout（2s）
+      block: 1s
+      # 未 ack 的条目（发布失败、实例崩溃）空闲这么久后由任一实例认领：未过期则重发（设备按 id 去重），已过期报结果未知
+      claim-idle: 10s
+
     # 经 EMQX REST API 观察自己的会话：丢弃、队列水位、会话进程内存与投递停滞。
     # 2026-10-28 定位的楔死故障中所有既有信号都是绿的，这里是唯一能发现它的地方。
     monitor:

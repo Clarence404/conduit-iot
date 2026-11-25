@@ -1,5 +1,7 @@
 package dev.conduit.common.command;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.RedisSystemException;
 import org.springframework.data.redis.connection.RedisStreamCommands.XAddOptions;
 import org.springframework.data.redis.connection.stream.Consumer;
@@ -15,17 +17,24 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.ToLongFunction;
 
 /**
  * {@link DownlinkBus} 的 Redis Streams 实现，用法与上行的 RedisStreamMessageBus 一致：
  * XADD（近似裁剪）、XREADGROUP、XPENDING+XCLAIM 认领、XACK。
+ *
+ * <p>无法解码的条目（缺字段、expiresAt 不是数字）在 read / claimStale 中逐条挑出：记 ERROR（带条目 id）后直接 ack 跳过，
+ * 只返回其余条目。否则一个坏条目会让整次调用抛异常，且它留在待确认列表里每次都被认领、永远堵住消费者。
  */
 public class RedisDownlinkBus implements DownlinkBus {
 
     // Lettuce 的 execute() 解不了整数应答，XPENDING 经脚本调用（同上行总线）。
+    private static final Logger log = LoggerFactory.getLogger(RedisDownlinkBus.class);
+
     private static final DefaultRedisScript<List> PENDING_IDLE = new DefaultRedisScript<>(
             "return redis.call('XPENDING', KEYS[1], ARGV[1], 'IDLE', ARGV[2], '-', '+', ARGV[3])", List.class);
 
@@ -65,7 +74,7 @@ public class RedisDownlinkBus implements DownlinkBus {
         }
     }
 
-    /** XREADGROUP 读取尚未投递的新指令，deliveryCount 固定为 1。 */
+    /** XREADGROUP 读取尚未投递的新指令，deliveryCount 固定为 1；坏条目 ack 后跳过（见类注释）。 */
     @Override
     public List<DownlinkDelivery> read(String group, String consumer, int count, Duration block) {
         StreamReadOptions options = StreamReadOptions.empty().block(block);
@@ -79,10 +88,13 @@ public class RedisDownlinkBus implements DownlinkBus {
         if (records == null) {
             return List.of();
         }
-        return records.stream().map(r -> toDelivery(r, 1)).toList();
+        return decodeAndSkipMalformed(group, records, id -> 1L);
     }
 
-    /** 先 XPENDING IDLE 取得空闲条目与既有投递次数，再 XCLAIM 转给当前消费者；deliveryCount = 既有次数 + 1。 */
+    /**
+     * 先 XPENDING IDLE 取得空闲条目与既有投递次数，再 XCLAIM 转给当前消费者；deliveryCount = 既有次数 + 1。
+     * 坏条目 ack 后跳过（见类注释）。
+     */
     @Override
     public List<DownlinkDelivery> claimStale(String group, String consumer, Duration minIdle, int count) {
         List<?> rows = (List<?>) redis.execute(PENDING_IDLE, List.of(props.streamKey()),
@@ -98,9 +110,7 @@ public class RedisDownlinkBus implements DownlinkBus {
         List<MapRecord<String, Object, Object>> claimed = redis.opsForStream().claim(
                 props.streamKey(), group, consumer, minIdle,
                 previous.keySet().stream().map(RecordId::of).toArray(RecordId[]::new));
-        return claimed.stream()
-                .map(r -> toDelivery(r, previous.getOrDefault(r.getId().getValue(), 0L) + 1))
-                .toList();
+        return decodeAndSkipMalformed(group, claimed, id -> previous.getOrDefault(id, 0L) + 1);
     }
 
     /** XACK；ids 为空直接返回。 */
@@ -110,6 +120,42 @@ public class RedisDownlinkBus implements DownlinkBus {
             return;
         }
         redis.opsForStream().acknowledge(props.streamKey(), group, ids.toArray(String[]::new));
+    }
+
+    /** 解码一批记录，坏条目 ack 掉；ack 失败只记 WARN（条目留在待确认列表，下次认领时再跳过），仍返回好的条目。 */
+    private List<DownlinkDelivery> decodeAndSkipMalformed(String group, List<MapRecord<String, Object, Object>> records,
+                                                          ToLongFunction<String> deliveryCount) {
+        List<String> malformed = new ArrayList<>();
+        List<DownlinkDelivery> deliveries = decodeAll(records, deliveryCount, malformed);
+        if (!malformed.isEmpty()) {
+            try {
+                ack(group, malformed);
+            } catch (RuntimeException e) {
+                log.warn("Could not ack malformed downlink entries {}: {}", malformed, e.getMessage());
+            }
+        }
+        return deliveries;
+    }
+
+    /**
+     * 逐条解码；解码失败的条目记一行 ERROR（条目 id 与原因，不记字段内容）并把 id 收进 malformed，不影响其他条目。
+     *
+     * @param deliveryCount 按条目 id 给出投递次数
+     * @param malformed     输出：无法解码的条目 id，按原顺序
+     */
+    static List<DownlinkDelivery> decodeAll(List<MapRecord<String, Object, Object>> records,
+                                            ToLongFunction<String> deliveryCount, List<String> malformed) {
+        List<DownlinkDelivery> out = new ArrayList<>(records.size());
+        for (MapRecord<String, Object, Object> r : records) {
+            String id = r.getId().getValue();
+            try {
+                out.add(toDelivery(r, deliveryCount.applyAsLong(id)));
+            } catch (IllegalArgumentException e) {
+                log.error("Skipping malformed downlink entry {}: {}", id, e.getMessage());
+                malformed.add(id);
+            }
+        }
+        return out;
     }
 
     private static DownlinkDelivery toDelivery(MapRecord<String, Object, Object> r, long deliveryCount) {

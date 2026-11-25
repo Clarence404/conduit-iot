@@ -2,11 +2,14 @@ package dev.conduit.transport;
 
 import dev.conduit.common.bus.MessageBus;
 import dev.conduit.common.bus.MessageBusConfiguration;
+import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.transport.allocation.AllocationHealthIndicator;
 import dev.conduit.transport.allocation.AllocationProperties;
 import dev.conduit.transport.allocation.IdentityAllocator;
 import dev.conduit.transport.allocation.IdentityLeaseStore;
 import dev.conduit.transport.allocation.RedisIdentityLeaseStore;
+import dev.conduit.transport.downlink.DownlinkDispatcher;
+import dev.conduit.transport.downlink.DownlinkProperties;
 import dev.conduit.transport.monitor.EmqxNodeClient;
 import dev.conduit.transport.monitor.EmqxSessionClient;
 import dev.conduit.transport.monitor.NodeMemoryMonitor;
@@ -43,15 +46,16 @@ import java.util.concurrent.TimeUnit;
  * <p>多个实例同时工作（身份池多活）：K 个 MQTT 身份经 Redis 租约分摊到各存活实例，每个实例只为自己持有的身份
  * 连接 EMQX，由 {@link IdentityAllocator} 按身份启停适配器（见 docs/superpowers/specs/2026-11-17-conduit-transport-multi-active-design.md）。
  *
- * <p>停止顺序：分配器是 SmartLifecycle（默认相位 {@code Integer.MAX_VALUE}），在上下文关闭的 Lifecycle 阶段最先停止——
- * 停适配器、释放租约、离开存活集合；Redis 连接工厂（Lettuce，相位 0）在它之后才停止，而合批提交器的 close
- * 是销毁方法，要等全部 Lifecycle 停完后的单例销毁阶段才执行。因此适配器不会在提交器关闭后还投递消息，
- * 释放租约时 Redis 连接仍可用。
+ * <p>停止顺序（Spring 按相位从高到低停止 SmartLifecycle）：下行分发器 {@link DownlinkDispatcher}（默认相位
+ * {@code Integer.MAX_VALUE}）最先停止，不再向适配器发布；随后分配器（{@link IdentityAllocator#PHASE}，
+ * 即 {@code Integer.MAX_VALUE - 1}）停适配器、释放租约、离开存活集合；Redis 连接工厂（Lettuce，相位 0）在它们之后
+ * 才停止，而合批提交器的 close 是销毁方法，要等全部 Lifecycle 停完后的单例销毁阶段才执行。因此不会向正在停止的
+ * 适配器下发，适配器不会在提交器关闭后还投递消息，释放租约与写下发结果时 Redis 连接仍可用。
  */
 @SpringBootApplication
 @Import(MessageBusConfiguration.class)
 @EnableConfigurationProperties({MqttTransportProperties.class, AllocationProperties.class,
-        SessionMonitorProperties.class})
+        SessionMonitorProperties.class, DownlinkProperties.class})
 public class TransportApplication {
 
     private static final Logger log = LoggerFactory.getLogger(TransportApplication.class);
@@ -105,6 +109,18 @@ public class TransportApplication {
         requireConsistentPoolSize(mqtt, allocation);
         return new IdentityAllocator(store, i -> new MqttProtocolAdapter(mqtt, batcher, Clock.systemUTC(), i),
                 allocation, Clock.systemUTC(), registry);
+    }
+
+    /**
+     * 下行指令分发器（SmartLifecycle，先于分配器停止）：消费者名为本实例 instanceId，只经本实例已连接的身份发布。
+     * conduit.transport.downlink.enabled=false 时不注册（不消费下行流）。
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "conduit.transport.downlink", name = "enabled", havingValue = "true", matchIfMissing = true)
+    DownlinkDispatcher downlinkDispatcher(DownlinkBus downlinkBus, MessageBus bus, IdentityAllocator allocator,
+                                          DownlinkProperties props) {
+        return new DownlinkDispatcher(downlinkBus, bus, allocator::connectedAdapters, allocator.instanceId(), props,
+                Clock.systemUTC());
     }
 
     /**

@@ -10,6 +10,9 @@ import com.hivemq.client.mqtt.mqtt5.message.connect.connack.Mqtt5ConnAck;
 import com.hivemq.client.mqtt.mqtt5.message.disconnect.Mqtt5Disconnect;
 import com.hivemq.client.mqtt.mqtt5.message.disconnect.Mqtt5DisconnectReasonCode;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5Publish;
+import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5PublishResult;
+import com.hivemq.client.mqtt.mqtt5.message.publish.puback.Mqtt5PubAck;
+import com.hivemq.client.mqtt.mqtt5.message.publish.puback.Mqtt5PubAckReasonCode;
 import com.hivemq.client.mqtt.mqtt5.message.subscribe.suback.Mqtt5SubAck;
 import com.hivemq.client.mqtt.mqtt5.message.subscribe.suback.Mqtt5SubAckReasonCode;
 import dev.conduit.common.message.MessageType;
@@ -143,6 +146,58 @@ class MqttProtocolAdapterTest {
                 .contains("\"ts\":1");
         assertThat(bus.callCount()).isEqualTo(1);
         reliable.stop();
+    }
+
+    @Test
+    void forwardsACommandReplyWithoutAnApplicationAck() {
+        AckCapturingAdapter reliable = new AckCapturingAdapter(batcher);
+        when(publish.getTopic()).thenReturn(MqttTopic.of("conduit/pk1/dk1/up/reply"));
+        when(publish.getPayloadAsBytes())
+                .thenReturn("{\"id\":\"c-1\",\"code\":0}".getBytes(StandardCharsets.UTF_8));
+
+        reliable.onPublish(reliable.openSession(), publish);
+
+        verify(publish, timeout(2000)).acknowledge();
+        assertThat(reliable.ackTopic).isNull();
+        assertThat(bus.calls().getFirst()).singleElement().satisfies(m -> {
+            assertThat(m.type()).isEqualTo(MessageType.COMMAND_REPLY);
+            assertThat(m.deviceKey()).isEqualTo("dk1");
+        });
+        reliable.stop();
+    }
+
+    @Test
+    void publishDownlinkFailsWhenNotConnected() {
+        assertThat(adapter.publishDownlink("conduit/pk1/dk1/down/service", new byte[]{1}, 5))
+                .isCompletedExceptionally();
+    }
+
+    @Test
+    void aPubAckWithoutMatchingSubscribersMeansNoSubscriber() {
+        assertThat(MqttProtocolAdapter.outcomeOf(qos1(Mqtt5PubAckReasonCode.NO_MATCHING_SUBSCRIBERS)))
+                .isEqualTo(dev.conduit.transport.downlink.DispatchOutcome.NO_SUBSCRIBER);
+    }
+
+    @Test
+    void aSuccessfulPubAckMeansSent() {
+        assertThat(MqttProtocolAdapter.outcomeOf(qos1(Mqtt5PubAckReasonCode.SUCCESS)))
+                .isEqualTo(dev.conduit.transport.downlink.DispatchOutcome.SENT);
+    }
+
+    @Test
+    void aPubAckErrorCodeFails() {
+        assertThatThrownBy(() -> MqttProtocolAdapter.outcomeOf(qos1(Mqtt5PubAckReasonCode.NOT_AUTHORIZED)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("NOT_AUTHORIZED");
+    }
+
+    private static Mqtt5PublishResult.Mqtt5Qos1Result qos1(Mqtt5PubAckReasonCode code) {
+        Mqtt5PubAck ack = mock(Mqtt5PubAck.class);
+        when(ack.getReasonCode()).thenReturn(code);
+        Mqtt5PublishResult.Mqtt5Qos1Result result = mock(Mqtt5PublishResult.Mqtt5Qos1Result.class);
+        when(result.getPubAck()).thenReturn(ack);
+        when(result.getError()).thenReturn(java.util.Optional.empty());
+        return result;
     }
 
     @Test

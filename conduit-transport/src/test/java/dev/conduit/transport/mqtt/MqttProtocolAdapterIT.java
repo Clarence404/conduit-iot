@@ -34,7 +34,9 @@ import static org.awaitility.Awaitility.await;
 
 /**
  * MqttProtocolAdapter 对真实 EMQX（内存持久会话）的集成测试：属性与上下线事件进入总线、无法路由的 topic 不阻塞、
- * 停止期间发布的 2000 条在重新 start 后全部收到、同 clientId 的新连接踢掉旧连接且旧连接不自行重连。
+ * 停止期间发布的 2000 条在重新 start 后全部收到、同 clientId 的新连接踢掉旧连接且旧连接不自行重连；
+ * 指令回执 up/reply 进入总线且不发业务回执；下行指令带消息过期间隔送达、无订阅者得到 NO_SUBSCRIBER、
+ * 离线设备的持久会话里已过期的指令在上线后不送达。
  */
 class MqttProtocolAdapterIT {
 
@@ -219,5 +221,86 @@ class MqttProtocolAdapterIT {
         Thread.sleep(2000);
         assertThat(adapter.isConnected()).as("the kicked connection does not reconnect by itself").isFalse();
         assertThat(second.isConnected()).isTrue();
+    }
+
+    @Test
+    void forwardsACommandReplyWithoutSendingAnUplinkAck() throws Exception {
+        Mqtt5BlockingClient client = device("dk-reply");
+        List<byte[]> acknowledgements = new CopyOnWriteArrayList<>();
+        client.toAsync().subscribeWith().topicFilter("conduit/" + productKey + "/dk-reply/down/ack")
+                .qos(MqttQos.AT_MOST_ONCE).callback(p -> acknowledgements.add(p.getPayloadAsBytes())).send().join();
+
+        publish(client, "dk-reply", "reply", "{\"id\":\"c-1\",\"code\":0}".getBytes(StandardCharsets.UTF_8));
+
+        List<Delivery> received = new ArrayList<>();
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            received.addAll(drain());
+            assertThat(received).anySatisfy(d -> {
+                assertThat(d.message().type()).isEqualTo(MessageType.COMMAND_REPLY);
+                assertThat(d.message().deviceKey()).isEqualTo("dk-reply");
+            });
+        });
+        Thread.sleep(500);
+        assertThat(acknowledgements).isEmpty();
+    }
+
+    @Test
+    void publishesADownlinkWithAMessageExpiryToASubscribedDevice() throws Exception {
+        Mqtt5BlockingClient client = device("dk-down");
+        List<com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5Publish> got = new CopyOnWriteArrayList<>();
+        String topic = "conduit/" + productKey + "/dk-down/down/service";
+        client.toAsync().subscribeWith().topicFilter(topic).qos(MqttQos.AT_LEAST_ONCE)
+                .callback(got::add).send().join();
+
+        dev.conduit.transport.downlink.DispatchOutcome outcome = adapter.publishDownlink(topic,
+                "{\"id\":\"c-1\"}".getBytes(StandardCharsets.UTF_8), 30).get(10, java.util.concurrent.TimeUnit.SECONDS);
+
+        assertThat(outcome).isEqualTo(dev.conduit.transport.downlink.DispatchOutcome.SENT);
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(got).hasSize(1));
+        assertThat(got.getFirst().getQos()).isEqualTo(MqttQos.AT_LEAST_ONCE);
+        assertThat(got.getFirst().getMessageExpiryInterval()).isPresent();
+        assertThat(got.getFirst().getMessageExpiryInterval().getAsLong()).isBetween(1L, 30L);
+        assertThat(new String(got.getFirst().getPayloadAsBytes(), StandardCharsets.UTF_8)).isEqualTo("{\"id\":\"c-1\"}");
+    }
+
+    @Test
+    void aDownlinkWithoutSubscribersIsReportedAsNoSubscriber() throws Exception {
+        dev.conduit.transport.downlink.DispatchOutcome outcome = adapter.publishDownlink(
+                "conduit/" + productKey + "/dk-nobody/down/service", new byte[]{'{', '}'}, 30)
+                .get(10, java.util.concurrent.TimeUnit.SECONDS);
+
+        assertThat(outcome).isEqualTo(dev.conduit.transport.downlink.DispatchOutcome.NO_SUBSCRIBER);
+    }
+
+    @Test
+    void anExpiredDownlinkIsNotDeliveredWhenAnOfflineDeviceComesBack() throws Exception {
+        String deviceKey = "dk-offline-" + UUID.randomUUID().toString().substring(0, 8);
+        String topic = "conduit/" + productKey + "/" + deviceKey + "/down/service";
+        List<String> got = new CopyOnWriteArrayList<>();
+        com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient device = MqttClient.builder().useMqttVersion5()
+                .identifier(deviceKey).serverHost(TestBroker.emqxHost()).serverPort(TestBroker.emqxPort())
+                .buildAsync();
+        device.publishes(com.hivemq.client.mqtt.MqttGlobalPublishFilter.ALL,
+                p -> got.add(new String(p.getPayloadAsBytes(), StandardCharsets.UTF_8)));
+        device.connectWith().cleanStart(true).sessionExpiryInterval(300).send().get(10, java.util.concurrent.TimeUnit.SECONDS);
+        device.subscribeWith().topicFilter(topic).qos(MqttQos.AT_LEAST_ONCE).send()
+                .get(10, java.util.concurrent.TimeUnit.SECONDS);
+        device.disconnect().get(10, java.util.concurrent.TimeUnit.SECONDS);
+
+        // 会话仍在，订阅匹配：EMQX 把消息排进会话队列并回成功 PUBACK
+        dev.conduit.transport.downlink.DispatchOutcome outcome = adapter.publishDownlink(topic,
+                "{\"id\":\"expired\"}".getBytes(StandardCharsets.UTF_8), 1).get(10, java.util.concurrent.TimeUnit.SECONDS);
+        assertThat(outcome).isEqualTo(dev.conduit.transport.downlink.DispatchOutcome.SENT);
+        Thread.sleep(2500);
+
+        try {
+            var ack = device.connectWith().cleanStart(false).sessionExpiryInterval(0).send()
+                    .get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(ack.isSessionPresent()).as("persistent session survived the disconnect").isTrue();
+            Thread.sleep(1500);
+            assertThat(got).as("the expired command must not be delivered").isEmpty();
+        } finally {
+            device.disconnect();
+        }
     }
 }

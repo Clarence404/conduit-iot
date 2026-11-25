@@ -22,6 +22,12 @@ class TopicParserTest {
     }
 
     @Test
+    void parsesCommandReplyTopic() {
+        assertThat(TopicParser.parse("conduit/pk1/dk1/up/reply"))
+                .contains(new ParsedTopic("pk1", "dk1", MessageType.COMMAND_REPLY));
+    }
+
+    @Test
     void parsesConnectedSystemTopic() {
         assertThat(TopicParser.parse("$SYS/brokers/emqx@node1/clients/dk1/connected"))
                 .contains(new ParsedTopic(null, "dk1", MessageType.PRESENCE_CONNECTED));
@@ -37,6 +43,8 @@ class TopicParserTest {
     @ValueSource(strings = {
             "conduit/pk1/dk1/up/unknown",
             "conduit/pk1/dk1/down/command",
+            "conduit/pk1/dk1/down/service",
+            "conduit/pk1/dk1/down/reply",
             "conduit/pk1/dk1/up",
             "conduit//dk1/up/property",
             "conduit/pk1//up/property",

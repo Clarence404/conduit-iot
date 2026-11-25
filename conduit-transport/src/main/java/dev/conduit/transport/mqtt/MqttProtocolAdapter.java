@@ -11,6 +11,8 @@ import com.hivemq.client.mqtt.mqtt5.exceptions.Mqtt5DisconnectException;
 import com.hivemq.client.mqtt.mqtt5.message.connect.connack.Mqtt5ConnAck;
 import com.hivemq.client.mqtt.mqtt5.message.disconnect.Mqtt5DisconnectReasonCode;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5Publish;
+import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5PublishResult;
+import com.hivemq.client.mqtt.mqtt5.message.publish.puback.Mqtt5PubAckReasonCode;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hivemq.client.mqtt.mqtt5.message.subscribe.Mqtt5RetainHandling;
@@ -21,6 +23,7 @@ import com.hivemq.client.mqtt.mqtt5.message.unsubscribe.unsuback.Mqtt5UnsubAck;
 import dev.conduit.common.message.MessageType;
 import dev.conduit.common.message.RawMessage;
 import dev.conduit.transport.adapter.ProtocolAdapter;
+import dev.conduit.transport.downlink.DispatchOutcome;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,7 +46,8 @@ import java.util.function.BooleanSupplier;
 /**
  * MQTT 协议适配器：以固定 clientId、cleanStart=false 的会话普通订阅设备上行 topic 与 EMQX 的 $SYS 上下线 topic，
  * 把收到的消息交给实例级的 {@link SharedBatcher}，与本实例其他连接的消息合批 XADD；写入成功后才回 PUBACK（手动 ACK），
- * 保证至少一次投递；属性报文带 id 时还向设备发送“平台已持久接收”的业务回执。
+ * 保证至少一次投递；属性报文带 id 时还向设备发送“平台已持久接收”的业务回执（指令回执 up/reply 不发）。
+ * 下行指令经 {@link #publishDownlink} 用同一连接以 QoS 1 发布。
  * EMQX 使用内存持久会话（磁盘持久会话已关闭，原因见 CLAUDE.md 决定记录）：transport 离线期间的消息进入内存队列 mqueue
  * （容量有限，溢出按 mqueue_dropped 计数），下次 start（本实例或接手该身份的其他实例）时补发；EMQX 重启则不保留未投递消息，
  * 端到端不丢由设备侧消息 id + 平台业务回执负责。
@@ -513,6 +517,49 @@ public class MqttProtocolAdapter implements ProtocolAdapter {
         } catch (RuntimeException e) {
             return CompletableFuture.failedFuture(e);
         }
+    }
+
+    /**
+     * 以 QoS 1 向设备发布下行指令，带 MQTT 5 消息过期间隔：设备离线但持久会话仍在时，指令在会话队列里到期即被丢弃，
+     * 不会在设备很久之后上线时才送达。在调用线程上发出，不经投递线程与合批器。
+     *
+     * @return 成功码 → SENT；原因码「无匹配订阅者」→ NO_SUBSCRIBER；未连接、PUBACK 错误码、断线等 → 异常完成
+     */
+    @Override
+    public CompletableFuture<DispatchOutcome> publishDownlink(String topic, byte[] payload, long expirySeconds) {
+        Session s = current.get();
+        Mqtt5AsyncClient client = s == null ? null : s.client;
+        if (client == null || s.stopping || !s.connected()) {
+            return CompletableFuture.failedFuture(new IllegalStateException("MQTT " + clientId + " is not connected"));
+        }
+        try {
+            return client.publishWith().topic(topic).qos(MqttQos.AT_LEAST_ONCE)
+                    .messageExpiryInterval(expirySeconds).payload(payload).send()
+                    .thenApply(MqttProtocolAdapter::outcomeOf);
+        } catch (RuntimeException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    /**
+     * 把 QoS 1 发布结果换成下发结论。HiveMQ 在 PUBACK 带错误码时让 future 异常完成，这里再防御性地检查一次。
+     *
+     * @throws IllegalStateException 结果带错误，或 PUBACK 原因码为错误码
+     */
+    static DispatchOutcome outcomeOf(Mqtt5PublishResult result) {
+        if (result.getError().isPresent()) {
+            throw new IllegalStateException("MQTT publish failed: " + describe(result.getError().get()));
+        }
+        if (result instanceof Mqtt5PublishResult.Mqtt5Qos1Result qos1) {
+            Mqtt5PubAckReasonCode code = qos1.getPubAck().getReasonCode();
+            if (code == Mqtt5PubAckReasonCode.NO_MATCHING_SUBSCRIBERS) {
+                return DispatchOutcome.NO_SUBSCRIBER;
+            }
+            if (code.isError()) {
+                throw new IllegalStateException("PUBACK " + code);
+            }
+        }
+        return DispatchOutcome.SENT;
     }
 
     /** 同一设备缺少 ts 的告警每分钟最多一条，避免故障设备持续上报时刷屏。 */

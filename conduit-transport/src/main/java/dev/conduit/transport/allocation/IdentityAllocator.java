@@ -54,6 +54,13 @@ import java.util.function.IntFunction;
  */
 public class IdentityAllocator implements SmartLifecycle {
 
+    /**
+     * 生命周期相位：比默认相位（{@code Integer.MAX_VALUE}）低 1。Spring 按相位从高到低停止，
+     * 依赖已连接适配器的组件（下行分发器，默认相位）因此先于分配器停止，不会在适配器停止过程中还向它们发布；
+     * 仍高于 Redis 连接工厂（相位 0），释放租约时 Redis 连接可用。
+     */
+    public static final int PHASE = Integer.MAX_VALUE - 1;
+
     static final Duration INITIAL_BACKOFF = Duration.ofSeconds(1);
     static final Duration MAX_BACKOFF = Duration.ofSeconds(10);
     /** 扩容告警的最短间隔。 */
@@ -175,8 +182,29 @@ public class IdentityAllocator implements SmartLifecycle {
         return true;
     }
 
+    /**
+     * 本实例当前持有且已连接的适配器快照（按身份序号升序），供下行分发器选择发布连接。
+     * 只读并发 Map，不加锁：适配器可能在返回后随即断开，调用方须处理发布失败。
+     */
+    public List<ProtocolAdapter> connectedAdapters() {
+        List<ProtocolAdapter> out = new ArrayList<>();
+        for (int i : held()) {
+            ProtocolAdapter adapter = adapters.get(i);
+            if (adapter != null && adapter.isConnected()) {
+                out.add(adapter);
+            }
+        }
+        return out;
+    }
+
     public String instanceId() {
         return store.instanceId();
+    }
+
+    /** 见 {@link #PHASE}。 */
+    @Override
+    public int getPhase() {
+        return PHASE;
     }
 
     /** 启动调度线程：立即检查一次，之后每 tick-interval 检查、每 renew-interval 续期。重复调用无效果。 */

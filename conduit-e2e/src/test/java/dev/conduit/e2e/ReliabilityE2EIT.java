@@ -20,6 +20,7 @@ import org.slf4j.LoggerFactory;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -264,7 +265,8 @@ class ReliabilityE2EIT {
     void scenario10CommandRoundTripSurvivesTransportKill() throws Exception {
         int total = 20;
         try (ConduitApiClient api = env.api()) {
-            String productKey = api.findOrCreateProduct("e2e 场景 10 电表", "standard-json");
+            String productKey = api.findOrCreateProduct("e2e 场景 10 电表 "
+                    + Long.toString(System.currentTimeMillis() % 1_000_000, 36), "standard-json");
             CommandE2eDevice device = null;
             try {
                 api.createService(productKey, "{\"identifier\":\"ping\",\"name\":\"探活\","
@@ -277,24 +279,38 @@ class ReliabilityE2EIT {
                         .untilAsserted(() -> assertThat(api.isDeviceOnline(creds.deviceKey())).isTrue());
 
                 List<String> ids = new ArrayList<>();
-                for (int i = 1; i <= total; i++) {
+                Map<String, Long> issuedAt = new HashMap<>();
+                List<String> latencies = new ArrayList<>();
+                // 1～5 条串行；6～10 条背靠背集中下发后立即强杀，使被杀的 transport 更可能正持有在途下行条目；11～20 条串行
+                for (int i = 1; i <= 5; i++) {
+                    issueAndAwait(api, creds.deviceKey(), i, ids, issuedAt, latencies);
+                }
+                List<String> burst = new ArrayList<>();
+                for (int i = 6; i <= 10; i++) {
                     String id = api.issueCommand(creds.deviceKey(), "ping", "{}");
                     ids.add(id);
-                    if (i == 5) {
-                        log.info("Scenario 10: killing transport 0 right after command #5 ({})", id);
-                        env.killTransport(0);
-                    }
+                    burst.add(id);
+                    issuedAt.put(id, System.nanoTime());
+                }
+                log.info("Scenario 10: killing transport 0 right after the burst of commands #6-#10");
+                env.killTransport(0);
+                for (int i = 0; i < burst.size(); i++) {
+                    String id = burst.get(i);
                     String status = awaitTerminal(api, creds.deviceKey(), id);
-                    log.info("Scenario 10: command #{} {} -> {}", i, id, status);
-                    assertThat(status).as("command #%d (%s)", i, id).isEqualTo("SUCCEEDED");
+                    recordLatency(i + 6, id, status, issuedAt, latencies);
+                }
+                for (int i = 11; i <= total; i++) {
+                    issueAndAwait(api, creds.deviceKey(), i, ids, issuedAt, latencies);
                 }
 
                 Map<String, Integer> executions = device.executions();
                 assertThat(executions).as("device executions per command id").hasSize(total)
                         .containsOnlyKeys(ids);
                 assertThat(executions.values()).as("every command executed exactly once").containsOnly(1);
-                log.info("Scenario 10: duplicates received by the device = {}", device.duplicatesReceived());
+                log.info("Scenario 10: duplicates received by the device = {}; issue->terminal latencies: {}",
+                        device.duplicatesReceived(), latencies);
 
+                // 若场景在此之前失败，下个场景的 @BeforeEach ensureRunning 会把 transport 恢复
                 env.startTransport(0);
                 env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
             } finally {
@@ -304,6 +320,24 @@ class ReliabilityE2EIT {
                 cleanUp(api, productKey);
             }
         }
+    }
+
+    /** 串行下发第 n 条指令并等到终态；断言 SUCCEEDED 并记录延迟。 */
+    private static void issueAndAwait(ConduitApiClient api, String deviceKey, int n, List<String> ids,
+                                      Map<String, Long> issuedAt, List<String> latencies) {
+        String id = api.issueCommand(deviceKey, "ping", "{}");
+        ids.add(id);
+        issuedAt.put(id, System.nanoTime());
+        recordLatency(n, id, awaitTerminal(api, deviceKey, id), issuedAt, latencies);
+    }
+
+    /** 记录第 n 条指令从下发到终态的耗时（毫秒）并断言其为 SUCCEEDED。 */
+    private static void recordLatency(int n, String id, String status, Map<String, Long> issuedAt,
+                                      List<String> latencies) {
+        long ms = Duration.ofNanos(System.nanoTime() - issuedAt.get(id)).toMillis();
+        latencies.add("#" + n + "=" + ms + "ms");
+        log.info("Scenario 10: command #{} {} -> {} after {} ms", n, id, status, ms);
+        assertThat(status).as("command #%d (%s)", n, id).isEqualTo("SUCCEEDED");
     }
 
     /** 轮询指令直到离开 PENDING / SENT（每 500 毫秒一次，最多 75 秒），返回此时的状态；超时则抛断言错误。 */

@@ -68,7 +68,12 @@ final class CommandE2eDevice implements AutoCloseable {
             String reply = MAPPER.writeValueAsString(Map.of("id", id, "code", 0, "message", "ok"));
             client.publishWith()
                     .topic("conduit/" + credentials.productKey() + "/" + credentials.deviceKey() + "/up/reply")
-                    .qos(MqttQos.AT_LEAST_ONCE).payload(reply.getBytes(StandardCharsets.UTF_8)).send();
+                    .qos(MqttQos.AT_LEAST_ONCE).payload(reply.getBytes(StandardCharsets.UTF_8)).send()
+                    .whenComplete((result, error) -> {
+                        if (error != null) {
+                            log.warn("Device {} reply publish for {} failed", credentials.deviceKey(), id, error);
+                        }
+                    });
         } catch (Exception e) {
             log.warn("Device {} failed to handle a command", credentials.deviceKey(), e);
         }

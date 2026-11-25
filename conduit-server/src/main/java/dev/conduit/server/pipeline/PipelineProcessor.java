@@ -2,8 +2,11 @@ package dev.conduit.server.pipeline;
 
 import dev.conduit.common.bus.Delivery;
 import dev.conduit.common.bus.MessageBus;
+import dev.conduit.common.command.CommandDispatch;
 import dev.conduit.common.message.MessageType;
 import dev.conduit.common.message.RawMessage;
+import dev.conduit.server.command.CommandReplyParser;
+import dev.conduit.server.command.CommandStatusUpdater;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.device.DeviceIdentityLookup;
 import dev.conduit.server.pipeline.TelemetryIngestor.Prepared;
@@ -40,7 +43,9 @@ import java.util.stream.Collectors;
  * 死信、ACK 与在线状态。被剔除的测点另写一条 FIELD_REJECTED 死信记录。不可恢复的错误进死信（并 ACK）；
  * 下游不可用时由 {@link Backoff} 原地无上限退避重试，未处理的投递保持未 ACK，之后由认领机制重新投递。
  * 属性数据落库并 ACK 后，按数据来源批量把设备标记为在线（尽力而为，失败不影响 ACK；规则见 PresenceStore）。
- * 重复投递由 InfluxDB 同 ts 覆盖与最新值按 ts 比较吸收。
+ * 指令回执（COMMAND_REPLY）与 transport 的发送报告（COMMAND_DISPATCH）逐条交给 {@link CommandStatusUpdater} 改写指令状态，
+ * 租户取自身份缓存（不信任消息内容）；与上下线消息一样在批末统一 ACK，不进入属性批，不拖慢属性写库。
+ * 重复投递由 InfluxDB 同 ts 覆盖与最新值按 ts 比较吸收；指令状态改写只在允许的源状态下生效，同样幂等。
  */
 @Component
 public class PipelineProcessor {
@@ -64,6 +69,7 @@ public class PipelineProcessor {
     private final TelemetryIngestor ingestor;
     private final PresenceHandler presenceHandler;
     private final PresenceStore presence;
+    private final CommandStatusUpdater commands;
     private final MeterRegistry meters;
     private final Backoff backoff;
     /** 入库端到端延迟 Timer，构造时解析一次并复用，避免每条消息查注册表。 */
@@ -92,15 +98,16 @@ public class PipelineProcessor {
 
     @Autowired
     public PipelineProcessor(MessageBus bus, PipelineProperties props, TelemetryIngestor ingestor,
-                             PresenceHandler presenceHandler, PresenceStore presence, MeterRegistry meters) {
-        this(bus, props, ingestor, presenceHandler, presence, meters,
+                             PresenceHandler presenceHandler, PresenceStore presence, CommandStatusUpdater commands,
+                             MeterRegistry meters) {
+        this(bus, props, ingestor, presenceHandler, presence, commands, meters,
                 Backoff.unlimited(Duration.ofSeconds(1), Duration.ofSeconds(30)), System::currentTimeMillis);
     }
 
     /** 可指定退避策略的构造器（供另外两个构造器委托）。 */
     PipelineProcessor(MessageBus bus, PipelineProperties props, TelemetryIngestor ingestor,
-                      PresenceHandler presenceHandler, PresenceStore presence, MeterRegistry meters,
-                      Backoff backoff, LongSupplier clock) {
+                      PresenceHandler presenceHandler, PresenceStore presence, CommandStatusUpdater commands,
+                      MeterRegistry meters, Backoff backoff, LongSupplier clock) {
         this.clock = clock;
         this.ingestLatency = Timer.builder("conduit.pipeline.ingest.latency")
                 .description("属性消息从 transport 收到到写入时序库并更新最新值的耗时（仅实时消费，不含重放）")
@@ -124,6 +131,7 @@ public class PipelineProcessor {
         this.ingestor = ingestor;
         this.presenceHandler = presenceHandler;
         this.presence = presence;
+        this.commands = commands;
         this.meters = meters;
         this.backoff = backoff;
     }
@@ -135,24 +143,26 @@ public class PipelineProcessor {
     PipelineProcessor(MessageBus bus, PipelineProperties props, DeviceIdentityLookup identities,
                       ThingModelCache thingModels, DecoderRegistry decoders, PresenceHandler presenceHandler,
                       TelemetryWriter writer, LatestValueStore latest, PresenceStore presence,
-                      MeterRegistry meters, Duration initialBackoff, Duration maxBackoff) {
+                      CommandStatusUpdater commands, MeterRegistry meters, Duration initialBackoff, Duration maxBackoff) {
         this(bus, props, new TelemetryIngestor(identities, thingModels, decoders, writer, latest, meters),
-                presenceHandler, presence, meters, Backoff.unlimited(initialBackoff, maxBackoff), System::currentTimeMillis);
+                presenceHandler, presence, commands, meters, Backoff.unlimited(initialBackoff, maxBackoff), System::currentTimeMillis);
     }
 
     /** 测试构造器：额外指定时钟，用于构造 transport 与 server 时钟漂移的场景。 */
     PipelineProcessor(MessageBus bus, PipelineProperties props, DeviceIdentityLookup identities,
                       ThingModelCache thingModels, DecoderRegistry decoders, PresenceHandler presenceHandler,
                       TelemetryWriter writer, LatestValueStore latest, PresenceStore presence,
-                      MeterRegistry meters, Duration initialBackoff, Duration maxBackoff, LongSupplier clock) {
+                      CommandStatusUpdater commands, MeterRegistry meters, Duration initialBackoff, Duration maxBackoff,
+                      LongSupplier clock) {
         this(bus, props, new TelemetryIngestor(identities, thingModels, decoders, writer, latest, meters),
-                presenceHandler, presence, meters, Backoff.unlimited(initialBackoff, maxBackoff), clock);
+                presenceHandler, presence, commands, meters, Backoff.unlimited(initialBackoff, maxBackoff), clock);
     }
 
     /**
-     * 处理一批投递：逐条分流，在线/离线消息处理后统一 ACK，属性消息攒成一批后统一写库。
+     * 处理一批投递：逐条分流，在线/离线消息与指令消息处理后统一 ACK，属性消息攒成一批后统一写库。
      * 每条投递的去向：投递次数超过 maxDeliveries 进 MAX_DELIVERY_EXCEEDED；信封损坏进 MALFORMED_ENVELOPE；
-     * EVENT 暂不支持，进 UNSUPPORTED_TYPE；DecodeException 按其原因进死信；其他运行时异常只让该条进 PROCESSING_ERROR，
+     * EVENT 暂不支持，进 UNSUPPORTED_TYPE；回执不合法进 INVALID_REPLY，发送报告字段不合法进 MALFORMED_ENVELOPE，
+     * 找不到对应指令进 UNKNOWN_COMMAND；DecodeException 按其原因进死信；其他运行时异常只让该条进 PROCESSING_ERROR，
      * 不影响同批其他消息。
      *
      * @throws ProcessingAbortedException 线程在退避重试中被中断；已读取但未处理的投递保持未 ACK，之后重新认领
@@ -161,7 +171,8 @@ public class PipelineProcessor {
         long batchStart = System.nanoTime();
         batchSize.record(batch.size());
         log.debug("Processing batch of {} deliveries", batch.size());
-        List<String> presenceAcks = new ArrayList<>();
+        // 上下线与指令消息：逐条处理成功后在批末一次 ACK
+        List<String> immediateAcks = new ArrayList<>();
         List<PendingProperty> properties = new ArrayList<>();
         Map<String, DeviceIdentity> known = timed("identity", () -> prefetchIdentities(batch));
 
@@ -189,8 +200,18 @@ public class PipelineProcessor {
                             presenceHandler.handle(message);
                             return null;
                         });
-                        presenceAcks.add(delivery.id());
+                        immediateAcks.add(delivery.id());
                         meters.counter("conduit.pipeline.processed", "type", "presence").increment();
+                    }
+                    case COMMAND_REPLY -> {
+                        handleReply(message, known);
+                        immediateAcks.add(delivery.id());
+                        meters.counter("conduit.pipeline.processed", "type", "command_reply").increment();
+                    }
+                    case COMMAND_DISPATCH -> {
+                        handleDispatch(message, known);
+                        immediateAcks.add(delivery.id());
+                        meters.counter("conduit.pipeline.processed", "type", "command_dispatch").increment();
                     }
                     case EVENT -> dead(delivery, DeadReason.UNSUPPORTED_TYPE);
                 }
@@ -207,13 +228,61 @@ public class PipelineProcessor {
 
         stageTimers.get("decode").record(System.nanoTime() - decodeStart, TimeUnit.NANOSECONDS);
 
-        ack(presenceAcks);
+        ack(immediateAcks);
         if (!properties.isEmpty()) {
             writeProperties(properties);
             // 只在含属性数据的批上记录 total，保证与各子阶段分母一致（见 stageTimers 的说明）。
             // 中途抛出时不记录：半截的耗时混进百分位只会误导，宁可少一个样本。
             stageTimers.get("total").record(System.nanoTime() - batchStart, TimeUnit.NANOSECONDS);
         }
+    }
+
+    /**
+     * 设备回执：解析（不合法抛 INVALID_REPLY）→ 取可信身份 → 按指令 id + 设备 + 租户改写状态。
+     * 数据库暂时不可用时原地退避重试；找不到指令抛 UNKNOWN_COMMAND（含伪造他人指令 id、指令随设备删除）。
+     */
+    private void handleReply(RawMessage message, Map<String, DeviceIdentity> known) {
+        CommandReplyParser.Reply reply = CommandReplyParser.parse(message.payload());
+        DeviceIdentity identity = commandIdentity(message, known);
+        boolean found = backoff.run("command reply",
+                () -> commands.applyReply(identity.tenantId(), identity.deviceKey(), reply));
+        if (!found) {
+            throw new DecodeException(DeadReason.UNKNOWN_COMMAND, reply.id());
+        }
+    }
+
+    /**
+     * transport 的发送报告：解析 attributes（不合法抛 MALFORMED_ENVELOPE）→ 取可信身份 → 改写状态。
+     * 重试与找不到指令的处理同 {@link #handleReply}。
+     */
+    private void handleDispatch(RawMessage message, Map<String, DeviceIdentity> known) {
+        CommandDispatch.Parsed parsed;
+        try {
+            parsed = CommandDispatch.parse(message);
+        } catch (IllegalArgumentException e) {
+            throw new DecodeException(DeadReason.MALFORMED_ENVELOPE, "invalid command dispatch report");
+        }
+        DeviceIdentity identity = commandIdentity(message, known);
+        boolean found = backoff.run("command dispatch",
+                () -> commands.applyDispatch(identity.tenantId(), identity.deviceKey(), parsed));
+        if (!found) {
+            throw new DecodeException(DeadReason.UNKNOWN_COMMAND, parsed.commandId());
+        }
+    }
+
+    /**
+     * 指令消息的可信身份：优先取整批预取的结果；预取失败（known 为 null）时退回逐个查询。
+     * 查不到设备抛 UNKNOWN_DEVICE。不检查设备 / 租户是否停用：回执与发送报告只改写已有指令的状态，不产生新数据。
+     */
+    private DeviceIdentity commandIdentity(RawMessage message, Map<String, DeviceIdentity> known) {
+        String deviceKey = message.deviceKey();
+        DeviceIdentity identity = known != null
+                ? known.get(deviceKey)
+                : backoff.run("lookup", () -> ingestor.findIdentities(List.of(deviceKey))).get(deviceKey);
+        if (identity == null) {
+            throw new DecodeException(DeadReason.UNKNOWN_DEVICE, deviceKey);
+        }
+        return identity;
     }
 
     /** 给一个阶段计时并返回其结果；阶段抛出时不记录样本（半截耗时会污染百分位）。 */
@@ -225,10 +294,10 @@ public class PipelineProcessor {
     }
 
     /**
-     * 先扫一遍本批，把需要查身份的 PROPERTY 消息的 deviceKey 去重后一次批量查出（一次 MGET，未命中的才回源数据库），
+     * 先扫一遍本批，把需要查身份的 PROPERTY 与指令消息（COMMAND_REPLY / COMMAND_DISPATCH）的 deviceKey 去重后一次批量查出（一次 MGET，未命中的才回源数据库），
      * 把每条消息一次 Redis GET 降为每批一次往返。超限、信封损坏等稍后会被死信的投递不参与。
      * 可恢复错误原地退避重试；不可恢复的错误（如某设备的数据库查询永久失败）不能拖垮整批，
-     * 此时返回 null，由 {@link #prepareProperty} 退回逐条查询，使失败只影响出错的那一条。
+     * 此时返回 null，由 {@link #prepareProperty} / {@link #commandIdentity} 退回逐条查询，使失败只影响出错的那一条。
      */
     private Map<String, DeviceIdentity> prefetchIdentities(List<Delivery> batch) {
         Set<String> deviceKeys = new LinkedHashSet<>();
@@ -238,7 +307,8 @@ public class PipelineProcessor {
             }
             try {
                 RawMessage message = delivery.message();
-                if (message.type() == MessageType.PROPERTY) {
+                if (message.type() == MessageType.PROPERTY || message.type() == MessageType.COMMAND_REPLY
+                        || message.type() == MessageType.COMMAND_DISPATCH) {
                     deviceKeys.add(message.deviceKey());
                 }
             } catch (IllegalArgumentException e) {

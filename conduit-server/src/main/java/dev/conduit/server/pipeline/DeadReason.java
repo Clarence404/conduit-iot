@@ -21,5 +21,9 @@ public enum DeadReason {
     MAX_DELIVERY_EXCEEDED,
     PROCESSING_ERROR,
     UNKNOWN_CODEC,
-    FIELD_REJECTED
+    FIELD_REJECTED,
+    /** 设备指令回执不合法（不是 JSON、缺 id、code 不是整数、超长等），不影响指令状态。 */
+    INVALID_REPLY,
+    /** 回执或下发结果找不到对应指令（id 不存在，或不属于该设备 / 租户），不改变任何记录。 */
+    UNKNOWN_COMMAND
 }

@@ -1,10 +1,13 @@
 package dev.conduit.server.pipeline;
 
 import dev.conduit.common.bus.Delivery;
+import dev.conduit.common.command.CommandDispatch;
 import dev.conduit.common.bus.MessageBus;
 import dev.conduit.common.message.MessageType;
 import dev.conduit.common.message.RawMessage;
 import dev.conduit.common.message.RawMessageCodec;
+import dev.conduit.server.command.CommandReplyParser;
+import dev.conduit.server.command.CommandStatusUpdater;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.device.DeviceIdentityLookup;
 import dev.conduit.server.pipeline.codec.DecodedPayload;
@@ -70,6 +73,7 @@ class PipelineProcessorTest {
     TelemetryWriter writer = mock(TelemetryWriter.class);
     LatestValueStore latest = mock(LatestValueStore.class);
     PresenceStore presence = mock(PresenceStore.class);
+    CommandStatusUpdater commands = mock(CommandStatusUpdater.class);
     PipelineProcessor processor;
 
     @BeforeEach
@@ -77,7 +81,7 @@ class PipelineProcessorTest {
         PipelineProperties props = new PipelineProperties(true, GROUP, "c", 100,
                 Duration.ofSeconds(1), Duration.ofSeconds(60), Duration.ofSeconds(10), 5, 1);
         processor = new PipelineProcessor(bus, props, identities, thingModels, decoders, presenceHandler, writer,
-                latest, presence, meters, Duration.ofMillis(1), Duration.ofMillis(5));
+                latest, presence, commands, meters, Duration.ofMillis(1), Duration.ofMillis(5));
         when(thingModels.find("pk")).thenReturn(Optional.of(new ProductProfile("standard-json", Map.of())));
         when(decoders.find("standard-json")).thenReturn(Optional.of(decoder));
         when(decoder.decode(any(), any())).thenReturn(new DecodedPayload(1L, Map.of("Ua", 1.0)));
@@ -477,7 +481,7 @@ class PipelineProcessorTest {
         PipelineProperties props = new PipelineProperties(true, GROUP, "c", 100,
                 Duration.ofSeconds(1), Duration.ofSeconds(60), Duration.ofSeconds(10), 5, 1);
         return new PipelineProcessor(bus, props, identities, thingModels, decoders, presenceHandler, writer,
-                latest, presence, meters, Duration.ofMillis(1), Duration.ofMillis(5), () -> nowMillis);
+                latest, presence, commands, meters, Duration.ofMillis(1), Duration.ofMillis(5), () -> nowMillis);
     }
 
     private io.micrometer.core.instrument.Timer ingestLatency() {
@@ -529,5 +533,157 @@ class PipelineProcessorTest {
         ingestor.prepare("1-0", deliveryAt("1-0", "d1", 1_000).message(), IngestSource.REPLAY);
 
         assertThat(ingestLatency().count()).isZero();
+    }
+
+    // ---- 指令回执与下发结果（COMMAND_REPLY / COMMAND_DISPATCH） ----
+
+    private Delivery reply(String id, String dk, String payload) {
+        RawMessage m = new RawMessage("pk", dk, MessageType.COMMAND_REPLY, payload.getBytes(StandardCharsets.UTF_8),
+                1L, Map.of());
+        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+    }
+
+    private Delivery dispatch(String id, String dk, CommandDispatch.Outcome outcome, String reason, long at) {
+        RawMessage m = CommandDispatch.toMessage("pk", dk, "c-1", outcome, reason, at);
+        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+    }
+
+    private double processed(String type) {
+        var c = meters.find("conduit.pipeline.processed").tag("type", type).counter();
+        return c == null ? 0 : c.count();
+    }
+
+    @Test
+    void commandReplyIsAppliedWithTrustedTenantAndAcked() {
+        when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 7L, "ENABLED", "h", "s", "pk",
+                "ACTIVE")));
+        when(commands.applyReply(anyLong(), anyString(), any())).thenReturn(true);
+
+        processor.process(List.of(reply("1-0", "d1", "{\"id\":\"c-1\",\"code\":0,\"message\":\"ok\"}")));
+
+        verify(commands).applyReply(7L, "d1", new CommandReplyParser.Reply("c-1", 0, "ok", null));
+        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
+        assertThat(processed("command_reply")).isEqualTo(1.0);
+    }
+
+    @Test
+    void replyForUnknownCommandIsDeadLettered() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        when(commands.applyReply(anyLong(), anyString(), any())).thenReturn(false);
+        Delivery d = reply("1-0", "d1", "{\"id\":\"c-other\",\"code\":0}");
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "UNKNOWN_COMMAND");
+        assertThat(counter("conduit.pipeline.dead", "UNKNOWN_COMMAND")).isEqualTo(1.0);
+        assertThat(processed("command_reply")).isZero();
+    }
+
+    @Test
+    void invalidReplyIsDeadLetteredWithoutTouchingCommands() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        Delivery d = reply("1-0", "d1", "{\"id\":\"c-1\",\"code\":\"0\"}");
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "INVALID_REPLY");
+        verify(commands, never()).applyReply(anyLong(), anyString(), any());
+    }
+
+    @Test
+    void replyFromUnknownDeviceIsDeadLettered() {
+        when(identities.find("ghost")).thenReturn(Optional.empty());
+        Delivery d = reply("1-0", "ghost", "{\"id\":\"c-1\",\"code\":0}");
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "UNKNOWN_DEVICE");
+        verify(commands, never()).applyReply(anyLong(), anyString(), any());
+    }
+
+    @Test
+    void replyUpdateRetriesInPlaceWhenDatabaseIsDown() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        when(commands.applyReply(anyLong(), anyString(), any()))
+                .thenThrow(new CannotGetJdbcConnectionException("down"))
+                .thenReturn(true);
+
+        processor.process(List.of(reply("1-0", "d1", "{\"id\":\"c-1\",\"code\":1}")));
+
+        verify(commands, times(2)).applyReply(anyLong(), anyString(), any());
+        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
+    }
+
+    @Test
+    void commandDispatchIsAppliedAndAcked() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        when(commands.applyDispatch(anyLong(), anyString(), any())).thenReturn(true);
+
+        processor.process(List.of(dispatch("1-0", "d1", CommandDispatch.Outcome.NOT_SENT, "NO_SUBSCRIBER", 123L)));
+
+        verify(commands).applyDispatch(1L, "d1",
+                new CommandDispatch.Parsed("c-1", CommandDispatch.Outcome.NOT_SENT, "NO_SUBSCRIBER", 123L));
+        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
+        assertThat(processed("command_dispatch")).isEqualTo(1.0);
+    }
+
+    @Test
+    void dispatchForUnknownCommandIsDeadLettered() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        when(commands.applyDispatch(anyLong(), anyString(), any())).thenReturn(false);
+        Delivery d = dispatch("1-0", "d1", CommandDispatch.Outcome.SENT, null, 1L);
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "UNKNOWN_COMMAND");
+    }
+
+    @Test
+    void malformedDispatchIsDeadLettered() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        RawMessage m = new RawMessage("pk", "d1", MessageType.COMMAND_DISPATCH, null, 1L,
+                Map.of("commandId", "c-1", "outcome", "MAYBE", "at", "1"));
+        Delivery d = new Delivery("1-0", RawMessageCodec.toFields(m), 1);
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "MALFORMED_ENVELOPE");
+        verify(commands, never()).applyDispatch(anyLong(), anyString(), any());
+    }
+
+    @Test
+    void dispatchUpdateRetriesInPlaceWhenDatabaseIsDown() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        when(commands.applyDispatch(anyLong(), anyString(), any()))
+                .thenThrow(new DataAccessResourceFailureException("down"))
+                .thenReturn(true);
+
+        processor.process(List.of(dispatch("1-0", "d1", CommandDispatch.Outcome.SENT, null, 1L)));
+
+        verify(commands, times(2)).applyDispatch(anyLong(), anyString(), any());
+        verify(bus).ack(GROUP, List.of("1-0"));
+    }
+
+    @Test
+    void commandMessagesDoNotSlowDownThePropertyBatch() {
+        when(identities.find(anyString())).thenAnswer(i -> Optional.of(identity(i.getArgument(0))));
+        when(commands.applyReply(anyLong(), anyString(), any())).thenReturn(true);
+        when(commands.applyDispatch(anyLong(), anyString(), any())).thenReturn(true);
+
+        processor.process(List.of(
+                delivery("1-0", "d1"),
+                reply("2-0", "d2", "{\"id\":\"c-1\",\"code\":0}"),
+                delivery("3-0", "d3"),
+                dispatch("4-0", "d4", CommandDispatch.Outcome.SENT, null, 1L)));
+
+        // 属性仍是一批、一次写入；身份仍是整批一次预取（含指令消息的设备）
+        verify(writer, times(1)).write(argThat(l -> l.size() == 2));
+        verify(identities, times(1)).findAll(argThat(keys -> keys.containsAll(List.of("d1", "d2", "d3", "d4"))));
+        verify(bus).ack(GROUP, List.of("2-0", "4-0"));
+        verify(bus).ack(GROUP, List.of("1-0", "3-0"));
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
 }

@@ -254,6 +254,78 @@ class ReliabilityE2EIT {
     }
 
     /**
+     * 场景 10：指令往返。产品定义无参数服务 ping（超时 60 秒），1 台会响应的设备在线；串行下发 20 条，
+     * 第 5 条发出后强杀 transport-0（可能正持有未确认的下行条目，由别的实例 10 秒后认领并重发）；
+     * 每条等到终态（最多 75 秒）。断言 20 条全部 SUCCEEDED，设备侧每个 id 恰好执行 1 次（重复投递被设备按 id 去重）。
+     * 结束时把被杀的 transport 重新启动，使环境恢复 3 个实例。
+     */
+    @Test
+    @Order(10)
+    void scenario10CommandRoundTripSurvivesTransportKill() throws Exception {
+        int total = 20;
+        try (ConduitApiClient api = env.api()) {
+            String productKey = api.findOrCreateProduct("e2e 场景 10 电表", "standard-json");
+            CommandE2eDevice device = null;
+            try {
+                api.createService(productKey, "{\"identifier\":\"ping\",\"name\":\"探活\","
+                        + "\"description\":\"e2e 指令往返\",\"inputParams\":[],\"timeoutSeconds\":60}");
+                DeviceCredentials creds = api.createDevice(productKey, "e2e 场景10 电表01");
+                device = new CommandE2eDevice(env.mqttHost(), env.mqttPort(), creds);
+                device.connect();
+                // 指令只发给在线设备：在线状态由 EMQX 上线事件经流水线写入，等 server 看到为止
+                await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1))
+                        .untilAsserted(() -> assertThat(api.isDeviceOnline(creds.deviceKey())).isTrue());
+
+                List<String> ids = new ArrayList<>();
+                for (int i = 1; i <= total; i++) {
+                    String id = api.issueCommand(creds.deviceKey(), "ping", "{}");
+                    ids.add(id);
+                    if (i == 5) {
+                        log.info("Scenario 10: killing transport 0 right after command #5 ({})", id);
+                        env.killTransport(0);
+                    }
+                    String status = awaitTerminal(api, creds.deviceKey(), id);
+                    log.info("Scenario 10: command #{} {} -> {}", i, id, status);
+                    assertThat(status).as("command #%d (%s)", i, id).isEqualTo("SUCCEEDED");
+                }
+
+                Map<String, Integer> executions = device.executions();
+                assertThat(executions).as("device executions per command id").hasSize(total)
+                        .containsOnlyKeys(ids);
+                assertThat(executions.values()).as("every command executed exactly once").containsOnly(1);
+                log.info("Scenario 10: duplicates received by the device = {}", device.duplicatesReceived());
+
+                env.startTransport(0);
+                env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
+            } finally {
+                if (device != null) {
+                    device.close();
+                }
+                cleanUp(api, productKey);
+            }
+        }
+    }
+
+    /** 轮询指令直到离开 PENDING / SENT（每 500 毫秒一次，最多 75 秒），返回此时的状态；超时则抛断言错误。 */
+    private static String awaitTerminal(ConduitApiClient api, String deviceKey, String id) {
+        long deadline = System.nanoTime() + Duration.ofSeconds(75).toNanos();
+        String status;
+        do {
+            status = api.getCommand(deviceKey, id).path("status").asText();
+            if (!"PENDING".equals(status) && !"SENT".equals(status)) {
+                return status;
+            }
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        } while (System.nanoTime() < deadline);
+        throw new AssertionError("command " + id + " still " + status + " after 75s");
+    }
+
+    /**
      * 可靠上报场景：建产品「e2e 场景 N 电表」与 10 台带 id 的设备，确认 100 条平台回执后注入故障，
      * 等全部消息获得平台回执，再断言入库恰好、无死信、无待确认，最后等身份分配收敛；无论成败都清理本场景数据。
      */

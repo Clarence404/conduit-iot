@@ -249,6 +249,41 @@ public class ConduitApiClient implements AutoCloseable {
         return new DeviceCredentials(productKey, deviceKey, body.get("deviceSecret").asText());
     }
 
+    /** 设备当前是否在线（读设备详情的 online 字段，来自服务端 Redis 在线状态）。 */
+    public boolean isDeviceOnline(String deviceKey) {
+        return send("GET", "/api/v1/devices/" + encode(deviceKey), null, 200).path("online").asBoolean(false);
+    }
+
+    /** 为产品新增服务定义；json 是 ServiceRequest 的 JSON 文本，原样作为请求体，成功返回 201。 */
+    public void createService(String productKey, String json) {
+        send("POST", "/api/v1/products/" + encode(productKey) + "/services", parse(json), 201);
+    }
+
+    /**
+     * 向设备下发指令（服务端返回 202）。
+     *
+     * @param paramsJson 参数对象的 JSON 文本；为 null 时按无参数处理（空对象）
+     * @return 指令 id
+     */
+    public String issueCommand(String deviceKey, String service, String paramsJson) {
+        Map<String, Object> body = Map.of("service", service,
+                "params", parse(paramsJson == null ? "{}" : paramsJson));
+        return send("POST", "/api/v1/devices/" + encode(deviceKey) + "/commands", body, 202).get("id").asText();
+    }
+
+    /** 读取设备的一条指令记录（含 status、failureReason、reply* 等字段）。 */
+    public JsonNode getCommand(String deviceKey, String id) {
+        return send("GET", "/api/v1/devices/" + encode(deviceKey) + "/commands/" + encode(id), null, 200);
+    }
+
+    private JsonNode parse(String json) {
+        try {
+            return mapper.readTree(json);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     private static DeviceSummary summary(JsonNode item) {
         return new DeviceSummary(item.get("deviceKey").asText(), item.path("name").asText(""),
                 item.path("status").asText("ENABLED"));

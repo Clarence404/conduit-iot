@@ -69,12 +69,30 @@ public final class TenantContext {
      * 只有 tenant.system 包中显式豁免的 Mapper 可以执行。进入动作会记录用途，不记录查询参数。
      */
     public static <T> T callAsSystem(String purpose, Supplier<T> action) {
+        return enterSystem(purpose, action, false);
+    }
+
+    /**
+     * 与 {@link #callAsSystem(String, Supplier)} 相同，只是进入时以 DEBUG 而非 INFO 记录用途。
+     * <b>仅供周期性的系统维护任务使用</b>（如每 2 秒一次的指令超时清扫）：按 INFO 记录会让日志被同一行刷满。
+     * 这类任务应自行在确有改动时记一行 INFO。按请求或按消息触发的跨租户访问一律用 {@link #callAsSystem}。
+     */
+    public static <T> T callAsSystemQuietly(String purpose, Supplier<T> action) {
+        return enterSystem(purpose, action, true);
+    }
+
+    /** 系统模式的公共实现：校验用途与事务绑定，记录用途（quiet 时为 DEBUG），清除租户执行后恢复原绑定。 */
+    private static <T> T enterSystem(String purpose, Supplier<T> action, boolean quiet) {
         if (purpose == null || purpose.isBlank()) {
             throw new IllegalArgumentException("系统模式用途不能为空");
         }
         Long previous = CURRENT.get();
         assertMaySwitch(previous, null);
-        log.info("系统模式: {}", purpose);
+        if (quiet) {
+            log.debug("系统模式: {}", purpose);
+        } else {
+            log.info("系统模式: {}", purpose);
+        }
         CURRENT.remove();
         try {
             return action.get();

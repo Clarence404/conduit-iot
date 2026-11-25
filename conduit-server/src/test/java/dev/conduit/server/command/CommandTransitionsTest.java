@@ -62,21 +62,28 @@ class CommandTransitionsTest {
     @ParameterizedTest
     @EnumSource(value = Status.class, names = {"PENDING", "TIMED_OUT"})
     void sentReportBeforeExpiryMovesToSent(Status from) {
-        assertThat(CommandTransitions.onDispatch(from, Outcome.SENT, null, EXPIRES, EXPIRES))
+        assertThat(CommandTransitions.onDispatch(from, false, Outcome.SENT, null, EXPIRES, EXPIRES))
                 .contains(new Change(Status.SENT, null, false, false));
     }
 
     @ParameterizedTest
     @EnumSource(value = Status.class, names = {"PENDING", "TIMED_OUT"})
     void sentReportAfterExpiryIsTimedOut(Status from) {
-        assertThat(CommandTransitions.onDispatch(from, Outcome.SENT, null, EXPIRES + 1, EXPIRES))
+        assertThat(CommandTransitions.onDispatch(from, false, Outcome.SENT, null, EXPIRES + 1, EXPIRES))
                 .contains(new Change(Status.TIMED_OUT, null, false, false));
     }
 
     @ParameterizedTest
     @EnumSource(value = Status.class, names = {"SENT", "SUCCEEDED", "FAILED", "NOT_SENT"})
     void sentReportLeavesOtherStatesUnchanged(Status from) {
-        assertThat(CommandTransitions.onDispatch(from, Outcome.SENT, null, 1L, EXPIRES)).isEmpty();
+        assertThat(CommandTransitions.onDispatch(from, false, Outcome.SENT, null, 1L, EXPIRES)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = {1L, EXPIRES + 1})
+    void sentReportOnTimedOutWithSentAtChangesNothing(long at) {
+        // 曾报告过 SENT、后被清扫为 TIMED_OUT：重复的 SENT 报告不再拉回 SENT
+        assertThat(CommandTransitions.onDispatch(Status.TIMED_OUT, true, Outcome.SENT, null, at, EXPIRES)).isEmpty();
     }
 
     // ---------- NOT_SENT 报告 ----------
@@ -84,47 +91,54 @@ class CommandTransitionsTest {
     @ParameterizedTest
     @EnumSource(value = Status.class, names = {"PENDING", "TIMED_OUT"})
     void notSentReportMovesToNotSentWithReason(Status from) {
-        assertThat(CommandTransitions.onDispatch(from, Outcome.NOT_SENT, "NO_SUBSCRIBER", 1L, EXPIRES))
+        assertThat(CommandTransitions.onDispatch(from, false, Outcome.NOT_SENT, "NO_SUBSCRIBER", 1L, EXPIRES))
                 .contains(new Change(Status.NOT_SENT, "NO_SUBSCRIBER", false, false));
-        assertThat(CommandTransitions.onDispatch(from, Outcome.NOT_SENT, "EXPIRED_BEFORE_SEND", EXPIRES + 5, EXPIRES))
+        assertThat(CommandTransitions.onDispatch(from, false, Outcome.NOT_SENT, "EXPIRED_BEFORE_SEND", EXPIRES + 5, EXPIRES))
                 .contains(new Change(Status.NOT_SENT, "EXPIRED_BEFORE_SEND", false, false));
     }
 
     @ParameterizedTest
     @EnumSource(value = Status.class, names = {"SENT", "SUCCEEDED", "FAILED", "NOT_SENT"})
     void notSentReportLeavesOtherStatesUnchanged(Status from) {
-        assertThat(CommandTransitions.onDispatch(from, Outcome.NOT_SENT, "NO_SUBSCRIBER", 1L, EXPIRES)).isEmpty();
+        assertThat(CommandTransitions.onDispatch(from, false, Outcome.NOT_SENT, "NO_SUBSCRIBER", 1L, EXPIRES)).isEmpty();
+    }
+
+    @Test
+    void notSentReportOnTimedOutWithSentAtChangesNothing() {
+        // 曾报告过 SENT 的指令可能已执行，保持「结果未知」
+        assertThat(CommandTransitions.onDispatch(Status.TIMED_OUT, true, Outcome.NOT_SENT, "NO_SUBSCRIBER", 1L, EXPIRES))
+                .isEmpty();
     }
 
     // ---------- UNKNOWN 报告 ----------
 
     @Test
     void unknownReportTimesOutPendingWithReason() {
-        assertThat(CommandTransitions.onDispatch(Status.PENDING, Outcome.UNKNOWN, "TAKEOVER_UNKNOWN", 1L, EXPIRES))
+        assertThat(CommandTransitions.onDispatch(Status.PENDING, false, Outcome.UNKNOWN, "TAKEOVER_UNKNOWN", 1L, EXPIRES))
                 .contains(new Change(Status.TIMED_OUT, "TAKEOVER_UNKNOWN", false, false));
     }
 
     @ParameterizedTest
     @EnumSource(value = Status.class, names = {"SENT", "SUCCEEDED", "FAILED", "NOT_SENT", "TIMED_OUT"})
     void unknownReportLeavesOtherStatesUnchanged(Status from) {
-        assertThat(CommandTransitions.onDispatch(from, Outcome.UNKNOWN, "TAKEOVER_UNKNOWN", 1L, EXPIRES)).isEmpty();
+        assertThat(CommandTransitions.onDispatch(from, false, Outcome.UNKNOWN, "TAKEOVER_UNKNOWN", 1L, EXPIRES)).isEmpty();
     }
 
     // ---------- 重复 ----------
 
     @Test
     void repeatedSentReportChangesNothing() {
-        Optional<Change> first = CommandTransitions.onDispatch(Status.PENDING, Outcome.SENT, null, 1L, EXPIRES);
+        Optional<Change> first = CommandTransitions.onDispatch(Status.PENDING, false, Outcome.SENT, null, 1L, EXPIRES);
         assertThat(first).isPresent();
-        assertThat(CommandTransitions.onDispatch(first.get().to(), Outcome.SENT, null, 1L, EXPIRES)).isEmpty();
+        assertThat(CommandTransitions.onDispatch(first.get().to(), false, Outcome.SENT, null, 1L, EXPIRES)).isEmpty();
     }
 
     @Test
     void repeatedNotSentReportChangesNothing() {
-        Optional<Change> first = CommandTransitions.onDispatch(Status.PENDING, Outcome.NOT_SENT, "NO_SUBSCRIBER", 1L,
+        Optional<Change> first = CommandTransitions.onDispatch(Status.PENDING, false, Outcome.NOT_SENT, "NO_SUBSCRIBER", 1L,
                 EXPIRES);
         assertThat(first).isPresent();
-        assertThat(CommandTransitions.onDispatch(first.get().to(), Outcome.NOT_SENT, "NO_SUBSCRIBER", 1L, EXPIRES))
+        assertThat(CommandTransitions.onDispatch(first.get().to(), false, Outcome.NOT_SENT, "NO_SUBSCRIBER", 1L, EXPIRES))
                 .isEmpty();
     }
 

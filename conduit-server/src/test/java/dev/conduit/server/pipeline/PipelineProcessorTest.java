@@ -686,4 +686,22 @@ class PipelineProcessorTest {
         verify(bus).ack(GROUP, List.of("1-0", "3-0"));
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
+
+    @Test
+    void replyThatKeepsLosingTheRaceIsRetriedInPlaceAndNotAcked() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        when(commands.applyReply(anyLong(), anyString(), any()))
+                .thenThrow(new org.springframework.dao.OptimisticLockingFailureException("lost race"));
+
+        Thread.currentThread().interrupt();
+        try {
+            assertThatThrownBy(() -> processor.process(List.of(reply("1-0", "d1", "{\"id\":\"c-1\",\"code\":0}"))))
+                    .isInstanceOf(ProcessingAbortedException.class);
+        } finally {
+            Thread.interrupted();
+        }
+
+        verify(bus, never()).ack(anyString(), anyList());
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
+    }
 }

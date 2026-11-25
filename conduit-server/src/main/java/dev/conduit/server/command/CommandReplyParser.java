@@ -15,6 +15,8 @@ import java.nio.charset.StandardCharsets;
  * 设备指令回执（topic {@code up/reply}）的解析与校验，格式见 V0.4-A1 spec 4.2：
  * {@code {"id","code","message","data"}}。任何不合法都抛 {@link DecodeException}（{@link DeadReason#INVALID_REPLY}），
  * 流水线据此进死信、不改变指令状态。异常消息只说明哪一项不合法，不含 data 的内容。
+ * 含 NUL 字符（U+0000）的 id、message 或 data（任一字段名或字符串值）同样不合法：PostgreSQL 的 text / jsonb 不能保存它，
+ * 放行会让写库永久失败。
  */
 public final class CommandReplyParser {
 
@@ -47,7 +49,8 @@ public final class CommandReplyParser {
      * 解析回执报文。
      *
      * @throws DecodeException INVALID_REPLY：不是 JSON 对象；id 缺失、不是字符串、为空或超过 64 字符；code 缺失或不是 int 范围内的整数；
-     *                         message 不是字符串或超过 256 字符；data 不是对象或序列化后超过 4 KiB。message / data 为 JSON null 视为未提供。
+     *                         message 不是字符串或超过 256 字符；data 不是对象或序列化后超过 4 KiB；id、message、data 中含 NUL 字符。
+     *                         message / data 为 JSON null 视为未提供。
      */
     public static Reply parse(byte[] payload) {
         JsonNode root;
@@ -66,6 +69,9 @@ public final class CommandReplyParser {
         if (id == null || !id.isTextual() || id.asText().isEmpty() || id.asText().length() > MAX_ID_LENGTH) {
             throw invalid("id must be a string of 1-" + MAX_ID_LENGTH + " characters");
         }
+        if (hasNul(id.asText())) {
+            throw invalid("id contains NUL");
+        }
 
         JsonNode code = root.get("code");
         if (code == null || !code.isIntegralNumber() || !code.canConvertToInt()) {
@@ -82,6 +88,9 @@ public final class CommandReplyParser {
             if (text.codePointCount(0, text.length()) > MAX_MESSAGE_LENGTH) {
                 throw invalid("message longer than " + MAX_MESSAGE_LENGTH + " characters");
             }
+            if (hasNul(text)) {
+                throw invalid("message contains NUL");
+            }
             message = text;
         }
 
@@ -96,8 +105,43 @@ public final class CommandReplyParser {
             if (data.toString().getBytes(StandardCharsets.UTF_8).length > MAX_DATA_BYTES) {
                 throw invalid("data larger than " + MAX_DATA_BYTES + " bytes");
             }
+            if (dataHasNul(data)) {
+                throw invalid("data contains NUL");
+            }
         }
         return new Reply(id.asText(), code.intValue(), message, data);
+    }
+
+    /** NUL 字符 U+0000。 */
+    private static final char NUL = 0;
+
+    private static boolean hasNul(String s) {
+        return s.indexOf(NUL) >= 0;
+    }
+
+    /** 递归检查 data 中的字段名与字符串值是否含 NUL（data 已限制在 4 KiB，深度有限）。 */
+    private static boolean dataHasNul(JsonNode node) {
+        if (node.isTextual()) {
+            return hasNul(node.asText());
+        }
+        if (node.isObject()) {
+            var fields = node.fields();
+            while (fields.hasNext()) {
+                var field = fields.next();
+                if (hasNul(field.getKey()) || dataHasNul(field.getValue())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (node.isArray()) {
+            for (JsonNode element : node) {
+                if (dataHasNul(element)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static DecodeException invalid(String why) {

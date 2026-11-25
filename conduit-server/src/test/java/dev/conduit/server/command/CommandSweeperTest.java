@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.concurrent.ScheduledExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -19,10 +20,11 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** 超时清扫：两条规则的到期边界、宽限期、每天一次的保留期清理，以及失败不终止定时任务。 */
+/** 超时清扫：两条规则的到期边界、宽限期、每天一次的保留期清理，失败（含 Error）不终止定时任务，start 幂等。 */
 class CommandSweeperTest {
 
     private static final Instant T0 = Instant.parse("2026-11-25T08:00:00Z");
@@ -96,5 +98,47 @@ class CommandSweeperTest {
         sweeper.runQuietly();
 
         verify(mapper, never()).purgeCreatedBefore(any());
+    }
+
+    @Test
+    void errorIsSwallowedByTheScheduledEntry() {
+        when(mapper.timeOut(anyString(), any(), any(), any())).thenThrow(new StackOverflowError("boom"));
+
+        sweeper.runQuietly();
+
+        verify(mapper, never()).purgeCreatedBefore(any());
+    }
+
+    @Test
+    void scheduleKeepsRunningAfterAnError() {
+        CommandSweeper fast = new CommandSweeper(mapper,
+                new CommandProperties(5, Duration.ofSeconds(30), Duration.ofDays(90), Duration.ofMillis(10)), clock);
+        when(mapper.timeOut(anyString(), any(), any(), any()))
+                .thenThrow(new AssertionError("boom"))
+                .thenReturn(0);
+        fast.start();
+        try {
+            // 第一轮抛 Error；若没被捕获，ScheduledExecutorService 会静默取消后续执行
+            verify(mapper, timeout(3000).atLeast(4)).timeOut(anyString(), any(), any(), any());
+        } finally {
+            fast.stop();
+        }
+    }
+
+    @Test
+    void startIsIdempotent() {
+        try {
+            sweeper.start();
+            ScheduledExecutorService first = sweeper.executor();
+            sweeper.start();
+            assertThat(sweeper.executor()).isSameAs(first);
+
+            sweeper.stop();
+            sweeper.start();
+            assertThat(sweeper.executor()).isNotSameAs(first);
+            assertThat(first.isShutdown()).isTrue();
+        } finally {
+            sweeper.stop();
+        }
     }
 }

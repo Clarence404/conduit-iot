@@ -126,4 +126,27 @@ class CommandReplyParserTest {
     void nonJsonOrNonObjectIsInvalid(String payload) {
         assertInvalid(payload);
     }
+
+    /** JSON 文本中的 NUL 转义序列（反斜杠 + u0000，共 6 个字符），解析后得到字符 U+0000。 */
+    private static final String NUL = "\\" + "u0000";
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"id\":\"c-%s\",\"code\":0}",
+            "{\"id\":\"c-1\",\"code\":0,\"message\":\"a%sb\"}",
+            "{\"id\":\"c-1\",\"code\":0,\"data\":{\"s\":\"x%s\"}}",
+            "{\"id\":\"c-1\",\"code\":0,\"data\":{\"deep\":{\"list\":[1,\"ok\",\"%s\"]}}}",
+            "{\"id\":\"c-1\",\"code\":0,\"data\":{\"k%s\":1}}"})
+    void nulCharacterIsInvalid(String template) {
+        // PostgreSQL 的 text / jsonb 不能保存 NUL 字符，写库会失败；按不合法回执处理
+        String payload = template.formatted(NUL);
+        assertThat(payload).doesNotContain("\0");
+        assertInvalid(payload);
+    }
+
+    @Test
+    void dataWithoutNulStringsIsAccepted() {
+        assertThat(parse("{\"id\":\"c-1\",\"code\":0,\"data\":{\"deep\":{\"list\":[1,\"ok\",null,true]}}}").data())
+                .isNotNull();
+    }
 }

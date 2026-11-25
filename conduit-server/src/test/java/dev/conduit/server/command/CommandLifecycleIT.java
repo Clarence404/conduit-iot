@@ -203,6 +203,26 @@ class CommandLifecycleIT extends IntegrationTestBase {
     }
 
     @Test
+    void timedOutAfterSentIgnoresLaterDispatchReports() {
+        Instant now = Instant.now();
+        String id = insertCommand(device, "PENDING", now.plusSeconds(60));
+        publishDispatch(device, id, Outcome.SENT, null, now.toEpochMilli());
+        process();
+        jdbc.update("update device_command set expires_at = ? where id = ?", odt(now.minusSeconds(1)), id);
+        sweeper.runOnce();
+        Map<String, Object> swept = row(id);
+        assertThat(swept.get("status")).isEqualTo("TIMED_OUT");
+        assertThat(swept.get("sent_at")).isNotNull();
+
+        // 曾报告已发出：NOT_SENT 不能把它判为「确定没执行」，重复的 SENT 报告也不把它拉回 SENT
+        publishDispatch(device, id, Outcome.NOT_SENT, "NO_SUBSCRIBER", now.toEpochMilli());
+        publishDispatch(device, id, Outcome.SENT, null, now.minusSeconds(2).toEpochMilli());
+        process();
+
+        assertThat(row(id)).isEqualTo(swept);
+    }
+
+    @Test
     void sentReportAfterExpiryIsRecordedAsTimedOutWithSentAt() {
         Instant expires = Instant.now().minusSeconds(3);
         String id = insertCommand(device, "PENDING", expires);

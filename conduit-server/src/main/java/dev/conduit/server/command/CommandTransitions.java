@@ -58,18 +58,22 @@ public final class CommandTransitions {
     /**
      * transport 的发送报告。
      * <ul>
-     *   <li>SENT：PENDING / TIMED_OUT → SENT；若发出时刻 {@code at > expiresAt}，直接记为 TIMED_OUT（调用方填 sent_at）。</li>
-     *   <li>NOT_SENT：PENDING / TIMED_OUT → NOT_SENT（带原因）；SENT 及之后不受影响。</li>
+     *   <li>SENT：PENDING，或尚无 sent_at 的 TIMED_OUT → SENT；若发出时刻 {@code at > expiresAt}，直接记为 TIMED_OUT（调用方填 sent_at）。</li>
+     *   <li>NOT_SENT：PENDING，或尚无 sent_at 的 TIMED_OUT → NOT_SENT（带原因）；SENT 及之后不受影响。</li>
      *   <li>UNKNOWN：PENDING → TIMED_OUT（带原因，如 TAKEOVER_UNKNOWN）。</li>
      * </ul>
+     * 已有 sent_at 的 TIMED_OUT（曾报告已发出、到期后被清扫）不受任何发送报告影响：设备可能已经执行，
+     * NOT_SENT 报告不能把它判为「确定没执行」；重复的 SENT 报告也不把它拉回 SENT（避免与清扫来回翻转）。
      * 改为 SENT 或因晚到的 SENT 报告记为 TIMED_OUT 时，failure_reason 清空：已经收到发送报告，NO_DISPATCH_REPORT /
      * TAKEOVER_UNKNOWN 不再成立。其他状态一律不变。
      *
-     * @param at        transport 报告的时刻（毫秒；SENT 时为发出时刻）
-     * @param expiresAt 指令过期时刻（毫秒）
+     * @param sentAtRecorded 记录是否已有 sent_at（曾收到 SENT 报告）
+     * @param at             transport 报告的时刻（毫秒；SENT 时为发出时刻）
+     * @param expiresAt      指令过期时刻（毫秒）
      */
-    public static Optional<Change> onDispatch(Status current, Outcome outcome, String reason, long at, long expiresAt) {
-        boolean undecided = current == Status.PENDING || current == Status.TIMED_OUT;
+    public static Optional<Change> onDispatch(Status current, boolean sentAtRecorded, Outcome outcome, String reason,
+                                              long at, long expiresAt) {
+        boolean undecided = current == Status.PENDING || (current == Status.TIMED_OUT && !sentAtRecorded);
         return switch (outcome) {
             case SENT -> undecided
                     ? Optional.of(new Change(at > expiresAt ? Status.TIMED_OUT : Status.SENT, null, false, false))

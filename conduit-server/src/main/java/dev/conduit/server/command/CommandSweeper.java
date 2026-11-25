@@ -14,6 +14,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -26,8 +28,9 @@ import java.util.concurrent.TimeUnit;
  * 清扫只产生「结果未知」，从不产生 NOT_SENT；之后到达的发送报告或回执仍可改写。
  * 每 24 小时（进程启动后首轮即执行一次）删除 {@code created_at < now - retention} 的记录。
  *
- * <p>跨租户：经 {@code TenantContext.callAsSystem("command-sweep", …)} 调用 tenant.system 包中的 {@link CommandSweepMapper}，
- * 每轮一次（系统模式每次进入记一行 INFO）。语句都是单条带条件的 UPDATE / DELETE，多个 server 实例并行执行也安全。
+ * <p>跨租户：经 {@code TenantContext.callAsSystemQuietly("command-sweep", …)} 调用 tenant.system 包中的 {@link CommandSweepMapper}，
+ * 每轮一次；进入系统模式只记 DEBUG，本类仅在一轮确有改动时记一行 INFO（按语句列出改动数），避免每 2 秒刷一行日志。
+ * 语句都是单条带条件的 UPDATE / DELETE，多个 server 实例并行执行也安全。
  * 时间取注入的 {@link Clock}，与流水线写入的 finished_at 同源。
  */
 @Component
@@ -60,9 +63,12 @@ public class CommandSweeper {
         this.clock = clock;
     }
 
-    /** 启动清扫线程（守护线程，不阻止 JVM 退出），首轮在一个间隔之后执行。 */
+    /** 启动清扫线程（守护线程，不阻止 JVM 退出），首轮在一个间隔之后执行。幂等：已在运行时不再新建线程池。 */
     @PostConstruct
-    public void start() {
+    public synchronized void start() {
+        if (timer != null && !timer.isShutdown()) {
+            return;
+        }
         timer = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "command-sweeper");
             t.setDaemon(true);
@@ -74,20 +80,30 @@ public class CommandSweeper {
                 props.dispatchGrace(), props.retention());
     }
 
-    /** 停止清扫线程。 */
+    /** 当前的调度线程池（测试用），未启动时为 null。 */
+    synchronized ScheduledExecutorService executor() {
+        return timer;
+    }
+
+    /** 停止清扫线程；之后可再次 {@link #start()}。 */
     @PreDestroy
-    public void stop() {
+    public synchronized void stop() {
         if (timer != null) {
             timer.shutdownNow();
         }
     }
 
-    /** 定时线程的入口：失败只记 WARN，绝不能让异常终止定时任务；下一轮照常执行。 */
+    /**
+     * 定时线程的入口：任何失败都不能让异常逃出——ScheduledExecutorService 会因此静默取消后续执行，清扫从此停摆。
+     * 运行时异常（多为数据库暂时不可用）记 WARN；Error 等其他 Throwable 记 ERROR（含堆栈）。下一轮照常执行。
+     */
     void runQuietly() {
         try {
             runOnce();
         } catch (RuntimeException e) {
             log.warn("Command sweep failed: {}", e.toString());
+        } catch (Throwable t) {
+            log.error("Command sweep failed unexpectedly, will retry next run", t);
         }
     }
 
@@ -97,15 +113,16 @@ public class CommandSweeper {
      */
     synchronized Result runOnce() {
         Instant now = clock.instant();
-        return TenantContext.callAsSystem("command-sweep", () -> {
-            int timedOut = sweep(now);
+        return TenantContext.callAsSystemQuietly("command-sweep", () -> {
+            Map<String, Integer> perRule = sweep(now);
+            int timedOut = perRule.values().stream().mapToInt(Integer::intValue).sum();
             int purged = 0;
             if (lastPurge == null || !now.isBefore(lastPurge.plus(PURGE_INTERVAL))) {
                 purged = purge(now);
                 lastPurge = now;
             }
             if (timedOut > 0 || purged > 0) {
-                log.info("Command sweep: timedOut={} purged={}", timedOut, purged);
+                log.info("Command sweep: timedOut={} purged={}", perRule, purged);
             } else {
                 log.debug("Command sweep: nothing to do");
             }
@@ -119,14 +136,15 @@ public class CommandSweeper {
         return TenantContext.callAsSystem("command-purge", () -> purge(now));
     }
 
-    /** 按 {@link CommandTransitions#sweepRules()} 逐条执行条件 UPDATE，返回改动总数。 */
-    private int sweep(Instant now) {
-        int total = 0;
+    /** 按 {@link CommandTransitions#sweepRules()} 逐条执行条件 UPDATE，返回各规则（以源状态命名）的改动数。 */
+    private Map<String, Integer> sweep(Instant now) {
+        Map<String, Integer> changed = new LinkedHashMap<>();
         for (SweepRule rule : CommandTransitions.sweepRules()) {
             Instant expiresBefore = rule.withGrace() ? now.minus(props.dispatchGrace()) : now;
-            total += mapper.timeOut(rule.from().name(), rule.failureReason(), odt(expiresBefore), odt(now));
+            changed.put(rule.from().name(),
+                    mapper.timeOut(rule.from().name(), rule.failureReason(), odt(expiresBefore), odt(now)));
         }
-        return total;
+        return changed;
     }
 
     /** 删除超过保留期的记录，返回删除数。 */

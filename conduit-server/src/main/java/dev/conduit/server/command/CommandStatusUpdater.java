@@ -8,6 +8,7 @@ import dev.conduit.server.command.CommandTransitions.Status;
 import dev.conduit.server.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -23,8 +24,11 @@ import java.util.function.Function;
  * <p>租户：流水线线程没有请求租户，这里以身份缓存给出的可信 tenantId 经 {@link TenantContext#callAs} 访问受租户过滤的
  * {@link DeviceCommandMapper}，语句本身也显式匹配 tenant_id 与 device_key，设备无法改动别的设备或租户的指令。
  *
- * <p>并发：UPDATE 匹配 0 行（另一个写入者——清扫、另一个流水线消费者——先改了状态）时重读一次并按新状态重算；
- * 仍匹配不到则视为对方已赢、本次无事可做。数据库异常原样抛出，由流水线按可恢复错误规则退避重试。
+ * <p>并发：UPDATE 匹配 0 行（另一个写入者——清扫、另一个流水线消费者——先改了状态）时重读并按新状态重算，
+ * 直到更新成功、规则判定不变或记录不存在；每输一轮都说明别的写入者推进了状态，因此不会无限循环。
+ * 连续 {@value #MAX_ATTEMPTS} 轮都输时抛 {@link OptimisticLockingFailureException}（可恢复），由流水线原地退避重试，
+ * 消息保持未 ACK——绝不在没写进去的情况下返回「已处理」，否则回执会被静默丢失。
+ * 数据库异常同样原样抛出，按可恢复错误规则退避重试。
  * 日志只记指令 id、设备与状态，不记回执 data。
  */
 @Component
@@ -32,8 +36,8 @@ public class CommandStatusUpdater {
 
     private static final Logger log = LoggerFactory.getLogger(CommandStatusUpdater.class);
 
-    /** 竞争失败后最多重读的次数（含首次共两轮）。 */
-    private static final int ATTEMPTS = 2;
+    /** 「读 → 算 → 条件更新」最多的轮数（含首轮）；超出后抛可恢复异常交给流水线退避重试。 */
+    static final int MAX_ATTEMPTS = 5;
 
     private final DeviceCommandMapper commands;
     private final Clock clock;
@@ -47,19 +51,21 @@ public class CommandStatusUpdater {
      * 应用 transport 的发送报告（SENT / NOT_SENT / UNKNOWN）。
      *
      * @return 找到属于该租户、该设备的指令返回 true（无论是否改变了状态）；找不到返回 false（调用方进死信 UNKNOWN_COMMAND）
+     * @throws OptimisticLockingFailureException 连续多轮竞争失败（可恢复，见类注释）
      */
     public boolean applyDispatch(long tenantId, String deviceKey, CommandDispatch.Parsed d) {
         return apply(tenantId, deviceKey, d.commandId(), "dispatch " + d.outcome(), row -> {
             Status current = Status.valueOf(row.getStatus());
-            Optional<Change> change = CommandTransitions.onDispatch(current, d.outcome(), d.reason(), d.at(),
-                    row.getExpiresAt().toInstant().toEpochMilli());
+            boolean sentAtRecorded = row.getSentAt() != null;
+            Optional<Change> change = CommandTransitions.onDispatch(current, sentAtRecorded, d.outcome(),
+                    d.reason(), d.at(), row.getExpiresAt().toInstant().toEpochMilli());
             if (change.isEmpty()) {
                 return null;
             }
             Change c = change.get();
             OffsetDateTime sentAt = d.outcome() == CommandDispatch.Outcome.SENT ? at(d.at()) : null;
-            int n = commands.applyDispatch(row.getId(), tenantId, deviceKey, current.name(), c.to().name(),
-                    c.failureReason(), sentAt, finishedAt(current, c.to(), row));
+            int n = commands.applyDispatch(row.getId(), tenantId, deviceKey, current.name(), sentAtRecorded,
+                    c.to().name(), c.failureReason(), sentAt, finishedAt(current, c.to(), row));
             return new Applied(current, c, n);
         });
     }
@@ -69,6 +75,7 @@ public class CommandStatusUpdater {
      * 推翻 NOT_SENT 时记一行 WARN（平台的判断被设备推翻，用于排查）。
      *
      * @return 找到属于该租户、该设备的指令返回 true；找不到返回 false（调用方进死信 UNKNOWN_COMMAND）
+     * @throws OptimisticLockingFailureException 连续多轮竞争失败（可恢复，见类注释）
      */
     public boolean applyReply(long tenantId, String deviceKey, Reply r) {
         return apply(tenantId, deviceKey, r.id(), "reply code=" + r.code(), row -> {
@@ -96,11 +103,12 @@ public class CommandStatusUpdater {
      * 公共的「读 → 算 → 条件更新」循环。step 返回 null 表示规则判定不改变任何字段。
      *
      * @return 记录存在返回 true，不存在（或不属于该租户 / 设备）返回 false
+     * @throws OptimisticLockingFailureException 连续 {@value #MAX_ATTEMPTS} 轮条件更新都匹配 0 行（可恢复，调用方退避重试）
      */
     private boolean apply(long tenantId, String deviceKey, String commandId, String what,
                           Function<DeviceCommand, Applied> step) {
         return TenantContext.callAs(tenantId, () -> {
-            for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
+            for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
                 DeviceCommand row = commands.selectOne(new LambdaQueryWrapper<DeviceCommand>()
                         .eq(DeviceCommand::getId, commandId)
                         .eq(DeviceCommand::getTenantId, tenantId)
@@ -121,8 +129,9 @@ public class CommandStatusUpdater {
                 }
                 log.debug("Command {} changed concurrently while applying {} (attempt {})", commandId, what, attempt);
             }
-            // 两轮都被别的写入者抢先：对方的改写已生效，本次报告 / 回执按「已处理」对待
-            return true;
+            // 每轮都被别的写入者抢先：本次改写尚未生效，不能当作已处理，交给流水线退避后整体重来
+            throw new OptimisticLockingFailureException("Command " + commandId + " kept changing while applying "
+                    + what + " (" + MAX_ATTEMPTS + " attempts)");
         });
     }
 

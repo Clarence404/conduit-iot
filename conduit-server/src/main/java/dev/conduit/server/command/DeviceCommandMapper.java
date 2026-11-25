@@ -18,6 +18,8 @@ public interface DeviceCommandMapper extends BaseMapper<DeviceCommand> {
 
     /**
      * 按发送报告改写状态。sent_at 只在为空时填入（sentAt 为 null 时保持原值），重复报告不改变已记录的发出时刻。
+     * sentAtRecorded 为读到的记录是否已有 sent_at：为 false 时条件里另要求 sent_at 仍为空——规则依赖「没有 sent_at」
+     * （TIMED_OUT 才可改写），并发写入者若刚填了 sent_at，本次匹配 0 行，调用方重读后按新状态重算。
      *
      * @return 更新行数；0 表示记录不存在或状态已被他人改动
      */
@@ -28,10 +30,11 @@ public interface DeviceCommandMapper extends BaseMapper<DeviceCommand> {
                    sent_at = coalesce(sent_at, #{sentAt,jdbcType=TIMESTAMP_WITH_TIMEZONE}),
                    finished_at = #{finishedAt,jdbcType=TIMESTAMP_WITH_TIMEZONE}
              where id = #{id} and tenant_id = #{tenantId} and device_key = #{deviceKey} and status = #{from}
+               and (sent_at is null or #{sentAtRecorded} = true)
             """)
     int applyDispatch(@Param("id") String id, @Param("tenantId") long tenantId, @Param("deviceKey") String deviceKey,
-                      @Param("from") String from, @Param("to") String to,
-                      @Param("failureReason") String failureReason, @Param("sentAt") OffsetDateTime sentAt,
+                      @Param("from") String from, @Param("sentAtRecorded") boolean sentAtRecorded,
+                      @Param("to") String to, @Param("failureReason") String failureReason, @Param("sentAt") OffsetDateTime sentAt,
                       @Param("finishedAt") OffsetDateTime finishedAt);
 
     /**

@@ -58,4 +58,42 @@ class TenantContextTest {
         assertThat(TenantContext.callAs(8L, TenantContext::require)).isEqualTo(8L);
         assertThat(TenantContext.require()).isEqualTo(7L);
     }
+
+    @Test
+    void quietSystemModeLogsEntryAtDebugAndRestoresBinding() {
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(TenantContext.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> events =
+                new ch.qos.logback.core.read.ListAppender<>();
+        events.start();
+        ch.qos.logback.classic.Level previous = logger.getLevel();
+        logger.setLevel(ch.qos.logback.classic.Level.DEBUG);
+        logger.addAppender(events);
+        try {
+            TenantContext.set(7L);
+
+            Long inside = TenantContext.callAsSystemQuietly("command-sweep", TenantContext::get);
+
+            assertThat(inside).isNull();
+            assertThat(TenantContext.require()).isEqualTo(7L);
+            assertThat(events.list)
+                    .filteredOn(e -> e.getFormattedMessage().contains("command-sweep"))
+                    .singleElement()
+                    .satisfies(e -> assertThat(e.getLevel()).isEqualTo(ch.qos.logback.classic.Level.DEBUG));
+        } finally {
+            logger.detachAppender(events);
+            logger.setLevel(previous);
+        }
+    }
+
+    @Test
+    void quietSystemModeKeepsTheSameGuards() {
+        assertThatThrownBy(() -> TenantContext.callAsSystemQuietly(" ", () -> null))
+                .isInstanceOf(IllegalArgumentException.class);
+        TenantContext.set(7L);
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        assertThatThrownBy(() -> TenantContext.callAsSystemQuietly("command-sweep", () -> null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("事务中不允许切换租户: 7 -> system");
+    }
 }

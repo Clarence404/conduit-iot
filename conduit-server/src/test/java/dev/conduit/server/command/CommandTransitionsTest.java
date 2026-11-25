@@ -73,8 +73,21 @@ class CommandTransitionsTest {
                 .contains(new Change(Status.TIMED_OUT, null, false, false));
     }
 
+    @Test
+    void sentReportOverturnsNotSent() {
+        // NOT_SENT 报告（认领重发时无订阅者，或 4 个消费者乱序）先到，SENT 证据后到：已发出的证据优先
+        assertThat(CommandTransitions.onDispatch(Status.NOT_SENT, false, Outcome.SENT, null, EXPIRES, EXPIRES))
+                .contains(new Change(Status.SENT, null, false, true));
+    }
+
+    @Test
+    void lateSentReportOverturnsNotSentToTimedOut() {
+        assertThat(CommandTransitions.onDispatch(Status.NOT_SENT, false, Outcome.SENT, null, EXPIRES + 1, EXPIRES))
+                .contains(new Change(Status.TIMED_OUT, null, false, true));
+    }
+
     @ParameterizedTest
-    @EnumSource(value = Status.class, names = {"SENT", "SUCCEEDED", "FAILED", "NOT_SENT"})
+    @EnumSource(value = Status.class, names = {"SENT", "SUCCEEDED", "FAILED"})
     void sentReportLeavesOtherStatesUnchanged(Status from) {
         assertThat(CommandTransitions.onDispatch(from, false, Outcome.SENT, null, 1L, EXPIRES)).isEmpty();
     }

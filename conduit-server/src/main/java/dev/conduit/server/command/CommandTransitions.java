@@ -30,7 +30,7 @@ public final class CommandTransitions {
      * @param to                目标状态
      * @param failureReason     写入 failure_reason 的值（null 表示清空）
      * @param late              回执是否晚到（源为 TIMED_OUT 或 NOT_SENT），写 late_reply
-     * @param overturnedNotSent 回执推翻了 NOT_SENT 的判断（平台判断被设备推翻，调用方记 WARN）
+     * @param overturnedNotSent 回执或 SENT 报告推翻了 NOT_SENT 的判断（调用方记 WARN，用于排查）
      */
     public record Change(Status to, String failureReason, boolean late, boolean overturnedNotSent) {
     }
@@ -58,7 +58,9 @@ public final class CommandTransitions {
     /**
      * transport 的发送报告。
      * <ul>
-     *   <li>SENT：PENDING，或尚无 sent_at 的 TIMED_OUT → SENT；若发出时刻 {@code at > expiresAt}，直接记为 TIMED_OUT（调用方填 sent_at）。</li>
+     *   <li>SENT：PENDING、NOT_SENT，或尚无 sent_at 的 TIMED_OUT → SENT；若发出时刻 {@code at > expiresAt}，直接记为 TIMED_OUT
+     *       （调用方填 sent_at）。源为 NOT_SENT 时标 overturnedNotSent（调用方记 WARN）：「已发出」比「没发出」更确定——
+     *       认领重发时无订阅者报的 NOT_SENT、或多个消费者乱序处理时先到的 NOT_SENT，都可能晚于一次真实的发出。</li>
      *   <li>NOT_SENT：PENDING，或尚无 sent_at 的 TIMED_OUT → NOT_SENT（带原因）；SENT 及之后不受影响。</li>
      *   <li>UNKNOWN：PENDING → TIMED_OUT（带原因，如 TAKEOVER_UNKNOWN）。</li>
      * </ul>
@@ -75,8 +77,9 @@ public final class CommandTransitions {
                                               long at, long expiresAt) {
         boolean undecided = current == Status.PENDING || (current == Status.TIMED_OUT && !sentAtRecorded);
         return switch (outcome) {
-            case SENT -> undecided
-                    ? Optional.of(new Change(at > expiresAt ? Status.TIMED_OUT : Status.SENT, null, false, false))
+            case SENT -> undecided || current == Status.NOT_SENT
+                    ? Optional.of(new Change(at > expiresAt ? Status.TIMED_OUT : Status.SENT, null, false,
+                            current == Status.NOT_SENT))
                     : Optional.empty();
             case NOT_SENT -> undecided
                     ? Optional.of(new Change(Status.NOT_SENT, reason, false, false))

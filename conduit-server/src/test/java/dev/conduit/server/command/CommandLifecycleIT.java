@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 指令状态全链路（V0.4-A1 spec 5.3、6.5、6.6）：发送报告与回执经真实上行总线和流水线改写 PostgreSQL 中的记录，
  * 超时清扫与保留期清理直接调用 {@link CommandSweeper}（测试期间停掉其后台线程，使每一步都确定）。
- * 覆盖：正常往返、超时后晚到回执、PENDING 宽限期、NOT_SENT 被回执推翻、伪造他人指令 id 与已删除设备、
+ * 覆盖：正常往返、超时后晚到回执、PENDING 宽限期、NOT_SENT 被回执或 SENT 报告推翻、伪造他人指令 id 与已删除设备、
  * 服务定义改名 / 删除后回执仍生效、SENT 报告与回执并发、90 天清理。
  */
 @ExtendWith(OutputCaptureExtension.class)
@@ -265,6 +265,34 @@ class CommandLifecycleIT extends IntegrationTestBase {
         assertThat(done.get("late_reply")).isEqualTo(true);
         assertThat(done.get("failure_reason")).isNull();
         assertThat(output.getAll()).contains("overturned NOT_SENT", id, "NO_SUBSCRIBER");
+    }
+
+    @Test
+    void sentReportOverturnsNotSentThenReplySucceeds(CapturedOutput output) {
+        // NOT_SENT 先到（认领重发时设备已断开，或多个消费者乱序），之后到达的 SENT 证据把它改回 SENT
+        Instant now = Instant.now();
+        String id = insertCommand(device, "PENDING", now.plusSeconds(60));
+
+        publishDispatch(device, id, Outcome.NOT_SENT, "NO_SUBSCRIBER", now.toEpochMilli());
+        process();
+        assertThat(row(id).get("status")).isEqualTo("NOT_SENT");
+
+        publishDispatch(device, id, Outcome.SENT, null, now.minusMillis(500).toEpochMilli());
+        process();
+        Map<String, Object> sent = row(id);
+        assertThat(sent.get("status")).isEqualTo("SENT");
+        assertThat(sent.get("failure_reason")).isNull();
+        assertThat(sent.get("sent_at")).isNotNull();
+        assertThat(sent.get("finished_at")).isNull();
+        assertThat(output.getAll()).contains("Command dispatch report overturned NOT_SENT", id, "NO_SUBSCRIBER");
+
+        publishReply(device, "{\"id\":\"" + id + "\",\"code\":0}");
+        process();
+        Map<String, Object> done = row(id);
+        assertThat(done.get("status")).isEqualTo("SUCCEEDED");
+        // 回执到达时源为 SENT：按惯例不算晚到
+        assertThat(done.get("late_reply")).isEqualTo(false);
+        assertThat(done.get("finished_at")).isNotNull();
     }
 
     @Test

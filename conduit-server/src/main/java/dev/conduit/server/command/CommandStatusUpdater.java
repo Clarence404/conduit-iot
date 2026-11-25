@@ -48,7 +48,8 @@ public class CommandStatusUpdater {
     }
 
     /**
-     * 应用 transport 的发送报告（SENT / NOT_SENT / UNKNOWN）。
+     * 应用 transport 的发送报告（SENT / NOT_SENT / UNKNOWN）。SENT 报告推翻已判的 NOT_SENT 时记一行 WARN
+     * （平台先前的「没发出」被已发出的证据推翻，用于排查）。
      *
      * @return 找到属于该租户、该设备的指令返回 true（无论是否改变了状态）；找不到返回 false（调用方进死信 UNKNOWN_COMMAND）
      * @throws OptimisticLockingFailureException 连续多轮竞争失败（可恢复，见类注释）
@@ -66,6 +67,10 @@ public class CommandStatusUpdater {
             OffsetDateTime sentAt = d.outcome() == CommandDispatch.Outcome.SENT ? at(d.at()) : null;
             int n = commands.applyDispatch(row.getId(), tenantId, deviceKey, current.name(), sentAtRecorded,
                     c.to().name(), c.failureReason(), sentAt, finishedAt(current, c.to(), row));
+            if (n == 1 && c.overturnedNotSent()) {
+                log.warn("Command dispatch report overturned NOT_SENT: id={} deviceKey={} previousReason={} now={}",
+                        row.getId(), deviceKey, row.getFailureReason(), c.to());
+            }
             return new Applied(current, c, n);
         });
     }

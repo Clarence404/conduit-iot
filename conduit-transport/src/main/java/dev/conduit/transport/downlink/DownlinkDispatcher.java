@@ -32,7 +32,8 @@ import java.util.function.Supplier;
  *   <li>已过 expiresAt：首次投递报 NOT_SENT(EXPIRED_BEFORE_SEND)；认领来的报 UNKNOWN(TAKEOVER_UNKNOWN)
  *       ——前一个实例可能已经发出，不能断言没执行。</li>
  *   <li>否则轮流选一个已连接的适配器发布，过期间隔为剩余时间向上取整（至少 1 秒）；PUBACK 成功报 SENT，
- *       无匹配订阅者报 NOT_SENT(NO_SUBSCRIBER)；发布异常或 {@link #PUBLISH_TIMEOUT} 内无应答则不报、不 ack，
+ *       无匹配订阅者时首次投递报 NOT_SENT(NO_SUBSCRIBER)，认领来的报 UNKNOWN(TAKEOVER_UNKNOWN)——前一个实例
+ *       可能已经发出、设备收到后才断开；发布异常或 {@link #PUBLISH_TIMEOUT} 内无应答则不报、不 ack，
  *       条目留在待确认列表，空闲 claimIdle 后由任一实例认领再试（设备按 id 去重）。</li>
  *   <li>上行写入失败同样不 ack。单条的任何异常都不影响同批其他条目。</li>
  * </ul>
@@ -273,9 +274,13 @@ public class DownlinkDispatcher implements SmartLifecycle {
                 outcome = Outcome.SENT;
                 reason = null;
                 at = clock.millis();
-            } else {
+            } else if (d.deliveryCount() <= 1) {
                 outcome = Outcome.NOT_SENT;
                 reason = "NO_SUBSCRIBER";
+            } else {
+                // 认领来的条目：前一个实例可能已经发出、设备收到后才断开，此刻无订阅者不能证明没执行
+                outcome = Outcome.UNKNOWN;
+                reason = "TAKEOVER_UNKNOWN";
             }
         }
         upBus.publish(CommandDispatch.toMessage(c.productKey(), c.deviceKey(), c.commandId(), outcome, reason, at));

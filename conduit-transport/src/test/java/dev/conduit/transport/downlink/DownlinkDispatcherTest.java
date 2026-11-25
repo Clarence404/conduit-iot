@@ -127,6 +127,18 @@ class DownlinkDispatcherTest {
     }
 
     @Test
+    void aClaimedDeliveryWithNoSubscriberIsReportedAsUnknownNotNotSent() {
+        // 前一个实例可能已发出并被设备收到（之后设备断开），无订阅者不能证明设备没执行
+        adapter(DispatchOutcome.NO_SUBSCRIBER);
+        bus.toClaim.add(delivery("1-0", "c-1", NOW + 10_000, 2));
+
+        dispatcher.pollOnce();
+
+        assertReport(0, "c-1", CommandDispatch.Outcome.UNKNOWN, "TAKEOVER_UNKNOWN");
+        assertThat(bus.acked).containsExactly("1-0");
+    }
+
+    @Test
     void aFirstDeliveryThatHasAlreadyExpiredIsNotPublished() {
         FakeAdapter a = adapter(DispatchOutcome.SENT);
         bus.toRead.add(delivery("1-0", "c-1", NOW, 1));

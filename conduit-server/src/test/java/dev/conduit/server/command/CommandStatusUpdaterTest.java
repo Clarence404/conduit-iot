@@ -5,7 +5,13 @@ import dev.conduit.common.command.CommandDispatch;
 import dev.conduit.common.command.CommandDispatch.Outcome;
 import dev.conduit.server.command.CommandReplyParser.Reply;
 import dev.conduit.server.pipeline.Backoff;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.TransientDataAccessException;
 
 import java.time.Clock;
@@ -93,6 +99,70 @@ class CommandStatusUpdaterTest {
 
         verify(mapper).applyDispatch("c-1", 7L, "d1", "PENDING", false, "NOT_SENT", "NO_SUBSCRIBER", null,
                 odt(NOW.toEpochMilli()));
+    }
+
+    @Test
+    void sentReportOverturnsNotSentAndWarns() {
+        DeviceCommand notSent = row("NOT_SENT");
+        notSent.setFailureReason("NO_SUBSCRIBER");
+        notSent.setFinishedAt(odt(EXPIRES - 500));
+        when(mapper.selectOne(any())).thenReturn(notSent);
+        when(mapper.applyDispatch(any(), anyLong(), any(), any(), anyBoolean(), any(), any(), any(), any())).thenReturn(1);
+        ListAppender<ILoggingEvent> logs = captureLogs();
+
+        assertThat(updater.applyDispatch(7L, "d1",
+                new CommandDispatch.Parsed("c-1", Outcome.SENT, null, EXPIRES - 600))).isTrue();
+
+        // 进入 SENT：记录发出时刻、清空原因与 finished_at
+        verify(mapper).applyDispatch("c-1", 7L, "d1", "NOT_SENT", false, "SENT", null, odt(EXPIRES - 600), null);
+        assertThat(logs.list).filteredOn(e -> e.getLevel() == Level.WARN)
+                .singleElement()
+                .satisfies(e -> assertThat(e.getFormattedMessage()).contains("overturned NOT_SENT")
+                        .contains("NO_SUBSCRIBER"));
+    }
+
+    @Test
+    void lateSentReportOverturnsNotSentToTimedOut() {
+        DeviceCommand notSent = row("NOT_SENT");
+        notSent.setFailureReason("EXPIRED_BEFORE_SEND");
+        notSent.setFinishedAt(odt(EXPIRES + 10));
+        when(mapper.selectOne(any())).thenReturn(notSent);
+        when(mapper.applyDispatch(any(), anyLong(), any(), any(), anyBoolean(), any(), any(), any(), any())).thenReturn(1);
+        ListAppender<ILoggingEvent> logs = captureLogs();
+
+        updater.applyDispatch(7L, "d1", new CommandDispatch.Parsed("c-1", Outcome.SENT, null, EXPIRES + 5));
+
+        verify(mapper).applyDispatch("c-1", 7L, "d1", "NOT_SENT", false, "TIMED_OUT", null, odt(EXPIRES + 5),
+                odt(NOW.toEpochMilli()));
+        assertThat(logs.list).filteredOn(e -> e.getLevel() == Level.WARN).hasSize(1);
+    }
+
+    @Test
+    void sentReportOnPendingDoesNotWarn() {
+        when(mapper.selectOne(any())).thenReturn(row("PENDING"));
+        when(mapper.applyDispatch(any(), anyLong(), any(), any(), anyBoolean(), any(), any(), any(), any())).thenReturn(1);
+        ListAppender<ILoggingEvent> logs = captureLogs();
+
+        updater.applyDispatch(7L, "d1", new CommandDispatch.Parsed("c-1", Outcome.SENT, null, EXPIRES - 10));
+
+        assertThat(logs.list).filteredOn(e -> e.getLevel() == Level.WARN).isEmpty();
+    }
+
+    private ListAppender<ILoggingEvent> captureLogs() {
+        Logger logger = (Logger) LoggerFactory.getLogger(CommandStatusUpdater.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        appenders.add(appender);
+        return appender;
+    }
+
+    private final java.util.List<ListAppender<ILoggingEvent>> appenders = new java.util.ArrayList<>();
+
+    @AfterEach
+    void detachAppenders() {
+        Logger logger = (Logger) LoggerFactory.getLogger(CommandStatusUpdater.class);
+        appenders.forEach(logger::detachAppender);
     }
 
     @Test

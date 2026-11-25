@@ -160,6 +160,7 @@ public static void runAsSystem(String purpose, Runnable action)
 
 - 进入时 `CURRENT.remove()`，结束时恢复进入前的绑定（与 `callAs` 一致，支持嵌套）。
 - 每次进入记一行 INFO：`系统模式: {}`，参数为 `purpose`。不记查询内容与参数。
+- 唯一例外（2026-11-25，V0.4-A1）：周期性维护任务用 `TenantContext.callAsSystemQuietly(purpose, …)`，进入只记 DEBUG，其余语义与 `callAsSystem` 相同；调用方须在确有改动时自己记一行 INFO。目前只有指令超时清扫 `CommandSweeper`（每 2 秒一轮）使用。请求路径与一次性的管理操作不得使用。
 - 系统模式**不改变** `@InterceptorIgnore` 的作用。两者是独立的两道门：没有注解的查询在系统模式里会因 `require()` 抛异常；有注解但不在系统模式里调用的，由 5.3 的测试禁止。
 
 ### 5.2 系统 Mapper 归拢

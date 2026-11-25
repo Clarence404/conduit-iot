@@ -55,21 +55,26 @@
 2. `conduit-transport` 各实例同时工作，持有身份的连接收到上报后组装为 `RawMessage`，实例内合批写入 Redis Streams `conduit:stream:up`。
 3. server 以消费组拉取，解码、校验后写入 InfluxDB 3 的 `property` 表和 Redis 最新值。
 
+**下行链路**（设备指令，V0.4-A1）
+1. REST 接口写指令记录（PENDING），事务提交后写 Redis 下行流 `conduit:stream:down`。
+2. transport 以消费组读取，经本实例已连接的身份以 QoS 1 发布到设备的 `down/service`，发送报告写回上行流。
+3. 设备回执 `up/reply` 与发送报告都沿上行链路回到流水线，更新指令状态。
+
 **存储与前端**
 - Redis 还存在线状态与设备身份缓存。
-- PostgreSQL 存租户、用户、组织、产品、设备、邀请、会话。
+- PostgreSQL 存租户、用户、组织、产品（含物模型属性与服务）、设备、设备指令、邀请、会话。
 - Vue 前端调用同一 server 的 REST 接口。邀请邮件经 `InvitationNotificationChannel` 发往 SMTP，演示环境由 Mailpit 收取。
 
 ![Conduit 租户内组织模型与设备归属](docs/images/organization-model.svg)
 
 | 模块 | 职责 |
 |---|---|
-| `conduit-common` | `MessageBus` 接口与 Redis Streams 实现、协议无关的 `RawMessage` |
-| `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 64），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批写入总线；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
-| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属 |
-| `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压 |
+| `conduit-common` | `MessageBus` 接口与 Redis Streams 实现、协议无关的 `RawMessage`；下行流 `DownlinkBus` 与发送报告 `CommandDispatch` |
+| `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 64），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批写入总线；消费下行流、经已连接的身份发布设备指令；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
+| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫） |
+| `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重） |
 | `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts |
-| `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，3 个 transport，10 个场景（故障、扩缩容、调大 K）不丢数据 |
+| `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，3 个 transport，11 个场景（故障、扩缩容、调大 K、指令往返）不丢数据、指令不重复执行 |
 | `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`demo/` 演示初始化脚本、`package.sh` 打包 |
 
 ### 1.2 关键设计决定
@@ -86,6 +91,7 @@
 *跨租户访问*
 - 跨租户 Mapper 只能放在 `dev.conduit.server.tenant.system` 包，并标注 `@InterceptorIgnore`。
 - 调用必须经 `TenantContext.callAsSystem(purpose, …)`，每次进入记一行 INFO。
+- 唯一例外：周期性维护任务用 `callAsSystemQuietly`，进入只记 DEBUG，确有改动时由调用方记一行 INFO。目前只有指令超时清扫（每 2 秒一轮）使用；请求路径与一次性管理操作不得使用。
 - 一个事务只服务一个租户；已绑定租户的事务不得切换租户或进入系统模式。
 
 *Redis / InfluxDB 访问*
@@ -314,11 +320,12 @@
 - Testcontainers 临时环境，EMQX 使用内存持久会话，宿主机端口取 20000～29999 间的随机固定值，容器重启后端口不变。
 - 本地以 jar 启动 1 个 server 和 3 个 transport，初始 K = 16（比部署默认 64 小，缩短再平衡时间）；口令每次随机生成。
 
-*场景*（10 个）
+*场景*（11 个）
 - 设备连内部监听器被拒。
 - 故障：杀 server、杀任一 transport、杀全部 transport、重启 EMQX、可靠上报途中强杀 EMQX，各发 500 条。重启 EMQX 的两个场景使用带 `id` 的设备。
 - 扩缩容：负载下从 1 个实例扩到 3 个、从 3 个缩到 1 个、同时杀 2 个、把 K 从 16 调到 32。
-- 断言：计数恰好、无死信、无待确认；最终全部身份都有存活实例持有，各实例持有数相差不超过 1。
+- 指令往返：对一台会回执的设备下发 20 条（服务超时 60 秒），第 6～10 条集中下发后立即强杀一个 transport。
+- 断言：计数恰好、无死信、无待确认；最终全部身份都有存活实例持有，各实例持有数相差不超过 1。指令全部 SUCCEEDED，设备对每个 id 只执行一次。
 
 *运行*
 - 需设置 `E2E_DEV_HOST`。先执行 `mvn -B -DskipTests install`，再执行 `mvn -B verify -Pe2e -pl conduit-e2e`。
@@ -387,6 +394,7 @@
 **演示数据**
 - Flyway V4：4 租户 / 8 产品 / 174 设备 / 36 属性。按 code 与名称复用，升级不重复。种子设备的密钥是不可用的占位哈希，由模拟器重置。
 - 动态数据（在线状态、最新值、曲线）由模拟器生成。
+- Flyway V12：演示产品的服务定义（见「设备指令」）。
 
 **模拟器**
 
@@ -399,6 +407,46 @@
 - 按物模型规则生成，满足上下限与小数位；日曲线按系统时区。
 - 光伏模型（含 eday / etotal / pv / solar / 辐照度等测点）：功率按日照曲线，夜间为 0，并累加成日发电量。
 - 有多个功率测点时取最大的一个，不求和。
+
+#### 设备控制
+
+**设备指令**（V0.4-A1，`2026-11-25-conduit-v0.4a1-device-commands-design.md`，接入说明见 `docs/device-integration.md` 第 6 节）
+
+*协议*
+- 物模型「服务」`product_service`（V11）：标识 `^[A-Za-z][A-Za-z0-9_]{0,63}$`，产品内唯一；输入参数最多 16 个，类型与约束同属性；超时 5～60 秒，默认 10。
+- 下发 `conduit/{pk}/{dk}/down/service`，QoS 1，`{"id","service","params","ts","expiresAt"}`；`id` 为 `c-` + ULID，`expiresAt` = 下发时间 + 服务超时。
+- 回执 `conduit/{pk}/{dk}/up/reply`，QoS 1，`{"id","code","message","data"}`：0 成功、非 0 失败、`-1` 设备判定过期未执行；`message` ≤ 256 字符，`data` 为对象且 ≤ 4 KiB，均不得含 NUL。不合法进死信 `INVALID_REPLY`，按租户 + 设备 + id 找不到指令进 `UNKNOWN_COMMAND`。
+- 设备必须按 `id` 去重：transport 宕机后同一指令可能重发（宁可重发，不丢已提交的指令）。
+
+*下发*（`POST /api/v1/devices/{deviceKey}/commands`）
+- 顺序：设备范围（范围外 404）→ 停用 409 `DEVICE_DISABLED` → 不在线 409 `DEVICE_OFFLINE` → 服务不存在 404 → 参数不合格 400 → 同一设备未结束（PENDING / SENT）的指令达 5 条 409 `TOO_MANY_PENDING`。任一步失败都不建记录。只对在线设备下发，不排队、不能取消。
+- 事务内锁设备行、插入 PENDING，提交后写下行流（`MAXLEN ~ 100000`）；写流异常时无法确定是否已写入，记录保持 PENDING，返回 503 `COMMAND_DISPATCH_UNCERTAIN`，由清扫转为 TIMED_OUT。
+- 每条下发记一行 INFO（指令 id、设备、服务、操作人），不记参数值与回执 `data`。
+
+*transport 分发*（`DownlinkDispatcher`）
+- 消费组 `conduit-transport-down`，消费者名为 instanceId。本实例没有已连接的身份时不读也不认领；否则每轮先认领空闲 ≥ 10 秒的条目，再读新条目。
+- 轮流选一个已连接的身份发布，带 MQTT 5 消息过期间隔（剩余有效期向上取整，至少 1 秒）。PUBACK 成功报 SENT；无匹配订阅者报 NOT_SENT(`NO_SUBSCRIBER`)；已过期：首次投递报 NOT_SENT(`EXPIRED_BEFORE_SEND`)，认领来的报 UNKNOWN(`TAKEOVER_UNKNOWN`)——前一个实例可能已发出。
+- 发送报告 `COMMAND_DISPATCH` 写入上行流成功后才 ack 下行条目；发布异常或 10 秒无 PUBACK 不 ack，留给认领重试。格式不合法的下行条目记 ERROR、ack 后跳过。
+- 独立的单个守护线程，与合批提交器互不阻塞，循环捕获 `Throwable`。相位 `Integer.MAX_VALUE`，分配器为 `MAX_VALUE − 1`：停止时先停下发，再停适配器。
+
+*状态与改写*（原则：只有确定证据才判 NOT_SENT「确定没执行」，其余不确定一律 TIMED_OUT「结果未知」，之后更确定的证据可改写）
+- 终态 SUCCEEDED、FAILED、NOT_SENT；TIMED_OUT 是暂定终态。
+- 回执任何时候到达都改为 SUCCEEDED / FAILED；超时或 NOT_SENT 之后到达的标 `late_reply`，推翻 NOT_SENT 时记 WARN。
+- SENT 报告与 NOT_SENT 报告只改 PENDING 或「没有 `sent_at` 的 TIMED_OUT」；SENT 报告到达时已过期则直接记 TIMED_OUT 并填 `sent_at`。UNKNOWN 报告只把 PENDING 改为 TIMED_OUT。同一状态的重复报告与回执不改字段。
+- 状态更新是带源状态条件的乐观 UPDATE，最多 5 轮，仍失败抛可恢复异常，由流水线原地退避重试（不 ack）。回执按租户（取自身份缓存）+ 设备 + id 匹配，防止设备伪造他人指令 id。
+
+*清扫*（`CommandSweeper`，自带守护线程）
+- 每 2 秒：SENT 且已过期 → TIMED_OUT；PENDING 且过期超过宽限期（`conduit.command.dispatch-grace`，默认 30 秒）→ TIMED_OUT(`NO_DISPATCH_REPORT`)。清扫从不产生 NOT_SENT。
+- 记录保留 90 天，每天删除一次。经 `callAsSystemQuietly` 跨租户执行，单条条件语句，多实例并行安全。
+
+*权限与界面*
+- 下发 `device.command`，查询 `device.read`；服务定义读 `product.read`、写 `product.manage`。enforce 下范围外或无权一律 404（同重置密钥）；shadow 下按旧路径矩阵（租户管理员可下发，只读不可）。
+- 设备详情「控制」标签（`?tab=control`）：按参数定义生成表单，发送后每秒轮询该条直到终态（最长服务超时 + 5 秒）；指令记录中 TIMED_OUT 显示「结果未知」、NOT_SENT 显示「未下发」及原因。只读身份隐藏发送区。
+- 产品物模型分「属性 / 服务」子标签（`?model=properties|services`）。
+
+*演示*
+- V12 为演示产品补服务：智能水表 `setValve` / `selfTest`，光伏逆变器 `setPowerLimit`（INT 0～100 %）/ `diagnose`，两个三相电表演示产品 `selfTest`；按产品与标识存在即跳过。
+- 模拟器订阅 `down/service`，按 id 去重（LRU 1000 条），回执前随机延迟 200～800 毫秒；关阀后流量为 0，有功限值截顶功率；`selfTest` 回 `code = 2` 演示失败，`diagnose` 不回执演示结果未知；过期回 `-1`。
 
 #### 界面与总览
 
@@ -436,6 +484,7 @@
 *设备详情*
 - 信息卡 + 指标卡片：前 8 个数值测点画 1 小时迷你趋势线。
 - 点击卡片进入 `?tab=history&props=<标识>`。
+- 「控制」标签 `?tab=control` 下发指令，见「设备指令」。
 
 *外壳与品牌*
 - 应用外壳恰好一屏高，只有主区滚动；表格行高约 44px，1080p 屏下 10 行列表无需滚动。
@@ -509,7 +558,7 @@
 
 当前路线见 `docs/roadmap-saas.md`：V0.3 SaaS 基座与安全边界 → V0.4 设备生命周期与控制 → V0.5 规则引擎与告警 → V0.6 资产与仪表盘 → V0.7 开放平台 → V0.8 云原生与高可用 → V0.9 商业化 → V1.0 SaaS GA。
 
-V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog-v0.2.md`。
+V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子、A3 批量任务。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog-v0.2.md`。
 
 ### 1.4 SaaS 升级约束（规划）
 
@@ -600,6 +649,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-11-13：会话上限推广到全部部署包（队列 5 万、信箱 10000、开启强杀、堆 256MB），信箱改由 dev 文件统一定义；依据是独立部署按旧默认（信箱 1000）每秒 8,000 条即被强杀，改后零强杀（`2026-11-13-standalone-session-limits.md`）。分布式部署放到 V0.8 单独压测；断电后 InfluxDB 循环重启、总线截断丢数据、积压计数虚高记入 backlog。
 - 2026-11-19：**transport 身份池多活**实施，取代单活多备：所有实例同时工作，经 Redis 租约分摊 K = 64 个身份，按字典序位置精确配额（各实例相差不超过 1）；共享订阅分发改为 `round_robin`；transport zone 单连接会话队列 1.5 万（合计约 96 万条）；实例内合批写总线；K 只增不减；不支持新旧版本混跑（`2026-11-17-conduit-transport-multi-active-design.md`、`docs/test-reports/2026-11-19-transport-multi-active.md`）。
 - 2026-11-19（终审修复）：合批线程捕获 `Throwable` 并计数，Java 镜像 `ExitOnOutOfMemoryError`；身份启动失败改为按身份退避、由检查重新提交；非法 K 保持当前值；检测到旧选主键时不抢身份；回退到 K = 1 或旧版必须先清掉多出的会话（spec 第 8 节、两个部署包 README）。
+- 2026-11-25 V0.4-A1：单设备指令。物模型增加服务；下行走 server → 下行流 `conduit:stream:down` → transport → EMQX（方案 B，为以后的非 MQTT 适配器复用），回执沿上行链路；只有确定证据才判 NOT_SENT，其余为 TIMED_OUT（结果未知）且可被后到的证据改写；只对在线设备下发、不排队、不取消；授权跟随全局模式；清扫用 `callAsSystemQuietly`（跨租户 INFO 规则的唯一例外）。A2 影子、A3 批量另写 spec（`2026-11-25-conduit-v0.4a1-device-commands-design.md`、`docs/test-reports/2026-11-25-v0.4a1-device-commands.md`）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

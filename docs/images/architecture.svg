@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 714" role="img" aria-labelledby="title desc">
   <title id="title">Conduit 当前系统架构</title>
-  <desc id="desc">设备通过 MQTT 接入 EMQX。EMQX 同步调用 server 的鉴权回调。transport 多个实例同时工作，经 Redis 租约分摊身份池中的 64 个 MQTT 身份，以共享订阅分摊 EMQX 的投递，各实例把本实例全部连接的消息合批写入 Redis Streams；server 以多个消费者组成的消费组异步拉取，经解码和物模型校验后写入存储。Vue 前端调用同一 server 进程的 REST 接口。server 访问 PostgreSQL、InfluxDB 3 和 Redis，并通过可替换通知接口向 Mailpit 或正式 SMTP 服务发送邀请。PostgreSQL 保存租户组织、邀请与会话。图中存储连线为进程级访问关系。</desc>
+  <desc id="desc">设备通过 MQTT 接入 EMQX。EMQX 同步调用 server 的鉴权回调。transport 多个实例同时工作，经 Redis 租约分摊身份池中的 64 个 MQTT 身份，以共享订阅分摊 EMQX 的投递，各实例把本实例全部连接的消息合批写入 Redis Streams；server 以多个消费者组成的消费组异步拉取，经解码和物模型校验后写入存储。Vue 前端调用同一 server 进程的 REST 接口。server 访问 PostgreSQL、InfluxDB 3 和 Redis，并通过可替换通知接口向 Mailpit 或正式 SMTP 服务发送邀请。PostgreSQL 保存租户组织、指令记录、邀请与会话。设备指令下行：REST 接口校验后写指令记录，提交后写 Redis 下行流；transport 以消费组读取，经本实例已连接的身份以 QoS 1 发布给设备；transport 的发送报告与设备回执都沿上行链路回到流水线，由流水线更新指令状态。图中存储连线为进程级访问关系。</desc>
   <style>
     :root {
       --fg:#1a1a2e; --muted:#6b7280; --bg:#f8f9fc; --card:#ffffff; --border:#e2e8f0;
@@ -24,20 +24,29 @@
     .flow{fill:none;stroke:var(--b);stroke-width:2;stroke-linejoin:round}
     .control{fill:none;stroke:var(--p);stroke-width:2;stroke-dasharray:6 4;stroke-linejoin:round}
     .control-label{font-size:12px;fill:var(--p)}
+    .down{fill:none;stroke:var(--g);stroke-width:2;stroke-linejoin:round}
+    .down-label{font-size:12px;fill:var(--g)}
   </style>
   <defs>
     <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="var(--b)"/></marker>
     <marker id="control-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="var(--p)"/></marker>
+    <marker id="down-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="var(--g)"/></marker>
   </defs>
   <rect class="bg" width="1080" height="714"/>
   <text class="title" x="540" y="34" text-anchor="middle">Conduit · 当前已实现架构</text>
+  <line class="flow" x1="40" y1="50" x2="64" y2="50"/>
+  <text class="label" x="70" y="54">上行与数据</text>
+  <line class="control" x1="150" y1="50" x2="174" y2="50"/>
+  <text class="control-label" x="180" y="54">同步调用</text>
+  <line class="down" x1="248" y1="50" x2="272" y2="50"/>
+  <text class="down-label" x="278" y="54">指令下行</text>
 
   <rect class="box" x="40" y="70" width="260" height="68" rx="10"/>
   <text class="name" x="170" y="98" text-anchor="middle">设备 / 模拟器</text>
-  <text class="sub" x="170" y="120" text-anchor="middle">MQTT 上报 · 支持业务回执</text>
+  <text class="sub" x="170" y="120" text-anchor="middle">MQTT 上报 · 业务回执 · 接收指令</text>
   <rect class="box" x="780" y="70" width="260" height="68" rx="10"/>
   <text class="name" x="910" y="98" text-anchor="middle">Vue 前端（nginx）</text>
-  <text class="sub" x="910" y="120" text-anchor="middle">组织、产品、设备、租户与历史曲线</text>
+  <text class="sub" x="910" y="120" text-anchor="middle">组织、产品、设备控制、租户与历史曲线</text>
   <rect class="box" x="400" y="70" width="280" height="68" rx="10"/>
   <text class="name" x="540" y="98" text-anchor="middle">邮件通知通道</text>
   <text class="sub" x="540" y="120" text-anchor="middle">演示 Mailpit / 可替换 SMTP</text>
@@ -47,10 +56,10 @@
   <text class="sub" x="170" y="240" text-anchor="middle">MQTT 接入 · 内存持久会话</text>
   <rect class="box" x="40" y="310" width="260" height="68" rx="10"/>
   <text class="name" x="170" y="338" text-anchor="middle">conduit-transport × N</text>
-  <text class="sub" x="170" y="360" text-anchor="middle">身份池 64 · 多活</text>
+  <text class="sub" x="170" y="360" text-anchor="middle">身份池 64 · 多活 · 下发指令</text>
   <rect class="box" x="40" y="430" width="260" height="68" rx="10"/>
   <text class="name" x="170" y="458" text-anchor="middle">Redis Streams</text>
-  <text class="sub" x="170" y="480" text-anchor="middle">消费组 · 待确认认领 · 死信</text>
+  <text class="sub" x="170" y="480" text-anchor="middle">上行流 · 下行流 · 消费组 · 死信</text>
 
   <rect class="group" x="400" y="190" width="640" height="340" rx="12"/>
   <text class="name" x="420" y="220">conduit-server</text>
@@ -60,25 +69,33 @@
   <text class="sub" x="555" y="301" text-anchor="middle">/internal/mqtt/auth</text>
   <rect class="box" x="750" y="250" width="260" height="70" rx="10"/>
   <text class="name" x="880" y="278" text-anchor="middle">REST 接口</text>
-  <text class="sub" x="880" y="301" text-anchor="middle">鉴权 · 租户管理 · 业务查询</text>
+  <text class="sub" x="880" y="301" text-anchor="middle">鉴权 · 租户管理 · 业务查询 · 下发指令</text>
   <text class="sub" x="720" y="369" text-anchor="middle">同步控制入口与异步数据处理共享业务服务和存储</text>
   <rect class="box" x="430" y="430" width="580" height="70" rx="10"/>
   <text class="name" x="720" y="458" text-anchor="middle">② 异步数据流水线</text>
-  <text class="sub" x="720" y="481" text-anchor="middle">解码 → 物模型校验 → 写时序 / 最新值 → 确认消费</text>
+  <text class="sub" x="720" y="481" text-anchor="middle">解码 → 物模型校验 → 写时序 / 最新值 · 指令状态 → 确认消费</text>
 
-  <line class="flow" x1="170" y1="142" x2="170" y2="184" marker-end="url(#arrow)"/>
-  <text class="label" x="184" y="166">MQTT</text>
-  <line class="flow" x1="170" y1="262" x2="170" y2="304" marker-end="url(#arrow)"/>
-  <text class="label" x="184" y="286">内部监听器 · 共享订阅 × 64</text>
-  <line class="flow" x1="170" y1="382" x2="170" y2="424" marker-end="url(#arrow)"/>
-  <text class="label" x="184" y="406">实例内合批 XADD</text>
+  <line class="flow" x1="200" y1="142" x2="200" y2="184" marker-end="url(#arrow)"/>
+  <text class="label" x="212" y="166">MQTT 上报 · 回执</text>
+  <line class="flow" x1="200" y1="262" x2="200" y2="304" marker-end="url(#arrow)"/>
+  <text class="label" x="212" y="286">内部监听器 · 共享订阅</text>
+  <line class="flow" x1="200" y1="382" x2="200" y2="424" marker-end="url(#arrow)"/>
+  <text class="label" x="212" y="406">合批 XADD · 发送报告</text>
+  <line class="down" x1="140" y1="186" x2="140" y2="144" marker-end="url(#down-arrow)"/>
+  <text class="down-label" x="128" y="166" text-anchor="end">下发指令</text>
+  <line class="down" x1="140" y1="306" x2="140" y2="264" marker-end="url(#down-arrow)"/>
+  <text class="down-label" x="128" y="286" text-anchor="end">QoS 1 发布</text>
+  <line class="down" x1="140" y1="426" x2="140" y2="384" marker-end="url(#down-arrow)"/>
+  <text class="down-label" x="128" y="406" text-anchor="end">读下行流</text>
   <path class="control" d="M304 224 H360 V285 H424" marker-end="url(#control-arrow)"/>
   <text class="control-label" x="314" y="207">连接时鉴权</text>
   <path class="control" d="M910 142 V208 H880 V244" marker-end="url(#control-arrow)"/>
   <text class="control-label" x="924" y="170">/api</text>
   <path class="control" d="M640 186 V160 H540 V144" marker-end="url(#control-arrow)"/>
-  <line class="flow" x1="304" y1="465" x2="424" y2="465" marker-end="url(#arrow)"/>
-  <text class="label" x="352" y="450" text-anchor="middle">消费组 × 4</text>
+  <line class="flow" x1="304" y1="478" x2="424" y2="478" marker-end="url(#arrow)"/>
+  <text class="label" x="364" y="496" text-anchor="middle">消费组 × 4</text>
+  <path class="down" d="M990 324 V405 H360 V448 H306" marker-end="url(#down-arrow)"/>
+  <text class="down-label" x="620" y="397" text-anchor="middle">指令记录提交后 XADD 下行流</text>
 
   <path class="flow" d="M720 534 V570 H190 V604" marker-end="url(#arrow)"/>
   <path class="flow" d="M720 570 H540 V604" marker-end="url(#arrow)"/>
@@ -86,7 +103,7 @@
   <text class="label" x="732" y="555">server 进程的数据访问</text>
   <rect class="box" x="40" y="610" width="300" height="80" rx="10"/>
   <text class="name" x="190" y="640" text-anchor="middle">PostgreSQL</text>
-  <text class="sub" x="190" y="665" text-anchor="middle">租户 · 组织 · 设备 · 邀请 · 会话</text>
+  <text class="sub" x="190" y="665" text-anchor="middle">租户 · 组织 · 设备 · 指令 · 邀请 · 会话</text>
   <rect class="box" x="390" y="610" width="300" height="80" rx="10"/>
   <text class="name" x="540" y="640" text-anchor="middle">InfluxDB 3</text>
   <text class="sub" x="540" y="665" text-anchor="middle">遥测写入 · 历史查询与聚合</text>

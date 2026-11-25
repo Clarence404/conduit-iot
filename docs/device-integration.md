@@ -1,8 +1,8 @@
 # 设备接入指南
 
-本文说明一台设备从开通、连接到可靠数据上报的完整流程，以及对接时需要遵守的约定。内容对应 V0.2-R2 的实际实现。
+本文说明一台设备从开通、连接、可靠数据上报到接收平台指令的完整流程，以及对接时需要遵守的约定。上报部分对应 V0.2-R2，指令部分对应 V0.4-A1 的实际实现。
 
-管理 API 已增加项目/站点授权：创建或移动设备时，操作者必须具备目标站点内的 device.manage；建议显式传 `siteCode`（可选 `assetCode`）。未传站点时只在操作者有默认站点权限的兼容路径下成功。设备最新值、历史和密钥重置均先在 PostgreSQL 校验设备范围，无权返回404；MQTT 鉴权和设备上报仍按可信设备身份处理，不使用登录用户的数据范围，详见[授权说明](authorization.md)。
+管理 API 已增加项目/站点授权：创建或移动设备时，操作者必须具备目标站点内的 device.manage；建议显式传 `siteCode`（可选 `assetCode`）。未传站点时只在操作者有默认站点权限的兼容路径下成功。设备最新值、历史、密钥重置和指令下发 / 查询均先在 PostgreSQL 校验设备范围，无权返回404；MQTT 鉴权和设备上报仍按可信设备身份处理，不使用登录用户的数据范围，详见[授权说明](authorization.md)。
 
 ## 1. 整体流程
 
@@ -29,6 +29,8 @@ sequenceDiagram
 ![端到端可靠上报链路](images/reliable-uplink.svg)
 
 设备上下线不需要设备自己上报：EMQX 的连接、断开事件经 transport 进入同一条总线，由 server 更新在线状态。
+
+平台指令走反方向：server 写 Redis 下行流，transport 经自己的 MQTT 连接发给设备，设备的执行回执再沿上行链路回到 server，见第 6 节。
 
 ## 2. 准备：产品和设备
 
@@ -140,7 +142,109 @@ curl -s -X POST "$API/api/v1/devices" -H "Authorization: Bearer $TOKEN" \
 - 数据类型定义后不可修改；已经以浮点数写入过的测点请保持「浮点数」，定义为整数/枚举会与历史数据类型冲突（`FIELD_TYPE_CONFLICT`）。所有产品共用同一张时序表，同名测点在不同产品中也应使用相同类型。
 - 修改物模型立即生效（多实例部署时最多延迟 60 秒）。
 
-## 6. 对接示例
+## 6. 接收平台指令
+
+平台可以对**在线**设备调用产品物模型中定义的「服务」（在「产品详情 → 物模型 → 服务」中定义，最多 16 个输入参数，超时 5～60 秒）。设备离线或停用时平台直接拒绝下发，不排队。
+
+### 6.1 订阅与下发格式
+
+设备连接后订阅 `conduit/{productKey}/{deviceKey}/down/service`，QoS 1。平台以 QoS 1 发布，并带 MQTT 5 消息过期间隔（等于剩余有效期），设备刚离线时指令在 EMQX 会话里到期即丢弃，不会在设备很久之后上线时才送达。
+
+```json
+{ "id": "c-01JD3K9QZ7X4N2V8M5T6R1B0AC", "service": "setValve", "params": { "open": false }, "ts": 1764000000000, "expiresAt": 1764000010000 }
+```
+
+| 字段 | 含义 |
+|---|---|
+| `id` | 指令 id，`c-` 加 26 位 ULID，全局唯一 |
+| `service` | 服务标识 |
+| `params` | 输入参数，平台已按服务定义校验过类型、必填、上下限、小数位和枚举 |
+| `ts` | 平台下发时间（毫秒） |
+| `expiresAt` | 过期时间（毫秒），等于 `ts` 加服务超时 |
+
+设备必须遵守：
+
+- **按 `id` 去重**：同一 `id` 可能收到不止一次（transport 宕机后由其他实例重发）。已执行过的 `id` 不再执行，直接重发上次的回执。至少缓存最近一段时间（不短于最长超时 60 秒）的 `id` 与回执。
+- **过期不执行**：收到时已过 `expiresAt` 的指令不执行，回执 `code = -1`。设备时钟偏差大时应先校时。
+
+### 6.2 回执
+
+执行后向 `conduit/{productKey}/{deviceKey}/up/reply` 发布回执，QoS 1：
+
+```json
+{ "id": "c-01JD3K9QZ7X4N2V8M5T6R1B0AC", "code": 0, "message": "ok", "data": { "valve": "closed" } }
+```
+
+| 字段 | 规则 |
+|---|---|
+| `id` | 必填，原样带回下发的 `id`（1～64 字符） |
+| `code` | 必填整数：0 成功，非 0 失败，`-1` 表示设备判定已过期、未执行 |
+| `message` | 可选字符串，最长 256 字符 |
+| `data` | 可选 JSON 对象，序列化后不超过 4 KiB；平台原样保存与展示，不校验 |
+
+`id`、`message`、`data` 中不得含 NUL 字符（U+0000）。不合法的回执进死信 `INVALID_REPLY`，找不到对应指令（`id` 不属于本设备或已过保留期）进死信 `UNKNOWN_COMMAND`，两者都不改变指令状态。回执不会触发 `down/ack` 业务回执；收不到平台对它的确认是正常的，设备不需要为回执重发。
+
+### 6.3 平台侧状态
+
+| 状态 | 界面文字 | 含义 |
+|---|---|---|
+| `PENDING` / `SENT` | 待发送 / 已发送 | 平台已受理 / EMQX 已确认收到发布 |
+| `SUCCEEDED` / `FAILED` | 成功 / 失败 | 设备回执 `code = 0` / 非 0（含 `-1`） |
+| `NOT_SENT` | 未下发 | 确定没发出：发送前已过期（`EXPIRED_BEFORE_SEND`）或设备没有订阅下发 topic（`NO_SUBSCRIBER`） |
+| `TIMED_OUT` | 结果未知 | 到期没收到回执，设备可能执行了也可能没有；之后到达的回执仍会把它改为成功或失败，回执栏注明「超时后回执」 |
+
+因此「结果未知」不等于「没执行」，重试前应先确认设备状态，或依靠设备按 `id` 去重。指令记录保留 90 天，在设备详情的「控制」标签查看。
+
+### 6.4 示例（paho-mqtt 2.x）
+
+```python
+import json, time
+from collections import OrderedDict
+import paho.mqtt.client as mqtt
+
+HOST, PORT = "<docker-host>", 1883
+PRODUCT_KEY, DEVICE_KEY, SECRET = "<productKey>", "<deviceKey>", "<deviceSecret>"
+DOWN = f"conduit/{PRODUCT_KEY}/{DEVICE_KEY}/down/service"
+REPLY = f"conduit/{PRODUCT_KEY}/{DEVICE_KEY}/up/reply"
+handled = OrderedDict()                  # id -> 回执，最近 1000 条
+
+def execute(service, params):
+    if service == "setValve":
+        set_valve(params["open"])        # 设备自己的执行逻辑
+        return 0, "ok", {"valve": "open" if params["open"] else "closed"}
+    return 1, f"不支持的服务 {service}", None
+
+def on_message(client, userdata, message):
+    cmd = json.loads(message.payload)
+    reply = handled.get(cmd["id"])
+    if reply is None:                    # 第一次收到才执行
+        if int(time.time() * 1000) >= cmd["expiresAt"]:
+            code, msg, data = -1, "指令已过期，未执行", None
+        else:
+            code, msg, data = execute(cmd["service"], cmd.get("params", {}))
+        reply = {"id": cmd["id"], "code": code, "message": msg}
+        if data is not None:
+            reply["data"] = data
+        handled[cmd["id"]] = reply
+        if len(handled) > 1000:
+            handled.popitem(last=False)
+    client.publish(REPLY, json.dumps(reply), qos=1)
+
+client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=DEVICE_KEY)
+client.username_pw_set(DEVICE_KEY, SECRET)
+client.on_message = on_message
+client.connect(HOST, PORT, keepalive=60)
+client.subscribe(DOWN, qos=1)
+client.loop_forever()
+```
+
+`on_message` 在网络线程中执行，耗时的动作应放到工作线程，执行完再发回执。仓库模拟器 `conduit-simulator` 的 `CommandResponder` 是同样逻辑的 Java 参考实现（去重缓存 1000 条，回执前随机延迟 200～800 毫秒）。
+
+### 6.5 演示
+
+演示租户的产品已预置服务（Flyway V12）：智能水表 `setValve`（开关阀，关阀后上报的瞬时流量为 0）与 `selfTest`；光伏逆变器 `setPowerLimit`（0～100 %，之后功率按额定功率 × 百分比截顶）与 `diagnose`；两个三相电表演示产品的 `selfTest`。模拟器的 `selfTest` 固定回执失败（`code = 2`），`diagnose` 不回执，用于观察「失败」和「结果未知」。演示步骤与实测结果见 [`docs/test-reports/2026-11-25-v0.4a1-device-commands.md`](test-reports/2026-11-25-v0.4a1-device-commands.md)。
+
+## 7. 对接示例
 
 **命令行（mosquitto_pub）**
 
@@ -190,12 +294,12 @@ while True:
 
 仓库里的设备模拟器 `conduit-simulator` 是 Java 参考实现，使用 HiveMQ MQTT Client，支持业务回执、断线重连、超时重发与待确认队列背压。其待确认队列仅在内存中，不能直接照搬为生产设备的持久化方案。
 
-## 7. 核对结果
+## 8. 核对结果
 
 - **Web**：「设备」页能看到设备「在线」，「最后上报」时间在更新；进入设备详情，最新值表格每 5 秒刷新一次。
 - **API**：`GET /api/v1/devices/{deviceKey}/latest` 返回 `{deviceKey, values}`，`values` 每项为一个测点：`identifier`（测点标识）、`name`（物模型中的名称）、`value`、`ts`（采样时间）、`unit`、`decimals`、`enumLabel`（枚举值对应的名称）；测点在物模型中未定义时 `name`、`unit`、`decimals`、`enumLabel` 为 null。V0.1 中测点标识放在 `name` 字段，V0.2-A 起改为 `identifier`。
 
-## 8. 常见问题
+## 9. 常见问题
 
 **连接被拒绝（CONNACK 返回未授权）**
 
@@ -225,6 +329,8 @@ docker compose exec redis \
 | `FIELD_REJECTED` | 测点不符合物模型（部分剔除时原消息的合格测点已入库，见记录中的 `rejected`） |
 | `UNKNOWN_CODEC` | 产品配置的解码器不存在（例如部署回退后），整条消息未处理 |
 | `UNSUPPORTED_TYPE` | 发到了 `up/event`，暂不支持事件 |
+| `INVALID_REPLY` | 指令回执不合法：不是 JSON 对象、缺 `id`、`code` 不是整数、超长或含 NUL 字符，见 6.2 |
+| `UNKNOWN_COMMAND` | 指令回执的 `id` 找不到属于本设备的指令 |
 | `MALFORMED_ENVELOPE` | 总线上的消息缺少必要字段（平台内部问题，与设备 payload 无关） |
 | `PROCESSING_ERROR` | 平台内部处理异常，只影响这一条消息 |
 | `MAX_DELIVERY_EXCEEDED` | 同一条消息投递超过 5 次仍未处理成功 |
@@ -235,9 +341,10 @@ docker compose exec redis \
 
 PUBACK 不能证明消息已持久进入平台。设备继续保留本地副本，并在自己的回执超时后原样重发。Redis 或 transport 暂时不可用时也采用同一处理；收到业务回执后才可删除副本。
 
-## 9. 当前限制
+## 10. 当前限制
 
-- 只支持属性上报（`up/property`）；事件上报、下行命令、设备影子在后续版本提供。
+- 上行只支持属性上报（`up/property`）与指令回执（`up/reply`），事件上报尚未支持。
+- 指令只对在线设备下发，不排队、不能取消；离线设备的期望属性 / 设备影子见 V0.4-A2，批量下发见 V0.4-A3（[roadmap](roadmap-saas.md)）。
 - 未启用 TLS，凭证在网络中明文传输，只适合内网和演示环境。
 - 禁用设备不会立即断开它已有的 MQTT 连接，之后上报的数据会进入死信。
 - 只支持 MQTT 直连；HTTP、Modbus TCP 等协议计划在 V1.1 提供。

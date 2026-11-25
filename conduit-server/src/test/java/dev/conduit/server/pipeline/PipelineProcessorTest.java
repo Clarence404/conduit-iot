@@ -603,7 +603,8 @@ class PipelineProcessorTest {
     }
 
     @Test
-    void replyUpdateRetriesInPlaceWhenDatabaseIsDown() {
+    void replyUpdateIsNotRetriedInPlaceWhenDatabaseIsDown() {
+        // 不原地重试：该条不 ack、不进死信，留给认领重投；处理随即结束，不阻塞本 worker
         when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
         when(commands.applyReply(anyLong(), anyString(), any()))
                 .thenThrow(new CannotGetJdbcConnectionException("down"))
@@ -611,9 +612,65 @@ class PipelineProcessorTest {
 
         processor.process(List.of(reply("1-0", "d1", "{\"id\":\"c-1\",\"code\":1}")));
 
-        verify(commands, times(2)).applyReply(anyLong(), anyString(), any());
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(commands, times(1)).applyReply(anyLong(), anyString(), any());
+        verify(bus, never()).ack(anyString(), anyList());
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
+        assertThat(processed("command_reply")).isZero();
+    }
+
+    @Test
+    void databaseOutageOnCommandMessageDoesNotBlockPropertiesOfTheSameBatch() {
+        when(identities.find(anyString())).thenAnswer(i -> Optional.of(identity(i.getArgument(0))));
+        when(commands.applyReply(anyLong(), anyString(), any()))
+                .thenThrow(new CannotGetJdbcConnectionException("down"));
+        when(commands.applyDispatch(anyLong(), anyString(), any()))
+                .thenThrow(new DataAccessResourceFailureException("down"));
+
+        processor.process(List.of(
+                reply("1-0", "d1", "{\"id\":\"c-1\",\"code\":0}"),
+                delivery("2-0", "d2"),
+                dispatch("3-0", "d3", CommandDispatch.Outcome.SENT, null, 1L)));
+
+        // 属性照常写库并 ack；指令消息各只尝试一次，既不 ack 也不进死信
+        verify(writer, times(1)).write(argThat(l -> l.size() == 1));
+        verify(bus).ack(GROUP, List.of("2-0"));
+        verify(bus, times(1)).ack(anyString(), anyList());
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
+        verify(commands, times(1)).applyReply(anyLong(), anyString(), any());
+        verify(commands, times(1)).applyDispatch(anyLong(), anyString(), any());
+    }
+
+    @Test
+    void commandMessagesAreProcessedAfterThePropertyWriteAndAck() {
+        when(identities.find(anyString())).thenAnswer(i -> Optional.of(identity(i.getArgument(0))));
+        when(commands.applyReply(anyLong(), anyString(), any())).thenReturn(true);
+
+        processor.process(List.of(
+                reply("1-0", "d1", "{\"id\":\"c-1\",\"code\":0}"),
+                delivery("2-0", "d2")));
+
+        InOrder order = inOrder(writer, bus, commands);
+        order.verify(writer).write(anyList());
+        order.verify(bus).ack(GROUP, List.of("2-0"));
+        order.verify(commands).applyReply(anyLong(), anyString(), any());
+        order.verify(bus).ack(GROUP, List.of("1-0"));
+    }
+
+    @Test
+    void commandIdentityLookupFailureLeavesTheCommandUnackedWithoutBlockingProperties() {
+        // 只有指令消息的设备不在属性的批量预取里；它的身份查询遇可恢复错误时同样不原地重试
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        org.mockito.Mockito.doThrow(new CannotGetJdbcConnectionException("down"))
+                .when(identities).findAll(argThat(keys -> keys != null && keys.contains("d9")));
+
+        processor.process(List.of(
+                delivery("1-0", "d1"),
+                reply("2-0", "d9", "{\"id\":\"c-1\",\"code\":0}")));
+
+        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus, times(1)).ack(anyString(), anyList());
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
+        verify(commands, never()).applyReply(anyLong(), anyString(), any());
     }
 
     @Test
@@ -655,7 +712,7 @@ class PipelineProcessorTest {
     }
 
     @Test
-    void dispatchUpdateRetriesInPlaceWhenDatabaseIsDown() {
+    void dispatchUpdateIsNotRetriedInPlaceWhenDatabaseIsDown() {
         when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
         when(commands.applyDispatch(anyLong(), anyString(), any()))
                 .thenThrow(new DataAccessResourceFailureException("down"))
@@ -663,8 +720,24 @@ class PipelineProcessorTest {
 
         processor.process(List.of(dispatch("1-0", "d1", CommandDispatch.Outcome.SENT, null, 1L)));
 
-        verify(commands, times(2)).applyDispatch(anyLong(), anyString(), any());
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(commands, times(1)).applyDispatch(anyLong(), anyString(), any());
+        verify(bus, never()).ack(anyString(), anyList());
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
+    }
+
+    @Test
+    void redeliveredCommandIsAppliedOnceTheDatabaseIsBack() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        when(commands.applyDispatch(anyLong(), anyString(), any()))
+                .thenThrow(new DataAccessResourceFailureException("down"))
+                .thenReturn(true);
+        Delivery first = dispatch("1-0", "d1", CommandDispatch.Outcome.SENT, null, 1L);
+
+        processor.process(List.of(first));
+        processor.process(List.of(new Delivery("1-0", first.fields(), 2)));
+
+        verify(bus, times(1)).ack(GROUP, List.of("1-0"));
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
 
     @Test
@@ -679,29 +752,37 @@ class PipelineProcessorTest {
                 delivery("3-0", "d3"),
                 dispatch("4-0", "d4", CommandDispatch.Outcome.SENT, null, 1L)));
 
-        // 属性仍是一批、一次写入；身份仍是整批一次预取（含指令消息的设备）
+        // 属性仍是一批、一次写入；属性的身份整批一次预取，指令消息的设备在属性写完后另查一次
         verify(writer, times(1)).write(argThat(l -> l.size() == 2));
-        verify(identities, times(1)).findAll(argThat(keys -> keys.containsAll(List.of("d1", "d2", "d3", "d4"))));
-        verify(bus).ack(GROUP, List.of("2-0", "4-0"));
-        verify(bus).ack(GROUP, List.of("1-0", "3-0"));
+        verify(identities, times(1)).findAll(argThat(keys -> keys.size() == 2 && keys.containsAll(List.of("d1", "d3"))));
+        verify(identities, times(1)).findAll(argThat(keys -> keys.size() == 2 && keys.containsAll(List.of("d2", "d4"))));
+        InOrder order = inOrder(bus);
+        order.verify(bus).ack(GROUP, List.of("1-0", "3-0"));
+        order.verify(bus).ack(GROUP, List.of("2-0", "4-0"));
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
 
     @Test
-    void replyThatKeepsLosingTheRaceIsRetriedInPlaceAndNotAcked() {
+    void replyThatKeepsLosingTheRaceIsLeftUnackedForRedelivery() {
         when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
         when(commands.applyReply(anyLong(), anyString(), any()))
                 .thenThrow(new org.springframework.dao.OptimisticLockingFailureException("lost race"));
 
-        Thread.currentThread().interrupt();
-        try {
-            assertThatThrownBy(() -> processor.process(List.of(reply("1-0", "d1", "{\"id\":\"c-1\",\"code\":0}"))))
-                    .isInstanceOf(ProcessingAbortedException.class);
-        } finally {
-            Thread.interrupted();
-        }
+        processor.process(List.of(reply("1-0", "d1", "{\"id\":\"c-1\",\"code\":0}")));
 
+        verify(commands, times(1)).applyReply(anyLong(), anyString(), any());
         verify(bus, never()).ack(anyString(), anyList());
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
+    }
+
+    @Test
+    void unexpectedCommandFailureIsDeadLetteredAsProcessingError() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        when(commands.applyReply(anyLong(), anyString(), any())).thenThrow(new IllegalStateException("bug"));
+        Delivery d = reply("1-0", "d1", "{\"id\":\"c-1\",\"code\":0}");
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "PROCESSING_ERROR");
     }
 }

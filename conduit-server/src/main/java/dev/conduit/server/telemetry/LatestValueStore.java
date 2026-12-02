@@ -3,10 +3,10 @@ package dev.conduit.server.telemetry;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.ReturnType;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import dev.conduit.server.config.LuaScripts;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
@@ -26,10 +26,10 @@ import java.util.TreeMap;
 public class LatestValueStore {
 
     static final String LAST_FIELD = "__last";
-    private static final RedisScript<Long> UPDATE =
-            RedisScript.of(new ClassPathResource("redis/latest-update.lua"), Long.class);
-    /** 脚本文本缓存：ResourceScriptSource 每次取用都会重读 classpath 资源，而这是入库热路径。 */
+    /** 文本型脚本源（见 {@link LuaScripts}）：入库热路径按设备逐条取 SHA1，不能每次回 jar 检查资源。 */
+    private static final RedisScript<Long> UPDATE = LuaScripts.load("redis/latest-update.lua", Long.class);
     private static final byte[] SCRIPT_TEXT = UPDATE.getScriptAsString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    private static final String SCRIPT_SHA1 = UPDATE.getSha1();
 
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
@@ -99,7 +99,7 @@ public class LatestValueStore {
         redis.execute((RedisCallback<String>) c -> c.scriptingCommands().scriptLoad(SCRIPT_TEXT));
         List<Object> results = redis.executePipelined((RedisCallback<Object>) connection -> {
             for (byte[][] keysAndArgs : commands) {
-                connection.scriptingCommands().evalSha(UPDATE.getSha1(), ReturnType.INTEGER, 1, keysAndArgs);
+                connection.scriptingCommands().evalSha(SCRIPT_SHA1, ReturnType.INTEGER, 1, keysAndArgs);
             }
             return null;
         });

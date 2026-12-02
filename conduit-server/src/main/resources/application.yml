@@ -19,6 +19,14 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # 连接池只供阻塞命令（带 BLOCK 的 XREADGROUP）与事务借用专用连接，普通命令仍走共享连接。
+      # 无池时每次阻塞读都新建、关闭一条连接（实测轻载每秒约 31 条）。上限须大于流水线消费者数（conduit.pipeline.workers，默认 4）加重放任务。
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 16
+          min-idle: 0
+          max-wait: 2s
   mvc:
     problemdetails:
       enabled: true

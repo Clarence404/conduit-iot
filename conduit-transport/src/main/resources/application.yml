@@ -10,6 +10,14 @@ spring:
       port: ${REDIS_PORT:6379}
       # 身份租约续期依赖 Redis 及时返回：命令超时短于续期间隔，Redis 卡住时按续期失败处理（立即断开对应身份的 MQTT 连接）
       timeout: 2s
+      # 连接池只供阻塞命令（带 BLOCK 的 XREADGROUP）与事务借用专用连接，普通命令仍走共享连接。
+      # 无池时每次阻塞读都新建、关闭一条连接（实测轻载每秒约 31 条）。transport 只有下行分发一个阻塞读者。
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 0
+          max-wait: 2s
 
 conduit:
   transport:

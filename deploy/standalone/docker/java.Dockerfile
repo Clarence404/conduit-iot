@@ -34,4 +34,6 @@ WORKDIR /app
 COPY --from=app /out/app.jar app.jar
 # ExitOnOutOfMemoryError：OOM 后进程处于不可预测状态（如 transport 合批线程死亡后不再 ACK 而健康仍为 UP），
 # 直接退出，由 compose 的 restart: unless-stopped（simulator 为 on-failure）重新拉起
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/app.jar"]
+# UseG1GC：容器内存上限低于 1792MB（server 1500m、transport 512m）时 JVM 不视为服务器级机器，默认选 SerialGC，
+# 单线程停顿收集会让流水线与合批线程整体停顿；显式指定 G1
+ENTRYPOINT ["java", "-XX:+UseG1GC", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/app.jar"]

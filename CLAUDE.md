@@ -529,7 +529,7 @@
 
 *镜像*
 - 构建上下文为仓库根目录：`java.Dockerfile`（`eclipse-temurin:21.0.6_7-jre`）与 `web.Dockerfile`（`nginx:1.27.4-alpine`）。
-- Java 服务一律带 `-XX:+UseG1GC`：容器内存上限低于 1792MB 时 JVM 默认选 SerialGC，8,000 条/秒下 server Full GC 单次最长 7.2 秒（2026-12-02 实测）。
+- Java 服务一律带 `-XX:+UseG1GC`：容器内存上限低于 1792MB 时 JVM 默认选 SerialGC，8,000 条/秒下 server Full GC 单次最长 7.2 秒（2026-12-02 实测）。最大堆取容器上限的 60%（`MaxRAMPercentage=60`）：G1 的堆外开销更大，75% 时 server 与 transport 压测中反复触达内存上限。
 - server 与 transport 启用 Lettuce 连接池（`commons-pool2`，server 16、transport 8）：带 BLOCK 的 `XREADGROUP` 用专用连接，无池时每次新建、关闭一条 Redis 连接。
 - Java 服务一律带 `-XX:+ExitOnOutOfMemoryError`：OOM 后进程状态不可信，直接退出，由 `restart: unless-stopped`（模拟器为 `on-failure`）拉起。
 - `BUILD_FROM=prebuilt|source` 选择预编译产物或源码构建。

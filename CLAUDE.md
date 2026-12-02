@@ -525,7 +525,7 @@
 *`deploy/standalone`*
 - 以 `extends` 引用 dev 的服务；其 `.env` 含 dev 的全部必填变量，`CONDUIT_AUTH_URL=http://conduit-server:8080`。
 - 应用服务：conduit-server、两个同时工作的 transport（服务名 `conduit-transport` / `conduit-transport-2`，YAML 锚点复用，共享身份池 `TRANSPORT_POOL_SIZE`）、conduit-web、模拟器、Mailpit。
-- Java 服务设容器内存上限：server 1500m、transport 512m、simulator 384m；InfluxDB 2g。
+- Java 服务设容器内存上限：server 1500m、transport 512m、simulator 384m；InfluxDB 4g（`INFLUX_MEM_LIMIT`，dev 编排缺省仍为 2g）。InfluxDB 写缓冲超过内存上限一半即强制快照、期间写入超时，2g 时 2.5 万台断网补传积压 60～90 万条并丢数（2026-12-02 实测）。
 
 *镜像*
 - 构建上下文为仓库根目录：`java.Dockerfile`（`eclipse-temurin:21.0.6_7-jre`）与 `web.Dockerfile`（`nginx:1.27.4-alpine`）。
@@ -657,6 +657,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 
 - 2026-12-02：Java 镜像显式 G1，server / transport 启用 Lettuce 连接池；8,000 条/秒由不合格变为合格。K 对照：K = 16 / 8 四轮全部合格且 CPU 更低，K = 64 三轮一轮因 EMQX 调度器过载掉线；默认 K 的决定见下一条（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md`）。
 - 2026-12-02：transport 默认 K 由 64 改为 16，zone `transport` 单连接队列由 1.5 万改为 6 万（总缓冲仍约 96 万条）；依据：拆分部署 8,000 台 × 1 条/秒，K = 16 两轮合格（p99 43 / 32 毫秒），K = 64 三轮一轮因 EMQX 调度器过载掉线 415 台；2.5 万台断网 5 分钟补传，K = 16 零丢弃、零掉线、p99 3,120 毫秒、重连 CONNACK p99 1,256 毫秒，K = 64 丢弃 4 条、掉线 12 台、p99 11,004 毫秒、CONNACK p99 28,119 毫秒，两者仍因 p99 > 1000 毫秒不合格；真实画像 2.5 万台 K = 16 合格。不取 K = 8：K = 16 给 transport 实例横向扩展留更多余量（每个实例至少要一个身份，存活实例数超过 K × 0.5 即告警）。已有部署的 Redis 键 `conduit:transport:pool-size` 优先且只增不减，保持 64 无害；改为 16 需重建 EMQX 并删除该键，步骤见两个部署包 README（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md` 第 10 节）。
+- 2026-12-02：独立与拆分部署包的 InfluxDB 内存上限默认由 2g 改为 4g，因强制快照阈值为上限的一半，2g 时补传洪峰触发强制快照、写入超时并丢数；4g 下零次（报告第 9、10 节）。已部署环境需手动改 `.env` 并重建 influxdb。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

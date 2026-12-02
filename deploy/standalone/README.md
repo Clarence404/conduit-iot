@@ -86,6 +86,8 @@ EMQX 要重建，设备会断开重连，选设备流量低的时候做。
 
 ## 从 K = 64 改为 16（2026-12-02 之前的部署）
 
+另：2026-12-02 起部署包的 InfluxDB 内存上限默认 4g（原 2g）。旧部署在 `.env` 设 `INFLUX_MEM_LIMIT=4g` 后执行 `docker compose up -d influxdb`（部署目录），回读 `docker inspect conduit-influxdb --format '{{.HostConfig.Memory}}'` 为 4294967296。与改 K 无依赖，可单独做。
+
 2026-12-02 起默认 K 为 16、zone `transport` 单连接队列为 6 万（依据 `docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md` 第 10 节）。
 已有部署不受影响：Redis 键 `conduit:transport:pool-size` 优先于 `.env`，且 K 只增不减，继续用 64 是安全的。
 要改成 16 就必须清掉多出的会话（运行中不支持缩小 K），选设备流量低的时候做：

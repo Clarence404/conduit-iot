@@ -38,9 +38,9 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 ### transport 身份池多活、共享订阅与内存持久会话
 
 - EMQX 使用**内存**持久会话（磁盘持久会话 `durable_sessions` 已关闭：压测证明它在积压下会静默楔死，恢复只能丢弃会话与积压，见 `docs/test-reports/2026-10-28-emqx-durable-session-wedge.md`）。
-- **身份池多活**：所有 transport 实例同时工作，共享 K 个 MQTT 身份（默认 64，`TRANSPORT_POOL_SIZE`；clientId 为 `conduit-transport`、`conduit-transport-1` … `conduit-transport-{K-1}`）。每个身份是一条 `cleanStart=false`、会话保留 86400 秒的连接，以**共享订阅** `$share/conduit-transport/conduit/+/+/up/#` 分摊 EMQX 的投递（订阅选项 `retainHandling=DO_NOT_SEND`，重连时不重放保留消息），分发策略 `round_robin`（下游不依赖顺序）。原因：EMQX 每条连接由一个单核封顶的 Erlang 进程负责，单连接时全平台上行挤过同一个进程，约 9,000 条/秒即顶满。
+- **身份池多活**：所有 transport 实例同时工作，共享 K 个 MQTT 身份（默认 16，`TRANSPORT_POOL_SIZE`；clientId 为 `conduit-transport`、`conduit-transport-1` … `conduit-transport-{K-1}`）。每个身份是一条 `cleanStart=false`、会话保留 86400 秒的连接，以**共享订阅** `$share/conduit-transport/conduit/+/+/up/#` 分摊 EMQX 的投递（订阅选项 `retainHandling=DO_NOT_SEND`，重连时不重放保留消息），分发策略 `round_robin`（下游不依赖顺序）。原因：EMQX 每条连接由一个单核封顶的 Erlang 进程负责，单连接时全平台上行挤过同一个进程，约 9,000 条/秒即顶满。
 - 身份分配：实例经 Redis 租约 `conduit:transport:id:{i}`（值为实例 id，15 秒过期、每 5 秒续期）持有身份，在 `conduit:transport:members` 中心跳；每 2 秒按存活实例的字典序位置计算配额（合计恰为 K，各实例相差不超过 1），不足则抢占、超出且成员连续 10 秒不变则每次让出一个。续期失败立即断开该身份；实例宕机后其身份约 15～17 秒后由其他实例接管同一会话，期间消息排在 EMQX 会话队列，重连后补发。K 存在 Redis `conduit:transport:pool-size`，在线调大用 `redis-cli SET`，只增不减；`TRANSPORT_POOL_SIZE=1` 退回单连接普通订阅。新旧版本不能混跑，升级时先停全部旧实例。详见 [spec](docs/superpowers/specs/2026-11-17-conduit-transport-multi-active-design.md) 与 `deploy/split/README.md`。
-- 内部监听器：transport 连 EMQX 只供它使用的 `tcp:internal`（1884，zone `transport`：信箱 20 万、单连接会话队列 1.5 万，64 个身份合计约 96 万条缓冲，堆上限不变；server 拒绝设备连它）。持有身份 0 的实例订阅上下线事件，并在从单连接升级时退订旧的非共享订阅。
+- 内部监听器：transport 连 EMQX 只供它使用的 `tcp:internal`（1884，zone `transport`：信箱 20 万、单连接会话队列 6 万，16 个身份合计约 96 万条缓冲，堆上限不变；server 拒绝设备连它）。持有身份 0 的实例订阅上下线事件，并在从单连接升级时退订旧的非共享订阅。
 - 微批与监控：每个实例把本实例全部连接的消息合成微批一次写入 Redis 总线，写入成功后各连接再回 PUBACK（`conduit.transport.mqtt.batch-size` 不得大于 EMQX `mqtt.max_inflight`，且窗口应为批的若干倍，默认 64 / 512）。各实例经 EMQX REST API（只读 API key，`.env` 必填 `CONDUIT_EMQX_API_KEY` / `CONDUIT_EMQX_API_SECRET`）只轮询自己持有的会话，仅「投递停滞」使健康检查为 DOWN。本地开发需在 `application-local.yml` 设 `conduit.transport.monitor.enabled: false`。
 - 健康检查：transport（端口 8081）的 `GET /actuator/health` 在 `components.allocation.details` 中显示 `instanceId`、`held`（持有身份数）、`members`（存活实例数）、`poolSize`（K）与 `connected`；持有的身份全部已连接且订阅获批时为 UP，未持有身份的实例也是 UP。
 - 独立部署包与拆分部署包起两个同时工作的 transport，都配置 `stop_grace_period: 20s`，以便正常停止时释放身份租约；开发时 IDE 中一个 transport 持有全部身份。
@@ -300,7 +300,7 @@ cd conduit-ui && npm install && npm test && npm run dev
 提示：
 
 - 开发机上首次运行 server 时，Windows 防火墙或 Java 网络提示会询问是否允许 Java 接受入站连接，需要选择允许，否则 EMQX 无法回调 `http://<dev-host>:8080` 的鉴权接口，设备和 transport 连不上。
-- 本地只有一个 transport 时它持有全部身份（`http://localhost:8081/actuator/health` 中 `held` 等于 `poolSize`）。默认 K = 64 会开 64 条连接，本地建议在 `application-local.yml` 设 `conduit.transport.mqtt.connections: 4`（同时决定初始 K）；开发 Redis 中已有的 `conduit:transport:pool-size` 只增不减，比本地值大时先 `redis-cli DEL conduit:transport:pool-size`。不要在 `application-local.yml` 中覆盖 `client-id` 或 `session-expiry-seconds`：固定 clientId 与 86400 秒的会话保留让 EMQX 在 transport 停止期间把消息存在内存会话队列中，重启后补发。transport 被强制结束时身份租约最长 15 秒后过期，期间新进程等待接管，数据仍在 EMQX 中。
+- 本地只有一个 transport 时它持有全部身份（`http://localhost:8081/actuator/health` 中 `held` 等于 `poolSize`）。默认 K = 16 会开 16 条连接，本地建议在 `application-local.yml` 设 `conduit.transport.mqtt.connections: 4`（同时决定初始 K）；开发 Redis 中已有的 `conduit:transport:pool-size` 只增不减，比本地值大时先 `redis-cli DEL conduit:transport:pool-size`。不要在 `application-local.yml` 中覆盖 `client-id` 或 `session-expiry-seconds`：固定 clientId 与 86400 秒的会话保留让 EMQX 在 transport 停止期间把消息存在内存会话队列中，重启后补发。transport 被强制结束时身份租约最长 15 秒后过期，期间新进程等待接管，数据仍在 EMQX 中。
 - 本地模拟器默认使用演示产品「三相电表（演示）」。开发时 Docker 宿主机上不再运行模拟器，不会有两份模拟器争用同一产品的设备密钥，原先「不要用演示产品名」的警告已作废。
 
 #### IDE 配置
@@ -357,7 +357,7 @@ cd conduit-ui && npm install && npm test && npm run dev
          port: 1884   # 内部监听器，只许 transport
          username: <TRANSPORT_MQTT_USERNAME>
          password: <TRANSPORT_MQTT_PASSWORD>
-         connections: 4   # 身份池 K，同时决定 allocation.initial-pool-size；本地取小值，部署默认 64
+         connections: 4   # 身份池 K，同时决定 allocation.initial-pool-size；本地取小值，部署默认 16
        monitor:
          enabled: false   # 本地不配 EMQX API key
    ```
@@ -403,7 +403,7 @@ cd conduit-ui && npm install && npm test && npm run dev
 
 ## 端到端测试：故障场景不丢数据
 
-`conduit-e2e`（`-Pe2e` 时才参与构建）在完全独立的临时环境中验证故障与 transport 扩缩容下数据不丢。Testcontainers 在 Docker 宿主机上起 PostgreSQL 16.8、Redis 7.4.2、InfluxDB 3.12.0-core，以及 EMQX 5.10.5（端口随机，与 `conduit` 开发环境互不影响）；测试机本地以 jar 启动 1 个 server 与 3 个 transport，3 个 transport 按身份池多活同时工作（初始 K = 16，比部署默认 64 小，缩短再平衡时间）。场景 1～9 新建产品「e2e 场景 N 电表」与 10 台设备，每台发送 50 条（场景 6 为 200 条），发送中途注入故障；场景 10 验证设备指令：
+`conduit-e2e`（`-Pe2e` 时才参与构建）在完全独立的临时环境中验证故障与 transport 扩缩容下数据不丢。Testcontainers 在 Docker 宿主机上起 PostgreSQL 16.8、Redis 7.4.2、InfluxDB 3.12.0-core，以及 EMQX 5.10.5（端口随机，与 `conduit` 开发环境互不影响）；测试机本地以 jar 启动 1 个 server 与 3 个 transport，3 个 transport 按身份池多活同时工作（初始 K = 16，与部署默认一致）。场景 1～9 新建产品「e2e 场景 N 电表」与 10 台设备，每台发送 50 条（场景 6 为 200 条），发送中途注入故障；场景 10 验证设备指令：
 
 | 场景 | 故障 | 验证的机制 |
 |---|---|---|
@@ -453,5 +453,5 @@ InfluxDB 3 Core 的写入响应不代表数据已落盘（`object_store` 的本�
 
 - 物模型缓存为进程内缓存：多实例部署时，修改物模型最多 60 秒后在其他实例生效。
 - 未启用 TLS；凭证均为演示用途。
-- transport 离线或 Redis 不可用期间，消息排在 EMQX 内存持久会话的队列中（zone `transport` 的 `EMQX_TRANSPORT_MAX_MQUEUE_LEN`，默认每个身份 1.5 万条），溢出即丢并计入 `dropped_msgs`，EMQX 重启则未投递消息丢失，不带 `id` 的设备无端到端保证；transport 实例宕机到其身份被接手（约 15～17 秒）期间，该实例那一份消息也排在这里。
+- transport 离线或 Redis 不可用期间，消息排在 EMQX 内存持久会话的队列中（zone `transport` 的 `EMQX_TRANSPORT_MAX_MQUEUE_LEN`，默认每个身份 6 万条），溢出即丢并计入 `dropped_msgs`，EMQX 重启则未投递消息丢失，不带 `id` 的设备无端到端保证；transport 实例宕机到其身份被接手（约 15～17 秒）期间，该实例那一份消息也排在这里。
 - 死信只能通过 `redis-cli XRANGE conduit:stream:dead - +` 查看。

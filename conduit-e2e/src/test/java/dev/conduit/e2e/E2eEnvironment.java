@@ -47,7 +47,7 @@ import static org.awaitility.Awaitility.await;
 /**
  * e2e 的独立临时环境：Testcontainers 在 Docker 宿主机上起 PostgreSQL / Redis / InfluxDB / EMQX（内存持久会话、单节点，
  * 鉴权回调指向 E2E_DEV_HOST 上的 server），测试机本地以 jar 启动 1 个 server 与 3 个 transport 连接它们。
- * 3 个 transport 同时工作，按 Redis 租约分摊身份池（初始 K = {@value #INITIAL_POOL_SIZE}，比部署默认 64 小，缩短再平衡时间）。
+ * 3 个 transport 同时工作，按 Redis 租约分摊身份池（初始 K = {@value #INITIAL_POOL_SIZE}，与部署默认一致）。
  * 提供故障注入（强制结束 / 正常停止进程、重启 EMQX 容器、在线调大 K）与检查（InfluxDB 计数、死信、待确认数、身份分配）。
  * 口令与 token 每次运行随机生成，只存在于内存与子进程环境变量中；结束时进程与容器全部清理。
  */
@@ -227,9 +227,9 @@ final class E2eEnvironment implements AutoCloseable {
                     .withEnv("EMQX_MQTT__MAX_MQUEUE_LEN", "100000")
                     .withEnv("EMQX_MQTT__MAX_INFLIGHT", "512")
                     .withEnv("EMQX_FORCE_SHUTDOWN__MAX_HEAP_SIZE", "256MB")
-                    // transport 专用 zone：与部署编排默认值一致（信箱 20 万、单连接会话队列 1.5 万，64 × 1.5 万 ≈ 96 万）
+                    // transport 专用 zone：与部署编排默认值一致（信箱 20 万、单连接会话队列 6 万，16 × 6 万 ≈ 96 万）
                     .withEnv("EMQX_ZONES__TRANSPORT__FORCE_SHUTDOWN__MAX_MAILBOX_SIZE", "200000")
-                    .withEnv("EMQX_ZONES__TRANSPORT__MQTT__MAX_MQUEUE_LEN", "15000")
+                    .withEnv("EMQX_ZONES__TRANSPORT__MQTT__MAX_MQUEUE_LEN", "60000")
                     // 共享订阅轮询分发（下游不依赖顺序）；键在 mqtt 下，与部署编排一致
                     .withEnv("EMQX_MQTT__SHARED_SUBSCRIPTION_STRATEGY", "round_robin")
                     .withEnv("EMQX_CLUSTER__DISCOVERY_STRATEGY", "singleton")

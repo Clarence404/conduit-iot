@@ -4,10 +4,14 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.redis.connection.RedisStringCommands;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.types.Expiration;
 import org.springframework.stereotype.Component;
 
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.HashMap;
@@ -98,6 +102,33 @@ public class DeviceIdentityCache {
         } catch (JsonProcessingException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /**
+     * 批量写入缓存，每条都设 5 分钟 TTL，一次 pipeline 提交（流水线批量回源后回填用）。空集合不发命令。
+     *
+     * @throws org.springframework.dao.DataAccessException Redis 不可用
+     */
+    public void putAll(Collection<DeviceIdentity> identities) {
+        if (identities.isEmpty()) {
+            return;
+        }
+        Map<String, String> values = new HashMap<>();
+        for (DeviceIdentity identity : identities) {
+            try {
+                values.put(key(identity.deviceKey()), objectMapper.writeValueAsString(identity));
+            } catch (JsonProcessingException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        redis.executePipelined((RedisCallback<Object>) connection -> {
+            for (Map.Entry<String, String> e : values.entrySet()) {
+                connection.stringCommands().set(e.getKey().getBytes(StandardCharsets.UTF_8),
+                        e.getValue().getBytes(StandardCharsets.UTF_8),
+                        Expiration.from(TTL), RedisStringCommands.SetOption.upsert());
+            }
+            return null;
+        });
     }
 
     /**

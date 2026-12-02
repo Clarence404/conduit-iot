@@ -41,7 +41,7 @@ cp .env.example .env
 docker compose up -d
 docker exec conduit-emqx emqx ctl status            # 运行中
 docker exec conduit-emqx emqx ctl conf show mqtt    # 回读：max_inflight = 1024、max_mqueue_len = 50000、shared_subscription_strategy = round_robin
-docker exec conduit-emqx emqx ctl conf show zones   # 回读：transport zone 的 max_mqueue_len = 15000、max_mailbox_size = 200000
+docker exec conduit-emqx emqx ctl conf show zones   # 回读：transport zone 的 max_mqueue_len = 60000、max_mailbox_size = 200000
 ```
 
 配置模板与 ACL 从 `deploy/dev/emqx/` 只读挂载，需对容器内 emqx 用户（uid 1000）可读（`chmod -R a+r deploy`）。
@@ -68,11 +68,11 @@ docker compose --profile metrics up -d          # 可选：观测栈
 ### 3. 验证
 
 ```bash
-# 应用主机：两个 transport 都已连上远端 EMQX（allocation.connected = true），held 之和为 poolSize（默认 64）、各约一半
+# 应用主机：两个 transport 都已连上远端 EMQX（allocation.connected = true），held 之和为 poolSize（默认 16）、各约一半
 for c in conduit-transport-1 conduit-transport-2; do
   docker exec $c bash -c 'exec 3<>/dev/tcp/127.0.0.1/8081; printf "GET /actuator/health HTTP/1.0\r\n\r\n" >&3; cat <&3' | tail -1
 done
-# EMQX 主机：transport 的 64 个共享订阅（都在 tcp:internal 上）与模拟器设备都在
+# EMQX 主机：transport 的 16 个共享订阅（都在 tcp:internal 上）与模拟器设备都在
 docker exec conduit-emqx emqx ctl broker stats | grep -E "^connections.count|subscriptions.shared.count"
 ```
 
@@ -88,7 +88,7 @@ for i in '' -1 -2 -3; do docker exec conduit-emqx emqx ctl clients kick conduit-
 
 ### 5. 从单活多备升级到身份池多活（2026-11-19）
 
-新版 transport 的两个实例同时工作，经 Redis 租约分摊 64 个 MQTT 身份（原来只有主实例连 8 条）。旧版靠选主锁持有全部身份，
+新版 transport 的两个实例同时工作，经 Redis 租约分摊 MQTT 身份（原来只有主实例连 8 条；默认 K = 16，2026-12-02 之前为 64）。旧版靠选主锁持有全部身份，
 **新旧版本不能混跑**，否则会互相踢掉对方的连接。设计见
 [`2026-11-17-conduit-transport-multi-active-design.md`](../../docs/superpowers/specs/2026-11-17-conduit-transport-multi-active-design.md)。
 停机空档内的消息排在 EMQX 会话队列中，选设备流量低的时候做。
@@ -100,14 +100,14 @@ for i in '' -1 -2 -3; do docker exec conduit-emqx emqx ctl clients kick conduit-
    docker compose stop conduit-transport conduit-transport-2
    ```
 
-2. EMQX 主机：`.env` 按新的 `.env.example` 设 `EMQX_TRANSPORT_MAX_MQUEUE_LEN=15000`、`EMQX_SHARED_SUBSCRIPTION_STRATEGY=round_robin`，重建 EMQX 并回读。
+2. EMQX 主机：`.env` 按新的 `.env.example` 设 `EMQX_TRANSPORT_MAX_MQUEUE_LEN=60000`、`EMQX_SHARED_SUBSCRIPTION_STRATEGY=round_robin`，重建 EMQX 并回读。
    重建会断开设备，内存会话不跨重建保留。
 
    ```bash
    cd deploy/split/emqx
    docker compose up -d --force-recreate emqx
    docker exec conduit-emqx emqx ctl conf show mqtt  | grep shared_subscription_strategy   # round_robin
-   docker exec conduit-emqx emqx ctl conf show zones | grep -A3 max_mqueue_len             # transport zone 为 15000
+   docker exec conduit-emqx emqx ctl conf show zones | grep -A3 max_mqueue_len             # transport zone 为 60000
    ```
 
 3. EMQX 主机：丢弃 8 个旧会话（旧会话的队列上限在创建时固定；第 2 步若已重建 EMQX，会话已不存在，命令报 not found 可忽略）。
@@ -116,7 +116,7 @@ for i in '' -1 -2 -3; do docker exec conduit-emqx emqx ctl clients kick conduit-
    for i in '' -1 -2 -3 -4 -5 -6 -7; do docker exec conduit-emqx emqx ctl clients kick conduit-transport$i; done
    ```
 
-4. 应用主机：换上新版产物（`deploy/package.sh` 打的包或新检出），`.env` 设 `TRANSPORT_POOL_SIZE=64`，删除旧的 `TRANSPORT_MQTT_CONNECTIONS`。
+4. 应用主机：换上新版产物（`deploy/package.sh` 打的包或新检出），`.env` 设 `TRANSPORT_POOL_SIZE=16`，删除旧的 `TRANSPORT_MQTT_CONNECTIONS`。
    新版检测到旧选主键 `conduit:transport:leader` 时不会抢身份（每分钟记一次 ERROR），直到旧实例全部停止且该键过期（TTL 15 秒）；
    这是防止新旧混跑的保护，看到该 ERROR 先确认旧实例确已全部停止。旧实例全部停止后若 `redis-cli TTL conduit:transport:leader` 返回 -1（键没有过期时间，例如手工写入），直接 `DEL` 该键。启动两个 transport：
 
@@ -124,13 +124,13 @@ for i in '' -1 -2 -3; do docker exec conduit-emqx emqx ctl clients kick conduit-
    docker compose up -d --build conduit-transport conduit-transport-2
    ```
 
-5. 回读：两个实例的 `held` 之和为 64、各 32，`members` 为 2，`poolSize` 为 64；EMQX 共享订阅数为 64。
+5. 回读：两个实例的 `held` 之和为 16、各 8，`members` 为 2，`poolSize` 为 16；EMQX 共享订阅数为 16。
 
    ```bash
    for c in conduit-transport-1 conduit-transport-2; do
      docker exec $c bash -c 'exec 3<>/dev/tcp/127.0.0.1/8081; printf "GET /actuator/health HTTP/1.0\r\n\r\n" >&3; cat <&3' | tail -1
    done
-   docker exec conduit-redis redis-cli GET conduit:transport:pool-size                        # 64
+   docker exec conduit-redis redis-cli GET conduit:transport:pool-size                        # 16
    docker exec conduit-emqx emqx ctl broker stats | grep subscriptions.shared.count            # EMQX 主机执行
    ```
 
@@ -139,7 +139,7 @@ for i in '' -1 -2 -3; do docker exec conduit-emqx emqx ctl clients kick conduit-
 实例数超过 K × 0.5 时 transport 记 WARN，提示调大 K。K 存在 Redis，只能调大，不需要重启：
 
 1. 先按「新 K × `EMQX_TRANSPORT_MAX_MQUEUE_LEN` × 每条 1.9～5.4 KB」估算全部积压时 EMQX 占用的内存，核对 EMQX 主机内存；需要时同步调小单连接队列，保持总量不变。
-   每条的占用取实测值：1.9 KB 是 2026-11-12 压测中 30 秒采样的最大值（`docs/test-reports/2026-11-12-stress-to-failure.md`）；5.4 KB 是 2026-10-28 队列填满 10 万条、会话进程堆达 513 MB 被强杀时的折合值，当时载荷仅约 60 字节（`docs/test-reports/2026-10-28-capacity-and-bottleneck.md`）。载荷更大时占用更多。默认 64 × 1.5 万条约需 1.7～4.9 GB。
+   每条的占用取实测值：1.9 KB 是 2026-11-12 压测中 30 秒采样的最大值（`docs/test-reports/2026-11-12-stress-to-failure.md`）；5.4 KB 是 2026-10-28 队列填满 10 万条、会话进程堆达 513 MB 被强杀时的折合值，当时载荷仅约 60 字节（`docs/test-reports/2026-10-28-capacity-and-bottleneck.md`）。载荷更大时占用更多。默认 16 × 6 万条约需 1.7～4.9 GB。
 2. 写入新值。各实例在下一轮检查（≤ 2 秒）读到并抢占新身份，新身份按 zone `transport` 的参数建会话、自动加入共享组：
 
    ```bash
@@ -155,13 +155,13 @@ Redis 中的值不是正整数（写错）时 transport 记 ERROR 并保持当�
 
 ### 7. 回退到 K = 1 或旧版（单活多备）
 
-**不能只改配置重启。** 身份 `conduit-transport-1` … `conduit-transport-63` 的会话是共享组 `$share/conduit-transport/...` 的持久成员，保留 24 小时。
+**不能只改配置重启。** 身份 `conduit-transport-1` … `conduit-transport-{K-1}` 的会话是共享组 `$share/conduit-transport/...` 的持久成员，保留 24 小时。
 停掉持有它们的 transport 后，EMQX 仍按轮询把消息分给这些离线成员、排进各自队列，不改派给在线成员。
 
-以 K = 64 为例：
+以 K = 16 为例：
 
-- 回退到 K = 1：身份 0 用普通订阅照收全量，数据不丢；但 63 个离线会话各排满 1.5 万条后开始丢弃并计入 `dropped`，按每条 1.9～5.4 KB 占 EMQX 约 1.8～5.1 GB 内存，持续 24 小时。
-- 回退到旧版（8 个身份）：身份 8～63 的离线会话分走 56/64 的上行，这部分消息不会入库，直到会话过期或被清掉。
+- 回退到 K = 1：身份 0 用普通订阅照收全量，数据不丢；但 15 个离线会话各排满 6 万条后开始丢弃并计入 `dropped`，按每条 1.9～5.4 KB 占 EMQX 约 1.7～4.9 GB 内存，持续 24 小时。
+- 回退到旧版（8 个身份）：身份 8～15 的离线会话分走 8/16 的上行，这部分消息不会入库，直到会话过期或被清掉。
 
 步骤（选设备流量低的时候做，被清掉的会话里排队的消息随之丢弃）：
 
@@ -173,16 +173,16 @@ Redis 中的值不是正整数（写错）时 transport 记 ERROR 并保持当�
    ```
 
 2. EMQX 主机：清掉目标 K 以上的全部身份，二选一。
-   - 重建 EMQX（全部会话丢弃，设备断开重连）：回退到旧版时，**先**把 EMQX 主机 `.env` 的 `EMQX_TRANSPORT_MAX_MQUEUE_LEN` 改回 100000（旧版只有 8 个会话，8 × 10 万；不改则总缓冲只有 8 × 1.5 万），再执行 `cd deploy/split/emqx && docker compose up -d --force-recreate emqx`。只重建这一次：启动旧版之后再改队列并重建，会再丢一次会话与积压。
+   - 重建 EMQX（全部会话丢弃，设备断开重连）：回退到旧版时，**先**把 EMQX 主机 `.env` 的 `EMQX_TRANSPORT_MAX_MQUEUE_LEN` 改回 100000（旧版只有 8 个会话，8 × 10 万；不改则总缓冲只有 8 × 6 万），再执行 `cd deploy/split/emqx && docker compose up -d --force-recreate emqx`。只重建这一次：启动旧版之后再改队列并重建，会再丢一次会话与积压。
    - 只丢弃多出的会话（K = 1 时从 1 起，旧版时从 8 起，直到 当前 K − 1）：
 
      ```bash
-     K=64     # 当前 K（应用主机 redis-cli GET conduit:transport:pool-size）
+     K=16     # 当前 K（应用主机 redis-cli GET conduit:transport:pool-size）
      FROM=1   # 回退到旧版时改为 8
      for i in $(seq $FROM $((K - 1))); do docker exec conduit-emqx emqx ctl clients kick conduit-transport-$i; done
      ```
 
-     只 kick 不重建时队列上限不能改：身份 0～7 的会话沿用 1.5 万；若要旧版用 10 万，就选上面的重建。
+     只 kick 不重建时队列上限不能改：身份 0～7 的会话沿用原队列上限；若要旧版用 10 万，就选上面的重建。
 
    K = 1 时身份 0 的会话里还留着共享订阅，每条消息会经两条订阅各投递一次（写入按 ts 幂等，不丢不错，但写总线量翻倍）；
    要避免就一并 kick `conduit-transport`（它排队的消息随之丢弃），或直接重建 EMQX。
@@ -193,6 +193,44 @@ Redis 中的值不是正整数（写错）时 transport 记 ERROR 并保持当�
 5. 回读：EMQX 上只剩目标数量的 transport 会话（`docker exec conduit-emqx emqx ctl clients list | grep -c conduit-transport`，K = 1 为 1、旧版为 8），`dropped` 不再增长。
 
 再次升级到身份池多活时按第 5 节执行；新版会等旧版的 `conduit:transport:leader` 过期后才抢身份。
+
+### 8. 从 K = 64 改为 16（2026-12-02 之前的部署）
+
+另：2026-12-02 起部署包的 InfluxDB 内存上限默认 4g（原 2g）。旧部署在 `.env` 设 `INFLUX_MEM_LIMIT=4g` 后执行 `docker compose up -d influxdb`（应用主机），回读 `docker inspect conduit-influxdb --format '{{.HostConfig.Memory}}'` 为 4294967296。与改 K 无依赖，可单独做。
+
+2026-12-02 起默认 K 为 16、zone `transport` 单连接队列为 6 万（依据 `docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md` 第 10 节）。
+已有部署不受影响：Redis 键 `conduit:transport:pool-size` 优先于 `.env`，且 K 只增不减，继续用 64 是安全的。
+要改成 16 就必须清掉多出的会话（运行中不支持缩小 K），选设备流量低的时候做：
+
+1. 应用主机：停掉全部 transport。
+
+   ```bash
+   cd deploy/split/app
+   docker compose stop conduit-transport conduit-transport-2
+   ```
+
+2. EMQX 主机：`.env` 设 `EMQX_TRANSPORT_MAX_MQUEUE_LEN=60000`，重建 EMQX（全部会话连同排队的消息丢弃，设备断开重连）。
+   不要改用只 kick 身份 16～63：身份 0～15 的会话沿用 1.5 万的队列上限，总缓冲只有 24 万。
+
+   ```bash
+   cd deploy/split/emqx
+   docker compose up -d --force-recreate emqx
+   ```
+
+3. 应用主机：`docker exec conduit-redis redis-cli DEL conduit:transport:pool-size`。
+4. 应用主机：`.env` 设 `TRANSPORT_POOL_SIZE=16`，启动 transport：`docker compose up -d conduit-transport conduit-transport-2`。
+5. 回读：
+
+   ```bash
+   docker exec conduit-redis redis-cli GET conduit:transport:pool-size                        # 16
+   docker exec conduit-emqx emqx ctl conf show zones | grep -A3 max_mqueue_len             # EMQX 主机执行，transport zone 为 60000
+   docker exec conduit-emqx emqx ctl broker stats | grep subscriptions.shared.count            # EMQX 主机执行，16
+   for c in conduit-transport-1 conduit-transport-2; do
+     docker exec $c bash -c 'exec 3<>/dev/tcp/127.0.0.1/8081; printf "GET /actuator/health HTTP/1.0
+
+" >&3; cat <&3' | tail -1
+   done   # 两个实例 held 之和为 16
+   ```
 
 ## 可选：Linux 宿主机网络对照
 
@@ -248,8 +286,8 @@ EMQX 主机的连接队列与报文上限取 EMQX 5.10.5 接受的最大值（20
 | `EMQX_MAX_PACKET_SIZE` | 256MB（上限） | 1MB | 默认 | 单个 MQTT 报文上限 |
 | 文件描述符 | 1048576 | — | 1048576 | 在 dev 文件中设定，每条 MQTT 连接占一个 |
 
-应用主机：`TRANSPORT_BUS_BATCH_SIZE=512`（2026-10-29 验证值）、`TRANSPORT_POOL_SIZE=64`（身份池，两个实例共享）。
-批大小不得超过 EMQX 的在途窗口；身份池对应的总缓冲为 K × `EMQX_TRANSPORT_MAX_MQUEUE_LEN`（64 × 1.5 万 ≈ 96 万条），调大 K 见上文第 6 步。
+应用主机：`TRANSPORT_BUS_BATCH_SIZE=512`（2026-10-29 验证值）、`TRANSPORT_POOL_SIZE=16`（身份池，两个实例共享）。
+批大小不得超过 EMQX 的在途窗口；身份池对应的总缓冲为 K × `EMQX_TRANSPORT_MAX_MQUEUE_LEN`（16 × 6 万 ≈ 96 万条），调大 K 见上文第 6 步。
 
 **为什么会话三项不取最大值**：2026-10-30 起曾取窗口 65535、队列不限、关闭强杀。2026-11-12 压测到崩溃时，
 每秒 25,000～30,000 条下积压一路涨到整台主机内存耗尽，EMQX 被 Linux OOM killer 杀掉两次，内存中的积压全部丢失
@@ -258,10 +296,10 @@ EMQX 主机的连接队列与报文上限取 EMQX 5.10.5 接受的最大值（20
 改为 5 万后，过载只表现为队列满后丢弃新消息，全程零强杀、零掉线，15,000 条/秒以内无损，丢弃数有 `mqueue_dropped` 计数可查。
 2026-11-13 起，会话上限（队列 5 万、信箱 10000、开启强杀、堆 256MB）统一用于全部部署包，由 `deploy/dev/docker-compose.yml` 定义，本包只在 `.env` 中取同样的值（`docs/test-reports/2026-11-13-standalone-session-limits.md`）。
 
-**告警**：transport 会话监控对每个会话的队列水位（达到队列上限的 80%，transport 会话即 1.2 万条）、积压绝对值
+**告警**：transport 会话监控对每个会话的队列水位（达到队列上限的 80%，transport 会话即 4.8 万条）、积压绝对值
 （默认 ≥ 5 万条，`CONDUIT_TRANSPORT_MONITOR_MQUEUE_WARN_LEN`）与 EMQX 主机内存（默认 ≥ 80%，`CONDUIT_TRANSPORT_MONITOR_NODE_MEMORY_WARN_RATIO`）记 WARN，
 并发布仪表 `conduit_transport_session_mqueue_len`、`conduit_transport_emqx_memory_used_ratio`。三者只告警、不改变健康检查。
-transport 会话的队列上限是 1.5 万，到不了 5 万，起作用的是队列水位；积压绝对值只对队列不限长（EMQX 报告容量为 0）的会话有意义，故默认值不改。
+transport 会话的队列上限是 6 万：队列水位在 4.8 万条触发，积压绝对值（5 万）紧随其后也可能触发，两者先后到达、含义相近，故默认值不改；积压绝对值对队列不限长（EMQX 报告容量为 0）的会话才是唯一有效的告警。
 
 ## 观测
 

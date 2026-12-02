@@ -1,15 +1,17 @@
 package dev.conduit.server.device;
 
+import dev.conduit.server.tenant.TenantContext;
+import dev.conduit.server.tenant.system.DeviceIdentityMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
-import dev.conduit.server.tenant.TenantContext;
-import dev.conduit.server.tenant.system.DeviceIdentityMapper;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -18,6 +20,9 @@ import java.util.Optional;
 public class DeviceIdentityLookup {
 
     private static final Logger log = LoggerFactory.getLogger(DeviceIdentityLookup.class);
+
+    /** 批量回源时单次 IN 查询的 deviceKey 个数上限。 */
+    static final int DB_CHUNK = 1000;
 
     private final DeviceIdentityCache cache;
     private final DeviceIdentityMapper identities;
@@ -41,8 +46,8 @@ public class DeviceIdentityLookup {
     }
 
     /**
-     * 批量查设备身份（流水线按批使用）：先一次 MGET 查缓存，未命中的逐个回源 PostgreSQL 并回填缓存，
-     * 与 {@link #find} 使用同样的系统模式与容错：Redis 不可用时（DataAccessException）全部逐个回源，回填失败只记告警。
+     * 批量查设备身份（流水线按批使用）：先一次 MGET 查缓存，未命中的一次进入系统模式、按每块 {@value #DB_CHUNK} 个
+     * IN 查询回源 PostgreSQL，再一次 pipeline 回填缓存。Redis 不可用时（DataAccessException）全部回源且不回填，回填失败只记告警。
      * 返回 deviceKey 到身份的映射，查不到的设备不出现在结果中。数据库异常原样抛出（由调用方决定重试或逐条隔离）。
      */
     public Map<String, DeviceIdentity> findAll(Collection<String> deviceKeys) {
@@ -57,17 +62,33 @@ public class DeviceIdentityLookup {
             cacheUp = false;
             log.warn("Identity cache unavailable, falling back to database: {}", e.getMessage());
         }
+        List<String> misses = new ArrayList<>();
         for (String deviceKey : new LinkedHashSet<>(deviceKeys)) {
-            if (result.containsKey(deviceKey)) {
-                continue;
+            if (!result.containsKey(deviceKey)) {
+                misses.add(deviceKey);
             }
-            DeviceIdentity identity = loadFromDatabase(deviceKey, "pipeline-identity");
-            if (identity == null) {
-                continue;
+        }
+        if (misses.isEmpty()) {
+            return result;
+        }
+        // 同一批设备的缓存往往同时过期（同时建连、同时回填），一批可能上千台未命中：
+        // 一次进入系统模式、按块 IN 查询，再一次 pipeline 回填。逐台查询时，8,000 台同时过期的那一批
+        // 身份阶段长达 11～19 秒并刷出 8,000 行 INFO（2026-12-02 压测）
+        List<DeviceIdentity> loaded = TenantContext.callAsSystem("pipeline-identity", () -> {
+            List<DeviceIdentity> rows = new ArrayList<>(misses.size());
+            for (int from = 0; from < misses.size(); from += DB_CHUNK) {
+                rows.addAll(identities.findIdentities(misses.subList(from, Math.min(from + DB_CHUNK, misses.size()))));
             }
-            result.put(deviceKey, identity);
-            if (cacheUp) {
-                cacheUp = fillCache(identity);
+            return rows;
+        });
+        for (DeviceIdentity identity : loaded) {
+            result.put(identity.deviceKey(), identity);
+        }
+        if (cacheUp && !loaded.isEmpty()) {
+            try {
+                cache.putAll(loaded);
+            } catch (DataAccessException e) {
+                log.warn("Failed to fill identity cache: {}", e.getMessage());
             }
         }
         return result;

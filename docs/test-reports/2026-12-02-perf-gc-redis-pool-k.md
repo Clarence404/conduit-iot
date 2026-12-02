@@ -105,3 +105,66 @@
 - 仍不合格：p99、12 台掉线、丢弃 4 条（与 11-19 一样，补传洪峰下的时延问题未解决）。
 - **K = 16 同条件复跑未完成**：已切到 K = 16（应用主机 `TRANSPORT_POOL_SIZE=16`、EMQX zone 队列 6 万），压测开始前因所有者要用 EMQX 主机上的开发服务而中止，改日补测。环境目前停在 K = 16。
 - InfluxDB 4 GB 只改了应用主机 `.env`，部署包默认仍为 2 GB，待 K = 16 补测后一并决定。
+
+## 10. 追加：K = 16 断网补传（同条件）与默认 K 决定
+
+条件与第 9 节 K = 64 相同：部署 `073299b`（G1、堆 60%）、应用主机 InfluxDB 4 GB、EMQX 主机上的无关开发服务停止、上一轮积压排空后开始；K = 16（应用主机 `TRANSPORT_POOL_SIZE=16`、zone `transport` 单连接队列 6 万）。命令同第 8 节断网补传。
+
+| 场景 | 结论 | 发出 / PUBACK / InfluxDB 行 | EMQX 丢弃 | 掉线 | p99 ms | 重连 CONNACK p99 ms | 总线积压峰值 | 应用 / EMQX 主机 CPU% |
+|---|---|---|---|---|---|---|---|---|
+| 断网补传，K=16 | ❌（仅 p99 > 1000 ms） | 2,280,242 / 2,280,242 / 2,280,242（守恒） | 0 | 0 | 3,120 | 1,256 | 82,369 | 27 / 33 |
+| 断网补传，K=64（第 9 节） | ❌ | 2,279,077 / 2,279,077 / 2,279,077（守恒） | 4 | 12 | 11,004 | 28,119 | 207,026 | 37 / 42 |
+
+K = 16 其余指标：断网期间积压 750,544 条；补完最长 150.8 秒；宿主机 CPU 平均 53%（K = 64 为 66%）；过载告警 4 次；InfluxDB 写超时 0 次、强制快照 0 次。
+
+对比：同样计数守恒、同样只因 p99 超 1000 ms 不合格，但 K = 16 零丢弃、零掉线，p99 与重连 CONNACK p99 分别约为 K = 64 的 28% 与 4.5%，积压峰值约 40%，主机 CPU 更低。
+
+与前面各节合并的证据（K 对照）：
+- 每秒 1 条 8,000 台：K = 16 两轮合格（p99 43 / 32 ms，应用 / EMQX 主机 CPU 65 / 66%）；K = 8 两轮合格（p99 17 / 22 ms，CPU 61 / 62%）；K = 64 三轮一轮不合格（EMQX 调度器过载 `long_schedule` 46 次、`runq_overload` 4 次，掉线 415 台），合格的两轮 p99 为 211 / 638 ms，CPU 70 / 70%。
+- 真实画像 2.5 万台：K = 16 合格，p99 129 ms（第 8 节）。
+
+决定（所有者 2026-12-02 批准）：
+1. 默认 K 由 64 改为 16；zone `transport` 单连接会话队列由 1.5 万改为 6 万，总缓冲仍为 16 × 6 万 ≈ 96 万条。
+2. 不取 K = 8：虽然稳态略优，但 K = 16 给 transport 实例横向扩展留更多余量（每个实例至少持有一个身份，存活实例数超过 K × 0.5 即告警）。
+3. 已有部署保持 K = 64 无害（Redis 键优先、只增不减）；改为 16 的步骤见 `deploy/split/README.md` 第 8 节与 `deploy/standalone/README.md`。
+4. 第 8 节「默认 K 暂不修改」与第 9 节「K = 16 同条件复跑未完成、环境停在 K = 16」已由本节解决。
+
+说明：InfluxDB 4 GB 起初只应用在压测主机的 `.env`；之后部署包默认 `INFLUX_MEM_LIMIT` 已改为 4g（`9e713df`，见第 11 节）。
+
+## 11. 追加：JFR 剖析与两项代码优化（2026-12-02 晚）
+
+所有者要求不再逐项询问、直接执行。环境同第 10 节（K = 16、InfluxDB 4 GB、EMQX 主机无关服务停止、Alpine-130 暂停），每轮先等总线排空，命令均为 `python ladder.py run --plan 8000 --rate 1 --hold 300 --out <目录>`。
+
+**剖析**：8,000 条/秒负载下对 server 与 transport-1 各录 180 秒 JFR（`-XX:StartFlightRecording`，延迟 150 秒）。该轮守恒，因 JFR 开销宿主机 CPU 平均 86% 判为不可信，仅用于剖析（`results-perf-jfr`）。
+- server：**23.4% 的 CPU 采样**落在 `DefaultRedisScript.getSha1`。资源型脚本源每次取 SHA1 都检查资源修改时间，在 fat jar 中即打开一次嵌套 jar URL；最新值与在线状态批量写入按设备逐条 EVALSHA，每台设备两次。分配压力中约 12% 是 `NestedUrlConnectionResources` / `JarUrlConnection` / `URL`。
+- server 第二热点：身份预取约 8%（MGET + Jackson 反序列化）。
+- transport：采样分散在 netty / HiveMQ / Lettuce 的 I/O 上，无单点热点，本次不改。
+
+**优化 1：Lua 脚本改用文本型脚本源**（`d9a29a9`）。新增 `LuaScripts.load`，加载时读一次资源；`LatestValueStore`、`PresenceStore` 的 SHA1 改为常量。测试：`LuaScriptsTest` 3 个；129 上 `PipelineIT` 20、`PresenceStoreIT` 13、`LatestValueStoreIT` 15、`TelemetryApiIT` 4 通过。
+
+| 轮次 | 结论 | PUBACK = InfluxDB 行 | 入库 TPS | p99 ms | 积压峰值 | 应用 / EMQX 主机 CPU% | server 进程 CPU | 身份阶段最长 s |
+|---|---|---|---|---|---|---|---|---|
+| 基线 K=16 第 1 / 2 轮（第 4 节） | ✅ / ✅ | 守恒 | 8,021 / 8,041 | 43 / 32 | 39,492 / 94,219 | 65 / 66 | 0.148 / 0.152 | — / 11.0 |
+| Lua 第 1 轮（部署后立即开始） | ❌ p99 1,411 | 2,399,973 守恒 | 7,902 | 1,411 | 27,085 | 53 / 67 | 0.081 | — |
+| Lua 第 2 轮 | ✅ | 2,399,956 守恒 | 7,964 | 666 | 75,606 | 52 / 65 | 0.063 | 19.4 |
+| Lua 第 3 轮 | ✅ | 2,399,937 守恒 | 8,025 | 73 | 89,078 | 51 / 67 | 0.058 | 9.1 |
+| Lua 第 4 轮 | ✅ | 2,399,990 守恒 | 8,131 | 96 | 137,051 | 50 / 65 | 0.055 | 8.5 |
+
+server 进程 CPU 为 `process_cpu_usage`（占全部核的比例）。Lua 第 1 轮开始时 transport 仍在重启后的身份再平衡，且两个 transport 同时出现 Redis 命令超时（2 秒）与 XADD 重试；第 2 轮 server 与 transport-1 同时出现 781 / 370 ms 的 GC 停顿，判断为 VM 被宿主机挂起，二者都不归因于本改动。第 3、4 轮稳定后合格。
+
+结论：server CPU 约降 63%（0.15 → 0.055），应用主机 CPU 65% → 50%，server GC 累计时间 14.0 → 8.6 秒。
+
+**优化 2：流水线批量回源设备身份**（`e0e24f1`）。上表「身份阶段最长」显示：同一批设备的身份缓存同时过期（TTL 5 分钟）时，逐台 `callAsSystem` + 单行查询让该批身份阶段长达 9～19 秒，同时刷出 8,000 行系统模式 INFO，这是积压峰值的主要来源。改为一次进入系统模式、每块 1,000 个 `IN` 查询（`DeviceIdentityMapper.findIdentities`），再一次 pipeline 回填（`DeviceIdentityCache.putAll`，TTL 不变）。测试：`DeviceIdentityLookupIT` 12 个（新增 2 个：多台未命中只进入一次系统模式并带 TTL 回填；批量 Mapper 只返回存在的设备），129 上 `PipelineIT` 20、`MqttAuthIT` 11、`TenantIsolationIT` 4 通过。部署后等 60 秒再开始。
+
+| 轮次 | 结论 | PUBACK = InfluxDB 行 | 入库 TPS | p99 ms | 积压峰值 | 应用 / EMQX 主机 CPU% | server 进程 CPU | 身份阶段最长 s | 批处理最长 s |
+|---|---|---|---|---|---|---|---|---|---|
+| 身份批量 第 1 轮 | ❌ 过载告警 1 次 | 2,399,965 守恒 | 8,001 | 932 | 15,522 | 51 / 68 | 0.077 | 0.69 | 3.2 |
+| 身份批量 第 2 轮 | ✅ | 2,399,985 守恒 | 8,019 | 58 | 12,846 | 49 / 64 | 0.054 | 0.69 | 3.0 |
+
+结论：身份阶段最长 9～19 秒 → 0.69 秒；积压峰值 7.6～13.7 万 → 1.3～1.6 万（约降 88%）。第 1 轮不合格仅因 EMQX 1 次过载告警（零强杀、零掉线、守恒），与 server 改动无关。
+
+**合并前全量测试**（129 上 Maven 容器，`mvn -B verify -pl conduit-common,conduit-server,conduit-transport -am`，提交 `78429b2`）：Common 单元 16 / IT 26，Transport 194 / 19，Server 2,446 / 318，全部通过，约 6 分钟。e2e 未跑（本次改动只在 server 内部，不涉及 transport 与 EMQX 交互）。
+
+**仍未做**（候选，均需单独压测）：合并最新值与在线状态两个 Lua 为一次调用；InfluxDB 分块并行写；流里存原始字节代替 Base64、去掉 `attr.topic`；身份进程内短缓存（会推迟停用 / 重置密钥生效，涉及语义，未做）。断网补传在两项优化后未复测。
+
+结果目录（本地、未提交）：`results-perf-jfr`、`results-perf-lua-1`～`4`、`results-perf-id-1`～`2`。`ladder.py` 在 GBK 控制台打印 ✅ 时抛 `UnicodeEncodeError`，需设 `PYTHONIOENCODING=utf-8`（Lua 第 1、2 轮的汇总由 `ladder.py check` 补生成）。

@@ -18,7 +18,7 @@ import java.time.Duration;
  */
 @ConfigurationProperties(prefix = "conduit.transport.allocation")
 public record AllocationProperties(
-        @DefaultValue("64") int initialPoolSize,
+        @DefaultValue("16") int initialPoolSize,
         @DefaultValue("15s") Duration leaseTtl,
         @DefaultValue("5s") Duration renewInterval,
         @DefaultValue("2s") Duration tickInterval,

@@ -24,7 +24,7 @@ class AllocationPropertiesTest {
     void defaultsMatchSpec() {
         AllocationProperties p = new Binder(new MapConfigurationPropertySource(Map.of()))
                 .bindOrCreate("conduit.transport.allocation", AllocationProperties.class);
-        assertThat(p.initialPoolSize()).isEqualTo(64);
+        assertThat(p.initialPoolSize()).isEqualTo(16);
         assertThat(p.leaseTtl()).isEqualTo(Duration.ofSeconds(15));
         assertThat(p.renewInterval()).isEqualTo(Duration.ofSeconds(5));
         assertThat(p.tickInterval()).isEqualTo(Duration.ofSeconds(2));

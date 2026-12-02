@@ -1648,7 +1648,7 @@
           "id": 21,
           "type": "stat",
           "title": "共享订阅数",
-          "description": "全部 transport 实例的共享订阅条数之和，应等于身份池大小 K（Redis conduit:transport:pool-size，默认 64）。少了说明有身份没连上（实例宕机后约 17 秒内属正常），约 1/K 的流量会滞留在它的会话里。",
+          "description": "全部 transport 实例的共享订阅条数之和，应等于身份池大小 K（Redis conduit:transport:pool-size，默认 16）。少了说明有身份没连上（实例宕机后约 17 秒内属正常），约 1/K 的流量会滞留在它的会话里。",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

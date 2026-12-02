@@ -2,10 +2,10 @@ package dev.conduit.server.presence;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.ReturnType;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import dev.conduit.server.config.LuaScripts;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
@@ -40,10 +40,11 @@ public class PresenceStore {
      */
     public static final long DATA_ONLINE_GRACE_MILLIS = 10_000L;
 
-    private static final ClassPathResource APPLY_RESOURCE = new ClassPathResource("redis/presence-apply.lua");
-    private static final RedisScript<Long> APPLY = RedisScript.of(APPLY_RESOURCE, Long.class);
-    /** 脚本源码，类加载时读一次：批量路径每批都要 SCRIPT LOAD，不能每批再去 jar 里读资源文件。 */
-    private static final byte[] SCRIPT_BYTES = scriptSource();
+    /** 文本型脚本源（见 {@link LuaScripts}）：批量路径按设备逐条取 SHA1，不能每次回 jar 检查资源。 */
+    private static final RedisScript<Long> APPLY = LuaScripts.load("redis/presence-apply.lua", Long.class);
+    /** 脚本源码：批量路径每批 SCRIPT LOAD 一次。 */
+    private static final byte[] SCRIPT_BYTES = APPLY.getScriptAsString().getBytes(StandardCharsets.UTF_8);
+    private static final String SCRIPT_SHA1 = APPLY.getSha1();
 
     private final StringRedisTemplate redis;
 
@@ -94,7 +95,7 @@ public class PresenceStore {
         // pipeline 内无法按 NOSCRIPT 回退到 EVAL，所以先在 pipeline 外加载（幂等）。
         redis.execute((RedisCallback<String>) c -> c.scriptingCommands().scriptLoad(SCRIPT_BYTES));
         List<Object> results = redis.executePipelined((RedisCallback<Object>) connection -> {
-            lastSeenByDevice.forEach((dk, ts) -> connection.scriptingCommands().evalSha(APPLY.getSha1(),
+            lastSeenByDevice.forEach((dk, ts) -> connection.scriptingCommands().evalSha(SCRIPT_SHA1,
                     ReturnType.INTEGER, 1,
                     key(dk).getBytes(StandardCharsets.UTF_8), "true".getBytes(StandardCharsets.UTF_8),
                     Long.toString(ts).getBytes(StandardCharsets.UTF_8), new byte[0],
@@ -136,13 +137,6 @@ public class PresenceStore {
         return changed;
     }
 
-    private static byte[] scriptSource() {
-        try {
-            return APPLY_RESOURCE.getContentAsByteArray();
-        } catch (java.io.IOException e) {
-            throw new java.io.UncheckedIOException(e);
-        }
-    }
 
     /** 查询单个设备的在线状态；从未收到过上下线事件时为 empty。 */
     public Optional<Presence> get(String deviceKey) {

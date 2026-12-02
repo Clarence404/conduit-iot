@@ -26,7 +26,7 @@ import java.time.Duration;
  *                             改回 1883 即连设备监听器（回退开关）。见 2026-11-16 transport 内部监听器设计
  * @param connections          初始身份池大小 K 的旧名，保留为兼容别名，必须 ≥ 1，且必须等于
  *                             conduit.transport.allocation.initial-pool-size（启动时校验）：application.yml 让两者取自
- *                             同一配置（环境变量 TRANSPORT_POOL_SIZE，或旧的 TRANSPORT_MQTT_CONNECTIONS / 本键）。默认 64。
+ *                             同一配置（环境变量 TRANSPORT_POOL_SIZE，或旧的 TRANSPORT_MQTT_CONNECTIONS / 本键）。默认 16。
  *                             本类只用它决定是否共享订阅（{@link #shared()}），身份数量与启停由身份池分配器按 Redis 中的 K 决定。
  *                             为什么要多个身份：EMQX 把全平台上行都投递给同一个订阅连接进程，而一个 Erlang 进程
  *                             单核封顶（2026-10-29 recon 实测 9,000 条/秒时该进程已顶在单调度器上限，
@@ -49,7 +49,7 @@ public record MqttTransportProperties(
         @DefaultValue("conduit-") String ownClientPrefix,
         @DefaultValue("64") int batchSize,
         @DefaultValue("5ms") Duration batchDelay,
-        @DefaultValue("64") int connections,
+        @DefaultValue("16") int connections,
         @DefaultValue("conduit-transport") String sharedGroup) {
 
     public MqttTransportProperties {

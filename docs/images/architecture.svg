@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 714" role="img" aria-labelledby="title desc">
   <title id="title">Conduit 当前系统架构</title>
-  <desc id="desc">设备通过 MQTT 接入 EMQX。EMQX 同步调用 server 的鉴权回调。transport 多个实例同时工作，经 Redis 租约分摊身份池中的 64 个 MQTT 身份，以共享订阅分摊 EMQX 的投递，各实例把本实例全部连接的消息合批写入 Redis Streams；server 以多个消费者组成的消费组异步拉取，经解码和物模型校验后写入存储。Vue 前端调用同一 server 进程的 REST 接口。server 访问 PostgreSQL、InfluxDB 3 和 Redis，并通过可替换通知接口向 Mailpit 或正式 SMTP 服务发送邀请。PostgreSQL 保存租户组织、指令记录、邀请与会话。设备指令下行：REST 接口校验后写指令记录，提交后写 Redis 下行流；transport 以消费组读取，经本实例已连接的身份以 QoS 1 发布给设备；transport 的发送报告与设备回执都沿上行链路回到流水线，由流水线更新指令状态。图中存储连线为进程级访问关系。</desc>
+  <desc id="desc">设备通过 MQTT 接入 EMQX。EMQX 同步调用 server 的鉴权回调。transport 多个实例同时工作，经 Redis 租约分摊身份池中的 16 个 MQTT 身份，以共享订阅分摊 EMQX 的投递，各实例把本实例全部连接的消息合批写入 Redis Streams；server 以多个消费者组成的消费组异步拉取，经解码和物模型校验后写入存储。Vue 前端调用同一 server 进程的 REST 接口。server 访问 PostgreSQL、InfluxDB 3 和 Redis，并通过可替换通知接口向 Mailpit 或正式 SMTP 服务发送邀请。PostgreSQL 保存租户组织、指令记录、邀请与会话。设备指令下行：REST 接口校验后写指令记录，提交后写 Redis 下行流；transport 以消费组读取，经本实例已连接的身份以 QoS 1 发布给设备；transport 的发送报告与设备回执都沿上行链路回到流水线，由流水线更新指令状态。图中存储连线为进程级访问关系。</desc>
   <style>
     :root {
       --fg:#1a1a2e; --muted:#6b7280; --bg:#f8f9fc; --card:#ffffff; --border:#e2e8f0;
@@ -56,7 +56,7 @@
   <text class="sub" x="170" y="240" text-anchor="middle">MQTT 接入 · 内存持久会话</text>
   <rect class="box" x="40" y="310" width="260" height="68" rx="10"/>
   <text class="name" x="170" y="338" text-anchor="middle">conduit-transport × N</text>
-  <text class="sub" x="170" y="360" text-anchor="middle">身份池 64 · 多活 · 下发指令</text>
+  <text class="sub" x="170" y="360" text-anchor="middle">身份池 16 · 多活 · 下发指令</text>
   <rect class="box" x="40" y="430" width="260" height="68" rx="10"/>
   <text class="name" x="170" y="458" text-anchor="middle">Redis Streams</text>
   <text class="sub" x="170" y="480" text-anchor="middle">上行流 · 下行流 · 消费组 · 死信</text>

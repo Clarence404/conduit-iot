@@ -164,10 +164,10 @@ services:
       EMQX_FORCE_SHUTDOWN__MAX_MAILBOX_SIZE: ${EMQX_MAX_MAILBOX_SIZE:-10000}
       # transport 专用 zone（内部监听器 tcp:internal，1884）：只放宽信箱与会话队列，堆上限与在途窗口沿用上面的全局值（堆上限不得上调）。
       # 2026-11-16 实测：2.5 万台断网 5 分钟后同时补传，订阅连接信箱冲到 1.3 万～4.4 万被强杀、内存会话丢失；
-      # 放宽后 64 条连接（身份池默认大小）× 1.5 万条队列 ≈ 96 万条缓冲（原 8 × 10 万）；
+      # 放宽后 16 条连接（身份池默认大小）× 6 万条队列 ≈ 96 万条缓冲（原 8 × 10 万；2026-12-02 起由 64 × 1.5 万改为 16 × 6 万）；
       # 调大 K 时按 K × 单连接队列重新估算总缓冲。见 docs/superpowers/specs/2026-11-16-conduit-transport-internal-listener-design.md
       EMQX_ZONES__TRANSPORT__FORCE_SHUTDOWN__MAX_MAILBOX_SIZE: ${EMQX_TRANSPORT_MAX_MAILBOX_SIZE:-200000}
-      EMQX_ZONES__TRANSPORT__MQTT__MAX_MQUEUE_LEN: ${EMQX_TRANSPORT_MAX_MQUEUE_LEN:-15000}
+      EMQX_ZONES__TRANSPORT__MQTT__MAX_MQUEUE_LEN: ${EMQX_TRANSPORT_MAX_MQUEUE_LEN:-60000}
     volumes:
       - emqx-data:/opt/emqx/data
       # 相对路径按本文件所在目录解析（独立部署包 extends 时同样指向这里）；文件需对容器内 emqx 用户（uid 1000）可读

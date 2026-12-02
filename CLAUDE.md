@@ -70,7 +70,7 @@
 | 模块 | 职责 |
 |---|---|
 | `conduit-common` | `MessageBus` 接口与 Redis Streams 实现、协议无关的 `RawMessage`；下行流 `DownlinkBus` 与发送报告 `CommandDispatch` |
-| `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 64），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批写入总线；消费下行流、经已连接的身份发布设备指令；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
+| `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批写入总线；消费下行流、经已连接的身份发布设备指令；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
 | `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫） |
 | `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重） |
 | `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts |
@@ -241,7 +241,7 @@
 **transport 身份池多活**（2026-11-19，`2026-11-17-conduit-transport-multi-active-design.md`；共享订阅 10-29，内部监听器 11-16）
 
 *身份池*
-- 所有 transport 实例同时工作，共享 K 个 MQTT 身份（默认 64）。一个身份就是一个固定 clientId 的连接与内存持久会话，也是共享订阅组的一个成员，不承载数据。
+- 所有 transport 实例同时工作，共享 K 个 MQTT 身份（默认 16，2026-12-02 起；此前为 64）。一个身份就是一个固定 clientId 的连接与内存持久会话，也是共享订阅组的一个成员，不承载数据。
 - K 由 `TRANSPORT_POOL_SIZE` 设定（兼容旧变量 `TRANSPORT_MQTT_CONNECTIONS`），同时决定 `conduit.transport.mqtt.connections` 与 `conduit.transport.allocation.initial-pool-size`，两者不等则启动失败。首个实例把 K 写入 Redis `conduit:transport:pool-size`，此后以 Redis 为准。
 - 为什么身份要固定：共享订阅成员离线时，落给它的消息排进它的会话，不改派。实例宕机后必须由别的实例用同一 clientId 接管会话，否则这一份消息会卡在 EMQX 直到会话过期。
 
@@ -262,7 +262,7 @@
 
 *连接与会话*
 - 每个身份 `cleanStart=false`，会话保留 86400 秒，订阅选项 `retainHandling=DO_NOT_SEND`。
-- **连 EMQX 的内部监听器 `tcp:internal`（容器内 1884，zone `transport`）**，设备连 `tcp:default`（1883）。该 zone 只放宽信箱（20 万）与单连接会话队列（1.5 万，64 个身份合计约 96 万条缓冲），堆上限与在途窗口沿用全局值。调大 K 时按 K × 单连接队列重估总缓冲。原因：断网补传洪峰把订阅连接信箱冲过 1 万被强杀、内存会话丢失（2026-11-16 实测）。
+- **连 EMQX 的内部监听器 `tcp:internal`（容器内 1884，zone `transport`）**，设备连 `tcp:default`（1883）。该 zone 只放宽信箱（20 万）与单连接会话队列（6 万，16 个身份合计约 96 万条缓冲），堆上限与在途窗口沿用全局值。调大 K 时按 K × 单连接队列重估总缓冲。原因：断网补传洪峰把订阅连接信箱冲过 1 万被强杀、内存会话丢失（2026-11-16 实测）。
 - 内部监听器有自己的鉴权链，回调带 `X-Conduit-Listener: internal`，server 只放行 transport，设备一律拒绝（`device_on_internal_listener`）。
 - K 大于 1 时订阅共享订阅 `$share/conduit-transport/conduit/+/+/up/#`。原因：EMQX 每条连接是一个单核封顶的 Erlang 进程，单连接时全平台上行挤过同一进程，信箱持续增长直至 `mailbox_overflow` 被杀（recon 实测）。
 - **升级注意**：会话参数在创建时固定，接管旧会话不会换成新 zone 的队列上限。升级后对旧 clientId 执行一次 `emqx ctl clients kick`（丢弃旧会话，空闲时做），步骤见 `deploy/split/README.md`。
@@ -279,7 +279,7 @@
 - 分发策略 `mqtt.shared_subscription_strategy = round_robin`，负载最均匀。下游不依赖顺序：最新值按测点比较 ts，InfluxDB 按（序列, ts）幂等，在线状态有 `since` 守护。**键在 `mqtt` 下**，写成 `broker` 下会被静默忽略。
 - K = 1 即回退开关：只有一个身份、普通订阅、不退订，由字典序最小的存活实例持有（id 更小的实例后加入时，成员稳定 10s 后交接一次）。此时忽略 Redis 中的其他值，也不支持从 1 调大。
 - **从 K = 1 改回多身份前，先删除 Redis 的 `conduit:transport:pool-size`**：K = 1 的实例会把它初始化为 1，而 K 只增不减。
-- **回退到 K = 1 或旧版不能只改配置重启**：身份 1～K−1 的会话是共享组的持久成员（保留 24 小时），离线后 EMQX 不改派，消息继续排进它们的队列。K = 1 时它们各排满 1.5 万条后丢弃（K = 64 时占 EMQX 约 1.8～5.1 GB）；回退到旧版（8 个身份）时身份 8～63 分走 56/64 的上行、不入库。步骤：停全部新版 transport → 重建 EMQX，或对目标 K 以上的每个身份 `emqx ctl clients kick`（排队消息随之丢弃，流量低时做）→ 删除 `conduit:transport:pool-size` → 启动 K = 1 或旧版。详见 `deploy/split/README.md` 第 7 节与 `deploy/standalone/README.md`。
+- **回退到 K = 1 或旧版不能只改配置重启**：身份 1～K−1 的会话是共享组的持久成员（保留 24 小时），离线后 EMQX 不改派，消息继续排进它们的队列。K = 1 时它们各排满 6 万条后丢弃（K = 16 时 15 个会话约占 EMQX 1.7～4.9 GB）；回退到旧版（8 个身份）时身份 8～15 分走 8/16 的上行、不入库。步骤：停全部新版 transport → 重建 EMQX，或对目标 K 以上的每个身份 `emqx ctl clients kick`（排队消息随之丢弃，流量低时做）→ 删除 `conduit:transport:pool-size` → 启动 K = 1 或旧版。详见 `deploy/split/README.md` 第 7 节与 `deploy/standalone/README.md`。
 - 改 zone `transport` 的队列长度只对新建的会话生效，已有会话要 kick 或重建 EMQX 后才换成新值。
 
 *日志、健康检查与指标*
@@ -309,7 +309,7 @@
 - 拆分部署的值：EMQX 主机 `max_inflight` 1024，会话上限同上（2026-11-12 由最大值改回有上限，见第 4 节）；应用主机 `batch-size` 512。
 
 *会话监控*
-- 每个实例经 EMQX REST API 只轮询本实例持有的身份的会话指标，不再持有的身份即停止监控。告警七项：丢弃、队列水位（达到队列上限的 80%）、积压绝对值（默认 ≥ 5 万条，队列不限时仍有效）、会话内存、投递停滞、持久会话被意外启用、批大于窗口。transport 会话的队列上限是 1.5 万，积压绝对值永远不会触发，起作用的是队列水位（1.2 万条）；默认值不降，因为降到 1.2 万以下只会与水位告警重复。
+- 每个实例经 EMQX REST API 只轮询本实例持有的身份的会话指标，不再持有的身份即停止监控。告警七项：丢弃、队列水位（达到队列上限的 80%）、积压绝对值（默认 ≥ 5 万条，队列不限时仍有效）、会话内存、投递停滞、持久会话被意外启用、批大于窗口。transport 会话的队列上限是 6 万，队列水位在 4.8 万条触发，积压绝对值（5 万）紧随其后也可能触发，两者先后到达、含义相近；默认值不改。
 - 另轮询 `/api/v5/nodes`，EMQX 主机内存占比 ≥ 80%（默认）时告警，仪表 `conduit.transport.emqx.memory.*`，明细在健康检查的 `emqxNode` 下。
 - **只有「投递停滞」把健康检查置为 DOWN**，本实例持有的任一连接停滞即判本实例 DOWN。
 - 仪表带 `client` 标签。另暴露 `mailbox.len` 与 `reductions`，只暴露、不参与健康判定。
@@ -318,7 +318,7 @@
 
 *环境*
 - Testcontainers 临时环境，EMQX 使用内存持久会话，宿主机端口取 20000～29999 间的随机固定值，容器重启后端口不变。
-- 本地以 jar 启动 1 个 server 和 3 个 transport，初始 K = 16（比部署默认 64 小，缩短再平衡时间）；口令每次随机生成。
+- 本地以 jar 启动 1 个 server 和 3 个 transport，初始 K = 16（与部署默认相同）；口令每次随机生成。
 
 *场景*（11 个）
 - 设备连内部监听器被拒。
@@ -623,7 +623,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - `conduit.transport.monitor.enabled: false`，否则缺少 EMQX API key 时 transport 启动失败。
 - `conduit.bootstrap.platform-admin-password`，才会创建 `sysadmin`。
 - 不要覆盖 `client-id` 或 `session-expiry-seconds`。
-- 建议设 `conduit.transport.mqtt.connections: 4`（同时决定初始 K），否则本地 transport 按默认 K = 64 开 64 条连接。开发 Redis 中已有的 `conduit:transport:pool-size` 只增不减，比本地值大时先删除该键。
+- 建议设 `conduit.transport.mqtt.connections: 4`（同时决定初始 K），否则本地 transport 按默认 K = 16 开 16 条连接。开发 Redis 中已有的 `conduit:transport:pool-size` 只增不减，比本地值大时先删除该键。
 
 **排查与验收**
 - 本地日志在仓库根目录 `logs/`，排查问题先看这里。
@@ -655,7 +655,8 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-11-25 V0.4-A1：单设备指令。物模型增加服务；下行走 server → 下行流 `conduit:stream:down` → transport → EMQX（方案 B，为以后的非 MQTT 适配器复用），回执沿上行链路；只有确定证据才判 NOT_SENT，其余为 TIMED_OUT（结果未知）且可被后到的证据改写；只对在线设备下发、不排队、不取消；授权跟随全局模式；清扫用 `callAsSystemQuietly`（跨租户 INFO 规则的唯一例外）。A2 影子、A3 批量另写 spec（`2026-11-25-conduit-v0.4a1-device-commands-design.md`、`docs/test-reports/2026-11-25-v0.4a1-device-commands.md`）。
 - 2026-11-25 V0.4-A1 终审修复：认领来的条目无订阅者报 UNKNOWN 而非 NOT_SENT；SENT 报告可推翻 NOT_SENT（记 WARN）；流水线先写属性再处理指令消息，指令更新遇可恢复错误不原地重试、等认领重投，PostgreSQL 故障不再阻塞遥测入库；下行认领空闲默认 30 秒（大于 PUBACK 等待 10 秒）（spec 5.3、6.3、6.5）。
 
-- 2026-12-02：Java 镜像显式 G1，server / transport 启用 Lettuce 连接池；8,000 条/秒由不合格变为合格。K 对照：K = 16 / 8 四轮全部合格且 CPU 更低，K = 64 三轮一轮因 EMQX 调度器过载掉线；默认 K 待所有者决定（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md`）。
+- 2026-12-02：Java 镜像显式 G1，server / transport 启用 Lettuce 连接池；8,000 条/秒由不合格变为合格。K 对照：K = 16 / 8 四轮全部合格且 CPU 更低，K = 64 三轮一轮因 EMQX 调度器过载掉线；默认 K 的决定见下一条（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md`）。
+- 2026-12-02：transport 默认 K 由 64 改为 16，zone `transport` 单连接队列由 1.5 万改为 6 万（总缓冲仍约 96 万条）；依据：拆分部署 8,000 台 × 1 条/秒，K = 16 两轮合格（p99 43 / 32 毫秒），K = 64 三轮一轮因 EMQX 调度器过载掉线 415 台；2.5 万台断网 5 分钟补传，K = 16 零丢弃、零掉线、p99 3,120 毫秒、重连 CONNACK p99 1,256 毫秒，K = 64 丢弃 4 条、掉线 12 台、p99 11,004 毫秒、CONNACK p99 28,119 毫秒，两者仍因 p99 > 1000 毫秒不合格；真实画像 2.5 万台 K = 16 合格。不取 K = 8：K = 16 给 transport 实例横向扩展留更多余量（每个实例至少要一个身份，存活实例数超过 K × 0.5 即告警）。已有部署的 Redis 键 `conduit:transport:pool-size` 优先且只增不减，保持 64 无害；改为 16 需重建 EMQX 并删除该键，步骤见两个部署包 README（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md` 第 10 节）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

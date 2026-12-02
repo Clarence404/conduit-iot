@@ -34,7 +34,7 @@ conduit:
       # 多于 1 个身份时改用共享订阅 $share/{shared-group}/...，把投递分散到 K 个连接进程。
       # 设为 1 即只有一个身份、普通订阅，由字典序最小的存活实例持有，等价于单活（回退开关）；
       # 此时忽略 Redis 中的其他 K。从 1 改回多身份前先删除 Redis 键 conduit:transport:pool-size（K 只增不减）
-      connections: ${TRANSPORT_POOL_SIZE:${TRANSPORT_MQTT_CONNECTIONS:64}}
+      connections: ${TRANSPORT_POOL_SIZE:${TRANSPORT_MQTT_CONNECTIONS:16}}
       shared-group: conduit-transport
       # 与 EMQX 持久会话消息保留期（durable_sessions.message_retention_period，默认 1 天）一致
       session-expiry-seconds: 86400

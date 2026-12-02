@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * transport 连接 EMQX 的默认值：连只供 transport 使用的内部监听器（1884，zone transport 的信箱与队列放宽），
- * 初始身份池 64 个身份，使用共享订阅（见 docs/superpowers/specs/2026-11-17-conduit-transport-multi-active-design.md）。
+ * 初始身份池 16 个身份，使用共享订阅（见 docs/superpowers/specs/2026-11-17-conduit-transport-multi-active-design.md）。
  *
  * <p>connections 是初始身份池大小 K 的旧名，保留为兼容别名：经 application.yml，旧键与新旧环境变量都同时决定
  * mqtt.connections（是否共享订阅）与 allocation.initial-pool-size（初始 K），两者不会分叉。
@@ -54,11 +54,11 @@ class MqttTransportPropertiesTest {
     }
 
     @Test
-    void 默认连内部监听器且初始身份池为64并使用共享订阅() {
+    void 默认连内部监听器且初始身份池为16并使用共享订阅() {
         MqttTransportProperties p = bind(Map.of());
 
         assertThat(p.port()).isEqualTo(1884);
-        assertThat(p.connections()).isEqualTo(64);
+        assertThat(p.connections()).isEqualTo(16);
         assertThat(p.shared()).isTrue();
     }
 
@@ -72,11 +72,11 @@ class MqttTransportPropertiesTest {
     }
 
     @Test
-    void application_yml默认初始K为64且两处一致() throws IOException {
+    void application_yml默认初始K为16且两处一致() throws IOException {
         Binder b = applicationYml(Map.of());
 
-        assertThat(connections(b)).isEqualTo(64);
-        assertThat(initialPoolSize(b)).isEqualTo(64);
+        assertThat(connections(b)).isEqualTo(16);
+        assertThat(initialPoolSize(b)).isEqualTo(16);
     }
 
     @Test

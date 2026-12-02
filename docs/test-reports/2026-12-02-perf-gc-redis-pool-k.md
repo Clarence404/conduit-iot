@@ -129,4 +129,40 @@ K = 16 其余指标：断网期间积压 750,544 条；补完最长 150.8 秒；
 3. 已有部署保持 K = 64 无害（Redis 键优先、只增不减）；改为 16 的步骤见 `deploy/split/README.md` 第 8 节与 `deploy/standalone/README.md`。
 4. 第 8 节「默认 K 暂不修改」与第 9 节「K = 16 同条件复跑未完成、环境停在 K = 16」已由本节解决。
 
-说明：InfluxDB 4 GB 目前只应用在压测主机的 `.env`，部署包默认 `INFLUX_MEM_LIMIT` 仍为 2 GB，是否改默认另行决定，本次变更未动。
+说明：InfluxDB 4 GB 起初只应用在压测主机的 `.env`；之后部署包默认 `INFLUX_MEM_LIMIT` 已改为 4g（`9e713df`，见第 11 节）。
+
+## 11. 追加：JFR 剖析与两项代码优化（2026-12-02 晚）
+
+所有者要求不再逐项询问、直接执行。环境同第 10 节（K = 16、InfluxDB 4 GB、EMQX 主机无关服务停止、Alpine-130 暂停），每轮先等总线排空，命令均为 `python ladder.py run --plan 8000 --rate 1 --hold 300 --out <目录>`。
+
+**剖析**：8,000 条/秒负载下对 server 与 transport-1 各录 180 秒 JFR（`-XX:StartFlightRecording`，延迟 150 秒）。该轮守恒，因 JFR 开销宿主机 CPU 平均 86% 判为不可信，仅用于剖析（`results-perf-jfr`）。
+- server：**23.4% 的 CPU 采样**落在 `DefaultRedisScript.getSha1`。资源型脚本源每次取 SHA1 都检查资源修改时间，在 fat jar 中即打开一次嵌套 jar URL；最新值与在线状态批量写入按设备逐条 EVALSHA，每台设备两次。分配压力中约 12% 是 `NestedUrlConnectionResources` / `JarUrlConnection` / `URL`。
+- server 第二热点：身份预取约 8%（MGET + Jackson 反序列化）。
+- transport：采样分散在 netty / HiveMQ / Lettuce 的 I/O 上，无单点热点，本次不改。
+
+**优化 1：Lua 脚本改用文本型脚本源**（`d9a29a9`）。新增 `LuaScripts.load`，加载时读一次资源；`LatestValueStore`、`PresenceStore` 的 SHA1 改为常量。测试：`LuaScriptsTest` 3 个；129 上 `PipelineIT` 20、`PresenceStoreIT` 13、`LatestValueStoreIT` 15、`TelemetryApiIT` 4 通过。
+
+| 轮次 | 结论 | PUBACK = InfluxDB 行 | 入库 TPS | p99 ms | 积压峰值 | 应用 / EMQX 主机 CPU% | server 进程 CPU | 身份阶段最长 s |
+|---|---|---|---|---|---|---|---|---|
+| 基线 K=16 第 1 / 2 轮（第 4 节） | ✅ / ✅ | 守恒 | 8,021 / 8,041 | 43 / 32 | 39,492 / 94,219 | 65 / 66 | 0.148 / 0.152 | — / 11.0 |
+| Lua 第 1 轮（部署后立即开始） | ❌ p99 1,411 | 2,399,973 守恒 | 7,902 | 1,411 | 27,085 | 53 / 67 | 0.081 | — |
+| Lua 第 2 轮 | ✅ | 2,399,956 守恒 | 7,964 | 666 | 75,606 | 52 / 65 | 0.063 | 19.4 |
+| Lua 第 3 轮 | ✅ | 2,399,937 守恒 | 8,025 | 73 | 89,078 | 51 / 67 | 0.058 | 9.1 |
+| Lua 第 4 轮 | ✅ | 2,399,990 守恒 | 8,131 | 96 | 137,051 | 50 / 65 | 0.055 | 8.5 |
+
+server 进程 CPU 为 `process_cpu_usage`（占全部核的比例）。Lua 第 1 轮开始时 transport 仍在重启后的身份再平衡，且两个 transport 同时出现 Redis 命令超时（2 秒）与 XADD 重试；第 2 轮 server 与 transport-1 同时出现 781 / 370 ms 的 GC 停顿，判断为 VM 被宿主机挂起，二者都不归因于本改动。第 3、4 轮稳定后合格。
+
+结论：server CPU 约降 63%（0.15 → 0.055），应用主机 CPU 65% → 50%，server GC 累计时间 14.0 → 8.6 秒。
+
+**优化 2：流水线批量回源设备身份**（`e0e24f1`）。上表「身份阶段最长」显示：同一批设备的身份缓存同时过期（TTL 5 分钟）时，逐台 `callAsSystem` + 单行查询让该批身份阶段长达 9～19 秒，同时刷出 8,000 行系统模式 INFO，这是积压峰值的主要来源。改为一次进入系统模式、每块 1,000 个 `IN` 查询（`DeviceIdentityMapper.findIdentities`），再一次 pipeline 回填（`DeviceIdentityCache.putAll`，TTL 不变）。测试：`DeviceIdentityLookupIT` 12 个（新增 2 个：多台未命中只进入一次系统模式并带 TTL 回填；批量 Mapper 只返回存在的设备），129 上 `PipelineIT` 20、`MqttAuthIT` 11、`TenantIsolationIT` 4 通过。部署后等 60 秒再开始。
+
+| 轮次 | 结论 | PUBACK = InfluxDB 行 | 入库 TPS | p99 ms | 积压峰值 | 应用 / EMQX 主机 CPU% | server 进程 CPU | 身份阶段最长 s | 批处理最长 s |
+|---|---|---|---|---|---|---|---|---|---|
+| 身份批量 第 1 轮 | ❌ 过载告警 1 次 | 2,399,965 守恒 | 8,001 | 932 | 15,522 | 51 / 68 | 0.077 | 0.69 | 3.2 |
+| 身份批量 第 2 轮 | ✅ | 2,399,985 守恒 | 8,019 | 58 | 12,846 | 49 / 64 | 0.054 | 0.69 | 3.0 |
+
+结论：身份阶段最长 9～19 秒 → 0.69 秒；积压峰值 7.6～13.7 万 → 1.3～1.6 万（约降 88%）。第 1 轮不合格仅因 EMQX 1 次过载告警（零强杀、零掉线、守恒），与 server 改动无关。
+
+**仍未做**（候选，均需单独压测）：合并最新值与在线状态两个 Lua 为一次调用；InfluxDB 分块并行写；流里存原始字节代替 Base64、去掉 `attr.topic`；身份进程内短缓存（会推迟停用 / 重置密钥生效，涉及语义，未做）。断网补传在两项优化后未复测。
+
+结果目录（本地、未提交）：`results-perf-jfr`、`results-perf-lua-1`～`4`、`results-perf-id-1`～`2`。`ladder.py` 在 GBK 控制台打印 ✅ 时抛 `UnicodeEncodeError`，需设 `PYTHONIOENCODING=utf-8`（Lua 第 1、2 轮的汇总由 `ladder.py check` 补生成）。

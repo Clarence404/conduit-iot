@@ -72,3 +72,23 @@
 - 应用主机已部署 `38e0cb8`（server、两个 transport、simulator），K 已恢复为 64、zone 队列 1.5 万；备份为 `*.bak-20261202`。
 - 压测结果：`docs/script/loadtest/results-perf-*`（本机，未入库）及同名 `.log`。
 - GC 与 Redis 指标：应用主机 Prometheus（保留 7 天）。
+
+## 8. 追加：画像与断网补传（K = 16 / 64，2026-12-02 下午）
+
+命令（同 11-19 报告）：画像 `--plan 25000 --hold 600 --mix 60:0.7,15:0.25,1:0.05 --points 30 --id-ratio 0.5 --per-process 2500`；断网补传另加 `--hold 1200 --connect-retries 4 --outage 300:300:1.0 --replay-rate 5`。InfluxDB 行数在总线积压排空后用 `ladder.py check` 复核。
+
+| 场景 | 结论 | PUBACK / InfluxDB 行（排空后复核） | 缺失行 | EMQX 丢弃 | 掉线 | p99 ms | 总线积压峰值 | 应用 / EMQX 主机 CPU% | 宿主机 CPU% 平均 |
+|---|---|---|---|---|---|---|---|---|---|
+| 画像，K=16 | ✅ | 1,140,109 / 1,140,109 | 0 | 0 | 0 | 129 | 23,251 | 43 / 45 | 84 |
+| 断网补传，K=16 | ❌ | 2,273,874 / 2,270,086 | 3,788 | 1,650 | 40 | 22,358 | 680,881 | 42 / 48 | 82 |
+| 断网补传，K=64（开始时上一轮积压约 27 万未排空，结果偏差） | ❌ | 2,272,580 / 2,254,686 | 17,894 | 56,506 | 30 | 19,412 | 909,174 | 50 / 51 | 77 |
+
+对照 11-19（K=64、SerialGC）：断网补传守恒、积压峰值 21.8 万、只因 p99 不合格。
+
+原因（回读日志与指标）：
+1. **InfluxDB 写缓冲超过内存阈值后强制快照，期间写入超时**：日志 `forcing snapshot as buffer size > mem threshold`（约 1.09 GB > 1 GB）；InfluxDB 容器用到 1.83 GB / 2 GB。server 写 InfluxDB 报 `HttpTimeoutException`，退避到 16 秒，流水线平均批只有 177 条，`influx` 阶段最长 96 秒，总线积压随之涨到 60～90 万。
+2. **Java 容器贴着内存上限**：G1 + `MaxRAMPercentage=75` 时 transport 已提交堆 384 MB + 非堆约 165 MB 超过 512 MB，server 同理；cgroup `memory.events max` server 3,270 次、transport-2 2,083 次（未 OOM）。已改为 `MaxRAMPercentage=60`（`c5acc9f`）并部署，空闲时 server 870 MiB / 1.465 GiB、transport 约 320 / 512 MiB，尚未复测。
+3. **EMQX 主机内存 90%**：同机另一套开发服务占约 4 GB（11-19 时已停），会话队列缓冲 96 万条时内存吃紧。
+4. Redis 期间做 RDB 后台保存，transport `XADD` 出现 2 秒超时重试。
+
+结论：断网补传的 K 对照受上述环境与 InfluxDB 因素干扰，**不能据此判断 K = 16 与 64 的优劣**；默认 K 暂不修改。画像场景 K = 16 合格。

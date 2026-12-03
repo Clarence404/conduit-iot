@@ -52,7 +52,7 @@ import java.util.stream.Collectors;
  * 设备影子报文（SHADOW，V0.4-A2）与指令消息走同一路径与规则：本批属性 ACK 之后交给 {@link ShadowUplinkHandler}，
  * 可恢复错误不 ACK、等认领重投，不合法进死信 INVALID_SHADOW。上线事件（PRESENCE_CONNECTED）的在线状态写入并 ACK 之后，
  * 在批末触发影子补发（尽力而为，失败只记 WARN，见 {@link #triggerShadowOnConnect}）。
- * 不认识的消息类型进死信 UNSUPPORTED_TYPE。
+ * 未处理的消息类型进死信 UNSUPPORTED_TYPE。
  * 重复投递由 InfluxDB 同 ts 覆盖与最新值按 ts 比较吸收；指令状态改写只在允许的源状态下生效，同样幂等。
  */
 @Component
@@ -184,7 +184,8 @@ public class PipelineProcessor {
     /**
      * 处理一批投递：逐条分流，在线/离线消息处理后统一 ACK，属性消息攒成一批后统一写库，指令消息在最后处理。
      * 每条投递的去向：投递次数超过 maxDeliveries 进 MAX_DELIVERY_EXCEEDED；信封损坏进 MALFORMED_ENVELOPE；
-     * EVENT 暂不支持、不认识的类型，进 UNSUPPORTED_TYPE；影子报文不合法进 INVALID_SHADOW；回执不合法进 INVALID_REPLY，发送报告字段不合法进 MALFORMED_ENVELOPE，
+     * EVENT 暂不支持、未处理的类型，进 UNSUPPORTED_TYPE；影子报文不合法进 INVALID_SHADOW；
+     * 回执不合法进 INVALID_REPLY，发送报告字段不合法进 MALFORMED_ENVELOPE，
      * 找不到对应指令进 UNKNOWN_COMMAND；DecodeException 按其原因进死信；其他运行时异常只让该条进 PROCESSING_ERROR，
      * 不影响同批其他消息。
      *
@@ -235,7 +236,7 @@ public class PipelineProcessor {
                     case COMMAND_REPLY, COMMAND_DISPATCH, SHADOW ->
                             commandMessages.add(new PendingCommand(delivery, message));
                     case EVENT -> dead(delivery, DeadReason.UNSUPPORTED_TYPE);
-                    // 不认识的类型（如 transport 先于 server 升级后新增的类型）：重试无益，进死信
+                    // 兜底：以后给 MessageType 加了类型却忘了在这里处理时进死信、不静默丢弃（信封里本版本不认识的类型名在解析时就进 MALFORMED_ENVELOPE）
                     default -> dead(delivery, DeadReason.UNSUPPORTED_TYPE);
                 }
             } catch (DecodeException e) {

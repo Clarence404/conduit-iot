@@ -101,6 +101,7 @@
 - 主库设 `min-replicas-to-write 1`、`min-replicas-max-lag 10`：没有从库在线时拒绝写入，宁可报错也不在只剩主库时接收数据。
 - **新增总线选项 `conduit.bus.replica-acks`**（默认 0，表示不等待，独立部署与拆分部署不受影响）。设为 1 时，`RedisStreamMessageBus` 每批 XADD 之后执行一次 `WAIT 1 <超时>`：确认至少 1 个从库收到才返回成功。transport 据此才回 PUBACK；没有确认时按写失败处理（不回 PUBACK，由 EMQX 重投）。超时默认 1 秒，可配置。
 - 原因：Redis 复制是异步的。主库收下 XADD、尚未传给从库就宕机时，哨兵提升的新主库里没有这批消息，而 transport 已经回了 PUBACK，这批消息就会静默丢失。这是反目标第 2 条。
+- 实现方式：在同一次 pipeline 的末尾追加 `WAIT`，与这批 XADD 走同一条连接，不增加往返；确认数不足时，这批已成功的条目一律按失败返回（EMQX 会重投，至多重复写入，符合至少一次）。
 - 下行流（server 写 `conduit:stream:down`）同样遵守该选项。死信流、身份缓存、在线状态、最新值、身份租约不等待复制：丢失这些只会造成短暂的重复或重新计算，不丢遥测。
 - 切换后的 `NOSCRIPT`：流水线每批先 `SCRIPT LOAD` 再 `EVALSHA`，新主库没有脚本缓存也能正常执行；transport 的租约脚本经 `DefaultRedisScript` 执行，会自动回退到 `EVAL`。实现时须用测试验证这两点。
 
@@ -113,7 +114,7 @@
 ### 6.5 server 的多实例修正
 1. **数据重放任务存 PostgreSQL**（所有者要求）：
    - 新表 `telemetry_replay_job`（平台级，无 `tenant_id`）：id、from、to、状态（RUNNING / SUCCEEDED / FAILED / CANCELLED）、进度（与现有接口一致的 scanned / written / skipped / rejected 四个计数，以及已处理到的条目 id）、错误信息、创建者、`lease_owner`、`lease_until`、各时间戳。部分唯一索引保证同一时间只有一个 RUNNING。
-   - 提交：插入 RUNNING 行，唯一索引冲突即 409，语义与现在相同。查询返回最近一次任务。取消：把状态改为 CANCELLED，执行者在批间读到后停止。
+   - 提交：插入 RUNNING 行，唯一索引冲突即 409，语义与现在相同。查询返回最近一次任务。取消：置 `cancel_requested`，状态保持 RUNNING，执行者在批间读到后把状态改为 CANCELLED 并停止（与现在的接口语义一致，也避免新旧两个任务重叠执行）；没有存活执行者时，下一个认领者读到该标志直接结束为 CANCELLED。
    - 执行：每个 server 实例每 2 秒尝试认领「RUNNING 且租约为空或已过期」的任务，用带条件的 UPDATE 抢租约（30 秒）。续期由执行者旁的独立心跳每 10 秒做一次，与批处理解耦：现有可恢复错误在一批内退避重试最长约 90 秒（如 InfluxDB 停机），期间租约不能过期，否则会出现两个执行者。计数与断点在每批成功后与续期一起写回；并从记录的当前条目 id 之后继续。实例宕机后，租约过期，其他实例接着执行。重放写入本来就是幂等的，重复处理一段不会造成重复数据。
    - 由于认领是周期性维护任务，按现有规则使用 `callAsSystemQuietly`（如需跨租户），确有认领或状态变化时记一行 INFO。
    - 接口与前端「系统管理 → 数据重放」不变。
@@ -123,7 +124,7 @@
 **已知可接受的差异**：物模型缓存（Caffeine，60 秒）只在本实例内失效。修改物模型后，其他实例最多 60 秒才看到新定义，写进 README。
 
 ### 6.6 HAProxy 与 keepalived
-- HAProxy 官方镜像，配置模板按 `.env` 渲染三个后端。健康检查：EMQX 走 TCP；server 走新增的健康组 `/actuator/health/lb`，只含应用自身存活，**不含 Redis 与数据库**；web 走 HTTP 200。原因：现有 `/actuator/health` 包含 Redis 与数据库检查，Redis 切换的几秒里三个 server 会同时变 DOWN、被 HAProxy 全部摘掉，鉴权回调随之失败，正在重连的设备被拒。
+- HAProxy 官方镜像，配置模板按 `.env` 渲染三个后端。健康检查：EMQX 走 TCP；server 走已有的 `/actuator/health/liveness`（`management.endpoint.health.probes.enabled` 已开启，只含应用自身存活，**不含 Redis 与数据库**）；web 走 HTTP 200。原因：现有 `/actuator/health` 包含 Redis 与数据库检查，Redis 切换的几秒里三个 server 会同时变 DOWN、被 HAProxy 全部摘掉，鉴权回调随之失败，正在重连的设备被拒。
 - keepalived 以 `network_mode: host` 与 `NET_ADMIN` 运行，VRRP 单播（不依赖组播），对端为另外两台地址；检查本机 HAProxy 是否存活，不存活即降低优先级让出 VIP。VIP、网卡名、`virtual_router_id`、VRRP 口令都在 `.env` 中配置；主机上已有其他 keepalived（如 130 的实验）时，换一个 `virtual_router_id` 即可并存。
 
 ### 6.7 编排文件
@@ -169,7 +170,7 @@
 4. 容器名改用 `conduit-dist-*` 前缀，可与其他部署包同机并存。
 5. 重放任务的租约由独立心跳续期，四个计数入表，接口不变。
 6. web 的 API 上游改为环境变量渲染，缺省值不变。
-7. HAProxy 对 server 的健康检查用不含 Redis 与数据库的健康组。
+7. HAProxy 对 server 的健康检查用不含 Redis 与数据库的 liveness 组。
 8. 吞吐对比时设备直连三个 EMQX，发压机不当集群节点。
 9. 节点 1（InfluxDB 与演示服务所在）用哪台、哪台当发压机、128 / 130 上的其他服务停不停，都在试用时按当时资源定，部署包不写死。
 

@@ -1,5 +1,6 @@
 package dev.conduit.common.command;
 
+import dev.conduit.common.bus.ReplicaAck;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.RedisSystemException;
@@ -40,17 +41,37 @@ public class RedisDownlinkBus implements DownlinkBus {
 
     private final StringRedisTemplate redis;
     private final DownlinkBusProperties props;
+    private final int replicaAcks;
+    private final Duration replicaAckTimeout;
 
+    /** 不要求复制确认（replicaAcks = 0），行为同旧版。 */
     public RedisDownlinkBus(StringRedisTemplate redis, DownlinkBusProperties props) {
-        this.redis = redis;
-        this.props = props;
+        this(redis, props, 0, Duration.ofSeconds(1));
     }
 
-    /** XADD 到下行流并按 maxLen 近似裁剪；Redis 未返回 id 时抛 IllegalStateException。 */
+    /**
+     * @param replicaAcks       写入后要求的从库确认数（WAIT），0 表示不等待；取自 {@code conduit.bus.replica-acks}
+     * @param replicaAckTimeout WAIT 最长等待时间
+     */
+    public RedisDownlinkBus(StringRedisTemplate redis, DownlinkBusProperties props,
+                            int replicaAcks, Duration replicaAckTimeout) {
+        this.redis = redis;
+        this.props = props;
+        this.replicaAcks = replicaAcks;
+        this.replicaAckTimeout = replicaAckTimeout;
+    }
+
+    /**
+     * XADD 到下行流并按 maxLen 近似裁剪；Redis 未返回 id 时抛 IllegalStateException。
+     * replicaAcks &gt; 0 时经 pipeline 专用连接发 XADD + WAIT（不阻塞共享连接），确认不足抛 IllegalStateException（调用方按「写流结果未知」处理）。
+     */
     @Override
     public String publish(DownlinkCommand command) {
         Map<byte[], byte[]> raw = new LinkedHashMap<>();
         DownlinkCodec.toFields(command).forEach((k, v) -> raw.put(bytes(k), bytes(v)));
+        if (replicaAcks > 0) {
+            return ReplicaAck.xaddAndWait(redis, props.streamKey(), raw, props.maxLen(), replicaAcks, replicaAckTimeout);
+        }
         RecordId id = redis.execute((RedisCallback<RecordId>) c -> c.streamCommands().xAdd(
                 StreamRecords.rawBytes(raw).withStreamKey(bytes(props.streamKey())),
                 XAddOptions.maxlen(props.maxLen()).approximateTrimming(true)));

@@ -75,7 +75,7 @@
 | `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重） |
 | `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts |
 | `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，3 个 transport，11 个场景（故障、扩缩容、调大 K、指令往返）不丢数据、指令不重复执行 |
-| `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`demo/` 演示初始化脚本、`package.sh` 打包 |
+| `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`distributed/` 三节点分布式部署、`demo/` 演示初始化脚本、`package.sh` 打包 |
 
 ### 1.2 关键设计决定
 
@@ -85,7 +85,7 @@
 
 *租户过滤*
 - `product`、`device`、`product_property` 等业务表带 `tenant_id`，由 MyBatis-Plus 租户拦截器按令牌中的租户自动过滤。
-- `tenant`、`app_user` 不过滤；按租户查用户必须显式带 `tenant_id`。
+- `tenant`、`app_user`、`telemetry_replay_job`（平台级重放任务，`TENANT_FREE_TABLES`）不过滤；按租户查用户必须显式带 `tenant_id`。
 - 关联表用 `(tenant_id, …)` 组合外键，数据库层拒绝跨租户关联。
 
 *跨租户访问*
@@ -106,6 +106,7 @@
 
 *平台管理员与租户保护*
 - 启动时若没有平台管理员，按 `CONDUIT_PLATFORM_ADMIN_USERNAME`（默认 `sysadmin`）/ `_PASSWORD` 创建；密码为空只记 WARN。
+- 多个 server 同时首次启动时，默认租户、租户管理员、平台管理员的插入撞上唯一约束（`DuplicateKeyException`）改为重新读取并记一行 INFO，不再启动失败（2026-12-03）。
 - 默认租户 `default` 不能停用或删除。删除租户要求先没有产品和设备，用户随之删除。
 - 不能删除、禁用自己或修改自己的角色；本租户最后一个启用的管理员受保护（在租户行锁内检查）。
 - 停用租户时清该租户设备的身份缓存；之后 MQTT 鉴权拒绝该租户设备，已连接设备的上报进死信 `TENANT_DISABLED`。
@@ -194,19 +195,31 @@
 - 查询失败时保留旧曲线，并常驻提示旧曲线的真实时间范围，不弹 toast；首次加载失败显示可重试的空状态。
 - ECharts 6.1.0 经 `echarts/core` 按需引入；每测点一张联动小图，框选缩放后重新查询。
 
-**遥测重放**（V0.2-R3，平台管理员）
-- 接口：`POST` / `GET` / `DELETE` `/api/v1/platform/telemetry/replay`，用于 InfluxDB 丢数后从 Redis 上行流恢复。
+**遥测重放**（V0.2-R3，平台管理员；2026-12-03 任务改存 PostgreSQL）
+- 接口：`POST` / `GET` / `DELETE` `/api/v1/platform/telemetry/replay`，用于 InfluxDB 丢数后从 Redis 上行流恢复。**任意 server 实例都能提交、查询、取消**。
 - 参数 `{from, to}`：毫秒、左闭右开，跨度不超过 6 小时，否则 400。
-- 同时只允许一个任务，运行中再次提交返回 409；任务状态只在内存。
-- 执行：按流条目 id 区间 `XRANGE`，每批 500 条，批间检查取消；可恢复错误最多重试 8 次（约 90 秒）。
-- **不更新在线状态，不写死信**；写入幂等，可与正常消费并行。
+- 任务存表 `telemetry_replay_job`（Flyway V13，平台级、无 `tenant_id`，列入 `TENANT_FREE_TABLES`）：部分唯一索引保证同时只有一个 RUNNING，再次提交返回 409；查询返回最近一次任务；取消只置 `cancel_requested`，状态仍为 RUNNING，执行者在批间读到后改为 CANCELLED，没有存活执行者时由下一个认领者直接结束为 CANCELLED。
+- 执行（`ReplayRunner`，守护线程 + SmartLifecycle）：每个实例每 2 秒（`conduit.replay.poll`）尝试以带条件的 UPDATE 认领「RUNNING 且租约为空或已过期」的任务，租约 30 秒（`lease`），由独立心跳每 10 秒（`heartbeat`）续期，与批处理解耦（一批内退避最长约 90 秒，期间租约不能过期）。每批成功后写回四个计数与断点 `cursor_id`，续跑从断点之后继续。续期失败或失去租约立即中止且不收尾；停止实例不收尾，租约过期后由其他实例续跑。参数非正或心跳 ≥ 租约时启动失败；各实例按本机时钟比较租约，三台须时钟同步。
+- 批量：按流条目 id 区间 `XRANGE`，每批 500 条，批间检查取消；可恢复错误最多重试 8 次（约 90 秒）。
+- **不更新在线状态，不写死信**；写入幂等，可与正常消费并行，重复处理一段不产生重复数据。
 - 条目 id 取 Redis 服务端时钟，运维选窗口时两端各多留约 1 分钟。可回溯范围约为流 `MAXLEN` 100 万条。
-- 实现：共用 `TelemetryIngestor`（来源 `LIVE` / `REPLAY`，指标带 `source` 标签）与 `Backoff`；`MessageBus.range` 只读，不进消费组。
+- 实现：共用 `TelemetryIngestor`（来源 `LIVE` / `REPLAY`，指标带 `source` 标签）与 `Backoff`；`MessageBus.range` 只读，不进消费组。认领、完成、失败各记一行 INFO。
 - 前端入口：「系统管理 → 数据重放」。
 
 #### 消息链路与可靠性
 
 **消息总线**：经 `MessageBus` 接口，当前实现为 Redis Streams（消费组、`XPENDING` 认领、死信流 `conduit:stream:dead`）。将来换 RabbitMQ / Kafka 时只换实现。
+
+*复制确认 `conduit.bus.replica-acks`*（2026-12-03，默认 0 = 不等待，独立与拆分部署不变；分布式部署设 1）
+- 大于 0 时，批量写入在同一 pipeline 末尾追加 `WAIT <n> <超时>`（`replica-ack-timeout`，默认 1 秒）；单条发布（含下行流 `conduit:stream:down`）也经 pipeline 专用连接发 XADD + WAIT，不占共享连接。
+- 确认数不足、WAIT 应答缺失或出错：整批按写失败返回，transport 不回 PUBACK、退避重试。原因：Redis 复制异步，主库收下未传给从库即宕机时，已 PUBACK 的消息会随切换静默消失。
+- **已知语义**：确认不足时消息其实已写入主库，重试会再次 XADD，从库掉线期间流内可能出现重复条目；下游按设备 + ts 幂等覆盖，符合至少一次。死信、身份缓存、在线状态、最新值、身份租约不等待复制。
+- **但 `min-replicas-to-write 1` 拒绝的是一切写命令**：没有可用从库时（挂一台后剩下的从库正在全量同步等），上述写入全部报 `NOREPLICAS`，transport 续期失败即停掉身份，全平台入库停止。分布式部署因此设 `repl-backlog-size` 512mb、`client-output-buffer-limit replica 1gb 512mb 120`（`.env` 可调，估算方法见 `redis.conf.tpl`），让短暂断开走增量同步、全量同步不被打断；演练实测拒写窗口。
+
+*Redis 死连接检测 `conduit.redis.dead-peer-timeout`*（2026-12-03，conduit-common，默认不启用 = 行为不变；分布式部署设 10s）
+- 启用后每条 Lettuce 连接管道最前端加 `DeadPeerHandler`：自上次收到字节后首次写出起，超过该时长仍未收到任何字节即关闭连接，由 Lettuce 自动重连；哨兵模式下重连会重新向哨兵查主库。另开 TCP keepalive（空闲 timeout/2、间隔 timeout/6、3 次）。
+- 原因：整机断电时对端发不出 RST，在途请求会挂约 15 分钟。不用 epoll 的 `TCP_USER_TIMEOUT`：classpath 上有 netty epoll 就会改变所有部署的默认传输。
+- 取值必须明显大于最长阻塞读（`XREADGROUP BLOCK` 1 秒、WAIT 超时 1 秒）。
 
 **投递语义：至少一次**
 
@@ -458,8 +471,10 @@
 
 **平台吞吐**：`/api/v1/platform/overview` 的 `throughput` 字段。
 - `ThroughputSampler` 自带守护线程，每 5 秒采样一次，算 60 秒窗口速率；不启用全局 `@EnableScheduling`。
-- 口径：server 本进程，重启归零。
-- 采样不足两次时为 `null`（显示「采样中」）；真实零流量为 `0`。
+- 口径（2026-12-03 起）：**全集群**。全部实例的明细放在同一个 hash `conduit:throughput:instances`（字段为 instanceId，值 `at|tps|ingestTotal|deadTotal`），每次采样用一个 Lua 脚本（`throughput-publish.lua`）原子地写本实例字段、续期 hash（30 秒）、汇总全部字段并更新峰值，一次往返；**不扫描键空间**（早先按前缀 `SCAN`，开销随设备数增长，已改掉）。`at` 取 Redis 服务端时钟，超过 30 秒未发布的字段由脚本剔除；正常停止时删除本实例字段。实例下线后其累计从合计中消失，合计可能回落。只有一个实例时速率与累计同原口径，峰值不同（见下条）。
+- 峰值存 `conduit:throughput:peak`（Lua「大于才写」，每次续期 TTL 24 小时）：集群历史峰值，重启不再归零，全集群停机超过 24 小时才清零。
+- Redis 任一步出错时退回本进程口径（峰值也退回本进程），WARN 每 10 分钟最多一条。
+- 采样不足两次时为 `null`（显示「采样中」）；全部实例都未知时合计也为 `null`；真实零流量为 `0`。
 
 **设备列表筛选** `GET /api/v1/devices`
 - 参数：productKey、keyword、`online`、`status`、`reported`（RECENT / STALE / NEVER）、`createdFrom` / `createdTo`（毫秒，左闭右开）。非法值返回 400。
@@ -502,16 +517,18 @@
 
 **部署形态**（三种，同一代码与镜像；会话上限统一，见「transport 微批与会话监控」）
 
+![Conduit 分布式部署：三台主机、VIP、EMQX 集群、Patroni 与 Redis 哨兵](docs/images/distributed-deployment.svg)
+
 | 形态 | 机器 | 组成 | 适用 | 状态 |
 |---|---|---|---|---|
 | 独立部署（`deploy/standalone`） | 1 台 | 全部组件同机：EMQX、PostgreSQL、Redis、InfluxDB、server、两个 transport（同时工作）、web | 演示、小规模私有部署 | 已实现，已压测 |
 | 拆分部署（`deploy/split`） | 2 台 | EMQX 一台；其余全部在应用主机 | 单套环境需要更多设备连接时 | 已实现，已压测 |
-| 分布式部署 | 多台 | EMQX 集群、应用多实例、存储高可用；拓扑在 V0.8 spec 中确定 | 高可用与水平扩展 | 未实现，V0.8 |
+| 分布式部署（`deploy/distributed`） | 3 台 | 每台同一份编排：keepalived + HAProxy（VIP 入口）、EMQX 集群、transport、server、web、etcd + Patroni PostgreSQL、Redis + 哨兵；InfluxDB 与演示服务只在节点 1 | 高可用与水平扩展的第一步（V0.8 Compose 版） | 已实现（Compose 版），未演练 |
 
 - 独立部署：EMQX 与后端争用同一台机器的 CPU，压力测试的拐点就在这里。
 - 拆分部署：鉴权回调变成跨机的同步调用，网络抖动会直接影响设备建连；两边的 `deploy/` 须在同一绝对路径。
-- 共同限制：都只有一个 EMQX 节点，没有高可用；EMQX 开源版没有 vhost，一个 EMQX 只服务一套环境。
-- 分布式部署的前提见 1.4「多实例前提」；它要单独压测，不能沿用前两种的容量数字。
+- 独立与拆分部署的共同限制：都只有一个 EMQX 节点，没有高可用；EMQX 开源版没有 vhost，一个 EMQX 只服务一套环境。
+- 分布式部署：任一台失效时除 InfluxDB（节点 1 单点，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用（etcd、哨兵、EMQX 需多数派）。静态校验已通过，**三机部署、故障演练与吞吐对比尚未执行**，容量不得沿用前两种的数字。前提见 1.4「多实例前提」，详见 `deploy/distributed/README.md` 与 `2026-12-03-conduit-distributed-deployment-design.md`。
 - 容量见下文「容量结论」：单机无损 15,000 条/秒；拆分部署 1,000 台时可靠 5,000 条/秒、真实画像 2.5 万台无损。均为本地 VM 数字。
 
 **部署包**
@@ -534,6 +551,7 @@
 - server 与 transport 启用 Lettuce 连接池（`commons-pool2`，server 16、transport 8）：带 BLOCK 的 `XREADGROUP` 用专用连接，无池时每次新建、关闭一条 Redis 连接。
 - Java 服务一律带 `-XX:+ExitOnOutOfMemoryError`：OOM 后进程状态不可信，直接退出，由 `restart: unless-stopped`（模拟器为 `on-failure`）拉起。
 - `BUILD_FROM=prebuilt|source` 选择预编译产物或源码构建。
+- web 镜像的 API 上游由 `CONDUIT_API_UPSTREAM` 经 nginx 官方 templates 机制渲染（`conduit-ui/nginx.conf.template`，`NGINX_ENVSUBST_FILTER=^CONDUIT_`），缺省 `http://conduit-server:8080`；分布式部署指向 VIP。
 - Docker 宿主机无外网时：开发机执行 `deploy/package.sh`，从干净检出编译，打包为 `target/conduit-standalone-<短提交>.tar.gz`。
 
 *`deploy/split`*
@@ -542,9 +560,19 @@
 - 两边的 `deploy/` 须在同一绝对路径。
 - 鉴权回调是 EMQX → 应用主机的同步调用。EMQX 开源版没有 vhost，一台 EMQX 只对应一套环境。
 
+*`deploy/distributed`*（2026-12-03，`2026-12-03-conduit-distributed-deployment-design.md`）
+- 项目名 `conduit-dist`，三台同一份编排，`.env` 只有本节点三项（`NODE_ID` / `NODE_ADDR` / `NODE_PRIORITY`）不同；节点 1 加 `--profile node1` 运行 InfluxDB、Mailpit、模拟器、观测栈。
+- 基础组件用 host 网络（etcd、Patroni PostgreSQL、Redis、哨兵、EMQX、HAProxy、keepalived），应用三件用桥接网络；server / transport / web extends standalone，EMQX extends dev（会话上限与 zone `transport` 原样继承）。
+- 入口：keepalived VRRP 单播争 VIP（抢占模式，高优先级节点恢复后抢回 VIP），HAProxy 把 MQTT（leastconn）、Web、API 分发到三台；server 健康检查用 `/actuator/health/liveness`（不含 Redis 与数据库）。EMQX 鉴权回调与 web 的 API 上游都经 VIP。
+- EMQX：静态发现三节点，节点名 `emqx@<节点地址>`；集群端口 4370（Erlang 分布式）与 5369（RPC）固定，只能对三台开放。**EMQX 5.10.5 的社区许可写明多节点集群需要商业许可**（技术上能组网）；项目不处理，由使用者自行购买，不需要时可只用单节点（2026-12-03 所有者决定）。
+- PostgreSQL：Patroni 4.1.5 + etcd 3.5，同步复制（非 strict）；pg_rewind 沿用超级用户，`remove_data_directory_on_rewind_failure` / `_on_diverged_timelines` 开启，旧主库恢复后自动 rewind 或重新克隆加入。应用用 JDBC 多主机地址 `targetServerType=primary`，并带 `connectTimeout=3&socketTimeout=60&tcpKeepAlive=true`（`socketTimeout` 也作用于启动时的 Flyway，大迁移前需临时调大）。
+- Redis：一主两从、三哨兵 quorum 2，`min-replicas-to-write 1`（无可用从库时拒绝一切写入）、`appendfsync always`、复制积压 512mb、从库输出缓冲 `1gb 512mb 120`；应用经哨兵连接，`CONDUIT_BUS_REPLICA_ACKS=1`、`CONDUIT_REDIS_DEAD_PEER_TIMEOUT=10s`、连接超时 3s。Redis、哨兵、etcd 无口令无 TLS，安全依赖主机防火墙（放行清单见包 README）。
+- 状态脚本 `check.py`（只读）、静态校验 `tests/render-configs.sh`。
+
 *容器名（`container_name`）*
 - 单实例服务不带 `-1` 后缀：`conduit-postgres`、`conduit-redis`、`conduit-influxdb`、`conduit-emqx`、`conduit-server`、`conduit-web`、`conduit-simulator`、`conduit-mailpit`、`conduit-prometheus` 等。
 - transport 为 `conduit-transport-1` / `-2`。注意这与 MQTT clientId 是两套命名。
+- 例外：分布式部署包一律用 `conduit-dist-*`（如 `conduit-dist-emqx`、`conduit-dist-server`），数据卷 `conduit-dist_*`，以便与独立 / 拆分部署同机并存（端口仍须错开）。
 
 *EMQX 运行参数*
 - `ulimits.nofile` 1048576：Docker 默认 1024 时，约 1,000 台设备即 `emfile` 崩溃。
@@ -573,7 +601,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - **V0.8**：集群 HA 与租户迁移。
 - **V0.9**：在租户控制面与计量口径之上完成商业闭环。
 - **容量与 99.9% 可用性**：均为待验证目标，验收须固定负载、硬件、SLI 与统计口径。
-- **多实例前提**（方向性约束）：进程内状态只能是可重建的缓存，跨实例协调走 Redis 锁、消费组或数据库，写操作幂等。已知不满足的一项：遥测重放任务状态只在单进程内存中。
+- **多实例前提**（方向性约束）：进程内状态只能是可重建的缓存，跨实例协调走 Redis 锁、消费组或数据库，写操作幂等。遥测重放任务已于 2026-12-03 移入 PostgreSQL；已知可接受的差异：物模型缓存（60 秒）只在本实例内失效。
 
 ## 2. 编码约定
 
@@ -660,6 +688,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-02：transport 默认 K 由 64 改为 16，zone `transport` 单连接队列由 1.5 万改为 6 万（总缓冲仍约 96 万条）；依据：拆分部署 8,000 台 × 1 条/秒，K = 16 两轮合格（p99 43 / 32 毫秒），K = 64 三轮一轮因 EMQX 调度器过载掉线 415 台；2.5 万台断网 5 分钟补传，K = 16 零丢弃、零掉线、p99 3,120 毫秒、重连 CONNACK p99 1,256 毫秒，K = 64 丢弃 4 条、掉线 12 台、p99 11,004 毫秒、CONNACK p99 28,119 毫秒，两者仍因 p99 > 1000 毫秒不合格；真实画像 2.5 万台 K = 16 合格。不取 K = 8：K = 16 给 transport 实例横向扩展留更多余量（每个实例至少要一个身份，存活实例数超过 K × 0.5 即告警）。已有部署的 Redis 键 `conduit:transport:pool-size` 优先且只增不减，保持 64 无害；改为 16 需重建 EMQX 并删除该键，步骤见两个部署包 README（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md` 第 10 节）。
 - 2026-12-02：独立与拆分部署包的 InfluxDB 内存上限默认由 2g 改为 4g，因强制快照阈值为上限的一半，2g 时补传洪峰触发强制快照、写入超时并丢数；4g 下零次（报告第 9、10 节）。已部署环境需手动改 `.env` 并重建 influxdb。
 - 2026-12-02：JFR 剖析后两项 server 优化：Lua 脚本改文本型脚本源（server CPU 约降 63%），身份缓存未命中批量回源（同时过期那一批的身份阶段 9～19 秒 → 0.69 秒，积压峰值约降 88%）（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md` 第 11 节）。
+- 2026-12-03：**分布式部署（三节点 Docker Compose 版）已实现、未演练**：keepalived + HAProxy VIP 入口、EMQX 静态集群、Patroni + etcd 同步复制、Redis 哨兵；总线可选复制确认 `conduit.bus.replica-acks`（确认不足按写失败，重试可能重复 XADD）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`（缺省均不启用）；重放任务存 PostgreSQL（V13，租约 30 秒 / 心跳 10 秒）、平台吞吐改全集群口径、管理员并发初始化容错；InfluxDB 高可用所有者决定不做（节点 1 单点）；EMQX 集群许可项目不处理，由使用者自行购买；Redis 复制积压缓冲缺省 512mb、从库输出缓冲 `1gb 512mb 120`，NOREPLICAS 会停掉全部 Redis 写入；平台吞吐实例汇总存单个 hash、经 Lua 原子发布（`2026-12-03-conduit-distributed-deployment-design.md`、`docs/test-reports/2026-12-03-distributed-deployment.md`）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。
@@ -673,7 +702,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-10-15：界面刷新（统一框架、暗色模式、列表套件、首页总览）、设备列表筛选、数据驱动在线状态、日志落盘、InfluxDB Explorer；ECharts 由 5.6.0 升至 6.1.0（XSS 公告 GHSA-fgmj-fm8m-jvvx）。
 - 2026-10-26：全局遥测语义「null = 未上报，0 = 有效值」；聚合返回完整时间桶，空桶为 null，前端断线。
 - 2026-10-27：历史扫描上限的根因是两个 InfluxDB 默认值相乘；`INFLUXDB3_QUERY_FILE_LIMIT=5000`，错误码 `HISTORY_SCAN_LIMIT`，分段查询留到 V0.3-E。
-- 2026-10-29：平台首页「实时吞吐」，口径为本进程、重启归零。
+- 2026-10-29：平台首页「实时吞吐」，口径为本进程、重启归零（2026-12-03 起改为全集群口径）。
 
 **部署、观测与流程**
 - 2026-10-16：部署包定为 `deploy/dev` 与 `deploy/standalone`，`package.sh` 打包；旧的 `build-local.sh`、`sync-to-host.sh`、`infra/`、`full/` 已删除（`2026-10-16-conduit-deploy-packages-design.md`）。

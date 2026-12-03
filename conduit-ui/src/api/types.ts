@@ -280,18 +280,18 @@ export interface PlatformOverview {
 }
 
 /**
- * server 本进程的入库吞吐，**进程重启即归零**，多实例时各实例互不相同。
- * ingestTps / peakTps 在采样不足（进程刚启动不到两个采样周期）时为 null，
+ * 入库吞吐：全部存活 server 实例合计（Redis 不可用时退回单个实例的口径）。
+ * ingestTps / peakTps 在采样不足（全部实例都刚启动、不到两个采样周期）时为 null，
  * 表示「还不知道」，与真实的 0（确实没有流量）是两回事，界面上必须区分显示。
  */
 export interface ThroughputView {
   /** 最近 windowSeconds 秒的平均入库条数/秒；未知为 null */
   ingestTps: number | null
-  /** 本进程启动以来的最高速率；未知为 null */
+  /** 全集群历史最高速率，存 Redis 保留 24 小时、重启不归零（Redis 不可用时为单个实例）；未知为 null */
   peakTps: number | null
-  /** 本进程启动以来累计写入时序库的属性消息条数 */
+  /** 各存活实例本次启动以来累计写入时序库的属性消息条数之和（实例重启后回落） */
   ingestTotal: number
-  /** 本进程启动以来累计死信条数 */
+  /** 各存活实例本次启动以来累计死信条数之和（口径同上） */
   deadTotal: number
   /** 速率的统计窗口长度（秒） */
   windowSeconds: number
@@ -381,7 +381,7 @@ export interface ChangePasswordRequest {
   newPassword: string
 }
 
-/** 遥测重放任务状态；NONE 表示服务端本次启动以来从未提交过任务 */
+/** 遥测重放任务状态；NONE 表示从未提交过任务 */
 export type ReplayState = 'NONE' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
 
 /**

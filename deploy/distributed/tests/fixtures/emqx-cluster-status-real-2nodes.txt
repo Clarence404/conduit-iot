@@ -1,0 +1,5 @@
+# 样例：EMQX 5.10.5 `emqx ctl cluster status` 的真实输出结构，仅把节点名换成文档地址（本行不属于输出）
+Cluster status: #{running_nodes =>
+                      ['emqx@192.0.2.11',
+                       'emqx@192.0.2.12'],
+                  stopped_nodes => []}

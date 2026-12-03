@@ -1,0 +1,447 @@
+# 分布式部署包（三节点）：同一份编排在三台主机上各运行一次，每台用自己的 .env（NODE_ID、NODE_ADDR、NODE_PRIORITY 不同，其余相同）。
+# 设计见 docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md。
+#
+# 每台运行：etcd、PostgreSQL + Patroni、Redis + 哨兵、EMQX（三节点静态集群）、HAProxy、keepalived（VIP），
+#           以及 conduit-server、conduit-transport、conduit-web 各一个。
+# 只在节点 1（--profile node1）：InfluxDB、Mailpit、演示模拟器、观测栈（Prometheus 抓三个节点）。
+#
+# 网络：基础组件用 host 网络，按 .env 中的节点地址互联（集群协议要求对端看到真实地址）；
+#       应用三件用默认桥接网络，经节点地址访问基础组件，端口发布到本机节点地址。
+# 模板：所有配置模板只读挂载，容器启动时由 render.sh 用 sed 渲染（EMQX 直接复用 ../dev 的模板与渲染命令）。
+# 复用：EMQX、InfluxDB、观测栈 extends ../dev；server、transport、web、Mailpit、模拟器 extends ../standalone
+#       （镜像构建、内存上限、JVM 参数、健康检查都在那里），这里只覆盖连接地址、端口、依赖与容器名。
+#       被 extends 的文件用本目录 .env 插值并执行其必填检查，所以 .env 要包含那两个文件的必填变量。
+# 命名：项目名 conduit-dist，容器名一律 conduit-dist-*，数据卷 conduit-dist_*：可与独立部署 / 拆分部署包同机并存（端口须错开）。
+#
+# 用法：cp .env.example .env 并按本机修改；节点 1：docker compose --profile node1 up -d --build；节点 2、3：docker compose up -d --build
+# 需要 Docker Compose ≥ 2.24.4（!override / !reset）。
+name: conduit-dist
+
+x-node-env: &node-env
+  NODE_ID: ${NODE_ID:?NODE_ID is required}
+  NODE_ADDR: ${NODE_ADDR:?NODE_ADDR is required}
+  NODE1_ADDR: ${NODE1_ADDR:?NODE1_ADDR is required}
+  NODE2_ADDR: ${NODE2_ADDR:?NODE2_ADDR is required}
+  NODE3_ADDR: ${NODE3_ADDR:?NODE3_ADDR is required}
+
+x-dev: &dev
+  file: ../dev/docker-compose.yml
+
+x-standalone: &standalone
+  file: ../standalone/docker-compose.yml
+
+services:
+  # ───────────── 协调与存储（host 网络）─────────────
+
+  # etcd：Patroni 的 DCS（三成员 Raft，挂一台仍有多数）。只服务 Patroni，不对应用开放
+  etcd:
+    container_name: conduit-dist-etcd
+    image: quay.io/coreos/etcd:v3.5.35
+    network_mode: host
+    command:
+      - /usr/local/bin/etcd
+      - --name=node${NODE_ID:?NODE_ID is required}
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://${NODE_ADDR:?NODE_ADDR is required}:${ETCD_CLIENT_PORT:-12379},http://127.0.0.1:${ETCD_CLIENT_PORT:-12379}
+      - --advertise-client-urls=http://${NODE_ADDR}:${ETCD_CLIENT_PORT:-12379}
+      - --listen-peer-urls=http://${NODE_ADDR}:${ETCD_PEER_PORT:-12380}
+      - --initial-advertise-peer-urls=http://${NODE_ADDR}:${ETCD_PEER_PORT:-12380}
+      - --initial-cluster=node1=http://${NODE1_ADDR:?NODE1_ADDR is required}:${ETCD_PEER_PORT:-12380},node2=http://${NODE2_ADDR:?NODE2_ADDR is required}:${ETCD_PEER_PORT:-12380},node3=http://${NODE3_ADDR:?NODE3_ADDR is required}:${ETCD_PEER_PORT:-12380}
+      # 只在数据目录为空时生效；已有数据时按数据目录中的成员信息启动
+      - --initial-cluster-state=new
+      - --initial-cluster-token=conduit-dist
+    volumes:
+      - etcd-data:/etcd-data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/etcdctl", "--endpoints=http://127.0.0.1:${ETCD_CLIENT_PORT:-12379}", "endpoint", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # PostgreSQL 16 + Patroni：一主两从，同步复制，主库失效时自动提升同步从库。
+  # 应用经 JDBC 多主机地址（targetServerType=primary）找主库，不经 HAProxy
+  postgres:
+    container_name: conduit-dist-postgres
+    build:
+      context: ./docker
+      dockerfile: patroni.Dockerfile
+    image: ${PATRONI_IMAGE:-conduit-dist/patroni:4.1.5-pg16.8}
+    network_mode: host
+    # 容器默认 /dev/shm 只有 64MB，并行查询与大排序会报 could not resize shared memory segment
+    shm_size: 256m
+    entrypoint: ["/bin/sh", "/conduit/render.sh", "/conduit/patroni.yml.tpl", "/tmp/patroni.yml", "--"]
+    command: ["patroni", "/tmp/patroni.yml"]
+    environment:
+      <<: *node-env
+      PG_PORT: ${PG_PORT:-15432}
+      PATRONI_PORT: ${PATRONI_PORT:-18008}
+      ETCD_CLIENT_PORT: ${ETCD_CLIENT_PORT:-12379}
+      REPLICATION_USER: ${PG_REPLICATION_USER:-replicator}
+      # 口令经 Patroni 原生环境变量注入，不进模板
+      PATRONI_SUPERUSER_PASSWORD: ${PG_SUPERUSER_PASSWORD:?PG_SUPERUSER_PASSWORD is required}
+      PATRONI_REPLICATION_PASSWORD: ${PG_REPLICATION_PASSWORD:?PG_REPLICATION_PASSWORD is required}
+      # REST API 的写接口（切换、重启、改配置）要 Basic 认证；只读接口（/health、/cluster）不需要
+      PATRONI_RESTAPI_USERNAME: ${PATRONI_API_USERNAME:-patroni}
+      PATRONI_RESTAPI_PASSWORD: ${PATRONI_API_PASSWORD:?PATRONI_API_PASSWORD is required}
+      # post_bootstrap 建应用用户与库（只在集群首次初始化时执行一次）
+      POSTGRES_USER: ${POSTGRES_USER:-conduit}
+      POSTGRES_DB: ${POSTGRES_DB:-conduit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./render.sh:/conduit/render.sh:ro
+      - ./patroni/patroni.yml.tpl:/conduit/patroni.yml.tpl:ro
+      - ./patroni/post-bootstrap.sh:/conduit/post-bootstrap.sh:ro
+    # Patroni 收到 SIGTERM 后先停 PostgreSQL 再释放 leader 键，给它时间做完，其他节点才能立即接手
+    stop_grace_period: 30s
+    healthcheck:
+      # 主库与从库都应接受连接（从库为只读）；初次从主库克隆期间不健康
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "${PG_PORT:-15432}"]
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      retries: 30
+    depends_on:
+      etcd:
+        condition: service_started
+    restart: unless-stopped
+
+  # Redis：一主两从，主从由哨兵决定。节点 1 初始为主库，节点 2、3 以 replicaof 节点 1 启动（见 redis/redis.conf.tpl）
+  redis:
+    container_name: conduit-dist-redis
+    image: redis:7.4.2
+    network_mode: host
+    # --keep：配置只在首次启动时渲染，之后保留哨兵写回的主从状态
+    entrypoint: ["/bin/sh", "/conduit/render.sh", "--keep", "/conduit/redis.conf.tpl", "/data/redis.conf", "--"]
+    command: ["docker-entrypoint.sh", "redis-server", "/data/redis.conf"]
+    environment:
+      <<: *node-env
+      REDIS_PORT: ${REDIS_PORT:-16379}
+      # 复制积压与从库输出缓冲（见 redis/redis.conf.tpl 的估算方法）
+      REDIS_REPL_BACKLOG_SIZE: ${REDIS_REPL_BACKLOG_SIZE:-512mb}
+      REDIS_REPLICA_OUTPUT_BUFFER_LIMIT: ${REDIS_REPLICA_OUTPUT_BUFFER_LIMIT:-1gb 512mb 120}
+    volumes:
+      - redis-data:/data
+      - ./render.sh:/conduit/render.sh:ro
+      - ./redis/redis.conf.tpl:/conduit/redis.conf.tpl:ro
+    healthcheck:
+      test: ["CMD", "redis-cli", "-h", "127.0.0.1", "-p", "${REDIS_PORT:-16379}", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Redis 哨兵：三个哨兵 quorum 2，判定主库失效并提升从库；应用经哨兵找当前主库
+  sentinel:
+    container_name: conduit-dist-sentinel
+    image: redis:7.4.2
+    network_mode: host
+    entrypoint: ["/bin/sh", "/conduit/render.sh", "--keep", "/conduit/sentinel.conf.tpl", "/data/sentinel.conf", "--"]
+    command: ["docker-entrypoint.sh", "redis-server", "/data/sentinel.conf", "--sentinel"]
+    environment:
+      <<: *node-env
+      REDIS_PORT: ${REDIS_PORT:-16379}
+      SENTINEL_PORT: ${SENTINEL_PORT:-26379}
+    volumes:
+      - sentinel-data:/data
+      - ./render.sh:/conduit/render.sh:ro
+      - ./redis/sentinel.conf.tpl:/conduit/sentinel.conf.tpl:ro
+    healthcheck:
+      test: ["CMD", "redis-cli", "-h", "127.0.0.1", "-p", "${SENTINEL_PORT:-26379}", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  # ───────────── 接入（host 网络）─────────────
+
+  # EMQX 三节点静态集群：定义、会话上限、模板与渲染命令全部沿用 ../dev（extends），这里只改集群、节点名与监听地址。
+  # host 网络下除下面三个监听器外，集群还监听 Erlang 分布式端口 4370 与集群 RPC 端口 5369（rpc.port_discovery = manual，
+  # 2026-12-03 以本镜像实测），两者绑定全部网卡，三台之间须互通、对其他主机封闭。
+  # 许可：EMQX 5.9 起镜像自带社区许可，启动横幅写明「多节点集群需要商业许可」；技术上不阻止组网（实测两节点可组成集群）
+  emqx:
+    extends:
+      <<: *dev
+      service: emqx
+    container_name: conduit-dist-emqx
+    network_mode: host
+    ports: !reset []
+    environment:
+      # 鉴权回调经 VIP → HAProxy → 三个 server：本机 server 挂了不影响鉴权
+      CONDUIT_AUTH_URL: http://${VIP:?VIP is required}:${DIST_API_PORT:-8091}
+      EMQX_NODE__NAME: emqx@${NODE_ADDR:?NODE_ADDR is required}
+      EMQX_NODE__COOKIE: ${EMQX_NODE_COOKIE:?EMQX_NODE_COOKIE is required}
+      EMQX_CLUSTER__DISCOVERY_STRATEGY: static
+      EMQX_CLUSTER__STATIC__SEEDS: '["emqx@${NODE1_ADDR:?NODE1_ADDR is required}","emqx@${NODE2_ADDR:?NODE2_ADDR is required}","emqx@${NODE3_ADDR:?NODE3_ADDR is required}"]'
+      # host 网络下监听地址固定到本机节点地址（不监听 VIP 与其他网卡）；设备经 HAProxy 连 tcp:default
+      EMQX_LISTENERS__TCP__DEFAULT__BIND: ${NODE_ADDR}:${EMQX_NODE_MQTT_PORT:-21883}
+      # transport 专用内部监听器（base.hocon 中为 0.0.0.0:1884）
+      EMQX_LISTENERS__TCP__INTERNAL__BIND: ${NODE_ADDR}:${EMQX_NODE_INTERNAL_PORT:-21884}
+      EMQX_DASHBOARD__LISTENERS__HTTP__BIND: ${NODE_ADDR}:${EMQX_NODE_DASHBOARD_PORT:-28083}
+      # 桥接网络下这三个监听器从未发布到宿主机；host 网络下关闭，保持同样的暴露面
+      EMQX_LISTENERS__SSL__DEFAULT__ENABLE: "false"
+      EMQX_LISTENERS__WS__DEFAULT__ENABLE: "false"
+      EMQX_LISTENERS__WSS__DEFAULT__ENABLE: "false"
+
+  # HAProxy：VIP 所在那台的实例承接全部入口流量（设备 MQTT、浏览器、API 与 EMQX 鉴权回调），转发到三个节点
+  haproxy:
+    container_name: conduit-dist-haproxy
+    image: haproxy:3.2.26-alpine
+    network_mode: host
+    # 每条经 HAProxy 的设备连接占两个文件描述符
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
+    entrypoint: ["/bin/sh", "/conduit/render.sh", "/conduit/haproxy.cfg.tpl", "/tmp/haproxy.cfg", "--"]
+    command: ["haproxy", "-W", "-db", "-f", "/tmp/haproxy.cfg"]
+    environment:
+      NODE1_ADDR: ${NODE1_ADDR:?NODE1_ADDR is required}
+      NODE2_ADDR: ${NODE2_ADDR:?NODE2_ADDR is required}
+      NODE3_ADDR: ${NODE3_ADDR:?NODE3_ADDR is required}
+      DIST_MQTT_PORT: ${DIST_MQTT_PORT:-1883}
+      DIST_WEB_PORT: ${DIST_WEB_PORT:-8090}
+      DIST_API_PORT: ${DIST_API_PORT:-8091}
+      EMQX_NODE_MQTT_PORT: ${EMQX_NODE_MQTT_PORT:-21883}
+      SERVER_NODE_PORT: ${SERVER_NODE_PORT:-28091}
+      WEB_NODE_PORT: ${WEB_NODE_PORT:-28090}
+      HAPROXY_MAXCONN: ${HAPROXY_MAXCONN:-200000}
+      # 状态页只绑 127.0.0.1（host 网络下即本机回环），不对外开放
+      HAPROXY_STATS_PORT: ${HAPROXY_STATS_PORT:-28404}
+    volumes:
+      - ./render.sh:/conduit/render.sh:ro
+      - ./haproxy/haproxy.cfg.tpl:/conduit/haproxy.cfg.tpl:ro
+    restart: unless-stopped
+
+  # keepalived：三台竞争 VIP（VRRP 单播），本机 HAProxy 不可用时降低优先级让出
+  keepalived:
+    container_name: conduit-dist-keepalived
+    build:
+      context: ./docker
+      dockerfile: keepalived.Dockerfile
+    image: ${KEEPALIVED_IMAGE:-conduit-dist/keepalived:2.3.4}
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_BROADCAST, NET_RAW]
+    entrypoint: ["/bin/sh", "/conduit/render.sh", "/conduit/keepalived.conf.tpl", "/tmp/keepalived.conf", "--"]
+    command: ["keepalived", "--dont-fork", "--log-console", "--log-detail", "--use-file=/tmp/keepalived.conf"]
+    environment:
+      <<: *node-env
+      NODE_PRIORITY: ${NODE_PRIORITY:?NODE_PRIORITY is required}
+      VIP: ${VIP:?VIP is required}
+      VIP_PREFIX: ${VIP_PREFIX:-24}
+      VIP_INTERFACE: ${VIP_INTERFACE:?VIP_INTERFACE is required}
+      VRRP_ROUTER_ID: ${VRRP_ROUTER_ID:-61}
+      VRRP_PASSWORD: ${VRRP_PASSWORD:?VRRP_PASSWORD is required}
+      DIST_MQTT_PORT: ${DIST_MQTT_PORT:-1883}
+    volumes:
+      - ./render.sh:/conduit/render.sh:ro
+      - ./keepalived/keepalived.conf.tpl:/conduit/keepalived.conf.tpl:ro
+    depends_on:
+      haproxy:
+        condition: service_started
+    restart: unless-stopped
+
+  # ───────────── 应用（桥接网络，经节点地址访问基础组件）─────────────
+
+  conduit-server:
+    extends:
+      <<: *standalone
+      service: conduit-server
+    container_name: conduit-dist-server
+    environment:
+      # 驱动按顺序尝试三台，只连当前主库（Patroni 切换后自动找到新主库）。
+      # 整机断电时内核收不到 RST：connectTimeout=3 让连接失联节点 3 秒即放弃、换下一台；
+      # socketTimeout=60 让发给已失联主库的查询 60 秒内报错而不是挂约 15 分钟（应用中没有超过数秒的正常查询，
+      # 最长的是每日清理 90 天前指令记录的单条 DELETE）；tcpKeepAlive 让空闲连接也能被系统发现失联
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${NODE1_ADDR:?NODE1_ADDR is required}:${PG_PORT:-15432},${NODE2_ADDR:?NODE2_ADDR is required}:${PG_PORT:-15432},${NODE3_ADDR:?NODE3_ADDR is required}:${PG_PORT:-15432}/${POSTGRES_DB:-conduit}?targetServerType=primary&connectTimeout=3&socketTimeout=60&tcpKeepAlive=true
+      POSTGRES_HOST: ${NODE_ADDR:?NODE_ADDR is required}
+      POSTGRES_PORT: ${PG_PORT:-15432}
+      # 经哨兵找 Redis 主库；配置了哨兵时 REDIS_HOST / REDIS_PORT 不再使用（仍指向本机，免得误解析成不存在的容器名）
+      SPRING_DATA_REDIS_SENTINEL_MASTER: conduit
+      SPRING_DATA_REDIS_SENTINEL_NODES: ${NODE1_ADDR}:${SENTINEL_PORT:-26379},${NODE2_ADDR}:${SENTINEL_PORT:-26379},${NODE3_ADDR}:${SENTINEL_PORT:-26379}
+      REDIS_HOST: ${NODE_ADDR}
+      REDIS_PORT: ${REDIS_PORT:-16379}
+      # 总线写入后等至少 1 个从库确认（WAIT 1）才算成功，主库切换不丢已确认的消息（spec 6.3）
+      CONDUIT_BUS_REPLICA_ACKS: "1"
+      # Redis 主库整机失联时，在途请求超过该时长无响应即断开重连（重连时经哨兵找新主库）；缺省不启用时会挂约 15 分钟
+      CONDUIT_REDIS_DEAD_PEER_TIMEOUT: ${REDIS_DEAD_PEER_TIMEOUT:-10s}
+      # 连失联节点上的哨兵或 Redis 时 3 秒即放弃、换下一个（Lettuce 缺省 10 秒）
+      SPRING_DATA_REDIS_CONNECT_TIMEOUT: ${REDIS_CONNECT_TIMEOUT:-3s}
+      # InfluxDB 只在节点 1
+      INFLUX_URL: http://${NODE1_ADDR}:${INFLUX_PORT:-28181}
+      # 演示邮件发往节点 1 的 Mailpit；真实 SMTP 用 SMTP_HOST / SMTP_PORT 覆盖
+      SPRING_MAIL_HOST: ${SMTP_HOST:-${NODE1_ADDR}}
+      SPRING_MAIL_PORT: ${SMTP_PORT:-${MAILPIT_SMTP_PORT:-21025}}
+      CONDUIT_NOTIFICATION_PUBLIC_URL: ${CONDUIT_PUBLIC_URL:-http://${VIP:?VIP is required}:${DIST_WEB_PORT:-8090}}
+    # 只发布到本机节点地址，供各节点 HAProxy 转发
+    ports: !override
+      - "${NODE_ADDR}:${SERVER_NODE_PORT:-28091}:8080"
+    # 不等本机的数据库 / Redis 健康：主库可能在别的节点；连不上时进程退出，由 restart 策略重试
+    depends_on: !override
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
+      sentinel:
+        condition: service_started
+
+  # 每台一个 transport：连本机 EMQX 的内部监听器，三个实例经 Redis 租约分摊 K 个身份（K = 16 时为 6 / 5 / 5）
+  conduit-transport:
+    extends:
+      <<: *standalone
+      service: conduit-transport
+    container_name: conduit-dist-transport
+    environment:
+      SPRING_DATA_REDIS_SENTINEL_MASTER: conduit
+      SPRING_DATA_REDIS_SENTINEL_NODES: ${NODE1_ADDR:?NODE1_ADDR is required}:${SENTINEL_PORT:-26379},${NODE2_ADDR:?NODE2_ADDR is required}:${SENTINEL_PORT:-26379},${NODE3_ADDR:?NODE3_ADDR is required}:${SENTINEL_PORT:-26379}
+      REDIS_HOST: ${NODE_ADDR:?NODE_ADDR is required}
+      REDIS_PORT: ${REDIS_PORT:-16379}
+      # transport 据此只在从库确认后才回 PUBACK
+      CONDUIT_BUS_REPLICA_ACKS: "1"
+      # 同 server：主库整机失联时断开死连接、经哨兵重连新主库，避免身份租约长时间续不上
+      CONDUIT_REDIS_DEAD_PEER_TIMEOUT: ${REDIS_DEAD_PEER_TIMEOUT:-10s}
+      SPRING_DATA_REDIS_CONNECT_TIMEOUT: ${REDIS_CONNECT_TIMEOUT:-3s}
+      EMQX_HOST: ${NODE_ADDR}
+      EMQX_PORT: ${EMQX_NODE_INTERNAL_PORT:-21884}
+      # 会话监控走本机 EMQX 的 REST API（集群 API 在任一节点上都能查到本实例持有的会话）
+      CONDUIT_TRANSPORT_MONITOR_BASE_URL: http://${NODE_ADDR}:${EMQX_NODE_DASHBOARD_PORT:-28083}
+    # 发布 actuator 端口到本机节点地址，供节点 1 的 Prometheus 抓取（与独立部署一样匿名，只在受信网络内开放）
+    ports:
+      - "${NODE_ADDR}:${TRANSPORT_NODE_PORT:-28081}:8081"
+    depends_on: !override
+      emqx:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      sentinel:
+        condition: service_started
+
+  conduit-web:
+    extends:
+      <<: *standalone
+      service: conduit-web
+    container_name: conduit-dist-web
+    build:
+      args:
+        # 「连接信息」中显示的设备接入端口（source 构建时生效）：设备经 VIP 接入
+        VITE_MQTT_PORT: ${DIST_MQTT_PORT:-1883}
+    environment:
+      # /api/ 经 VIP → HAProxy → 三个 server
+      CONDUIT_API_UPSTREAM: http://${VIP:?VIP is required}:${DIST_API_PORT:-8091}
+    ports: !override
+      - "${NODE_ADDR:?NODE_ADDR is required}:${WEB_NODE_PORT:-28090}:80"
+    depends_on: !reset []
+
+  # ───────────── 只在节点 1（profile node1）─────────────
+
+  # InfluxDB：不做高可用（spec 非目标）。节点 1 失效时入库暂停、积压留在 Redis 上行流，恢复后补写
+  influxdb:
+    extends:
+      <<: *dev
+      service: influxdb
+    container_name: conduit-dist-influxdb
+    profiles: ["node1"]
+    mem_limit: ${INFLUX_MEM_LIMIT:-4g}
+    ports: !override
+      - "${NODE1_ADDR:?NODE1_ADDR is required}:${INFLUX_PORT:-28181}:8181"
+
+  # 演示收件箱：三个 server 都把邀请邮件投到这里（SMTP 端口发布到节点 1 地址）
+  mailpit:
+    extends:
+      <<: *standalone
+      service: mailpit
+    container_name: conduit-dist-mailpit
+    profiles: ["node1"]
+    ports: !override
+      - "${NODE1_ADDR:?NODE1_ADDR is required}:${MAILPIT_PORT:-28025}:8025"
+      - "${NODE1_ADDR}:${MAILPIT_SMTP_PORT:-21025}:1025"
+
+  # 演示模拟器：设备与 API 都经 VIP，与真实设备的接入路径相同
+  simulator:
+    extends:
+      <<: *standalone
+      service: simulator
+    container_name: conduit-dist-simulator
+    profiles: ["node1"]
+    environment:
+      CONDUIT_API_URL: http://${VIP:?VIP is required}:${DIST_API_PORT:-8091}
+      MQTT_HOST: ${VIP}
+      MQTT_PORT: ${DIST_MQTT_PORT:-1883}
+    depends_on: !override
+      conduit-server:
+        condition: service_healthy
+
+  # 观测栈：Prometheus 抓三个节点的 server / transport / EMQX / Redis，以及节点 1 的宿主机与 InfluxDB
+  prometheus:
+    extends:
+      <<: *dev
+      service: prometheus
+    container_name: conduit-dist-prometheus
+    profiles: !override ["node1"]
+    entrypoint: ["/bin/sh", "/conduit/render.sh", "/conduit/prometheus.yml.tpl", "/tmp/prometheus.yml", "--"]
+    command:
+      - /bin/prometheus
+      - --config.file=/tmp/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-7d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-2GB}
+    environment:
+      NODE1_ADDR: ${NODE1_ADDR:?NODE1_ADDR is required}
+      NODE2_ADDR: ${NODE2_ADDR:?NODE2_ADDR is required}
+      NODE3_ADDR: ${NODE3_ADDR:?NODE3_ADDR is required}
+      SERVER_NODE_PORT: ${SERVER_NODE_PORT:-28091}
+      TRANSPORT_NODE_PORT: ${TRANSPORT_NODE_PORT:-28081}
+      EMQX_NODE_DASHBOARD_PORT: ${EMQX_NODE_DASHBOARD_PORT:-28083}
+      REDIS_PORT: ${REDIS_PORT:-16379}
+    volumes: !override
+      - prometheus-data:/prometheus
+      - ./render.sh:/conduit/render.sh:ro
+      - ./prometheus/prometheus.yml.tpl:/conduit/prometheus.yml.tpl:ro
+    # Prometheus 没有登录页：默认只绑本机回环，看面板走 Grafana
+    ports: !override
+      - "${PROMETHEUS_BIND_ADDR:-127.0.0.1}:${PROMETHEUS_PORT:-29090}:9090"
+
+  grafana:
+    extends:
+      <<: *dev
+      service: grafana
+    container_name: conduit-dist-grafana
+    profiles: !override ["node1"]
+    ports: !override
+      - "${NODE1_ADDR:?NODE1_ADDR is required}:${GRAFANA_PORT:-23000}:3000"
+
+  node-exporter:
+    extends:
+      <<: *dev
+      service: node-exporter
+    container_name: conduit-dist-node-exporter
+    profiles: !override ["node1"]
+
+  # 一个 exporter 以多目标方式（/scrape?target=）抓三台 Redis，目标在 Prometheus 配置中
+  redis-exporter:
+    extends:
+      <<: *dev
+      service: redis-exporter
+    container_name: conduit-dist-redis-exporter
+    profiles: !override ["node1"]
+    command: !override
+      - --redis.addr=redis://${NODE1_ADDR:?NODE1_ADDR is required}:${REDIS_PORT:-16379}
+      - --check-single-streams=conduit:stream:up,conduit:stream:dead
+    depends_on: !reset []
+
+# extends 不带入顶层数据卷，这里按同名声明（项目名 conduit-dist 下即 conduit-dist_pg-data 等，不与其他部署包共用）
+volumes:
+  etcd-data:
+  pg-data:
+  redis-data:
+  sentinel-data:
+  emqx-data:
+  influx3-data:
+  conduit-logs:
+  mailpit-data:
+  prometheus-data:
+  grafana-data:

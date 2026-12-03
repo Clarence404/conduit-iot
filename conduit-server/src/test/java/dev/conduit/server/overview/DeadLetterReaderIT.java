@@ -28,7 +28,7 @@ class DeadLetterReaderIT extends IntegrationTestBase {
         add(key, now - 60_000, "a");
         add(key, now - 30_000, "b");
         add(key, now - 10_000, "c");
-        DeadLetterReader reader = new DeadLetterReader(redis, new MessageBusProperties("test:up", key, 1000, 1000));
+        DeadLetterReader reader = new DeadLetterReader(redis, new MessageBusProperties("test:up", key, 1000, 1000, 0, java.time.Duration.ofSeconds(1)));
 
         List<Map<String, String>> all = reader.since(now - 3_600_000, 10);
         assertThat(all).extracting((Map<String, String> r) -> r.get("reason")).containsExactly("c", "b", "a");
@@ -41,7 +41,7 @@ class DeadLetterReaderIT extends IntegrationTestBase {
     @Test
     void missingStreamGivesAnEmptyList() {
         DeadLetterReader reader = new DeadLetterReader(redis,
-                new MessageBusProperties("test:up", unique("test:none:"), 1000, 1000));
+                new MessageBusProperties("test:up", unique("test:none:"), 1000, 1000, 0, java.time.Duration.ofSeconds(1)));
 
         assertThat(reader.since(System.currentTimeMillis() - 3_600_000, 10)).isEmpty();
     }

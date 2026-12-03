@@ -24,7 +24,9 @@ public class MessageBusConfiguration {
 
     /** 下行指令总线（server 发布、transport 消费），与上行 {@link MessageBus} 是两个不同类型的 Bean。 */
     @Bean
-    public DownlinkBus downlinkBus(StringRedisTemplate redis, DownlinkBusProperties props) {
-        return new RedisDownlinkBus(redis, props);
+    public DownlinkBus downlinkBus(StringRedisTemplate redis, DownlinkBusProperties props,
+                                   MessageBusProperties busProps) {
+        // 复制确认与上行总线共用 conduit.bus.replica-acks / replica-ack-timeout
+        return new RedisDownlinkBus(redis, props, busProps.replicaAcks(), busProps.replicaAckTimeout());
     }
 }

@@ -54,7 +54,7 @@ class RedisStreamMessageBusIT {
             return null;
         });
         bus = new RedisStreamMessageBus(redis,
-                new MessageBusProperties("test:up", "test:dead", 1000, 1000));
+                new MessageBusProperties("test:up", "test:dead", 1000, 1000, 0, java.time.Duration.ofSeconds(1)));
         bus.ensureGroup(GROUP);
     }
 
@@ -215,7 +215,7 @@ class RedisStreamMessageBusIT {
     @Test
     void publishTrimsStreamApproximately() {
         MessageBus small = new RedisStreamMessageBus(redis,
-                new MessageBusProperties("test:up", "test:dead", 10, 1000));
+                new MessageBusProperties("test:up", "test:dead", 10, 1000, 0, java.time.Duration.ofSeconds(1)));
 
         for (int i = 0; i < 500; i++) {
             small.publish(message("dk" + i));
@@ -227,7 +227,7 @@ class RedisStreamMessageBusIT {
     @Test
     void deadLetterStreamIsTrimmedApproximately() {
         MessageBus small = new RedisStreamMessageBus(redis,
-                new MessageBusProperties("test:up", "test:dead", 100000, 10));
+                new MessageBusProperties("test:up", "test:dead", 100000, 10, 0, java.time.Duration.ofSeconds(1)));
         small.ensureGroup(GROUP);
         for (int i = 0; i < 500; i++) {
             small.publish(message("dk" + i));

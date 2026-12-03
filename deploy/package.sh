@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 打包独立部署包（开发机执行，Git Bash 或 Linux）：从当前提交（HEAD）的干净检出编译后端 jar 与前端，
-# 放进检出中的 deploy/standalone/artifacts/，再把 deploy/（含产物，不含 .env）、根 .dockerignore 与 conduit-ui/nginx.conf
+# 放进检出中的 deploy/standalone/artifacts/，再把 deploy/（含产物，不含 .env）、根 .dockerignore 与 conduit-ui/nginx.conf.template
 # 打成 target/conduit-standalone-<短提交>.tar.gz。包复制到 Linux 上解压后，按 deploy/standalone/README.md 以 BUILD_FROM=prebuilt 启动，
 # 宿主机不需要外网。
 #
@@ -67,6 +67,6 @@ cp -r "$SRC/conduit-ui/dist/." "$ART/ui/"
 mkdir -p "$OUT_DIR"
 # 经标准输出写包：Git Bash 的 GNU tar 会把 -f C:/... 中的盘符当成远程主机名
 # 先写临时文件再改名，打包失败时不留下看似完整的包；属主记为 0，避免 Linux 上解压出 Windows 的 uid
-(cd "$SRC" && tar --owner=0 --group=0 --numeric-owner -czf - deploy .dockerignore conduit-ui/nginx.conf) > "$OUT.tmp"
+(cd "$SRC" && tar --owner=0 --group=0 --numeric-owner -czf - deploy .dockerignore conduit-ui/nginx.conf.template) > "$OUT.tmp"
 mv "$OUT.tmp" "$OUT"
 echo "==> 已生成 $OUT"

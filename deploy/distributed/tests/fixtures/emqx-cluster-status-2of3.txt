@@ -1,0 +1,3 @@
+Cluster status: #{running_nodes =>
+                      ['emqx@192.0.2.11','emqx@192.0.2.12'],
+                  stopped_nodes => ['emqx@192.0.2.13']}

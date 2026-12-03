@@ -1,6 +1,7 @@
 package dev.conduit.server;
 
 import dev.conduit.common.bus.MessageBusConfiguration;
+import dev.conduit.common.redis.RedisDeadPeerConfiguration;
 import org.apache.ibatis.annotations.Mapper;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
@@ -16,7 +17,7 @@ import org.springframework.context.annotation.Import;
  */
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 @ConfigurationPropertiesScan
-@Import(MessageBusConfiguration.class)
+@Import({MessageBusConfiguration.class, RedisDeadPeerConfiguration.class})
 @MapperScan(basePackages = "dev.conduit.server", annotationClass = Mapper.class)
 public class ServerApplication {
 

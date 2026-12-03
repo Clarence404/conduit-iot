@@ -51,19 +51,22 @@ public class RedisStreamMessageBus implements MessageBus {
     /** XADD 到上行流，按 maxLen 近似裁剪（超长时最旧消息会被丢弃）。 */
     @Override
     public String publish(RawMessage message) {
-        return xadd(props.streamKey(), RawMessageCodec.toFields(message), props.maxLen());
+        return xadd(props.streamKey(), RawMessageCodec.toFields(message), props.maxLen(), props.replicaAcks());
     }
 
     /**
      * 管道提交整批 XADD：一次网络往返，吞吐不再受「每条消息一次往返」的限制。
      * 管道中某条失败不影响其他条，所以逐条映射结果；返回值与入参等长同序。
      * 有命令失败时 executePipelined 会抛 RedisPipelineException，这里捕获并取回逐条结果，不向外抛。
+     * replicaAcks &gt; 0 时在管道末尾追加 WAIT，从库确认数不足则整批成功条目改为失败（上游不 PUBACK、重投），
+     * WAIT 应答本身出错也按整批失败处理；replicaAcks 为 0 时不发 WAIT。
      */
     @Override
     public List<PublishResult> publish(List<RawMessage> messages) {
         if (messages.isEmpty()) {
             return List.of();
         }
+        final int required = props.replicaAcks();
         List<Object> raw;
         try {
             raw = redis.executePipelined((RedisCallback<Object>) c -> {
@@ -74,6 +77,9 @@ public class RedisStreamMessageBus implements MessageBus {
                             StreamRecords.rawBytes(fields).withStreamKey(bytes(props.streamKey())),
                             XAddOptions.maxlen(props.maxLen()).approximateTrimming(true));
                 }
+                if (required > 0) {
+                    ReplicaAck.sendWait(c, required, props.replicaAckTimeout());
+                }
                 return null;
             });
         } catch (RedisPipelineException e) {
@@ -82,11 +88,21 @@ public class RedisStreamMessageBus implements MessageBus {
             // 取回逐条结果继续映射，避免丢掉已成功条目的 id 而让上游整批重投、重复写入。
             raw = e.getPipelineResult();
         }
+        // WAIT 的应答在列表最后一项；缺失或不是整数（含异常）也视为确认不足
+        IllegalStateException replicaFailure = null;
+        if (required > 0) {
+            Object waitReply = raw != null && raw.size() > messages.size() ? raw.get(messages.size()) : null;
+            long acked = ReplicaAck.toCount(waitReply);
+            if (acked < required) {
+                replicaFailure = ReplicaAck.insufficient(acked, required);
+            }
+        }
         List<PublishResult> results = new ArrayList<>(messages.size());
         for (int i = 0; i < messages.size(); i++) {
             Object value = raw != null && i < raw.size() ? raw.get(i) : null;
             if (value instanceof RecordId id) {
-                results.add(PublishResult.ok(id.getValue()));
+                results.add(replicaFailure == null ? PublishResult.ok(id.getValue())
+                        : PublishResult.failed(new IllegalStateException(replicaFailure.getMessage())));
             } else if (value instanceof Exception e) {
                 results.add(PublishResult.failed(new IllegalStateException("XADD failed", e)));
             } else {
@@ -222,10 +238,21 @@ public class RedisStreamMessageBus implements MessageBus {
                 .toList();
     }
 
-    /** 以字节方式 XADD 并近似裁剪到 maxLen；Redis 未返回 id 时抛 IllegalStateException。 */
+    /** 死信写入：不要求复制确认（死信本身是失败路径，行为保持不变）。 */
     private String xadd(String key, Map<String, String> fields, long maxLen) {
+        return xadd(key, fields, maxLen, 0);
+    }
+
+    /**
+     * 以字节方式 XADD 并近似裁剪到 maxLen；Redis 未返回 id 时抛 IllegalStateException。
+     * required &gt; 0 时在同一连接上紧跟 WAIT，确认数不足抛 IllegalStateException（消息已写入主库，上游按失败重投）。
+     */
+    private String xadd(String key, Map<String, String> fields, long maxLen, int required) {
         Map<byte[], byte[]> raw = new LinkedHashMap<>();
         fields.forEach((k, v) -> raw.put(bytes(k), bytes(v)));
+        if (required > 0) {
+            return ReplicaAck.xaddAndWait(redis, key, raw, maxLen, required, props.replicaAckTimeout());
+        }
         RecordId id = redis.execute((RedisCallback<RecordId>) c -> c.streamCommands().xAdd(
                 StreamRecords.rawBytes(raw).withStreamKey(bytes(key)),
                 XAddOptions.maxlen(maxLen).approximateTrimming(true)));

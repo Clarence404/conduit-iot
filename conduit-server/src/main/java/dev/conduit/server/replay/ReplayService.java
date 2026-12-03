@@ -8,7 +8,6 @@ import dev.conduit.server.pipeline.Backoff;
 import dev.conduit.server.pipeline.DeadReason;
 import dev.conduit.server.pipeline.DecodeException;
 import dev.conduit.server.pipeline.IngestSource;
-import dev.conduit.server.pipeline.ProcessingAbortedException;
 import dev.conduit.server.pipeline.TelemetryIngestor;
 import dev.conduit.server.telemetry.TelemetryPoint;
 import dev.conduit.server.telemetry.WriteResult;
@@ -23,16 +22,15 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 /**
- * 遥测重放（V0.2-R3 spec 4）：把总线上行流中保留的原始报文按时间范围重新写入时序库，用于 InfluxDB 断电丢数后的恢复。
- * 同一时刻只允许一个任务，状态保存在内存中的单个 AtomicReference，不持久化；最近一次完成的状态保留到下一次提交为止。
+ * 遥测重放（V0.2-R3 spec 4；分布式部署 spec 6.5）：把总线上行流中保留的原始报文按时间范围重新写入时序库，用于 InfluxDB 断电丢数后的恢复。
+ * 任务存 PostgreSQL（{@link ReplayJobStore}），任意 server 实例都能提交、查询、取消；同一时刻只允许一个 RUNNING 任务，
+ * 由某个实例的 {@link ReplayRunner} 以租约认领并分批执行，本类提供提交 / 查询 / 取消与供执行者调用的批处理方法。
  * 与正常流水线共用 {@link TelemetryIngestor}，但<b>不更新在线状态、不写死信、不 ACK</b>——重放的是旧数据，
  * 会把已离线设备标成在线，死信也会被重复写入污染首页统计。写入幂等（同时间戳覆盖、最新值按 ts 比较），
- * 所以重放可以与正常消费并行，重复重放也无害。
+ * 所以重放可以与正常消费并行，重复重放（含执行者宕机后从断点重做一段）也无害。
  */
 @Service
 public class ReplayService {
@@ -44,7 +42,7 @@ public class ReplayService {
      * 可恢复错误（读流、写库）的最大尝试次数：配合 1s→30s 退避（1+2+4+8+16+30+30），约 90 秒后仍不可用就把任务置为 FAILED。
      * 取 8 是为了足够撑过一次 InfluxDB 重启，又不至于让取消被重试阶梯卡住太久；
      * 取消只在批次之间检查，所以不能设为不限次数，否则面对宕机的 InfluxDB 任务将无法取消。
-     * 重放是人工发起的恢复动作，失败后重新提交即可，因此不做成配置项。
+     * 退避期间租约由执行者的独立心跳续期。重放是人工发起的恢复动作，失败后重新提交即可，因此不做成配置项。
      */
     static final int MAX_ATTEMPTS = 8;
 
@@ -53,122 +51,87 @@ public class ReplayService {
 
     private static final Logger log = LoggerFactory.getLogger(ReplayService.class);
 
+    /**
+     * 一批的处理结果（scanned 即批大小，由调用方计）。
+     *
+     * @param written  成功写入时序库的测点消息数
+     * @param skipped  信封损坏、非属性消息、解码失败与被 InfluxDB 拒绝的条数
+     * @param rejected 物模型校验剔除了全部测点的条数
+     */
+    record BatchCounts(long written, long skipped, long rejected) {
+    }
+
+    private final ReplayJobStore store;
     private final MessageBus bus;
     private final TelemetryIngestor ingestor;
     private final Clock clock;
     private final Backoff backoff;
-    private final Executor executor;
-    private final AtomicReference<ReplayTask> current = new AtomicReference<>();
 
     @Autowired
-    public ReplayService(MessageBus bus, TelemetryIngestor ingestor, Clock clock) {
-        this(bus, ingestor, clock, new Backoff(Duration.ofSeconds(1), Duration.ofSeconds(30), MAX_ATTEMPTS),
-                command -> Thread.ofVirtual().name("telemetry-replay").start(command));
+    public ReplayService(ReplayJobStore store, MessageBus bus, TelemetryIngestor ingestor, Clock clock) {
+        this(store, bus, ingestor, clock, new Backoff(Duration.ofSeconds(1), Duration.ofSeconds(30), MAX_ATTEMPTS));
     }
 
-    /** 可替换退避与执行器的构造器，测试用（同步执行或先收下再执行，便于确定地断言取消与 409）。 */
-    ReplayService(MessageBus bus, TelemetryIngestor ingestor, Clock clock, Backoff backoff, Executor executor) {
+    /** 可替换退避的构造器，测试用（缩短重试间隔）。 */
+    ReplayService(ReplayJobStore store, MessageBus bus, TelemetryIngestor ingestor, Clock clock, Backoff backoff) {
+        this.store = store;
         this.bus = bus;
         this.ingestor = ingestor;
         this.clock = clock;
         this.backoff = backoff;
-        this.executor = executor;
     }
 
     /**
-     * 提交一次重放，立即返回提交那一刻的状态（RUNNING），实际执行在后台线程。
+     * 提交一次重放：插入一条 RUNNING 任务并返回提交时的快照，实际执行由某个实例的执行者认领后进行。
      *
-     * @throws ApiException 400 参数非法（见 {@link ReplayRequest#validated()}）；409 已有任务正在运行
+     * @param createdBy 提交者用户名，仅用于记录
+     * @throws ApiException 400 参数非法（见 {@link ReplayRequest#validated()}）；409 已有任务正在运行（任意实例提交的）
      */
-    public ReplayStatus start(ReplayRequest request) {
+    public ReplayStatus start(ReplayRequest request, String createdBy) {
         ReplayRequest valid = request.validated();
-        ReplayTask existing = current.get();
-        if (existing != null && existing.isRunning()) {
-            throw ApiException.conflict("已有重放任务正在运行");
-        }
-        ReplayTask task = new ReplayTask(valid.from(), valid.to(), clock.millis());
-        if (!current.compareAndSet(existing, task)) {
-            throw ApiException.conflict("已有重放任务正在运行");
-        }
-        log.info("Telemetry replay submitted: from={} to={}", valid.from(), valid.to());
-        // 先取快照再交给执行器：同步执行器会在 execute 返回前跑完任务，返回值仍须是提交那一刻的 RUNNING。
-        ReplayStatus submitted = task.snapshot();
-        try {
-            executor.execute(() -> run(task));
-        } catch (RuntimeException e) {
-            // 提交失败时不清除 current，让操作员通过状态接口看到原因；任务置为 FAILED 后下一次提交不再被 409 挡住。
-            String reason = "无法启动重放线程：" + (e.getMessage() == null ? e.toString() : e.getMessage());
-            task.finish(ReplayState.FAILED, reason, clock.millis());
-            log.warn("Telemetry replay could not be started: {}", e.toString());
-            return task.snapshot();
-        }
-        return submitted;
+        ReplayJob job = store.insertRunning(valid.from(), valid.to(), createdBy, clock.instant())
+                .orElseThrow(() -> ApiException.conflict("已有重放任务正在运行"));
+        log.info("Telemetry replay submitted: id={} from={} to={} by={}", job.getId(), valid.from(), valid.to(), createdBy);
+        return job.toStatus();
     }
 
     /** 当前（或最近一次）任务的状态；从未提交过返回 {@link ReplayStatus#none()}。 */
     public ReplayStatus status() {
-        ReplayTask task = current.get();
-        return task == null ? ReplayStatus.none() : task.snapshot();
+        return store.latest().map(ReplayJob::toStatus).orElseGet(ReplayStatus::none);
     }
 
     /**
-     * 请求取消正在运行的任务：只置标志，执行线程在下一个批次之间停止。
-     * 取消不是即时的：标志只在每批开头检查，若此时任务正处于可恢复错误的重试阶梯（最长约 90 秒），要等它结束才会停止，
-     * 界面不应承诺立即取消。
+     * 请求取消正在运行的任务：只置标志，状态保持 RUNNING，执行者在下一个批次之间看到后改为 CANCELLED；
+     * 没有存活的执行者时，下一个认领者读到标志直接结束为 CANCELLED。
+     * 取消不是即时的：若执行者正处于可恢复错误的重试阶梯（最长约 90 秒），要等它结束才会停止，界面不应承诺立即取消。
      *
      * @throws ApiException 409 没有正在运行的任务
      */
     public ReplayStatus cancel() {
-        ReplayTask task = current.get();
-        if (task == null || !task.isRunning()) {
+        if (!store.requestCancel()) {
             throw ApiException.conflict("没有正在运行的重放任务");
         }
-        task.cancel();
         log.info("Telemetry replay cancellation requested");
-        // 读取与取消之间任务可能已结束并被新任务取代：返回当前任务的快照，避免操作员看到另一个任务的状态。
         return status();
     }
 
+    /** 区间左端：左闭的毫秒映射为该毫秒的第一条 id。 */
+    static String startId(long from) {
+        return from + "-0";
+    }
+
+    /** 区间右端：右开的毫秒映射为前一毫秒的最后一条 id（两端都含的 XRANGE 区间）。 */
+    static String endId(long to) {
+        return (to - 1) + "-" + MAX_SEQUENCE;
+    }
+
     /**
-     * 执行一次重放：按 id 区间分批 XRANGE 读取并处理，每批之间检查取消标志。
-     * 区间左闭右开地映射为两端都含的 id 区间：[from-0, (to-1)-最大序号]。
-     * 可恢复错误由 {@link Backoff} 原地重试，超过上限后任务置为 FAILED 并记录原因。
+     * 从 startId（含）起读取一批，最多 {@link #BATCH_SIZE} 条；可恢复错误原地退避重试，超限后抛出最后一次异常。
+     *
+     * @return 本批条目，空表示已读完整个区间
      */
-    void run(ReplayTask task) {
-        String startId = task.from() + "-0";
-        String endId = (task.to() - 1) + "-" + MAX_SEQUENCE;
-        try {
-            while (true) {
-                if (task.isCancelled()) {
-                    task.finish(ReplayState.CANCELLED, null, clock.millis());
-                    log.info("Telemetry replay cancelled: {}", task.snapshot());
-                    return;
-                }
-                String from = startId;
-                List<Delivery> batch = backoff.run("replay range", () -> bus.range(from, endId, BATCH_SIZE));
-                if (batch.isEmpty()) {
-                    break;
-                }
-                task.addScanned(batch.size());
-                log.debug("Replaying {} entries from {}", batch.size(), startId);
-                replayBatch(task, batch);
-                startId = nextId(batch.getLast().id());
-            }
-            task.finish(ReplayState.SUCCEEDED, null, clock.millis());
-            log.info("Telemetry replay finished: {}", task.snapshot());
-        } catch (ProcessingAbortedException e) {
-            task.finish(ReplayState.CANCELLED, null, clock.millis());
-            log.info("Telemetry replay interrupted, marked as cancelled");
-        } catch (RuntimeException e) {
-            String reason = e.getMessage() == null ? e.toString() : e.getMessage();
-            task.finish(ReplayState.FAILED, reason, clock.millis());
-            log.warn("Telemetry replay failed: {}", reason);
-        } catch (Error e) {
-            // OutOfMemoryError 等 Error 不能放过：否则任务永远停在 RUNNING，后续提交全部 409，只能重启服务。
-            task.finish(ReplayState.FAILED, "重放线程异常终止：" + e, clock.millis());
-            log.error("Telemetry replay thread died", e);
-            throw e;
-        }
+    List<Delivery> readBatch(String startId, String endId) {
+        return backoff.run("replay range", () -> bus.range(startId, endId, BATCH_SIZE));
     }
 
     /**
@@ -176,40 +139,46 @@ public class ReplayService {
      * 信封损坏、非属性消息与解码失败计入 skipped；全部测点被剔除计入 rejected（不写死信）；
      * 被 InfluxDB 拒绝的数据点（字段类型冲突）计入 skipped；其余计入 written。
      * 部分测点被剔除的消息照常写入已通过的测点，计为 written。
+     * 可恢复错误原地退避重试，超限或不可恢复时异常抛给执行者，本批计数不写回（续跑时整批重做，写入幂等）。
+     *
+     * @return 本批的写入 / 跳过 / 剔除计数
      */
-    private void replayBatch(ReplayTask task, List<Delivery> batch) {
+    BatchCounts replayBatch(List<Delivery> batch) {
+        long written = 0;
+        long skipped = 0;
+        long rejectedCount = 0;
         List<TelemetryPoint> points = new ArrayList<>();
         for (Delivery delivery : batch) {
             RawMessage message;
             try {
                 message = delivery.message();
             } catch (IllegalArgumentException e) {
-                task.addSkipped(1);
+                skipped++;
                 continue;
             }
             if (message.type() != MessageType.PROPERTY) {
-                task.addSkipped(1);
+                skipped++;
                 continue;
             }
             try {
                 points.add(backoff.run("replay prepare", () -> ingestor.prepare(delivery.id(), message, IngestSource.REPLAY)).point());
             } catch (DecodeException e) {
                 if (e.reason() == DeadReason.FIELD_REJECTED) {
-                    task.addRejected(1);
+                    rejectedCount++;
                 } else {
-                    task.addSkipped(1);
+                    skipped++;
                 }
             }
         }
         if (points.isEmpty()) {
-            return;
+            return new BatchCounts(written, skipped, rejectedCount);
         }
         WriteResult result = backoff.run("replay influx write", () -> ingestor.write(points));
         Set<Integer> rejected = result.rejected().stream()
                 .map(WriteResult.Rejected::index).collect(Collectors.toSet());
         for (int i = 0; i < points.size(); i++) {
             if (rejected.contains(i)) {
-                task.addSkipped(1);
+                skipped++;
                 continue;
             }
             TelemetryPoint point = points.get(i);
@@ -217,8 +186,9 @@ public class ReplayService {
                 ingestor.updateLatest(point);
                 return null;
             });
-            task.addWritten(1);
+            written++;
         }
+        return new BatchCounts(written, skipped, rejectedCount);
     }
 
     /**
@@ -226,7 +196,7 @@ public class ReplayService {
      *
      * @param lastId 本批最后一条的 id，形如 {@code 1760400000000-7}
      */
-    private static String nextId(String lastId) {
+    static String nextId(String lastId) {
         int dash = lastId.indexOf('-');
         String millis = lastId.substring(0, dash);
         long sequence = Long.parseUnsignedLong(lastId.substring(dash + 1));

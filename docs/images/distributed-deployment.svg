@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 880" role="img" aria-labelledby="title desc">
+  <title id="title">Conduit 分布式部署（三节点）</title>
+  <desc id="desc">三台主机运行同一份编排。设备与浏览器经 keepalived 持有的虚拟 IP 访问 HAProxy，HAProxy 把 MQTT 分发到三个 EMQX 节点、把 Web 与 API 分发到三个 web 与 server。三个 EMQX 组成集群；每台的 transport 连本机 EMQX 的内部监听器，共同分摊 16 个身份，写 Redis 上行流时等待至少一个从库确认。Redis 一主两从、三个哨兵；PostgreSQL 由 Patroni 与 etcd 管理，一主两从同步复制。三个 server 以消费组处理上行流，经 JDBC 多主机地址连当前主库，写入只在节点 1 运行的 InfluxDB（单点，不做高可用）。节点 1 另运行 Mailpit、模拟器与观测栈。该部署形态已实现，尚未做三机部署与故障演练。</desc>
+  <style>
+    :root {
+      --fg:#1a1a2e; --muted:#6b7280; --bg:#f8f9fc; --card:#ffffff; --border:#e2e8f0;
+      --p:#6366f1; --b:#0284c7; --g:#059669; --y:#d97706; --r:#dc2626;
+    }
+    :root[data-theme="dark"] {
+      --fg:#e5e7eb; --muted:#9ca3af; --bg:#1a1a2e; --card:#252540; --border:#3a3a5c;
+      --p:#818cf8; --b:#38bdf8; --g:#34d399; --y:#fbbf24; --r:#f87171;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --fg:#e5e7eb; --muted:#9ca3af; --bg:#1a1a2e; --card:#252540; --border:#3a3a5c;
+        --p:#818cf8; --b:#38bdf8; --g:#34d399; --y:#fbbf24; --r:#f87171;
+      }
+    }
+    text{font-family:system-ui,"Microsoft YaHei",sans-serif;fill:var(--fg)}
+    .bg{fill:var(--bg)} .box{fill:var(--card);stroke:var(--border);stroke-width:1.5}
+    .group{fill:none;stroke:var(--p);stroke-width:1.5;stroke-dasharray:6 4}
+    .single{fill:var(--card);stroke:var(--r);stroke-width:2}
+    .title{font-size:16px;font-weight:700} .name{font-size:15px;font-weight:600}
+    .host{font-size:14px;font-weight:700;fill:var(--p)}
+    .sub{font-size:12px;fill:var(--muted)} .label{font-size:12px;fill:var(--b)}
+    .status{font-size:13px;font-weight:600;fill:var(--y)}
+    .warn{font-size:12px;fill:var(--r)}
+    .flow{fill:none;stroke:var(--b);stroke-width:2;stroke-linejoin:round}
+    .repl{fill:none;stroke:var(--p);stroke-width:2;stroke-dasharray:6 4}
+    .repl-label{font-size:12px;fill:var(--p)}
+  </style>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="var(--b)"/></marker>
+  </defs>
+  <rect class="bg" width="1080" height="880"/>
+  <text class="title" x="540" y="30" text-anchor="middle">Conduit · 分布式部署（三节点，Docker Compose）</text>
+  <text class="status" x="540" y="52" text-anchor="middle">状态：已实现、未演练（静态校验通过；三机部署、故障演练与吞吐对比尚未执行）</text>
+  <line class="flow" x1="40" y1="148" x2="64" y2="148"/>
+  <text class="label" x="70" y="152">业务流量</text>
+  <line class="repl" x1="40" y1="166" x2="64" y2="166"/>
+  <text class="repl-label" x="70" y="170">集群 / 复制（主库可在任一节点）</text>
+  <rect class="box" x="40" y="70" width="260" height="60" rx="10"/>
+  <text class="name" x="170" y="96" text-anchor="middle">设备 / 模拟器</text>
+  <text class="sub" x="170" y="117" text-anchor="middle">MQTT 经 VIP 接入</text>
+  <rect class="box" x="400" y="70" width="280" height="60" rx="10"/>
+  <text class="name" x="540" y="96" text-anchor="middle">VIP（keepalived 持有）</text>
+  <text class="sub" x="540" y="117" text-anchor="middle">MQTT 1883 · Web 8090 · API 8091</text>
+  <rect class="box" x="780" y="70" width="260" height="60" rx="10"/>
+  <text class="name" x="910" y="96" text-anchor="middle">浏览器 / API 调用</text>
+  <text class="sub" x="910" y="117" text-anchor="middle">Web 与 REST 经 VIP</text>
+  <line class="flow" x1="300" y1="100" x2="394" y2="100" marker-end="url(#arrow)"/>
+  <line class="flow" x1="780" y1="100" x2="686" y2="100" marker-end="url(#arrow)"/>
+  <path class="flow" d="M540 130 V152 H270 V218" marker-end="url(#arrow)"/>
+  <path class="flow" d="M540 152 H620 V218" marker-end="url(#arrow)"/>
+  <path class="flow" d="M620 152 H970 V218" marker-end="url(#arrow)"/>
+  <text class="label" x="962" y="146" text-anchor="end">VIP 所在节点的 HAProxy 生效</text>
+  <rect class="group" x="40" y="180" width="300" height="628" rx="12"/>
+  <text class="host" x="56" y="204">节点 1（--profile node1）</text>
+  <rect class="box" x="60" y="222" width="260" height="52" rx="10"/>
+  <text class="name" x="190" y="244" text-anchor="middle">keepalived + HAProxy</text>
+  <text class="sub" x="190" y="264" text-anchor="middle">VRRP 争 VIP · 分发到三节点</text>
+  <line class="flow" x1="190" y1="274" x2="190" y2="292" marker-end="url(#arrow)"/>
+  <text class="label" x="198" y="289">MQTT</text>
+  <rect class="box" x="60" y="296" width="260" height="52" rx="10"/>
+  <text class="name" x="190" y="318" text-anchor="middle">EMQX 5.10.5</text>
+  <text class="sub" x="190" y="338" text-anchor="middle">集群成员 · 鉴权回调经 VIP</text>
+  <line class="flow" x1="190" y1="348" x2="190" y2="366" marker-end="url(#arrow)"/>
+  <text class="label" x="198" y="363">1884 共享订阅</text>
+  <rect class="box" x="60" y="370" width="260" height="52" rx="10"/>
+  <text class="name" x="190" y="392" text-anchor="middle">conduit-transport</text>
+  <text class="sub" x="190" y="412" text-anchor="middle">连本机 1884 · 分摊 16 个身份</text>
+  <line class="flow" x1="190" y1="422" x2="190" y2="440" marker-end="url(#arrow)"/>
+  <text class="label" x="198" y="437">XADD + WAIT 1</text>
+  <rect class="box" x="60" y="444" width="260" height="52" rx="10"/>
+  <text class="name" x="190" y="466" text-anchor="middle">Redis + 哨兵</text>
+  <text class="sub" x="190" y="486" text-anchor="middle">一主两从 · 三哨兵 quorum 2</text>
+  <line class="flow" x1="190" y1="496" x2="190" y2="514" marker-end="url(#arrow)"/>
+  <text class="label" x="198" y="511">消费组</text>
+  <rect class="box" x="60" y="518" width="260" height="52" rx="10"/>
+  <text class="name" x="190" y="540" text-anchor="middle">conduit-server + web</text>
+  <text class="sub" x="190" y="560" text-anchor="middle">消费组 · REST · 重放任务认领</text>
+  <line class="flow" x1="190" y1="570" x2="190" y2="588" marker-end="url(#arrow)"/>
+  <text class="label" x="198" y="585">JDBC 主库</text>
+  <rect class="box" x="60" y="592" width="260" height="52" rx="10"/>
+  <text class="name" x="190" y="614" text-anchor="middle">PostgreSQL 16 + Patroni</text>
+  <text class="sub" x="190" y="634" text-anchor="middle">同步复制 · etcd 三成员选主</text>
+  <rect class="group" x="390" y="180" width="300" height="480" rx="12"/>
+  <text class="host" x="406" y="204">节点 2</text>
+  <rect class="box" x="410" y="222" width="260" height="52" rx="10"/>
+  <text class="name" x="540" y="244" text-anchor="middle">keepalived + HAProxy</text>
+  <text class="sub" x="540" y="264" text-anchor="middle">VRRP 争 VIP · 分发到三节点</text>
+  <line class="flow" x1="540" y1="274" x2="540" y2="292" marker-end="url(#arrow)"/>
+  <text class="label" x="548" y="289">MQTT</text>
+  <rect class="box" x="410" y="296" width="260" height="52" rx="10"/>
+  <text class="name" x="540" y="318" text-anchor="middle">EMQX 5.10.5</text>
+  <text class="sub" x="540" y="338" text-anchor="middle">集群成员 · 鉴权回调经 VIP</text>
+  <line class="flow" x1="540" y1="348" x2="540" y2="366" marker-end="url(#arrow)"/>
+  <text class="label" x="548" y="363">1884 共享订阅</text>
+  <rect class="box" x="410" y="370" width="260" height="52" rx="10"/>
+  <text class="name" x="540" y="392" text-anchor="middle">conduit-transport</text>
+  <text class="sub" x="540" y="412" text-anchor="middle">连本机 1884 · 分摊 16 个身份</text>
+  <line class="flow" x1="540" y1="422" x2="540" y2="440" marker-end="url(#arrow)"/>
+  <text class="label" x="548" y="437">XADD + WAIT 1</text>
+  <rect class="box" x="410" y="444" width="260" height="52" rx="10"/>
+  <text class="name" x="540" y="466" text-anchor="middle">Redis + 哨兵</text>
+  <text class="sub" x="540" y="486" text-anchor="middle">一主两从 · 三哨兵 quorum 2</text>
+  <line class="flow" x1="540" y1="496" x2="540" y2="514" marker-end="url(#arrow)"/>
+  <text class="label" x="548" y="511">消费组</text>
+  <rect class="box" x="410" y="518" width="260" height="52" rx="10"/>
+  <text class="name" x="540" y="540" text-anchor="middle">conduit-server + web</text>
+  <text class="sub" x="540" y="560" text-anchor="middle">消费组 · REST · 重放任务认领</text>
+  <line class="flow" x1="540" y1="570" x2="540" y2="588" marker-end="url(#arrow)"/>
+  <text class="label" x="548" y="585">JDBC 主库</text>
+  <rect class="box" x="410" y="592" width="260" height="52" rx="10"/>
+  <text class="name" x="540" y="614" text-anchor="middle">PostgreSQL 16 + Patroni</text>
+  <text class="sub" x="540" y="634" text-anchor="middle">同步复制 · etcd 三成员选主</text>
+  <rect class="group" x="740" y="180" width="300" height="480" rx="12"/>
+  <text class="host" x="756" y="204">节点 3</text>
+  <rect class="box" x="760" y="222" width="260" height="52" rx="10"/>
+  <text class="name" x="890" y="244" text-anchor="middle">keepalived + HAProxy</text>
+  <text class="sub" x="890" y="264" text-anchor="middle">VRRP 争 VIP · 分发到三节点</text>
+  <line class="flow" x1="890" y1="274" x2="890" y2="292" marker-end="url(#arrow)"/>
+  <text class="label" x="898" y="289">MQTT</text>
+  <rect class="box" x="760" y="296" width="260" height="52" rx="10"/>
+  <text class="name" x="890" y="318" text-anchor="middle">EMQX 5.10.5</text>
+  <text class="sub" x="890" y="338" text-anchor="middle">集群成员 · 鉴权回调经 VIP</text>
+  <line class="flow" x1="890" y1="348" x2="890" y2="366" marker-end="url(#arrow)"/>
+  <text class="label" x="898" y="363">1884 共享订阅</text>
+  <rect class="box" x="760" y="370" width="260" height="52" rx="10"/>
+  <text class="name" x="890" y="392" text-anchor="middle">conduit-transport</text>
+  <text class="sub" x="890" y="412" text-anchor="middle">连本机 1884 · 分摊 16 个身份</text>
+  <line class="flow" x1="890" y1="422" x2="890" y2="440" marker-end="url(#arrow)"/>
+  <text class="label" x="898" y="437">XADD + WAIT 1</text>
+  <rect class="box" x="760" y="444" width="260" height="52" rx="10"/>
+  <text class="name" x="890" y="466" text-anchor="middle">Redis + 哨兵</text>
+  <text class="sub" x="890" y="486" text-anchor="middle">一主两从 · 三哨兵 quorum 2</text>
+  <line class="flow" x1="890" y1="496" x2="890" y2="514" marker-end="url(#arrow)"/>
+  <text class="label" x="898" y="511">消费组</text>
+  <rect class="box" x="760" y="518" width="260" height="52" rx="10"/>
+  <text class="name" x="890" y="540" text-anchor="middle">conduit-server + web</text>
+  <text class="sub" x="890" y="560" text-anchor="middle">消费组 · REST · 重放任务认领</text>
+  <line class="flow" x1="890" y1="570" x2="890" y2="588" marker-end="url(#arrow)"/>
+  <text class="label" x="898" y="585">JDBC 主库</text>
+  <rect class="box" x="760" y="592" width="260" height="52" rx="10"/>
+  <text class="name" x="890" y="614" text-anchor="middle">PostgreSQL 16 + Patroni</text>
+  <text class="sub" x="890" y="634" text-anchor="middle">同步复制 · etcd 三成员选主</text>
+  <rect class="single" x="60" y="666" width="260" height="52" rx="10"/>
+  <text class="name" x="190" y="688" text-anchor="middle">InfluxDB 3 Core（单点）</text>
+  <text class="warn" x="190" y="708" text-anchor="middle">仅节点 1 · 不做高可用 · 失效时总线积压</text>
+  <rect class="box" x="60" y="740" width="260" height="52" rx="10"/>
+  <text class="name" x="190" y="762" text-anchor="middle">Mailpit · 模拟器 · 观测栈</text>
+  <text class="sub" x="190" y="782" text-anchor="middle">仅节点 1 · 不在业务链路上</text>
+  <line class="repl" x1="320" y1="322" x2="410" y2="322"/>
+  <text class="repl-label" x="365" y="314" text-anchor="middle">集群</text>
+  <line class="repl" x1="670" y1="322" x2="760" y2="322"/>
+  <text class="repl-label" x="715" y="314" text-anchor="middle">集群</text>
+  <line class="repl" x1="320" y1="470" x2="410" y2="470"/>
+  <text class="repl-label" x="365" y="462" text-anchor="middle">复制</text>
+  <line class="repl" x1="670" y1="470" x2="760" y2="470"/>
+  <text class="repl-label" x="715" y="462" text-anchor="middle">复制</text>
+  <line class="repl" x1="320" y1="618" x2="410" y2="618"/>
+  <line class="repl" x1="670" y1="618" x2="760" y2="618"/>
+  <path class="flow" d="M320 544 H365 V692 H326" marker-end="url(#arrow)"/>
+  <path class="flow" d="M410 544 H365"/>
+  <path class="flow" d="M760 544 H715 V692 H365"/>
+  <text class="label" x="540" y="712" text-anchor="middle">三个 server 写入节点 1 的 InfluxDB</text>
+  <text class="sub" x="40" y="836">鉴权回调同样经 VIP；transport 只连本机 EMQX；应用经哨兵找 Redis 主库、经 JDBC 多主机地址找 PostgreSQL 主库。</text>
+  <text class="sub" x="40" y="856">任一台失效时除节点 1 的 InfluxDB 外无需人工操作；同时失效两台不保证可用（etcd、哨兵、EMQX 需多数派）。</text>
+</svg>

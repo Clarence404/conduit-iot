@@ -6,7 +6,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -27,6 +29,16 @@ public class ShadowStore {
     /** 读取设备的影子；没有设过期望值的设备没有行。 */
     public Optional<DeviceShadow> find(long deviceId) {
         return Optional.ofNullable(mapper.selectById(deviceId));
+    }
+
+    /**
+     * 当前租户内，给定设备中影子尚待确认且当前版本未被拒绝的设备（上线触发补发用）。空集合不查库。
+     */
+    public List<DeviceShadowMapper.UnackedDevice> findUnacked(Collection<String> deviceKeys) {
+        if (deviceKeys.isEmpty()) {
+            return List.of();
+        }
+        return mapper.findUnacked(deviceKeys);
     }
 
     /**

@@ -13,6 +13,9 @@ import dev.conduit.server.pipeline.TelemetryIngestor.Prepared;
 import dev.conduit.server.pipeline.codec.DecoderRegistry;
 import dev.conduit.server.presence.PresenceHandler;
 import dev.conduit.server.presence.PresenceStore;
+import dev.conduit.server.shadow.ShadowMessage;
+import dev.conduit.server.shadow.ShadowMessageParser;
+import dev.conduit.server.shadow.ShadowUplinkHandler;
 import dev.conduit.server.telemetry.LatestValueStore;
 import dev.conduit.server.telemetry.TelemetryPoint;
 import dev.conduit.server.telemetry.TelemetryWriter;
@@ -46,6 +49,10 @@ import java.util.stream.Collectors;
  * 指令回执（COMMAND_REPLY）与 transport 的发送报告（COMMAND_DISPATCH）在本批属性写库并 ACK 之后，逐条交给
  * {@link CommandStatusUpdater} 改写指令状态，租户取自身份缓存（不信任消息内容）。指令状态在 PostgreSQL：可恢复错误不原地重试，
  * 该条保持未 ACK 等认领重投，PostgreSQL 故障不阻塞遥测入库（见 {@link #processCommands}）。
+ * 设备影子报文（SHADOW，V0.4-A2）与指令消息走同一路径与规则：本批属性 ACK 之后交给 {@link ShadowUplinkHandler}，
+ * 可恢复错误不 ACK、等认领重投，不合法进死信 INVALID_SHADOW。上线事件（PRESENCE_CONNECTED）的在线状态写入并 ACK 之后，
+ * 在批末触发影子补发（尽力而为，失败只记 WARN，见 {@link #triggerShadowOnConnect}）。
+ * 不认识的消息类型进死信 UNSUPPORTED_TYPE。
  * 重复投递由 InfluxDB 同 ts 覆盖与最新值按 ts 比较吸收；指令状态改写只在允许的源状态下生效，同样幂等。
  */
 @Component
@@ -65,12 +72,15 @@ public class PipelineProcessor {
     private record PendingProperty(Delivery delivery, Prepared prepared) {
     }
 
-    /** 等本批属性写库并 ACK 之后再处理的指令消息（COMMAND_REPLY / COMMAND_DISPATCH）。 */
+    /** 等本批属性写库并 ACK 之后再处理的指令与影子消息（COMMAND_REPLY / COMMAND_DISPATCH / SHADOW）。 */
     private record PendingCommand(Delivery delivery, RawMessage message) {
     }
 
     /** 指令状态更新是否处于连续可恢复失败中（各 worker 共用，用于首次 WARN、恢复 INFO）。 */
     private final java.util.concurrent.atomic.AtomicBoolean commandsFailing =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    /** 上线补发的身份查询是否处于连续失败中（首次 WARN、之后 DEBUG、恢复 INFO）。 */
+    private final java.util.concurrent.atomic.AtomicBoolean shadowTriggerFailing =
             new java.util.concurrent.atomic.AtomicBoolean();
 
     private final MessageBus bus;
@@ -79,6 +89,7 @@ public class PipelineProcessor {
     private final PresenceHandler presenceHandler;
     private final PresenceStore presence;
     private final CommandStatusUpdater commands;
+    private final ShadowUplinkHandler shadows;
     private final MeterRegistry meters;
     private final Backoff backoff;
     /** 入库端到端延迟 Timer，构造时解析一次并复用，避免每条消息查注册表。 */
@@ -108,15 +119,15 @@ public class PipelineProcessor {
     @Autowired
     public PipelineProcessor(MessageBus bus, PipelineProperties props, TelemetryIngestor ingestor,
                              PresenceHandler presenceHandler, PresenceStore presence, CommandStatusUpdater commands,
-                             MeterRegistry meters) {
-        this(bus, props, ingestor, presenceHandler, presence, commands, meters,
+                             ShadowUplinkHandler shadows, MeterRegistry meters) {
+        this(bus, props, ingestor, presenceHandler, presence, commands, shadows, meters,
                 Backoff.unlimited(Duration.ofSeconds(1), Duration.ofSeconds(30)), System::currentTimeMillis);
     }
 
     /** 可指定退避策略的构造器（供另外两个构造器委托）。 */
     PipelineProcessor(MessageBus bus, PipelineProperties props, TelemetryIngestor ingestor,
                       PresenceHandler presenceHandler, PresenceStore presence, CommandStatusUpdater commands,
-                      MeterRegistry meters, Backoff backoff, LongSupplier clock) {
+                      ShadowUplinkHandler shadows, MeterRegistry meters, Backoff backoff, LongSupplier clock) {
         this.clock = clock;
         this.ingestLatency = Timer.builder("conduit.pipeline.ingest.latency")
                 .description("属性消息从 transport 收到到写入时序库并更新最新值的耗时（仅实时消费，不含重放）")
@@ -141,6 +152,7 @@ public class PipelineProcessor {
         this.presenceHandler = presenceHandler;
         this.presence = presence;
         this.commands = commands;
+        this.shadows = shadows;
         this.meters = meters;
         this.backoff = backoff;
     }
@@ -152,25 +164,27 @@ public class PipelineProcessor {
     PipelineProcessor(MessageBus bus, PipelineProperties props, DeviceIdentityLookup identities,
                       ThingModelCache thingModels, DecoderRegistry decoders, PresenceHandler presenceHandler,
                       TelemetryWriter writer, LatestValueStore latest, PresenceStore presence,
-                      CommandStatusUpdater commands, MeterRegistry meters, Duration initialBackoff, Duration maxBackoff) {
+                      CommandStatusUpdater commands, ShadowUplinkHandler shadows, MeterRegistry meters,
+                      Duration initialBackoff, Duration maxBackoff) {
         this(bus, props, new TelemetryIngestor(identities, thingModels, decoders, writer, latest, meters),
-                presenceHandler, presence, commands, meters, Backoff.unlimited(initialBackoff, maxBackoff), System::currentTimeMillis);
+                presenceHandler, presence, commands, shadows, meters, Backoff.unlimited(initialBackoff, maxBackoff),
+                System::currentTimeMillis);
     }
 
     /** 测试构造器：额外指定时钟，用于构造 transport 与 server 时钟漂移的场景。 */
     PipelineProcessor(MessageBus bus, PipelineProperties props, DeviceIdentityLookup identities,
                       ThingModelCache thingModels, DecoderRegistry decoders, PresenceHandler presenceHandler,
                       TelemetryWriter writer, LatestValueStore latest, PresenceStore presence,
-                      CommandStatusUpdater commands, MeterRegistry meters, Duration initialBackoff, Duration maxBackoff,
-                      LongSupplier clock) {
+                      CommandStatusUpdater commands, ShadowUplinkHandler shadows, MeterRegistry meters,
+                      Duration initialBackoff, Duration maxBackoff, LongSupplier clock) {
         this(bus, props, new TelemetryIngestor(identities, thingModels, decoders, writer, latest, meters),
-                presenceHandler, presence, commands, meters, Backoff.unlimited(initialBackoff, maxBackoff), clock);
+                presenceHandler, presence, commands, shadows, meters, Backoff.unlimited(initialBackoff, maxBackoff), clock);
     }
 
     /**
      * 处理一批投递：逐条分流，在线/离线消息处理后统一 ACK，属性消息攒成一批后统一写库，指令消息在最后处理。
      * 每条投递的去向：投递次数超过 maxDeliveries 进 MAX_DELIVERY_EXCEEDED；信封损坏进 MALFORMED_ENVELOPE；
-     * EVENT 暂不支持，进 UNSUPPORTED_TYPE；回执不合法进 INVALID_REPLY，发送报告字段不合法进 MALFORMED_ENVELOPE，
+     * EVENT 暂不支持、不认识的类型，进 UNSUPPORTED_TYPE；影子报文不合法进 INVALID_SHADOW；回执不合法进 INVALID_REPLY，发送报告字段不合法进 MALFORMED_ENVELOPE，
      * 找不到对应指令进 UNKNOWN_COMMAND；DecodeException 按其原因进死信；其他运行时异常只让该条进 PROCESSING_ERROR，
      * 不影响同批其他消息。
      *
@@ -184,6 +198,7 @@ public class PipelineProcessor {
         List<String> immediateAcks = new ArrayList<>();
         List<PendingProperty> properties = new ArrayList<>();
         List<PendingCommand> commandMessages = new ArrayList<>();
+        Set<String> connected = new LinkedHashSet<>();
         Map<String, DeviceIdentity> known = timed("identity", () -> prefetchIdentities(batch));
 
         long decodeStart = System.nanoTime();
@@ -212,10 +227,16 @@ public class PipelineProcessor {
                         });
                         immediateAcks.add(delivery.id());
                         meters.counter("conduit.pipeline.processed", "type", "presence").increment();
+                        if (message.type() == MessageType.PRESENCE_CONNECTED) {
+                            connected.add(message.deviceKey());
+                        }
                     }
-                    // 指令消息先收集，等本批属性写库并 ACK 之后再处理（见 processCommands）
-                    case COMMAND_REPLY, COMMAND_DISPATCH -> commandMessages.add(new PendingCommand(delivery, message));
+                    // 指令与影子消息先收集，等本批属性写库并 ACK 之后再处理（见 processCommands）
+                    case COMMAND_REPLY, COMMAND_DISPATCH, SHADOW ->
+                            commandMessages.add(new PendingCommand(delivery, message));
                     case EVENT -> dead(delivery, DeadReason.UNSUPPORTED_TYPE);
+                    // 不认识的类型（如 transport 先于 server 升级后新增的类型）：重试无益，进死信
+                    default -> dead(delivery, DeadReason.UNSUPPORTED_TYPE);
                 }
             } catch (DecodeException e) {
                 log.debug("Dead-lettering {}: {} {}", delivery.id(), e.reason(), e.getMessage());
@@ -238,6 +259,53 @@ public class PipelineProcessor {
             stageTimers.get("total").record(System.nanoTime() - batchStart, TimeUnit.NANOSECONDS);
         }
         processCommands(commandMessages, known);
+        triggerShadowOnConnect(connected, known);
+    }
+
+    /**
+     * 上线事件的影子补发（spec 6.2 第 2 条）：在本批在线状态写入并 ACK、属性与指令处理之后调用，尽力而为。
+     * 取可信身份（属性预取里有的直接用，其余一次批量查询，不退避），跳过停用设备与停用租户，按租户分组交给
+     * {@link ShadowUplinkHandler#onConnected(long, Map)}。任何失败只记日志（首次 WARN、之后 DEBUG、恢复 INFO），
+     * 不抛出——在线状态与 ACK 早已完成，补发由重发清扫与设备 {@code get} 兜底。
+     */
+    private void triggerShadowOnConnect(Set<String> connected, Map<String, DeviceIdentity> known) {
+        if (connected.isEmpty()) {
+            return;
+        }
+        try {
+            Map<String, DeviceIdentity> identities = new java.util.HashMap<>();
+            Set<String> missing = new LinkedHashSet<>();
+            for (String deviceKey : connected) {
+                DeviceIdentity identity = known == null ? null : known.get(deviceKey);
+                if (identity != null) {
+                    identities.put(deviceKey, identity);
+                } else {
+                    missing.add(deviceKey);
+                }
+            }
+            if (!missing.isEmpty()) {
+                identities.putAll(ingestor.findIdentities(missing));
+            }
+            Map<Long, Map<String, String>> byTenant = new LinkedHashMap<>();
+            for (DeviceIdentity identity : identities.values()) {
+                if (identity.enabled() && identity.tenantActive()) {
+                    byTenant.computeIfAbsent(identity.tenantId(), t -> new LinkedHashMap<>())
+                            .put(identity.deviceKey(), identity.productKey());
+                }
+            }
+            byTenant.forEach(shadows::onConnected);
+            if (shadowTriggerFailing.compareAndSet(true, false)) {
+                log.info("Shadow on-connect trigger recovered");
+            }
+        } catch (RuntimeException e) {
+            if (shadowTriggerFailing.compareAndSet(false, true)) {
+                log.warn("Shadow on-connect trigger skipped for {} device(s), sweeper or device get will resend: {}",
+                        connected.size(), e.toString());
+            } else {
+                log.debug("Shadow on-connect trigger still failing for {} device(s): {}", connected.size(),
+                        e.toString());
+            }
+        }
     }
 
     /**
@@ -287,7 +355,10 @@ public class PipelineProcessor {
                     identities.putAll(ingestor.findIdentities(List.of(message.deviceKey())));
                 }
                 String type;
-                if (message.type() == MessageType.COMMAND_REPLY) {
+                if (message.type() == MessageType.SHADOW) {
+                    handleShadow(message, identities);
+                    type = "shadow";
+                } else if (message.type() == MessageType.COMMAND_REPLY) {
                     handleReply(message, identities);
                     type = "command_reply";
                 } else {
@@ -314,14 +385,14 @@ public class PipelineProcessor {
         ack(acks);
         if (deferred > 0) {
             if (commandsFailing.compareAndSet(false, true)) {
-                log.warn("Command status update failed for {} message(s), left unacked for redelivery: {}", deferred,
-                        String.valueOf(lastRecoverable));
+                log.warn("Command / shadow update failed for {} message(s), left unacked for redelivery: {}",
+                        deferred, String.valueOf(lastRecoverable));
             } else {
-                log.debug("Command status update still failing, {} message(s) left unacked: {}", deferred,
+                log.debug("Command / shadow update still failing, {} message(s) left unacked: {}", deferred,
                         String.valueOf(lastRecoverable));
             }
         } else if (!acks.isEmpty() && commandsFailing.compareAndSet(true, false)) {
-            log.info("Command status updates recovered");
+            log.info("Command / shadow updates recovered");
         }
     }
 
@@ -349,7 +420,9 @@ public class PipelineProcessor {
 
     /** 只解析不改写：身份暂时查不到时用来先把格式错误的指令消息分拣进死信。 */
     private static void validateCommand(RawMessage message) {
-        if (message.type() == MessageType.COMMAND_REPLY) {
+        if (message.type() == MessageType.SHADOW) {
+            ShadowMessageParser.parse(message.payload());
+        } else if (message.type() == MessageType.COMMAND_REPLY) {
             CommandReplyParser.parse(message.payload());
         } else {
             parseDispatch(message);
@@ -366,6 +439,22 @@ public class PipelineProcessor {
         if (!commands.applyReply(identity.tenantId(), identity.deviceKey(), reply)) {
             throw new DecodeException(DeadReason.UNKNOWN_COMMAND, reply.id());
         }
+    }
+
+    /**
+     * 设备影子报文：解析（不合法抛 INVALID_SHADOW）→ 取可信身份（查不到抛 UNKNOWN_DEVICE）→ 停用租户 / 设备进死信
+     * （影子报文可能触发下发，与属性上报同样拒收）→ 交给 {@link ShadowUplinkHandler#handle}（不退避；可恢复错误抛给调用方）。
+     */
+    private void handleShadow(RawMessage message, Map<String, DeviceIdentity> identities) {
+        ShadowMessage parsed = ShadowMessageParser.parse(message.payload());
+        DeviceIdentity identity = commandIdentity(message, identities);
+        if (!identity.tenantActive()) {
+            throw new DecodeException(DeadReason.TENANT_DISABLED, message.deviceKey());
+        }
+        if (!identity.enabled()) {
+            throw new DecodeException(DeadReason.DEVICE_DISABLED, message.deviceKey());
+        }
+        shadows.handle(identity.tenantId(), identity.productKey(), identity.deviceKey(), parsed);
     }
 
     /**

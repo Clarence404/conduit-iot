@@ -26,9 +26,10 @@ import java.util.Map;
  * </ul>
  * <p>认领阈值：
  * <ul>
- *   <li>{@code force = false}：已确认当前版本、或设备已拒绝当前版本时不下发；当前版本从未下发过则总能认领
- *   （修改 / 重新下发产生新版本走这里）；同一版本须距上次下发超过退避（30 秒 × 2^(次数-1)，封顶 10 分钟，
- *   与 {@code ShadowSweepMapper.findDue} 一致），多实例同时调用只有一个成功。</li>
+ *   <li>{@code force = false}：已确认当前版本、或设备已拒绝当前版本时不下发；当前版本从未下发过则认领（除非读行之后别的实例已下发了它）
+ *   （修改 / 重新下发产生新版本走这里）；同一版本须距上次下发超过退避（{@link ShadowProperties#backoff}，
+ *   与 {@code ShadowSweepMapper.findDue} 一致）。认领同时比较读到的 last_sent_at（乐观并发），
+ *   多个实例对同一行同时调用只有一个成功，即使各自的 now 略有先后。</li>
  *   <li>{@code force = true}（设备 {@code get}，也适合上线触发）：不受退避与确认 / 拒绝限制，总是下发；
  *   仍以「不早于此刻」为阈值调用 markSent 记录下发（认领失败也照发：设备按版本去重，多发一次无害）。
  *   设备从未设过期望值（无影子行或版本 0）时下发 version 0、desired 为空对象的文档，不记录。</li>
@@ -45,17 +46,19 @@ public class ShadowPublisher {
     static final String ID_PREFIX = "s-";
     /** 下行条目的过期时长（只用于 MQTT 消息过期与 transport 跳过过期条目；影子本身不过期）。 */
     static final Duration ENTRY_TTL = Duration.ofSeconds(60);
-    static final Duration BACKOFF_BASE = Duration.ofSeconds(30);
-    static final Duration BACKOFF_CAP = Duration.ofMinutes(10);
+    /** 时间戳在 PostgreSQL 中的精度（微秒）：「不晚于观察值」的阈值取观察值 + 1 微秒。 */
+    private static final Duration DB_TICK = Duration.ofNanos(1_000);
 
     private final ShadowStore store;
     private final DownlinkBus downlink;
     private final ObjectMapper json;
+    private final ShadowProperties props;
 
-    public ShadowPublisher(ShadowStore store, DownlinkBus downlink, ObjectMapper json) {
+    public ShadowPublisher(ShadowStore store, DownlinkBus downlink, ObjectMapper json, ShadowProperties props) {
         this.store = store;
         this.downlink = downlink;
         this.json = json;
+        this.props = props;
     }
 
     /**
@@ -97,20 +100,26 @@ public class ShadowPublisher {
     }
 
     /**
-     * 同一版本已下发 n 次后的退避：{@code min(30 秒 × 2^(n-1), 10 分钟)}；n ≤ 1 为 30 秒。
+     * 非强制下发的认领阈值（markSent 要求 {@code last_sent_at < 阈值}），兼作乐观并发的比较值：
+     * <ul>
+     *   <li>上次下发的不是当前版本（修改 / 重新下发产生新版本，或从未下发）：阈值取「观察到的 last_sent_at + 1 微秒」
+     *   （从未下发取纪元）。行上的版本仍不同时 markSent 不看阈值、总能认领；若在我们读行之后别的实例已下发了这一版本，
+     *   last_sent_at 已晚于观察值，认领失败，不重复下发。</li>
+     *   <li>同一版本：取 {@code now − 退避 + 1 毫秒}（与 findDue 的 {@code <=} 对齐）与「观察值 + 1 微秒」中较早者。
+     *   到期时后者不晚于前者，只有 last_sent_at 仍是我们读到的值才认领——两个清扫实例各自读到同一行、时钟略有先后，
+     *   也只有一个成功。</li>
+     * </ul>
      */
-    static Duration backoff(int attempts) {
-        int exp = Math.min(Math.max(attempts - 1, 0), 10);
-        Duration d = BACKOFF_BASE.multipliedBy(1L << exp);
-        return d.compareTo(BACKOFF_CAP) > 0 ? BACKOFF_CAP : d;
-    }
-
-    /** 非强制下发的认领阈值：同一版本须 last_sent_at 不晚于 now − 退避（与 findDue 的 {@code <=} 对齐，故 +1 毫秒）。 */
-    private static Instant notSentSince(DeviceShadow shadow, long version, Instant now) {
-        int attempts = shadow.getSendAttempts() == null ? 0 : shadow.getSendAttempts();
+    private Instant notSentSince(DeviceShadow shadow, long version, Instant now) {
+        Instant observed = shadow.getLastSentAt() == null ? null : shadow.getLastSentAt().toInstant();
+        Instant casLimit = observed == null ? Instant.EPOCH : observed.plus(DB_TICK);
         boolean sameVersion = Long.valueOf(version).equals(shadow.getLastSentVersion());
-        // 版本变化时 markSent 不看阈值；同一版本按已下发次数退避
-        return sameVersion ? now.minus(backoff(attempts)).plusMillis(1) : now;
+        if (!sameVersion) {
+            return casLimit;
+        }
+        int attempts = shadow.getSendAttempts() == null ? 0 : shadow.getSendAttempts();
+        Instant due = now.minus(props.backoff(attempts)).plusMillis(1);
+        return observed == null || due.isBefore(casLimit) ? due : casLimit;
     }
 
     /** 下发文档（spec 4.1）：字段顺序 version、desired、ts；desired 只含当前可写的属性，保持期望值顺序。 */

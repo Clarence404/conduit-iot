@@ -15,6 +15,8 @@ import dev.conduit.server.pipeline.codec.DecoderRegistry;
 import dev.conduit.server.pipeline.codec.PayloadDecoder;
 import dev.conduit.server.presence.PresenceHandler;
 import dev.conduit.server.presence.PresenceStore;
+import dev.conduit.server.shadow.ShadowMessage;
+import dev.conduit.server.shadow.ShadowUplinkHandler;
 import dev.conduit.server.telemetry.LatestValueStore;
 import dev.conduit.server.telemetry.TelemetryUnavailableException;
 import dev.conduit.server.telemetry.TelemetryWriter;
@@ -74,6 +76,7 @@ class PipelineProcessorTest {
     LatestValueStore latest = mock(LatestValueStore.class);
     PresenceStore presence = mock(PresenceStore.class);
     CommandStatusUpdater commands = mock(CommandStatusUpdater.class);
+    ShadowUplinkHandler shadows = mock(ShadowUplinkHandler.class);
     PipelineProcessor processor;
 
     @BeforeEach
@@ -81,7 +84,7 @@ class PipelineProcessorTest {
         PipelineProperties props = new PipelineProperties(true, GROUP, "c", 100,
                 Duration.ofSeconds(1), Duration.ofSeconds(60), Duration.ofSeconds(10), 5, 1);
         processor = new PipelineProcessor(bus, props, identities, thingModels, decoders, presenceHandler, writer,
-                latest, presence, commands, meters, Duration.ofMillis(1), Duration.ofMillis(5));
+                latest, presence, commands, shadows, meters, Duration.ofMillis(1), Duration.ofMillis(5));
         when(thingModels.find("pk")).thenReturn(Optional.of(new ProductProfile("standard-json", Map.of())));
         when(decoders.find("standard-json")).thenReturn(Optional.of(decoder));
         when(decoder.decode(any(), any())).thenReturn(new DecodedPayload(1L, Map.of("Ua", 1.0)));
@@ -481,7 +484,7 @@ class PipelineProcessorTest {
         PipelineProperties props = new PipelineProperties(true, GROUP, "c", 100,
                 Duration.ofSeconds(1), Duration.ofSeconds(60), Duration.ofSeconds(10), 5, 1);
         return new PipelineProcessor(bus, props, identities, thingModels, decoders, presenceHandler, writer,
-                latest, presence, commands, meters, Duration.ofMillis(1), Duration.ofMillis(5), () -> nowMillis);
+                latest, presence, commands, shadows, meters, Duration.ofMillis(1), Duration.ofMillis(5), () -> nowMillis);
     }
 
     private io.micrometer.core.instrument.Timer ingestLatency() {
@@ -784,5 +787,170 @@ class PipelineProcessorTest {
         processor.process(List.of(d));
 
         verifyDeadLettered(d, "PROCESSING_ERROR");
+    }
+
+    // ---- 设备影子（SHADOW）与上线补发 ----
+
+    private Delivery shadowMsg(String id, String dk, String payload) {
+        RawMessage m = new RawMessage("pk", dk, MessageType.SHADOW, payload.getBytes(StandardCharsets.UTF_8), 1L,
+                Map.of());
+        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+    }
+
+    private Delivery connectedEvent(String id, String dk) {
+        RawMessage m = new RawMessage("pk", dk, MessageType.PRESENCE_CONNECTED,
+                "{\"connected_at\":1}".getBytes(StandardCharsets.UTF_8), 1L, Map.of());
+        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+    }
+
+    @Test
+    void shadowAckIsHandledWithTrustedTenantAfterPropertiesAndAcked() {
+        when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 7L, "ENABLED", "h", "s",
+                "pk-real", "ACTIVE")));
+        when(identities.find("d2")).thenReturn(Optional.of(identity("d2")));
+
+        processor.process(List.of(
+                shadowMsg("1-0", "d1", "{\"method\":\"ack\",\"version\":3,\"code\":0}"),
+                delivery("2-0", "d2")));
+
+        InOrder order = inOrder(writer, bus, shadows);
+        order.verify(writer).write(anyList());
+        order.verify(bus).ack(GROUP, List.of("2-0"));
+        order.verify(shadows).handle(7L, "pk-real", "d1",
+                new ShadowMessage(ShadowMessage.Method.ACK, 3, 0, null, null));
+        order.verify(bus).ack(GROUP, List.of("1-0"));
+        assertThat(processed("shadow")).isEqualTo(1.0);
+    }
+
+    @Test
+    void invalidShadowIsDeadLetteredWithoutTouchingShadows() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        Delivery d = shadowMsg("1-0", "d1", "{\"method\":\"set\"}");
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "INVALID_SHADOW");
+        verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void shadowDecodeErrorFromHandlerIsDeadLettered() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        doThrow(new DecodeException(DeadReason.INVALID_SHADOW, "ahead")).when(shadows)
+                .handle(anyLong(), anyString(), anyString(), any());
+        Delivery d = shadowMsg("1-0", "d1", "{\"method\":\"ack\",\"version\":99,\"code\":0}");
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "INVALID_SHADOW");
+    }
+
+    @Test
+    void shadowFromDisabledDeviceIsDeadLettered() {
+        when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 1L, "DISABLED", "h", "s", "pk",
+                "ACTIVE")));
+        Delivery d = shadowMsg("1-0", "d1", "{\"method\":\"get\"}");
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "DEVICE_DISABLED");
+        verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void shadowUpdateIsNotRetriedInPlaceWhenDatabaseIsDown() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        doThrow(new CannotGetJdbcConnectionException("down")).when(shadows)
+                .handle(anyLong(), anyString(), anyString(), any());
+
+        processor.process(List.of(shadowMsg("1-0", "d1", "{\"method\":\"ack\",\"version\":1,\"code\":0}")));
+
+        verify(shadows, times(1)).handle(anyLong(), anyString(), anyString(), any());
+        verify(bus, never()).ack(anyString(), anyList());
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
+    }
+
+    @Test
+    void invalidShadowIsDeadLetteredEvenWhileIdentityLookupIsDown() {
+        doThrow(new CannotGetJdbcConnectionException("down")).when(identities).findAll(any());
+        Delivery bad = shadowMsg("1-0", "d1", "not json");
+        Delivery good = shadowMsg("2-0", "d1", "{\"method\":\"get\"}");
+
+        processor.process(List.of(bad, good));
+
+        verifyDeadLettered(bad, "INVALID_SHADOW");
+        verify(bus, never()).ack(GROUP, List.of("2-0"));
+        verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void unknownMessageTypeIsDeadLettered() {
+        // 旧 server 不认识的类型在信封层面就无法解析为 MessageType，进 MALFORMED_ENVELOPE；EVENT 等已知但不支持的类型进 UNSUPPORTED_TYPE
+        RawMessage m = new RawMessage("pk", "d1", MessageType.EVENT, "{}".getBytes(StandardCharsets.UTF_8), 1L,
+                Map.of());
+        Delivery d = new Delivery("1-0", RawMessageCodec.toFields(m), 1);
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "UNSUPPORTED_TYPE");
+    }
+
+    @Test
+    void connectedEventTriggersShadowAfterPresenceIsAcked() {
+        when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 7L, "ENABLED", "h", "s",
+                "pk-real", "ACTIVE")));
+
+        processor.process(List.of(connectedEvent("1-0", "d1")));
+
+        InOrder order = inOrder(presenceHandler, bus, shadows);
+        order.verify(presenceHandler).handle(any());
+        order.verify(bus).ack(GROUP, List.of("1-0"));
+        order.verify(shadows).onConnected(7L, Map.of("d1", "pk-real"));
+    }
+
+    @Test
+    void connectedEventOfDisabledDeviceDoesNotTriggerShadow() {
+        when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 7L, "DISABLED", "h", "s",
+                "pk", "ACTIVE")));
+        when(identities.find("d2")).thenReturn(Optional.of(new DeviceIdentity("d2", 7L, "ENABLED", "h", "s",
+                "pk", "DISABLED")));
+
+        processor.process(List.of(connectedEvent("1-0", "d1"), connectedEvent("2-0", "d2")));
+
+        verify(shadows, never()).onConnected(anyLong(), anyMap());
+        verify(bus).ack(GROUP, List.of("1-0", "2-0"));
+    }
+
+    @Test
+    void shadowTriggerFailureDoesNotBlockPresenceOrAck() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        doThrow(new IllegalStateException("downlink down")).when(shadows).onConnected(anyLong(), anyMap());
+
+        processor.process(List.of(connectedEvent("1-0", "d1")));
+
+        verify(presenceHandler).handle(any());
+        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
+    }
+
+    @Test
+    void shadowTriggerIdentityLookupFailureDoesNotBlockPresenceOrAck() {
+        doThrow(new CannotGetJdbcConnectionException("down")).when(identities).findAll(any());
+
+        processor.process(List.of(connectedEvent("1-0", "d1")));
+
+        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(shadows, never()).onConnected(anyLong(), anyMap());
+    }
+
+    @Test
+    void disconnectedEventDoesNotTriggerShadow() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        RawMessage m = new RawMessage("pk", "d1", MessageType.PRESENCE_DISCONNECTED,
+                "{\"disconnected_at\":1}".getBytes(StandardCharsets.UTF_8), 1L, Map.of());
+
+        processor.process(List.of(new Delivery("1-0", RawMessageCodec.toFields(m), 1)));
+
+        verify(shadows, never()).onConnected(anyLong(), anyMap());
     }
 }

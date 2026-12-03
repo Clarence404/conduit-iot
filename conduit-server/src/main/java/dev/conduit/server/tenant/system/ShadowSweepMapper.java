@@ -31,9 +31,17 @@ public interface ShadowSweepMapper {
     }
 
     /**
-     * 查询需要（重新）下发的影子：{@code acked_version < version}、未拒绝当前版本，且从未下发过，或距上次下发已超过退避。
-     * 退避为 {@code min(30 秒 × 2^(send_attempts-1), 600 秒)}。在线过滤由调用方经 Redis 在线状态完成。
-     * 按上次下发时间从早到晚（从未下发的最先）返回，最多 limit 条。
+     * 按设备 id 分页查询需要（重新）下发的影子：{@code acked_version < version}、未拒绝当前版本，且从未下发过，或距上次下发已超过退避。
+     * 退避为 {@code min(base × 2^(send_attempts-1), cap)}（指数截到 {@code ShadowProperties.MAX_EXPONENT}，与 Java 一致）。
+     * 在线过滤由调用方经 Redis 在线状态完成。
+     * <p>为什么按 device_id 分页而不是按上次下发时间：离线设备不会被下发，last_sent_at 不变，按时间排序时它们会永远占据每轮的前几百行，
+     * 在线设备反而轮不到；按 id 的游标逐轮推进、到头回绕，每行都会被看到。
+     *
+     * @param now     当前时刻
+     * @param base    第一次下发后的退避（秒，可带小数）
+     * @param cap     退避上限（秒）
+     * @param afterId 只返回 device_id 大于它的行（0 从头开始）
+     * @param limit   最多返回的行数；按 device_id 升序
      */
     @InterceptorIgnore(tenantLine = "true")
     @Select("""
@@ -44,11 +52,13 @@ public interface ShadowSweepMapper {
               join product p on p.id = d.product_id and p.tenant_id = d.tenant_id
              where s.acked_version < s.version
                and s.rejected_version is distinct from s.version
+               and s.device_id > #{afterId}
                and (s.last_sent_at is null
-                    or s.last_sent_at + make_interval(secs => least(30 * power(2, least(greatest(s.send_attempts - 1, 0), 10)), 600))
+                    or s.last_sent_at + make_interval(secs => least(#{base} * power(2, least(greatest(s.send_attempts - 1, 0), 30)), #{cap}))
                        <= #{now})
-             order by s.last_sent_at asc nulls first
+             order by s.device_id
              limit #{limit}
             """)
-    List<DueShadow> findDue(@Param("now") Instant now, @Param("limit") int limit);
+    List<DueShadow> findDue(@Param("now") Instant now, @Param("base") double base, @Param("cap") double cap,
+                            @Param("afterId") long afterId, @Param("limit") int limit);
 }

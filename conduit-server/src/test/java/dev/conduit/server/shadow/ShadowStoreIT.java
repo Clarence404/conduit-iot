@@ -277,7 +277,7 @@ class ShadowStoreIT extends IntegrationTestBase {
     }
 
     private List<DueShadow> dueRows(Instant now, long tenant) {
-        return TenantContext.callAsSystem("test", () -> sweep.findDue(now, 500)).stream()
+        return TenantContext.callAsSystem("test", () -> sweep.findDue(now, 30, 600, 0L, 500)).stream()
                 .filter(r -> r.tenantId() == tenant).toList();
     }
 

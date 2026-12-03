@@ -10,6 +10,8 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -19,6 +21,32 @@ import java.util.Map;
  */
 @Mapper
 public interface DeviceShadowMapper extends BaseMapper<DeviceShadow> {
+
+    /**
+     * 有待设备确认（{@code acked_version < version}）且当前版本未被拒绝的影子所对应的设备。
+     *
+     * @param deviceKey 设备 Key
+     * @param deviceId  设备 id（即影子行主键）
+     */
+    record UnackedDevice(String deviceKey, long deviceId) {
+    }
+
+    /**
+     * 在当前租户内，从给定设备中找出影子尚待确认、且当前版本未被拒绝的设备（上线触发补发用，一批一次查询）。
+     * 两张表都受租户拦截器过滤。
+     */
+    @Select("""
+            <script>
+            select d.device_key as deviceKey, s.device_id as deviceId
+              from device_shadow s
+              join device d on d.id = s.device_id and d.tenant_id = s.tenant_id
+             where s.acked_version &lt; s.version
+               and s.rejected_version is distinct from s.version
+               and d.device_key in
+               <foreach collection="deviceKeys" item="k" open="(" separator="," close=")">#{k}</foreach>
+            </script>
+            """)
+    List<UnackedDevice> findUnacked(@Param("deviceKeys") Collection<String> deviceKeys);
 
     /** 没有影子行时插入 version 0 的空影子；已有行（含并发插入）时什么也不做。 */
     @Insert("""

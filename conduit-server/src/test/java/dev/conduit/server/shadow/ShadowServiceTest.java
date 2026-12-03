@@ -103,7 +103,7 @@ class ShadowServiceTest {
             }
         });
         service = new ShadowService(deviceService, products, mock(SiteMapper.class), thingModels, store,
-                new ShadowPublisher(store, downlink, JSON), presence, latest, tx, JSON,
+                new ShadowPublisher(store, downlink, JSON, ShadowProperties.defaults()), presence, latest, tx, JSON,
                 Clock.fixed(NOW, ZoneOffset.UTC));
 
         device = new Device();
@@ -216,8 +216,8 @@ class ShadowServiceTest {
         assertThat(payload.get("version").asLong()).isEqualTo(1);
         assertThat(payload.get("desired")).isEqualTo(JSON.readTree("{\"valve\":0,\"powerLimit\":60}"));
         assertThat(payload.get("ts").asLong()).isEqualTo(ts);
-        verify(store).markSent(11L, 1L, NOW.truncatedTo(java.time.temporal.ChronoUnit.MILLIS),
-                NOW.truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
+        // 新版本、从未下发：阈值取纪元（读行之后若别的实例已下发了这一版本，认领失败、不重复下发）
+        verify(store).markSent(11L, 1L, NOW.truncatedTo(java.time.temporal.ChronoUnit.MILLIS), Instant.EPOCH);
     }
 
     @Test

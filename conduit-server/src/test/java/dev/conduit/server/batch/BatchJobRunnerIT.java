@@ -14,6 +14,7 @@ import dev.conduit.server.tenant.system.BatchJobClaimMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -25,6 +26,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,8 +37,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 以确定的步骤模拟「两个实例并发」「执行者宕机」「认领后、调用前宕机」「调用后、回写前宕机」。
  * <p>宕机的模拟：停止驱动该执行者，并把租约改为已过期（相当于 30 秒没有心跳）；「回写前宕机」用真实的 A1 / A2 批量入口
  * 建出指令 / 期望值，再把设备记录置为「RUNNING 无 ref_id、started_at 在 2 分钟前」。
+ * <p>本类把 {@code stale-claim} 设为 3 秒（默认 60 秒）：失去租约的执行者在调用之后回写失败，留下「RUNNING 无 ref_id」的记录，
+ * 由新持有者经补回续上；缩短后测试不必等满 60 秒。
  * <p>共享数据库中可能有其他测试类留下的任务，执行者也会认领它们；断言只针对本测试的任务。
  */
+@SpringBootTest(properties = "conduit.batch.stale-claim=3s")
 class BatchJobRunnerIT extends BatchExecutionSupport {
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -113,8 +118,10 @@ class BatchJobRunnerIT extends BatchExecutionSupport {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             CountDownLatch start = new CountDownLatch(1);
+            AtomicBoolean expired = new AtomicBoolean();
+            // 执行到一半时让租约过期一次：持有者在下一次写入时发现失去租约，另一个执行者接手
             Runnable expireHalfway = () -> {
-                if (count(id, "pending_count") < 20 && count(id, "pending_count") > 5) {
+                if (count(id, "pending_count") < 20 && expired.compareAndSet(false, true)) {
                     expireLease(id);
                 }
             };

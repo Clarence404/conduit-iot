@@ -1,5 +1,7 @@
 package dev.conduit.server.batch;
 
+import dev.conduit.server.tenant.TenantContext;
+
 import com.jayway.jsonpath.JsonPath;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.command.CommandReplyParser.Reply;
@@ -328,11 +330,15 @@ abstract class BatchExecutionSupport extends IntegrationTestBase {
                 long deviceId = ((Number) s.get("device_id")).longValue();
                 long version = ((Number) s.get("version")).longValue();
                 Integer reject = rejectCode.get(k);
-                if (reject != null) {
-                    shadowStore.applyReject(tenantId, deviceId, version, reject, "超出额定功率", "powerLimit", Instant.now());
-                } else {
-                    shadowStore.applyAck(tenantId, deviceId, version, Instant.now());
-                }
+                // 与上行处理器相同，影子确认 / 拒绝在设备所属租户的上下文中写入（租户拦截器要求）
+                TenantContext.runAs(tenantId, () -> {
+                    if (reject != null) {
+                        shadowStore.applyReject(tenantId, deviceId, version, reject, "超出额定功率", "powerLimit",
+                                Instant.now());
+                    } else {
+                        shadowStore.applyAck(tenantId, deviceId, version, Instant.now());
+                    }
+                });
             }
         }
     }

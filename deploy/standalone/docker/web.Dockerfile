@@ -24,7 +24,7 @@ FROM ${BUILD_FROM} AS app
 FROM nginx:1.27.4-alpine
 # 模板由 nginx 官方入口脚本在启动时渲染为 conf.d/default.conf；只替换 CONDUIT_ 开头的变量，保留 $host 等 nginx 变量
 COPY conduit-ui/nginx.conf.template /etc/nginx/templates/default.conf.template
-# API 上游：缺省为同网络的 conduit-server；分布式部署改为 HAProxy VIP，如 http://192.0.2.10:18091
+# API 上游：缺省为同网络的 conduit-server；分布式部署改为 HAProxy VIP，如 http://192.0.2.10:8091
 ENV CONDUIT_API_UPSTREAM=http://conduit-server:8080
 ENV NGINX_ENVSUBST_FILTER=^CONDUIT_
 COPY --from=app /out/html /usr/share/nginx/html

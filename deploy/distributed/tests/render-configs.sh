@@ -123,6 +123,10 @@ for s in ["conduit-server", "conduit-transport"]:
     check(e.get("CONDUIT_BUS_REPLICA_ACKS") == "1", f"{s} CONDUIT_BUS_REPLICA_ACKS=1")
     check(e.get("CONDUIT_REDIS_DEAD_PEER_TIMEOUT") == "10s", f"{s} Redis 死连接检测 10s")
     check(e.get("SPRING_DATA_REDIS_CONNECT_TIMEOUT") == "3s", f"{s} Redis 连接超时 3s")
+e = env("redis")
+check(e.get("REDIS_REPL_BACKLOG_SIZE") == "512mb", f"redis 复制积压 512mb（实际 {e.get('REDIS_REPL_BACKLOG_SIZE')}）")
+check(e.get("REDIS_REPLICA_OUTPUT_BUFFER_LIMIT") == "1gb 512mb 120",
+      f"redis 从库输出缓冲 1gb 512mb 120（实际 {e.get('REDIS_REPLICA_OUTPUT_BUFFER_LIMIT')}）")
 e = env("conduit-server")
 check(e.get("SPRING_DATASOURCE_URL") == "jdbc:postgresql://" + ",".join(f"{a}:15432" for a in nodes)
       + "/conduit?targetServerType=primary&connectTimeout=3&socketTimeout=60&tcpKeepAlive=true", "server JDBC 多主机地址与失联超时")
@@ -250,7 +254,7 @@ for n in 1 2 3; do
   if svc_run "$n" redis --rm -- sh -c '
       redis-server /data/redis.conf --daemonize yes >/dev/null && sleep 1
       p=$(sed -n "s/^port //p" /data/redis.conf)
-      for k in appendonly appendfsync min-replicas-to-write min-replicas-max-lag replica-announce-ip replica-announce-port port protected-mode; do
+      for k in appendonly appendfsync min-replicas-to-write min-replicas-max-lag replica-announce-ip replica-announce-port port protected-mode repl-backlog-size client-output-buffer-limit; do
         echo "$k=$(redis-cli -p "$p" CONFIG GET "$k" | sed -n 2p)"
       done
       redis-cli -p "$p" INFO replication | tr -d "\r" | grep -E "^(role|master_host|master_port):"' >"$TMP/redis.$n" 2>&1; then
@@ -259,7 +263,7 @@ for n in 1 2 3; do
     cat "$TMP/redis.$n" >&2; bad "node$n: Redis 以渲染配置启动"
   fi
   for s in appendonly=yes appendfsync=always min-replicas-to-write=1 min-replicas-max-lag=10 \
-           "replica-announce-ip=$addr" replica-announce-port=16379 port=16379; do
+           "replica-announce-ip=$addr" replica-announce-port=16379 port=16379            repl-backlog-size=536870912 "slave 1073741824 536870912 120"; do
     has "node$n redis" "$TMP/redis.$n" "$s"
   done
   if [ "$n" = 1 ]; then has "node$n redis" "$TMP/redis.$n" "role:master"

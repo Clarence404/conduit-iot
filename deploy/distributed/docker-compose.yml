@@ -118,6 +118,9 @@ services:
     environment:
       <<: *node-env
       REDIS_PORT: ${REDIS_PORT:-16379}
+      # 复制积压与从库输出缓冲（见 redis/redis.conf.tpl 的估算方法）
+      REDIS_REPL_BACKLOG_SIZE: ${REDIS_REPL_BACKLOG_SIZE:-512mb}
+      REDIS_REPLICA_OUTPUT_BUFFER_LIMIT: ${REDIS_REPLICA_OUTPUT_BUFFER_LIMIT:-1gb 512mb 120}
     volumes:
       - redis-data:/data
       - ./render.sh:/conduit/render.sh:ro

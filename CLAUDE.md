@@ -85,7 +85,7 @@
 
 *租户过滤*
 - `product`、`device`、`product_property` 等业务表带 `tenant_id`，由 MyBatis-Plus 租户拦截器按令牌中的租户自动过滤。
-- `tenant`、`app_user` 不过滤；按租户查用户必须显式带 `tenant_id`。
+- `tenant`、`app_user`、`telemetry_replay_job`（平台级重放任务，`TENANT_FREE_TABLES`）不过滤；按租户查用户必须显式带 `tenant_id`。
 - 关联表用 `(tenant_id, …)` 组合外键，数据库层拒绝跨租户关联。
 
 *跨租户访问*
@@ -214,6 +214,7 @@
 - 大于 0 时，批量写入在同一 pipeline 末尾追加 `WAIT <n> <超时>`（`replica-ack-timeout`，默认 1 秒）；单条发布（含下行流 `conduit:stream:down`）也经 pipeline 专用连接发 XADD + WAIT，不占共享连接。
 - 确认数不足、WAIT 应答缺失或出错：整批按写失败返回，transport 不回 PUBACK、退避重试。原因：Redis 复制异步，主库收下未传给从库即宕机时，已 PUBACK 的消息会随切换静默消失。
 - **已知语义**：确认不足时消息其实已写入主库，重试会再次 XADD，从库掉线期间流内可能出现重复条目；下游按设备 + ts 幂等覆盖，符合至少一次。死信、身份缓存、在线状态、最新值、身份租约不等待复制。
+- **但 `min-replicas-to-write 1` 拒绝的是一切写命令**：没有可用从库时（挂一台后剩下的从库正在全量同步等），上述写入全部报 `NOREPLICAS`，transport 续期失败即停掉身份，全平台入库停止。分布式部署因此设 `repl-backlog-size` 512mb、`client-output-buffer-limit replica 1gb 512mb 120`（`.env` 可调，估算方法见 `redis.conf.tpl`），让短暂断开走增量同步、全量同步不被打断；演练实测拒写窗口。
 
 *Redis 死连接检测 `conduit.redis.dead-peer-timeout`*（2026-12-03，conduit-common，默认不启用 = 行为不变；分布式部署设 10s）
 - 启用后每条 Lettuce 连接管道最前端加 `DeadPeerHandler`：自上次收到字节后首次写出起，超过该时长仍未收到任何字节即关闭连接，由 Lettuce 自动重连；哨兵模式下重连会重新向哨兵查主库。另开 TCP keepalive（空闲 timeout/2、间隔 timeout/6、3 次）。
@@ -565,7 +566,7 @@
 - 入口：keepalived VRRP 单播争 VIP（抢占模式，高优先级节点恢复后抢回 VIP），HAProxy 把 MQTT（leastconn）、Web、API 分发到三台；server 健康检查用 `/actuator/health/liveness`（不含 Redis 与数据库）。EMQX 鉴权回调与 web 的 API 上游都经 VIP。
 - EMQX：静态发现三节点，节点名 `emqx@<节点地址>`；集群端口 4370（Erlang 分布式）与 5369（RPC）固定，只能对三台开放。**EMQX 5.10.5 的社区许可写明多节点集群需要商业许可**（技术上能组网），所有者待定，见交接 `2026-12-03-distributed-deployment-drill.md`。
 - PostgreSQL：Patroni 4.1.5 + etcd 3.5，同步复制（非 strict）；pg_rewind 沿用超级用户，`remove_data_directory_on_rewind_failure` / `_on_diverged_timelines` 开启，旧主库恢复后自动 rewind 或重新克隆加入。应用用 JDBC 多主机地址 `targetServerType=primary`，并带 `connectTimeout=3&socketTimeout=60&tcpKeepAlive=true`（`socketTimeout` 也作用于启动时的 Flyway，大迁移前需临时调大）。
-- Redis：一主两从、三哨兵 quorum 2，`min-replicas-to-write 1`、`appendfsync always`；应用经哨兵连接，`CONDUIT_BUS_REPLICA_ACKS=1`、`CONDUIT_REDIS_DEAD_PEER_TIMEOUT=10s`、连接超时 3s。Redis、哨兵、etcd 无口令无 TLS，安全依赖主机防火墙（放行清单见包 README）。
+- Redis：一主两从、三哨兵 quorum 2，`min-replicas-to-write 1`（无可用从库时拒绝一切写入）、`appendfsync always`、复制积压 512mb、从库输出缓冲 `1gb 512mb 120`；应用经哨兵连接，`CONDUIT_BUS_REPLICA_ACKS=1`、`CONDUIT_REDIS_DEAD_PEER_TIMEOUT=10s`、连接超时 3s。Redis、哨兵、etcd 无口令无 TLS，安全依赖主机防火墙（放行清单见包 README）。
 - 状态脚本 `check.py`（只读）、静态校验 `tests/render-configs.sh`。
 
 *容器名（`container_name`）*
@@ -701,7 +702,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-10-15：界面刷新（统一框架、暗色模式、列表套件、首页总览）、设备列表筛选、数据驱动在线状态、日志落盘、InfluxDB Explorer；ECharts 由 5.6.0 升至 6.1.0（XSS 公告 GHSA-fgmj-fm8m-jvvx）。
 - 2026-10-26：全局遥测语义「null = 未上报，0 = 有效值」；聚合返回完整时间桶，空桶为 null，前端断线。
 - 2026-10-27：历史扫描上限的根因是两个 InfluxDB 默认值相乘；`INFLUXDB3_QUERY_FILE_LIMIT=5000`，错误码 `HISTORY_SCAN_LIMIT`，分段查询留到 V0.3-E。
-- 2026-10-29：平台首页「实时吞吐」，口径为本进程、重启归零。
+- 2026-10-29：平台首页「实时吞吐」，口径为本进程、重启归零（2026-12-03 起改为全集群口径）。
 
 **部署、观测与流程**
 - 2026-10-16：部署包定为 `deploy/dev` 与 `deploy/standalone`，`package.sh` 打包；旧的 `build-local.sh`、`sync-to-host.sh`、`infra/`、`full/` 已删除（`2026-10-16-conduit-deploy-packages-design.md`）。

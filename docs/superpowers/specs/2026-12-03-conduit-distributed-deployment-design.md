@@ -98,7 +98,7 @@
 
 ### 6.3 Redis 与总线的「复制后再确认」
 - 一主两从，三个哨兵 quorum 2，`appendfsync always` 保持不变。
-- 主库设 `min-replicas-to-write 1`、`min-replicas-max-lag 10`：没有从库在线时拒绝写入，宁可报错也不在只剩主库时接收数据。
+- 主库设 `min-replicas-to-write 1`、`min-replicas-max-lag 10`：没有从库在线时拒绝写入，宁可报错也不在只剩主库时接收数据。拒绝的是一切写命令（身份租约、身份缓存、在线状态、最新值、死信都会报 `NOREPLICAS`），挂一台后剩下的从库若要全量同步，同步期间全平台写不进 Redis；因此设复制积压 `repl-backlog-size` 512mb 与从库输出缓冲 `1gb 512mb 120`（`.env` 可调），演练实测拒写窗口（终审修复）。
 - **新增总线选项 `conduit.bus.replica-acks`**（默认 0，表示不等待，独立部署与拆分部署不受影响）。设为 1 时，`RedisStreamMessageBus` 每批 XADD 之后执行一次 `WAIT 1 <超时>`：确认至少 1 个从库收到才返回成功。transport 据此才回 PUBACK；没有确认时按写失败处理（不回 PUBACK，由 EMQX 重投）。超时默认 1 秒，可配置。
 - 原因：Redis 复制是异步的。主库收下 XADD、尚未传给从库就宕机时，哨兵提升的新主库里没有这批消息，而 transport 已经回了 PUBACK，这批消息就会静默丢失。这是反目标第 2 条。
 - 实现方式：在同一次 pipeline 的末尾追加 `WAIT`，与这批 XADD 走同一条连接，不增加往返；确认数不足时，这批已成功的条目一律按失败返回（EMQX 会重投，至多重复写入，符合至少一次）。单条发布（含下行流）同样经 pipeline 专用连接发 XADD + WAIT，不阻塞共享连接上的其他命令（实现时补充）。

@@ -115,8 +115,11 @@ docker compose up -d --build
 
 ```bash
 python check.py --env .env                              # 在本节点上执行
-python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker API 查另一台（128 这类没有 SSH 的主机）
+python check.py --env .env --docker-host ssh://user@192.0.2.12      # 经 SSH 查另一台（推荐）
+python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TCP API 查另一台（没有 SSH 的主机）
 ```
+
+> 警告：不带 TLS 认证的 Docker TCP API（2375）等于把宿主机 root 权限交给能连上该端口的任何人。只在可信的实验网络里用，优先用 `ssh://`。
 
 只读，只用 Python 标准库与本机 `docker` CLI，不读取也不打印口令。输出七项：
 
@@ -163,6 +166,7 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker AP
    - HAProxy：第 6 项失效节点的三组后端变为 DOWN。
 3. 若 B 轮中 EMQX 判定太慢、设备重连超过 60 秒，在 `.env` 加 `EMQX_NODE__DIST_NET_TICKTIME`（三台一致，如 `15s`），并在 `docker-compose.yml` 的 emqx 服务 `environment` 中加一行 `EMQX_NODE__DIST_NET_TICKTIME: ${EMQX_NODE__DIST_NET_TICKTIME:-60s}`，`docker compose up -d emqx` 后重做该轮。注意：过小的值在网络抖动时会误判节点失联；**不要凭感觉改，先量，再决定**。
 4. 保持节点停止至少 2 分钟（让积压与切换完全稳定），记录发压端守恒结果。
+   **加做一步（Redis 全量同步窗口）**：节点仍停着时，在存活节点中**当前是从库**的那台执行 `docker restart conduit-dist-redis`，迫使它重新同步。观察并记录：从库日志里是 `partial resynchronization accepted`（增量，积压够用）还是 `Full resync`（全量）；全量同步期间主库因 `min-replicas-to-write 1` 拒绝**一切写入**（`NOREPLICAS`），server / transport 日志出现写失败、transport 丢掉身份并在同步完成后重新抢回。记录拒写窗口时长（从库重启到 `check.py` 第 4 项从库数恢复为 1、transport 身份全部重新被持有）与守恒结果；窗口过长时按第 6 节「Redis 复制」调大积压与输出缓冲。
 5. 恢复：A 轮 `docker compose [--profile node1] start`（或 `up -d`）；B 轮开机后确认 Docker 已启动、容器按 `restart: unless-stopped` 自启，没起来则 `docker compose up -d`。
 6. 恢复后观察（**无需人工操作**即应满足）：EMQX 成员回到 3、Patroni 该节点回到 Replica / Sync Standby、哨兵从库回到 2、HAProxy 后端回 UP。恢复后的高优先级节点会把 VIP 抢回（见第 6 节），设备经 VIP 再重连一次，属预期。
 
@@ -177,6 +181,7 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker AP
 | 不带 `id` 的设备 | 允许丢失失效节点上排队的消息，报告如实记录条数 |
 | 节点 1 失效 | 入库暂停、积压增长；节点恢复后积压回落、计数守恒（带 `id` 的设备） |
 | 恢复 | 节点重新加入集群（EMQX 成员、Patroni 从库、Redis 从库）无需人工操作 |
+| 重启存活从库 | 如实记录拒写窗口与是否全量同步；带 `id` 的设备零丢失（窗口内 transport 不回 PUBACK，设备与 EMQX 重发） |
 
 节点 1 失效时 InfluxDB 停：`check.py` 第 7 项 pending / lag 持续增长，节点 1 恢复后回落。积压超过总线 `MAXLEN`（100 万条）的部分会被截断，所以停机时长要与发压速率相配。
 
@@ -197,6 +202,15 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker AP
 - 开源版的内存持久会话**不跨节点复制**。失效节点上的 transport 会话及其排队消息丢失：带 `id` 的设备收不到回执会重发，不丢；不带 `id` 的设备丢这一小段。
 - 节点整机宕机时 EMQX 不发出下线事件：那台上**没有重连**的设备在 Redis 中一直显示在线，直到它们重连或有新数据。后果是对这类设备下发指令报 NOT_SENT 或超时，不会误执行。
 - 对端失联的判定时间由 Erlang 分布式心跳决定（见 5.1 步骤 3），演练时要实测。
+
+**Redis 复制（挂一台时最脆弱的一点）**
+- 主库设 `min-replicas-to-write 1`：没有一个从库在 10 秒内确认时，主库拒绝**所有写命令**（`NOREPLICAS`），不只是总线 XADD：transport 身份租约续期、身份缓存、在线状态、最新值、死信全部写不进去。续期失败时 transport 立即停掉对应身份，**全平台入库停止**，直到有从库重新可用。
+- 两台都在时，一个从库掉线不受影响；**挂一台时只剩一个从库**，它一旦需要全量同步（断开太久、缺的数据已不在积压里，或切换后追新主库），同步期间它不算可用从库，整个平台写不进 Redis。
+- 因此调大了两项（`.env`）：`REDIS_REPL_BACKLOG_SIZE`（缺省 512mb，复制积压，≥ 写入字节速率 × 想吸收的断开时长，约 1 万条/秒时约可吸收 25 秒）与 `REDIS_REPLICA_OUTPUT_BUFFER_LIMIT`（缺省 `1gb 512mb 120`，全量同步期间主库为每个从库缓存写入的上限，太小时同步反复被打断、永远追不上）。主机内存按「数据集 + 积压 + 2 × 硬上限」预留，Redis 容器不设 `mem_limit`。演练第 5.1 步骤 4 实测拒写窗口。
+- 已部署的节点（`redis.conf` 以 `--keep` 保留）不会自动拿到新值：在每台上 `docker exec conduit-dist-redis redis-cli -p <REDIS_PORT> CONFIG SET repl-backlog-size 512mb`、`CONFIG SET client-output-buffer-limit "replica 1073741824 536870912 120"`，再 `CONFIG REWRITE` 写回配置文件。
+
+**观测**
+- redis-exporter 只抓节点 1 的 Redis（`NODE1_ADDR`），不跟随哨兵切换：主库切走后它的数字描述的是一个从库（写入速率、客户端数等不再代表主库），流长度仍可参考。看当前主库以 `check.py` 第 4 项为准。
 
 **应用**
 - 物模型缓存（60 秒）只在本实例内失效：修改物模型后，其他实例最多 60 秒才看到新定义。
@@ -243,9 +257,9 @@ keepalived 为抢占模式（失败降优先级与 `nopreempt` 不能同时生�
 - 按 `docs/script/loadtest/README.md` 的方法与计数守恒判据执行：对比三节点集群与只开节点 1 的 EMQX / transport / server 的无损吞吐，结果写入 `docs/test-reports/`。该步骤需要整段空闲资源，由所有者安排。
 - 本机虚拟化网络的数字不得外推到物理机或云主机。
 
-**在 128 这类已有服务的主机上并存**
+**在已有其他部署的主机上并存**
 - 容器名与数据卷不会与独立部署 / 拆分部署冲突，但**端口会**：先 `ss -ltn` 核对，把 `.env` 里所有会冲突的端口改掉。缺省值已避开 5432、6379、1883 以外的常见端口，但 `DIST_MQTT_PORT` 1883、`DIST_WEB_PORT` 8090、`DIST_API_PORT` 8091 与独立 / 拆分部署的缺省值相同，同机并存时必须改；host 网络的 EMQX 4370 / 5369 也不能与已有的 EMQX 冲突（它们固定，无法在 `.env` 中改：与另一个 EMQX 同机并存会冲突）。
-- 主机上已有其他 keepalived（如 130 上的高可用实验）：改 `VRRP_ROUTER_ID`（1～255，同一网段内唯一）即可并存；同时换一个 `VRRP_PASSWORD`。
+- 主机上已有其他 keepalived（如别的高可用实验）：改 `VRRP_ROUTER_ID`（1～255，同一网段内唯一）即可并存；同时换一个 `VRRP_PASSWORD`。
 - VIP 与实验机的 VIP 不得相同。
 
 ## 8. 常用命令

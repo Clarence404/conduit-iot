@@ -2,6 +2,7 @@ package dev.conduit.server.shadow;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ibatis.type.BaseTypeHandler;
 import org.apache.ibatis.type.JdbcType;
@@ -20,7 +21,11 @@ import java.util.Map;
  */
 public class DesiredMapTypeHandler extends BaseTypeHandler<Map<String, DesiredEntry>> {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    /**
+     * 忽略未知字段：期望值条目以后增加字段（如 V0.4-A3 的 batchJobId）时，尚未升级的读取方不因多出的字段而解析失败。
+     */
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
     private static final TypeReference<LinkedHashMap<String, DesiredEntry>> TYPE = new TypeReference<>() {
     };
 

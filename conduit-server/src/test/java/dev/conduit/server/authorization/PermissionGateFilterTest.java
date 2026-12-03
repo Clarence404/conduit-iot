@@ -89,4 +89,44 @@ class PermissionGateFilterTest {
         filter.doFilter(post,new MockHttpServletResponse(),chain);
         verify(chain).doFilter(eq(post),any());
     }
+    @Test void batchJobPathsMapToBatchPermissions() {
+        assertThat(PermissionGateFilter.permission("/api/v1/batch-jobs",true)).isEqualTo("batch.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/batch-jobs",false)).isEqualTo("batch.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/batch-jobs/preview",false)).isEqualTo("batch.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/batch-jobs/12/items",true)).isEqualTo("batch.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/batch-jobs/12/cancel",false)).isEqualTo("batch.manage");
+    }
+    /** 内置角色：只读与运维只有 batch.read，项目管理员及以上两者都有。 */
+    @Test void builtinRolesBatchGrants() {
+        assertThat(PermissionCatalog.ALL).contains("batch.read","batch.manage");
+        for(String role:List.of("TENANT_OWNER","TENANT_ADMIN","PROJECT_ADMIN"))
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).contains("batch.read","batch.manage");
+        for(String role:List.of("OPERATOR","VIEWER")) {
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).contains("batch.read");
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).doesNotContain("batch.manage");
+        }
+    }
+    /** enforce：没有 batch.manage 时，对具体任务的控制得 404（资源），预览与创建得 403（集合 / 动作）。 */
+    @Test void batchWithoutManageIs404ForJobAnd403ForCollection() throws Exception {
+        var actor=actor();
+        var service=mock(AuthorizationService.class);
+        when(service.enforcing()).thenReturn(true);
+        var operator=new AuthorizedScope.Grant("OPERATOR","PROJECT",2L,null,PermissionCatalog.ROLES.get("OPERATOR").permissions());
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(operator),true));
+        var chain=mock(FilterChain.class);
+        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var cancel=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("POST","/api/v1/batch-jobs/5/cancel"),cancel,chain);
+        assertThat(cancel.getStatus()).isEqualTo(404);
+        var preview=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("POST","/api/v1/batch-jobs/preview"),preview,chain);
+        assertThat(preview.getStatus()).isEqualTo(403);
+        var create=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("POST","/api/v1/batch-jobs"),create,chain);
+        assertThat(create.getStatus()).isEqualTo(403);
+        verifyNoInteractions(chain);
+        var read=new MockHttpServletRequest("GET","/api/v1/batch-jobs/5");
+        filter.doFilter(read,new MockHttpServletResponse(),chain);
+        verify(chain).doFilter(eq(read),any());
+    }
 }

@@ -3,6 +3,7 @@ package dev.conduit.server.command;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.common.command.DownlinkCommand;
@@ -123,6 +124,22 @@ public class CommandService {
      */
     public IssueOutcome issueForBatch(BatchContext ctx, String deviceKey, IssueCommandRequest request) {
         return attempt(ctx.actor(), ctx.operatorLabel(), ctx.batchJobId(), deviceKey, request).outcome();
+    }
+
+    /**
+     * 按产品物模型预校验服务与参数，不读写任何设备（V0.4-A3 批量任务创建时用，spec 6.2 第 3 步）。
+     *
+     * @return 规范化后的参数（与单设备下发写入记录的参数一致）
+     * @throws ApiException 400 服务标识为空；404 SERVICE_NOT_FOUND 服务不存在；400 参数不合格（消息列出全部问题）
+     */
+    public Map<String, Object> validateParams(String productKey, String service, JsonNode params) {
+        if (service == null || service.isBlank()) {
+            throw ApiException.badRequest("服务标识不能为空");
+        }
+        ServiceDefinition def = serviceDefinitions.find(productKey, service)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "服务不存在: " + service,
+                        "SERVICE_NOT_FOUND"));
+        return CommandParamValidator.validate(def.getInputParams(), params);
     }
 
     /**

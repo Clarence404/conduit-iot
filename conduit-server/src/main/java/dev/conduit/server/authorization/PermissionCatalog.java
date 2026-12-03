@@ -2,23 +2,27 @@ package dev.conduit.server.authorization;
 
 import java.util.*;
 
-/** 稳定权限词汇与不可修改的内置角色。 */
+/**
+ * 稳定权限词汇与不可修改的内置角色。内置角色的权限只以本类为准（数据库只存自定义角色的权限行）。
+ * 批量任务（V0.4-A3）：batch.read 随只读集合给所有内置角色；batch.manage 只给 TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN
+ * （批量操作影响面大，OPERATOR 只能看）。
+ */
 public final class PermissionCatalog {
     public static final Set<String> ALL = Set.of("tenant.read", "tenant.manage", "member.read", "member.manage",
             "role.manage", "customer.read", "customer.manage", "project.read", "project.manage", "project.member.manage",
             "site.read", "site.manage", "asset.read", "asset.manage", "product.read", "product.manage",
             "device.read", "device.manage", "device.secret.rotate", "device.command", "telemetry.latest.read",
-            "telemetry.history.read", "telemetry.replay", "audit.read", "audit.export");
+            "telemetry.history.read", "telemetry.replay", "audit.read", "audit.export", "batch.read", "batch.manage");
     /** 不可变预置角色；scopes 是允许绑定的范围，不代表自动获得这些范围。 */
     public record Builtin(String name, String scopes, Set<String> permissions) { }
     public static final Map<String, Builtin> ROLES;
     static {
         Set<String> read = Set.of("tenant.read", "customer.read", "project.read", "site.read", "asset.read",
-                "product.read", "device.read", "telemetry.latest.read", "telemetry.history.read");
+                "product.read", "device.read", "telemetry.latest.read", "telemetry.history.read", "batch.read");
         Set<String> operator = new HashSet<>(read);
         operator.addAll(Set.of("device.manage", "device.secret.rotate", "device.command"));
         Set<String> project = new HashSet<>(operator);
-        project.addAll(Set.of("project.manage", "site.manage", "asset.manage", "project.member.manage"));
+        project.addAll(Set.of("project.manage", "site.manage", "asset.manage", "project.member.manage", "batch.manage"));
         Set<String> admin = new HashSet<>(ALL);
         admin.removeAll(Set.of("tenant.manage", "telemetry.replay"));
         ROLES = Map.of("TENANT_OWNER", new Builtin("租户所有者", "TENANT", ALL),

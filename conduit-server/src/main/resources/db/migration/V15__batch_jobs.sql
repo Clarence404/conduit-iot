@@ -133,3 +133,56 @@ alter table device_command
     alter column created_by_name type varchar(64);
 
 -- ==== Task 2 追加：batch.read / batch.manage 权限授予与演示任务种子（spec 6.5、10）写在此标记之后 ====
+
+-- 权限：batch.read / batch.manage 已加入应用内的权限目录 PermissionCatalog。内置角色的权限只以该目录为准
+-- （role_permission 只存自定义角色的权限行，见 V8），所以这里不需要插入授予数据：
+-- TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN 两者都有，OPERATOR、VIEWER 只有 batch.read。
+
+-- 演示数据（spec 10）：为演示租户「西北新能源」预置一个已完成的示例任务「光伏逆变器限值 80 %」，SET_DESIRED，
+-- 取光伏逆变器按设备 Key 排序的前 10 台（V4 预置 16 台；不足 10 台时取全部），最后一台结果未知（NOT_ACKED），其余成功。
+-- 同租户已有同名任务即跳过（含人工改过的）；产品或设备不存在时什么也不做。任务已过结果跟踪期，执行器不会认领。
+-- 任务与设备记录用一条语句插入：任务已存在时 CTE 不返回行，设备记录也不会插入。演示设备没有影子历史，ref_id 留空。
+with source as (
+    select t.id as tenant_id, p.id as product_id, p.product_key,
+           (select count(*) from (select 1 from device d
+              where d.tenant_id = t.id and d.product_id = p.id limit 10) c) as n,
+           (select min(u.id) from app_user u where u.tenant_id = t.id) as run_as
+    from tenant t
+    join product p on p.tenant_id = t.id and p.name = '光伏逆变器'
+    where t.code = 'xibei-energy'
+      and not exists (select 1 from batch_job j where j.tenant_id = t.id and j.name = '光伏逆变器限值 80 %')
+), job as (
+    insert into batch_job (tenant_id, name, type, product_id, product_key, target, scope_project_id, scope_site_id,
+                           payload, rate, max_in_flight, canary_size, failure_threshold, min_samples_for_threshold,
+                           deadline, tracking_until, state, total, succeeded_count, unknown_count,
+                           run_as_user_id, impersonated, created_by, created_by_name,
+                           created_at, started_at, finished_at, updated_at)
+    select s.tenant_id, '光伏逆变器限值 80 %', 'SET_DESIRED', s.product_id, s.product_key,
+           '{"type":"TENANT"}'::jsonb, null, null,
+           '{"desired":{"powerLimit":80}}'::jsonb, 10, 100, 0, 20, 10,
+           now() - interval '1 day', now() - interval '1 day' + interval '10 minutes', 'COMPLETED',
+           s.n, s.n - 1, 1,
+           coalesce(s.run_as, 0), false, null, '演示数据',
+           now() - interval '2 days', now() - interval '2 days',
+           now() - interval '2 days' + interval '3 minutes', now() - interval '2 days' + interval '3 minutes'
+    from source s
+    where s.n > 0
+    returning id, tenant_id, product_id, total, started_at
+)
+insert into batch_job_item (job_id, tenant_id, device_id, device_key, seq, state, reason, ref_id, attempts,
+                            started_at, finished_at)
+select j.id, j.tenant_id, d.id, d.device_key, d.seq,
+       case when d.seq = j.total then 'UNKNOWN' else 'SUCCEEDED' end,
+       case when d.seq = j.total then 'NOT_ACKED' end,
+       null, 1,
+       j.started_at + d.seq * interval '1 second',
+       case when d.seq = j.total then j.started_at + interval '1 day' + interval '10 minutes'
+            else j.started_at + d.seq * interval '1 second' + interval '2 seconds' end
+from job j
+join lateral (
+    select dv.id, dv.device_key, row_number() over (order by dv.device_key)::int as seq
+    from device dv
+    where dv.tenant_id = j.tenant_id and dv.product_id = j.product_id
+    order by dv.device_key
+    limit 10
+) d on true;

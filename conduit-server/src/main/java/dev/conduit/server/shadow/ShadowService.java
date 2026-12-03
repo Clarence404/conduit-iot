@@ -142,6 +142,28 @@ public class ShadowService {
     }
 
     /**
+     * 按产品物模型预校验一组期望值，不读写任何设备（V0.4-A3 批量任务创建时用，spec 6.2 第 3 步）。
+     * 规则与 {@link #patchDesired} 相同：非空对象、最多 32 个属性 400 TOO_MANY_PROPERTIES、属性不存在或不可写
+     * 400 PROPERTY_NOT_WRITABLE、值不合格 400；值为 null 表示清除，原样保留为 null。
+     *
+     * @return 属性标识 → 规范化后的值（按请求顺序）
+     */
+    public Map<String, JsonNode> validateDesired(String productKey, JsonNode desired) {
+        checkBody(desired);
+        return validate(desired, model(productKey));
+    }
+
+    /** 请求体须为非空 JSON 对象，最多 {@value #MAX_CHANGES} 个属性。 */
+    private static void checkBody(JsonNode body) {
+        if (body == null || !body.isObject() || body.isEmpty()) {
+            throw ApiException.badRequest("desired 必须是非空的 JSON 对象");
+        }
+        if (body.size() > MAX_CHANGES) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "单次最多修改 " + MAX_CHANGES + " 个属性", "TOO_MANY_PROPERTIES");
+        }
+    }
+
+    /**
      * 单设备与批量修改的共用流程：校验、事务内锁影子行合并写入、提交后下发（顺序见 {@link #patchDesired}）。
      *
      * @param expected   期望的当前版本；null 不比较
@@ -151,12 +173,7 @@ public class ShadowService {
     private PatchResult applyPatch(String deviceKey, JsonNode body, Long expected, String operator, Long batchJobId) {
         Device device = devices.require(deviceKey);
         requireEnabled(device);
-        if (body == null || !body.isObject() || body.isEmpty()) {
-            throw ApiException.badRequest("desired 必须是非空的 JSON 对象");
-        }
-        if (body.size() > MAX_CHANGES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "单次最多修改 " + MAX_CHANGES + " 个属性", "TOO_MANY_PROPERTIES");
-        }
+        checkBody(body);
         String productKey = productKey(device);
         Map<String, PropertySpec> model = model(productKey);
         Map<String, JsonNode> changes = validate(body, model);

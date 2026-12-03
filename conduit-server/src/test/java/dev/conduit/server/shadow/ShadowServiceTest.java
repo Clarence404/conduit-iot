@@ -47,6 +47,8 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -511,5 +513,20 @@ class ShadowServiceTest {
                 "{\"value\":1,\"updatedAt\":5,\"updatedBy\":\"a\",\"version\":2,\"batchJobId\":42}",
                 DesiredEntry.class);
         assertThat(withBatch.batchJobId()).isEqualTo(42L);
+    }
+
+    /** 批量任务创建时的预校验：可写属性与值按同一规则规范化，不读写影子。 */
+    @Test
+    void validateDesiredNormalizesWithoutTouchingShadow() throws Exception {
+        var out = service.validateDesired("pk1", JSON.readTree("{\"powerLimit\":80,\"mode\":null}"));
+        assertThat(out.get("powerLimit").asInt()).isEqualTo(80);
+        assertThat(out).containsKey("mode");
+        assertThat(out.get("mode")).isNull();
+        assertThatThrownBy(() -> service.validateDesired("pk1", JSON.readTree("{\"temp\":20}")))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("PROPERTY_NOT_WRITABLE"));
+        assertThatThrownBy(() -> service.validateDesired("pk1", JSON.readTree("{\"powerLimit\":101}")))
+                .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.validateDesired("pk1", JSON.readTree("{}"))).isInstanceOf(ApiException.class);
+        verifyNoInteractions(store, downlink);
     }
 }

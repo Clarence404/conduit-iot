@@ -1,0 +1,488 @@
+package dev.conduit.server.batch;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.authorization.AuthorizationContext;
+import dev.conduit.server.batch.BatchJobDtos.BatchItemView;
+import dev.conduit.server.batch.BatchJobDtos.BatchJobView;
+import dev.conduit.server.batch.BatchJobDtos.Counts;
+import dev.conduit.server.batch.BatchJobDtos.CreateBatchJobRequest;
+import dev.conduit.server.batch.BatchJobDtos.DeviceBrief;
+import dev.conduit.server.batch.BatchJobDtos.PreviewRequest;
+import dev.conduit.server.batch.BatchJobDtos.PreviewView;
+import dev.conduit.server.batch.BatchTargetResolver.TargetScope;
+import dev.conduit.server.command.CommandService;
+import dev.conduit.server.device.Device;
+import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.presence.Presence;
+import dev.conduit.server.presence.PresenceStore;
+import dev.conduit.server.product.Product;
+import dev.conduit.server.product.ProductMapper;
+import dev.conduit.server.product.ProductService;
+import dev.conduit.server.shadow.ShadowService;
+import dev.conduit.server.tenant.TenantContext;
+import dev.conduit.server.tenant.TenantMapper;
+import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.PageView;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 批量任务的创建、查询与控制（V0.4-A3 spec 6）。执行在后台执行器中进行，不在本类。
+ * <p><b>范围</b>：batch_job 没有现成的范围拦截，可见性在本类按任务范围显式判断（{@link BatchAccess}）：
+ * enforce 模式下读要 batch.read、控制要 batch.manage，任务范围外一律 404；shadow 模式按旧路径矩阵（SecurityConfig：
+ * 租户管理员可管、只读可看），本类只按租户过滤。
+ * <p><b>计数归属</b>：接口只在两处改计数——创建（全部计入待执行）与「无存活执行者时取消」（待执行 → 跳过，
+ * 增减量取同一事务中设备记录 UPDATE 的实际行数）；其余计数由执行器在改写设备记录的同一事务中相对增减。
+ * <p>创建、暂停、继续、取消各记一行 INFO（任务 id、租户、操作人），不记载荷值。
+ */
+@Service
+public class BatchJobService {
+
+    private static final Logger log = LoggerFactory.getLogger(BatchJobService.class);
+
+    /** 预览返回的设备数。 */
+    static final int PREVIEW_SAMPLE = 20;
+    /** 结果跟踪期 = 截止时间 + 10 分钟（指令最长超时 60 秒 + 清扫宽限 30 秒，留足余量；spec 4.1）。 */
+    static final Duration TRACKING_GRACE = Duration.ofMinutes(10);
+    /** 失败率阈值的最少样本数（spec 4.1）。 */
+    static final int MIN_SAMPLES_FOR_THRESHOLD = 10;
+    /** 名称最大字符数（按 Unicode 字符计，与数据库 char_length 一致）。 */
+    static final int MAX_NAME = 64;
+    private static final String DEVICE_READ = "device.read";
+
+    private final BatchJobMapper jobs;
+    private final BatchJobItemMapper items;
+    private final BatchTargetResolver resolver;
+    private final ProductService productService;
+    private final ProductMapper products;
+    private final DeviceMapper devices;
+    private final ShadowService shadows;
+    private final CommandService commands;
+    private final PresenceStore presence;
+    private final TenantMapper tenants;
+    private final TransactionTemplate tx;
+    private final ObjectMapper json;
+    private final Clock clock;
+    private final BatchProperties props;
+
+    public BatchJobService(BatchJobMapper jobs, BatchJobItemMapper items, BatchTargetResolver resolver,
+                           ProductService productService, ProductMapper products, DeviceMapper devices,
+                           ShadowService shadows, CommandService commands, PresenceStore presence,
+                           TenantMapper tenants, TransactionTemplate tx, ObjectMapper json, Clock clock,
+                           BatchProperties props) {
+        this.jobs = jobs;
+        this.items = items;
+        this.resolver = resolver;
+        this.productService = productService;
+        this.products = products;
+        this.devices = devices;
+        this.shadows = shadows;
+        this.commands = commands;
+        this.presence = presence;
+        this.tenants = tenants;
+        this.tx = tx;
+        this.json = json;
+        this.clock = clock;
+        this.props = props;
+    }
+
+    /** 校验并补齐默认值后的创建参数。 */
+    record Params(String name, BatchJobType type, String productKey, int rate, int maxInFlight, int canarySize,
+                  int failureThreshold, int deadlineHours) {
+    }
+
+    /**
+     * 字段格式校验（spec 6.2 第 1 步），null 取默认值。
+     *
+     * @throws ApiException 400：名称为空或超过 64 字符、类型未知、产品为空、数值参数越界、载荷不是对象
+     */
+    static Params validate(CreateBatchJobRequest r) {
+        if (r == null) {
+            throw ApiException.badRequest("请求体不能为空");
+        }
+        String name = r.name() == null ? "" : r.name().strip();
+        int length = name.codePointCount(0, name.length());
+        if (length < 1 || length > MAX_NAME) {
+            throw ApiException.badRequest("任务名称须为 1～" + MAX_NAME + " 个字符");
+        }
+        BatchJobType type = Arrays.stream(BatchJobType.values()).filter(t -> t.name().equals(r.type())).findFirst()
+                .orElseThrow(() -> ApiException.badRequest("任务类型只能是 SET_DESIRED 或 INVOKE_SERVICE"));
+        if (r.productKey() == null || r.productKey().isBlank()) {
+            throw ApiException.badRequest("产品不能为空");
+        }
+        if (r.payload() == null || !r.payload().isObject()) {
+            throw ApiException.badRequest("payload 必须是 JSON 对象");
+        }
+        return new Params(name, type, r.productKey(),
+                range("rate", r.rate(), 10, 1, 100),
+                range("maxInFlight", r.maxInFlight(), 100, 1, 1000),
+                range("canarySize", r.canarySize(), 0, 0, 10000),
+                range("failureThreshold", r.failureThreshold(), 20, 0, 100),
+                range("deadlineHours", r.deadlineHours(), 24, 1, 72));
+    }
+
+    private static int range(String field, Integer value, int defaultValue, int min, int max) {
+        int v = value == null ? defaultValue : value;
+        if (v < min || v > max) {
+            throw ApiException.badRequest(field + " 须在 " + min + "～" + max + " 之间");
+        }
+        return v;
+    }
+
+    /**
+     * 圈选预览：要求 batch.manage 覆盖圈选范围（同创建），返回匹配台数与按 device_key 排序的前 20 台。
+     * 在线状态读失败时各设备的 online 为 null，不影响预览。
+     */
+    public PreviewView preview(PreviewRequest request) {
+        if (request == null || request.productKey() == null || request.productKey().isBlank()) {
+            throw ApiException.badRequest("产品不能为空");
+        }
+        Product product = productService.require(request.productKey());
+        TargetScope scope = resolver.resolve(product, request.target());
+        int count = resolver.count(product, scope);
+        List<Device> sample = count == 0 ? List.of() : resolver.sample(product, scope, PREVIEW_SAMPLE);
+        Map<String, Presence> online;
+        try {
+            online = presence.getAll(sample.stream().map(Device::getDeviceKey).toList());
+        } catch (RuntimeException e) {
+            log.warn("Presence unavailable for batch preview", e);
+            online = null;
+        }
+        Map<String, Presence> state = online;
+        return new PreviewView(count, sample.stream().map(d -> new DeviceBrief(d.getDeviceKey(), d.getName(),
+                state == null ? null : state.containsKey(d.getDeviceKey()) && state.get(d.getDeviceKey()).online()))
+                .toList());
+    }
+
+    /**
+     * 创建并开始一个任务（spec 6.2）。校验顺序：字段格式 400 → 产品 404 → 载荷按物模型预校验 400（保留 A1 / A2 的
+     * 错误码，无码时为 INVALID_PAYLOAD；服务不存在为 400 SERVICE_NOT_FOUND）→ 圈选对象不在 batch.manage 范围 404 →
+     * 0 台 400 NO_TARGET_DEVICES → 超过上限 400 TOO_MANY_TARGETS → 本租户活跃任务已达上限 409 TOO_MANY_ACTIVE_JOBS。
+     * <p>通过后在一个事务中（先锁租户行，串行化同租户的并发创建以守住活跃任务上限）插入 RUNNING 任务与全部 PENDING
+     * 设备记录（按 device_key 排序编 seq，分块批量插入）。执行身份为创建人；代入租户的平台管理员记 impersonated。
+     *
+     * @return 新任务视图
+     */
+    public BatchJobView create(AuthPrincipal actor, CreateBatchJobRequest request) {
+        Params p = validate(request);
+        Product product = productService.require(p.productKey());
+        JsonNode payload = normalizePayload(p.type(), product.getProductKey(), request.payload());
+        TargetScope scope = resolver.resolve(product, request.target());
+        int count = resolver.count(product, scope);
+        if (count == 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "圈选范围内没有可执行的启用设备", "NO_TARGET_DEVICES");
+        }
+        if (count > props.maxTargets()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "目标设备 " + count + " 台，超过上限 " + props.maxTargets() + " 台", "TOO_MANY_TARGETS");
+        }
+        List<Device> targets = resolver.devices(product, scope);
+        if (targets.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "圈选范围内没有可执行的启用设备", "NO_TARGET_DEVICES");
+        }
+        long tenant = TenantContext.require();
+        OffsetDateTime now = now();
+        BatchJob job = new BatchJob();
+        job.setTenantId(tenant);
+        job.setName(p.name());
+        job.setType(p.type());
+        job.setProductId(product.getId());
+        job.setProductKey(product.getProductKey());
+        job.setTarget(scope.snapshot());
+        job.setScopeProjectId(scope.scopeProjectId());
+        job.setScopeSiteId(scope.scopeSiteId());
+        job.setPayload(payload);
+        job.setRate(p.rate());
+        job.setMaxInFlight(p.maxInFlight());
+        job.setCanarySize(p.canarySize());
+        job.setFailureThreshold(p.failureThreshold());
+        job.setMinSamplesForThreshold(MIN_SAMPLES_FOR_THRESHOLD);
+        job.setDeadline(now.plusHours(p.deadlineHours()));
+        job.setTrackingUntil(job.getDeadline().plus(TRACKING_GRACE));
+        job.setState(BatchJobState.RUNNING);
+        job.setTotal(targets.size());
+        job.setPendingCount(targets.size());
+        job.setRunAsUserId(actor.userId());
+        job.setImpersonated(actor.impersonating());
+        job.setCreatedBy(actor.userId());
+        job.setCreatedByName(actor.username());
+        job.setCreatedAt(now);
+        job.setStartedAt(now);
+        job.setUpdatedAt(now);
+
+        tx.executeWithoutResult(status -> {
+            tenants.lockById(tenant);
+            Long active = jobs.selectCount(new LambdaQueryWrapper<BatchJob>()
+                    .in(BatchJob::getState, BatchJobState.RUNNING, BatchJobState.PAUSED));
+            if (active != null && active >= props.maxActivePerTenant()) {
+                throw new ApiException(HttpStatus.CONFLICT,
+                        "本租户进行中（含已暂停）的批量任务已达 " + props.maxActivePerTenant() + " 个", "TOO_MANY_ACTIVE_JOBS");
+            }
+            jobs.insert(job);
+            List<BatchJobItem> rows = new ArrayList<>(targets.size());
+            int seq = 0;
+            for (Device d : targets) {
+                BatchJobItem item = new BatchJobItem();
+                item.setJobId(job.getId());
+                item.setTenantId(tenant);
+                item.setDeviceId(d.getId());
+                item.setDeviceKey(d.getDeviceKey());
+                item.setSeq(++seq);
+                rows.add(item);
+            }
+            for (int from = 0; from < rows.size(); from += BatchJobItemMapper.INSERT_CHUNK) {
+                items.insertPending(rows.subList(from, Math.min(from + BatchJobItemMapper.INSERT_CHUNK, rows.size())));
+            }
+        });
+        log.info("Batch job created: id={} tenant={} type={} productKey={} total={} user={} impersonated={}",
+                job.getId(), tenant, p.type(), product.getProductKey(), targets.size(), actor.username(),
+                actor.impersonating());
+        return view(jobs.selectById(job.getId()), product.getName());
+    }
+
+    /**
+     * 按物模型预校验并规范化载荷。SET_DESIRED：{@code {"desired":{…}}}，复用 A2 校验，不允许清除（值为 null）；
+     * INVOKE_SERVICE：{@code {"service":"…","params":{…}}}，复用 A1 校验。校验错误一律 400，保留原错误码。
+     */
+    JsonNode normalizePayload(BatchJobType type, String productKey, JsonNode payload) {
+        try {
+            ObjectNode out = json.createObjectNode();
+            if (type == BatchJobType.SET_DESIRED) {
+                Map<String, JsonNode> desired = shadows.validateDesired(productKey, payload.get("desired"));
+                List<String> clears = desired.entrySet().stream().filter(e -> e.getValue() == null)
+                        .map(Map.Entry::getKey).toList();
+                if (!clears.isEmpty()) {
+                    throw ApiException.badRequest("批量设期望值不能清除属性: " + String.join(", ", clears));
+                }
+                ObjectNode values = out.putObject("desired");
+                desired.forEach(values::set);
+            } else {
+                JsonNode service = payload.get("service");
+                Map<String, Object> params = commands.validateParams(productKey,
+                        service == null || !service.isTextual() ? null : service.asText(), payload.get("params"));
+                out.put("service", service.asText());
+                out.set("params", json.valueToTree(params));
+            }
+            return out;
+        } catch (ApiException e) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, e.getMessage(), e.code() == null ? "INVALID_PAYLOAD" : e.code());
+        }
+    }
+
+    /**
+     * 分页列出调用者可见的任务，按 id 倒序。
+     *
+     * @param state      可选，按任务状态筛选；非法值 400
+     * @param type       可选，按类型筛选；非法值 400
+     * @param productKey 可选，按产品标识筛选
+     */
+    public PageView<BatchJobView> list(String state, String type, String productKey, int page, int size) {
+        BatchJobState stateFilter = parse(BatchJobState.class, state, "任务状态");
+        BatchJobType typeFilter = parse(BatchJobType.class, type, "任务类型");
+        LambdaQueryWrapper<BatchJob> q = new LambdaQueryWrapper<BatchJob>()
+                .eq(stateFilter != null, BatchJob::getState, stateFilter)
+                .eq(typeFilter != null, BatchJob::getType, typeFilter)
+                .eq(productKey != null && !productKey.isBlank(), BatchJob::getProductKey, productKey)
+                .orderByDesc(BatchJob::getId);
+        AuthorizationContext.State auth = AuthorizationContext.current();
+        if (auth != null && !auth.scope().tenantPermission(BatchAccess.READ)) {
+            BatchAccess.Grants grants = BatchAccess.grants(auth.scope(), BatchAccess.READ);
+            if (grants.empty()) {
+                return new PageView<>(List.of(), 0, page, size);
+            }
+            q.and(w -> {
+                if (!grants.projects().isEmpty()) {
+                    w.in(BatchJob::getScopeProjectId, grants.projects());
+                }
+                if (!grants.projects().isEmpty() && !grants.sites().isEmpty()) {
+                    w.or();
+                }
+                if (!grants.sites().isEmpty()) {
+                    w.in(BatchJob::getScopeSiteId, grants.sites());
+                }
+            });
+        }
+        Page<BatchJob> result = jobs.selectPage(new Page<>(page, size), q);
+        Map<Long, String> names = productNames(result.getRecords());
+        return new PageView<>(result.getRecords().stream().map(j -> view(j, names.get(j.getProductId()))).toList(),
+                result.getTotal(), page, size);
+    }
+
+    /** 任务详情；不存在、其他租户或不在调用者 batch.read 范围内一律 404。 */
+    public BatchJobView get(long id) {
+        BatchJob job = requireVisible(id, BatchAccess.READ);
+        return view(job, productNames(List.of(job)).get(job.getProductId()));
+    }
+
+    /**
+     * 设备明细，按 seq 排序。只列调用者有 device.read 的设备：enforce 下非租户级 device.read 时只含其范围内的设备
+     * （已删除的设备无法判断范围，不列出）；shadow 模式不按范围过滤。
+     *
+     * @param state 可选，按设备状态筛选；非法值 400
+     */
+    public PageView<BatchItemView> items(long id, String state, int page, int size) {
+        BatchJob job = requireVisible(id, BatchAccess.READ);
+        BatchItemState stateFilter = parse(BatchItemState.class, state, "设备状态");
+        LambdaQueryWrapper<BatchJobItem> q = new LambdaQueryWrapper<BatchJobItem>()
+                .eq(BatchJobItem::getJobId, job.getId())
+                .eq(stateFilter != null, BatchJobItem::getState, stateFilter)
+                .orderByAsc(BatchJobItem::getSeq);
+        AuthorizationContext.State auth = AuthorizationContext.current();
+        if (auth != null && !auth.scope().tenantPermission(DEVICE_READ)) {
+            // 谓词只含数据库读到的数字 id（见 AuthorizedScope.predicate），拼接安全
+            String predicate = auth.scope().predicate("device", "azd", DEVICE_READ);
+            q.inSql(BatchJobItem::getDeviceId, "select azd.id from device azd where azd.tenant_id = "
+                    + auth.scope().tenant() + (predicate == null ? "" : " and (" + predicate + ")"));
+        }
+        return BatchAccess.withPermission(DEVICE_READ, () -> {
+            Page<BatchJobItem> result = items.selectPage(new Page<>(page, size), q);
+            List<Long> deviceIds = result.getRecords().stream().map(BatchJobItem::getDeviceId)
+                    .filter(Objects::nonNull).distinct().toList();
+            Map<Long, String> names = deviceIds.isEmpty() ? Map.of()
+                    : devices.selectBatchIds(deviceIds).stream()
+                    .collect(Collectors.toMap(Device::getId, d -> d.getName() == null ? "" : d.getName()));
+            return new PageView<>(result.getRecords().stream().map(i -> itemView(i, names.get(i.getDeviceId())))
+                    .toList(), result.getTotal(), page, size);
+        });
+    }
+
+    /** 暂停：仅 RUNNING，否则 409 JOB_STATE_CONFLICT。 */
+    public BatchJobView pause(AuthPrincipal actor, long id) {
+        BatchJob job = requireVisible(id, BatchAccess.MANAGE);
+        if (jobs.pause(job.getId(), now()) == 0) {
+            throw stateConflict("只有运行中的任务可以暂停");
+        }
+        log.info("Batch job paused: id={} tenant={} user={}", job.getId(), job.getTenantId(), actor.username());
+        return get(job.getId());
+    }
+
+    /**
+     * 继续：仅 PAUSED（任何暂停原因），否则 409 JOB_STATE_CONFLICT。执行身份改为继续者并记继续人；失败率基线设为当前计数，
+     * 阈值只看此后新结束的设备。执行器以 {@code resumed_at} 非空判断已人工继续过（此后不再有灰度暂停）。
+     */
+    public BatchJobView resume(AuthPrincipal actor, long id) {
+        BatchJob job = requireVisible(id, BatchAccess.MANAGE);
+        if (jobs.resume(job.getId(), actor.userId(), actor.username(), actor.impersonating(), now()) == 0) {
+            throw stateConflict("只有已暂停的任务可以继续");
+        }
+        log.info("Batch job resumed: id={} tenant={} user={} previousReason={}", job.getId(), job.getTenantId(),
+                actor.username(), job.getPauseReason());
+        return get(job.getId());
+    }
+
+    /**
+     * 取消：RUNNING / PAUSED，否则 409 JOB_STATE_CONFLICT。已下发的不撤回。
+     * <ul>
+     *   <li>没有存活执行者（租约为空或已到期）：本接口在同一事务中收尾——任务改 CANCELLED，未开始的设备记为
+     *       SKIPPED(CANCELLED) 并按实际改动行数调整计数；RUNNING 设备保留，结果由之后认领的执行器继续推进；</li>
+     *   <li>有存活执行者：只改状态，执行者下一轮（约 1 秒）读到后以同样的条件 UPDATE 收尾。</li>
+     * </ul>
+     * 两条路径都用「state = PENDING」条件改写设备记录，同一台设备只会被其中一方计入。
+     */
+    public BatchJobView cancel(AuthPrincipal actor, long id) {
+        BatchJob job = requireVisible(id, BatchAccess.MANAGE);
+        OffsetDateTime now = now();
+        Integer skipped = tx.execute(status -> {
+            if (jobs.cancelUnleased(job.getId(), now) == 1) {
+                int n = items.skipPending(job.getId(), BatchJobItem.REASON_CANCELLED, now);
+                if (n > 0) {
+                    jobs.movePendingToSkipped(job.getId(), n, now);
+                }
+                return n;
+            }
+            if (jobs.cancel(job.getId(), now) == 1) {
+                return -1;
+            }
+            return null;
+        });
+        if (skipped == null) {
+            throw stateConflict("只有运行中或已暂停的任务可以取消");
+        }
+        log.info("Batch job cancelled: id={} tenant={} user={} finalizedBy={} skipped={}", job.getId(),
+                job.getTenantId(), actor.username(), skipped < 0 ? "executor" : "api", Math.max(skipped, 0));
+        return get(job.getId());
+    }
+
+    /** 取当前租户的任务并检查调用者在任务范围上持有给定权限；否则 404（不泄露任务是否存在）。 */
+    private BatchJob requireVisible(long id, String permission) {
+        BatchJob job = jobs.selectById(id);
+        if (job == null || !BatchAccess.allows(permission, job.getScopeProjectId(), job.getScopeSiteId())) {
+            throw ApiException.notFound("批量任务不存在: " + id);
+        }
+        return job;
+    }
+
+    private static ApiException stateConflict(String message) {
+        return new ApiException(HttpStatus.CONFLICT, message, "JOB_STATE_CONFLICT");
+    }
+
+    private static <E extends Enum<E>> E parse(Class<E> type, String value, String label) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return Arrays.stream(type.getEnumConstants()).filter(e -> e.name().equals(value)).findFirst()
+                .orElseThrow(() -> ApiException.badRequest("未知的" + label + ": " + value));
+    }
+
+    private Map<Long, String> productNames(List<BatchJob> list) {
+        List<Long> ids = list.stream().map(BatchJob::getProductId).distinct().toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return products.selectBatchIds(ids).stream().collect(Collectors.toMap(Product::getId,
+                pr -> pr.getName() == null ? "" : pr.getName(), (a, b) -> a));
+    }
+
+    private BatchJobView view(BatchJob j, String productName) {
+        Set<String> permissions = AuthorizationContext.current() == null ? null
+                : batchPermissions(AuthorizationContext.permissions(j.getScopeProjectId(), j.getScopeSiteId()));
+        return new BatchJobView(j.getId(), j.getName(), name(j.getType()), j.getProductKey(), productName,
+                j.getTarget(), j.getPayload(), j.getRate(), j.getMaxInFlight(), j.getCanarySize(),
+                j.getFailureThreshold(), j.getMinSamplesForThreshold(), j.getDeadline(), j.getTrackingUntil(),
+                name(j.getState()), name(j.getPauseReason()),
+                new Counts(j.getTotal(), j.getPendingCount(), j.getRunningCount(), j.getSucceededCount(),
+                        j.getFailedCount(), j.getSkippedCount(), j.getUnknownCount()),
+                j.getCreatedByName(), Boolean.TRUE.equals(j.getImpersonated()), j.getResumedByName(),
+                j.getResumedAt(), j.getCreatedAt(), j.getStartedAt(), j.getFinishedAt(), permissions);
+    }
+
+    private static Set<String> batchPermissions(Set<String> all) {
+        return all == null ? Set.of() : all.stream().filter(p -> p.startsWith("batch."))
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static BatchItemView itemView(BatchJobItem i, String deviceName) {
+        return new BatchItemView(i.getSeq(), i.getDeviceKey(), deviceName, i.getDeviceId() == null, name(i.getState()),
+                i.getReason(), i.getDetail(), i.getRefId(), i.getAttempts() == null ? 0 : i.getAttempts(),
+                Boolean.TRUE.equals(i.getWaitingOnline()), i.getNextAttemptAt(), i.getStartedAt(), i.getFinishedAt());
+    }
+
+    private static String name(Enum<?> e) {
+        return e == null ? null : e.name();
+    }
+
+    private OffsetDateTime now() {
+        return OffsetDateTime.ofInstant(clock.instant().truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
+    }
+}

@@ -38,6 +38,8 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -342,5 +344,19 @@ class CommandServiceTest {
         ArgumentCaptor<DeviceCommand> row = ArgumentCaptor.forClass(DeviceCommand.class);
         verify(commands).insert(row.capture());
         assertThat(row.getValue().getBatchJobId()).isNull();
+    }
+
+    /** 批量任务创建时的预校验：服务与参数按同一规则规范化，不触碰设备、在线状态与记录。 */
+    @Test
+    void validateParamsNormalizesWithoutTouchingDevices() throws Exception {
+        assertThat(service.validateParams("pk1", "setValve", JSON.readTree("{\"open\":true}")))
+                .containsEntry("open", true);
+        assertThatThrownBy(() -> service.validateParams("pk1", "nope", null))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("SERVICE_NOT_FOUND"));
+        assertThatThrownBy(() -> service.validateParams("pk1", "setValve", JSON.readTree("{\"open\":1}")))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThatThrownBy(() -> service.validateParams("pk1", " ", null)).isInstanceOf(ApiException.class);
+        verifyNoInteractions(deviceService, commands, downlink);
     }
 }

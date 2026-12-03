@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * 平台首页（未代入的平台管理员）：4 个指标卡（租户、用户、设备、在线率）、「实时吞吐」一行
- * （入库 TPS、峰值、累计入库、累计死信，均为 server 本进程口径，重启归零）与「设备最多的租户」列表，
+ * （入库 TPS、峰值、累计入库、累计死信，为全部存活 server 实例合计，Redis 不可用时退回单个实例；
+ * 峰值是集群历史最高值，存 Redis 保留 24 小时，重启不归零）与「设备最多的租户」列表，
  * 点击租户卡（Enter / 空格）进入租户管理，点击某个租户进入租户管理并按该租户筛选。数据来自 GET /api/v1/platform/overview，
  * 每 30 秒自动刷新（页面隐藏时暂停）；首次加载失败时显示「加载失败，点击重试」；服务端 Redis 不可用时在线相关数值为 null，显示「—」。
  * 刷新失败时保留上次数据，同一段连续失败只提示一次。
@@ -124,7 +125,7 @@ onBeforeUnmount(() => {
 
       <div class="section-head">
         实时吞吐
-        <span class="cd-muted">server 本进程口径，进程重启后归零；跨重启与多实例的口径请看监控面板。</span>
+        <span class="cd-muted">全部 server 实例合计（Redis 不可用时为单个实例）；累计为各实例本次启动以来之和，实例重启后会回落，长期口径请看监控面板。</span>
       </div>
       <div class="tiles">
         <div class="tile cd-panel" data-test="tile-tps">
@@ -137,7 +138,7 @@ onBeforeUnmount(() => {
         <div class="tile cd-panel" data-test="tile-peak">
           <div class="tile-head"><el-icon><TrendCharts /></el-icon>峰值 TPS</div>
           <div class="tile-value">{{ formatRate(data.throughput.peakTps) }}</div>
-          <div class="tile-sub">本进程启动以来的最高值</div>
+          <div class="tile-sub">全集群历史最高值，保留 24 小时</div>
         </div>
         <div class="tile cd-panel" data-test="tile-ingested">
           <div class="tile-head"><el-icon><Cpu /></el-icon>累计入库</div>

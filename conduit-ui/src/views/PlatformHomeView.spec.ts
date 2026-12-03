@@ -158,6 +158,9 @@ describe('PlatformHomeView', () => {
     expect(tile(wrapper, 'tps')).toContain('1,234.5')
     expect(tile(wrapper, 'tps')).toContain('近 60 秒平均')
     expect(tile(wrapper, 'peak')).toContain('2,780')
+    // 峰值是全集群口径、存 Redis 保留 24 小时，不再是「本进程启动以来」
+    expect(tile(wrapper, 'peak')).toContain('全集群历史最高值')
+    expect(wrapper.text()).not.toContain('本进程')
     expect(tile(wrapper, 'ingested')).toContain('1,234,567')
     expect(tile(wrapper, 'dead')).toContain('0')
   })

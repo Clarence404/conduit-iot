@@ -250,24 +250,14 @@ public class RedisStreamMessageBus implements MessageBus {
     private String xadd(String key, Map<String, String> fields, long maxLen, int required) {
         Map<byte[], byte[]> raw = new LinkedHashMap<>();
         fields.forEach((k, v) -> raw.put(bytes(k), bytes(v)));
-        Object[] out = new Object[2];
-        redis.execute((RedisCallback<Void>) c -> {
-            out[0] = c.streamCommands().xAdd(
-                    StreamRecords.rawBytes(raw).withStreamKey(bytes(key)),
-                    XAddOptions.maxlen(maxLen).approximateTrimming(true));
-            if (required > 0 && out[0] != null) {
-                out[1] = ReplicaAck.sendWait(c, required, props.replicaAckTimeout());
-            }
-            return null;
-        });
-        if (!(out[0] instanceof RecordId id)) {
-            throw new IllegalStateException("XADD returned no id for " + key);
-        }
         if (required > 0) {
-            long acked = ReplicaAck.toCount(out[1]);
-            if (acked < required) {
-                throw ReplicaAck.insufficient(acked, required);
-            }
+            return ReplicaAck.xaddAndWait(redis, key, raw, maxLen, required, props.replicaAckTimeout());
+        }
+        RecordId id = redis.execute((RedisCallback<RecordId>) c -> c.streamCommands().xAdd(
+                StreamRecords.rawBytes(raw).withStreamKey(bytes(key)),
+                XAddOptions.maxlen(maxLen).approximateTrimming(true)));
+        if (id == null) {
+            throw new IllegalStateException("XADD returned no id for " + key);
         }
         return id.getValue();
     }

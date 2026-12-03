@@ -63,30 +63,20 @@ public class RedisDownlinkBus implements DownlinkBus {
 
     /**
      * XADD 到下行流并按 maxLen 近似裁剪；Redis 未返回 id 时抛 IllegalStateException。
-     * replicaAcks &gt; 0 时同一连接上紧跟 WAIT，确认不足抛 IllegalStateException（调用方按「写流结果未知」处理）。
+     * replicaAcks &gt; 0 时经 pipeline 专用连接发 XADD + WAIT（不阻塞共享连接），确认不足抛 IllegalStateException（调用方按「写流结果未知」处理）。
      */
     @Override
     public String publish(DownlinkCommand command) {
         Map<byte[], byte[]> raw = new LinkedHashMap<>();
         DownlinkCodec.toFields(command).forEach((k, v) -> raw.put(bytes(k), bytes(v)));
-        Object[] out = new Object[2];
-        redis.execute((RedisCallback<Void>) c -> {
-            out[0] = c.streamCommands().xAdd(
-                    StreamRecords.rawBytes(raw).withStreamKey(bytes(props.streamKey())),
-                    XAddOptions.maxlen(props.maxLen()).approximateTrimming(true));
-            if (replicaAcks > 0 && out[0] != null) {
-                out[1] = ReplicaAck.sendWait(c, replicaAcks, replicaAckTimeout);
-            }
-            return null;
-        });
-        if (!(out[0] instanceof RecordId id)) {
-            throw new IllegalStateException("XADD returned no id for " + props.streamKey());
-        }
         if (replicaAcks > 0) {
-            long acked = ReplicaAck.toCount(out[1]);
-            if (acked < replicaAcks) {
-                throw ReplicaAck.insufficient(acked, replicaAcks);
-            }
+            return ReplicaAck.xaddAndWait(redis, props.streamKey(), raw, props.maxLen(), replicaAcks, replicaAckTimeout);
+        }
+        RecordId id = redis.execute((RedisCallback<RecordId>) c -> c.streamCommands().xAdd(
+                StreamRecords.rawBytes(raw).withStreamKey(bytes(props.streamKey())),
+                XAddOptions.maxlen(props.maxLen()).approximateTrimming(true)));
+        if (id == null) {
+            throw new IllegalStateException("XADD returned no id for " + props.streamKey());
         }
         return id.getValue();
     }

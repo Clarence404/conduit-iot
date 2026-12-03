@@ -129,6 +129,30 @@ class RedisReplicaAckIT {
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("replica ack 0/1");
     }
 
+    /** 单条 publish 的 WAIT 阻塞期间，同一模板上的其他命令不得被拖慢（WAIT 不能占住共享连接）。 */
+    @Test
+    void singlePublishWaitDoesNotStallOtherCommands() throws Exception {
+        RedisStreamMessageBus bus = new RedisStreamMessageBus(loneRedis,
+                props("ra:stall", 1, Duration.ofMillis(1500)));
+        loneRedis.opsForValue().set("ra:probe", "x");
+        java.util.concurrent.CompletableFuture<Throwable> publishing = java.util.concurrent.CompletableFuture
+                .supplyAsync(() -> {
+                    try {
+                        bus.publish(message("d1"));
+                        return null;
+                    } catch (Throwable t) {
+                        return t;
+                    }
+                });
+        TimeUnit.MILLISECONDS.sleep(300);
+        long start = System.nanoTime();
+        assertThat(loneRedis.opsForValue().get("ra:probe")).isEqualTo("x");
+        long getMillis = (System.nanoTime() - start) / 1_000_000;
+        assertThat(publishing).as("publish 仍在等 WAIT").isNotDone();
+        assertThat(getMillis).as("GET 耗时").isLessThan(500);
+        assertThat(publishing.get(5, TimeUnit.SECONDS)).isInstanceOf(IllegalStateException.class);
+    }
+
     @Test
     void zeroReplicaAcksSendsNoWait() {
         loneRedis.execute((org.springframework.data.redis.core.RedisCallback<Void>) c -> {

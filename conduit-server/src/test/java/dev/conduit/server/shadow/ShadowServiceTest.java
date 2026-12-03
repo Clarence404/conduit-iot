@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.common.command.DownlinkCommand;
 import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.batch.BatchContext;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceService;
 import dev.conduit.server.organization.SiteMapper;
@@ -17,6 +18,7 @@ import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.product.Product;
 import dev.conduit.server.product.ProductMapper;
 import dev.conduit.server.shadow.ShadowDtos.PatchDesiredRequest;
+import dev.conduit.server.shadow.ShadowDtos.ShadowBatchOutcome;
 import dev.conduit.server.shadow.ShadowDtos.ShadowDispatch;
 import dev.conduit.server.shadow.ShadowDtos.ShadowView;
 import dev.conduit.server.telemetry.LatestValueStore;
@@ -429,5 +431,85 @@ class ShadowServiceTest {
             assertThat(event.getFormattedMessage()).contains("dk1").contains("ops-admin").contains("mode")
                     .doesNotContain(SECRET_VALUE).doesNotContain("77");
         }
+    }
+    // ---- 批量入口（V0.4-A3 spec 7）----
+
+    @Test
+    void patchForBatchIgnoresConcurrentVersion() throws Exception {
+        row = newRow(5, Map.of("mode", entry(F.textNode("eco"), 5)));
+        ShadowBatchOutcome out = service.patchDesiredForBatch(new BatchContext(42L, admin), "dk1",
+                JSON.readTree("{\"valve\":1}"));
+        assertThat(out.version()).isEqualTo(6);
+        assertThat(out.online()).isTrue();
+        assertThat(out.dispatch()).isEqualTo(ShadowDispatch.SENT);
+        assertThat(row.getDesired()).containsKeys("mode", "valve");
+    }
+
+    @Test
+    void patchForBatchStampsBatchJobId() throws Exception {
+        online(false);
+        row = newRow(2, Map.of("mode", entry(F.textNode("eco"), 2)));
+        ShadowBatchOutcome out = service.patchDesiredForBatch(new BatchContext(42L, admin), "dk1",
+                JSON.readTree("{\"valve\":1}"));
+        assertThat(out.version()).isEqualTo(3);
+        assertThat(out.online()).isFalse();
+        assertThat(out.dispatch()).isEqualTo(ShadowDispatch.DEVICE_OFFLINE);
+        DesiredEntry e = row.getDesired().get("valve");
+        assertThat(e.batchJobId()).isEqualTo(42L);
+        assertThat(e.updatedBy()).isEqualTo("ops-admin（批量 #42）");
+        assertThat(e.version()).isEqualTo(3);
+        assertThat(row.getDesired().get("mode").batchJobId()).isNull();
+    }
+
+    @Test
+    void patchForBatchUnchangedReturnsCurrentVersion() throws Exception {
+        row = newRow(4, Map.of("valve", entry(F.numberNode(1), 4)));
+        ShadowBatchOutcome out = service.patchDesiredForBatch(new BatchContext(42L, admin), "dk1",
+                JSON.readTree("{\"valve\":1}"));
+        assertThat(out.version()).isEqualTo(4);
+        assertThat(out.dispatch()).isEqualTo(ShadowDispatch.UNCHANGED);
+        assertThat(out.online()).isTrue();
+        verify(downlink, never()).publish(any());
+    }
+
+    @Test
+    void patchForBatchStillThrowsValidationErrors() {
+        ApiException e = assertThrows(ApiException.class, () -> service.patchDesiredForBatch(
+                new BatchContext(42L, admin), "dk1", JSON.readTree("{\"temp\":1}")));
+        assertCode(e, HttpStatus.BAD_REQUEST, "PROPERTY_NOT_WRITABLE");
+        device.setStatus(Device.DISABLED);
+        e = assertThrows(ApiException.class, () -> service.patchDesiredForBatch(
+                new BatchContext(42L, admin), "dk1", JSON.readTree("{\"valve\":1}")));
+        assertCode(e, HttpStatus.CONFLICT, "DEVICE_DISABLED");
+    }
+
+    @Test
+    void singlePatchLeavesBatchJobIdNull() throws Exception {
+        service.patchDesired(admin, "dk1", req("{\"valve\":1}", null));
+        assertThat(row.getDesired().get("valve").batchJobId()).isNull();
+        assertThat(row.getDesired().get("valve").updatedBy()).isEqualTo("ops-admin");
+    }
+
+    @Test
+    void resyncKeepsBatchJobId() throws Exception {
+        row = newRow(3, Map.of("valve", new DesiredEntry(F.numberNode(1), 1L, "a（批量 #9）", 3, 9L)));
+        service.resync(admin, "dk1");
+        assertThat(row.getDesired().get("valve").batchJobId()).isEqualTo(9L);
+        assertThat(row.getDesired().get("valve").version()).isEqualTo(4);
+    }
+
+    @Test
+    void desiredEntryWithoutBatchJobIdStillParses() throws Exception {
+        DesiredEntry old = JSON.readValue("{\"value\":1,\"updatedAt\":5,\"updatedBy\":\"a\",\"version\":2}",
+                DesiredEntry.class);
+        assertThat(old.batchJobId()).isNull();
+        assertThat(old.version()).isEqualTo(2);
+        // 不带批量时写出的 JSON 与旧形状一致（不出现 batchJobId: null）
+        assertThat(JSON.writeValueAsString(new DesiredEntry(F.numberNode(1), 5L, "a", 2)))
+                .isEqualTo("{\"value\":1,\"updatedAt\":5,\"updatedBy\":\"a\",\"version\":2}");
+        DesiredEntry withBatch = JSON.readValue(
+                "{\"value\":1,\"updatedAt\":5,\"updatedBy\":\"a\",\"version\":2,\"batchJobId\":42}",
+                DesiredEntry.class);
+        assertThat(withBatch.batchJobId()).isEqualTo(42L);
     }
 }

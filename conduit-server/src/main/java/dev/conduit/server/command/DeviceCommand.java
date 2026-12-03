@@ -51,4 +51,6 @@ public class DeviceCommand {
     @TableField(typeHandler = JsonNodeTypeHandler.class)
     private JsonNode replyData;
     private Boolean lateReply;
+    /** 发起该指令的批量任务 id（V0.4-A3）；单设备下发为 null。执行器宕机恢复时据此补回设备执行记录的指令 id。 */
+    private Long batchJobId;
 }

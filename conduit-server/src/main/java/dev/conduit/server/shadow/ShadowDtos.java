@@ -66,6 +66,17 @@ public final class ShadowDtos {
     }
 
     /**
+     * 批量任务修改一台设备期望值的结果（V0.4-A3），供执行器决定跟踪方式。
+     *
+     * @param version  修改后的影子版本；内容不变（{@link ShadowDispatch#UNCHANGED}）时为当前版本，无影子行时为 0。
+     *                 设备确认版本 ≥ 该值即视为本次写入已生效
+     * @param online   写入时设备是否在线；离线的设备由执行器记为「等上线」，不占在途名额
+     * @param dispatch 下发结果
+     */
+    public record ShadowBatchOutcome(long version, boolean online, ShadowDispatch dispatch) {
+    }
+
+    /**
      * 修改期望值的请求。
      *
      * @param desired         属性标识 → 新期望值；值为 JSON null 表示清除该属性的期望值。1～32 个属性

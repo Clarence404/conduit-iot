@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.common.command.DownlinkCommand;
 import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.batch.BatchContext;
 import dev.conduit.server.command.CommandDtos.CommandView;
 import dev.conduit.server.command.CommandDtos.IssueCommandRequest;
 import dev.conduit.server.device.Device;
@@ -45,6 +46,7 @@ import java.util.stream.Collectors;
  * 之后才写下行流。不用注册 {@code TransactionSynchronization.afterCommit}，因为那里抛出的异常会被事务管理器
  * 吞掉或包装，接口无法据此返回 503；在 {@code execute} 之后同步写流，HTTP 响应就能如实反映写流结果。
  * 事务回滚（含提交失败）时不会写流。
+ * <p>批量任务经 {@link #issueForBatch} 复用同一流程（V0.4-A3），只是可重试 / 不确定的情形以返回值表达。
  */
 @Service
 public class CommandService {
@@ -97,6 +99,41 @@ public class CommandService {
      * @return PENDING 状态的指令记录
      */
     public CommandView issue(AuthPrincipal actor, String deviceKey, IssueCommandRequest request) {
+        Attempt a = attempt(actor, actor.username(), null, deviceKey, request);
+        return switch (a.outcome().kind()) {
+            case ISSUED -> CommandView.of(a.row(), a.serviceName(), json);
+            case OFFLINE -> throw new ApiException(HttpStatus.CONFLICT, "设备不在线，不能下发指令", "DEVICE_OFFLINE");
+            case TOO_MANY_PENDING -> throw new ApiException(HttpStatus.CONFLICT,
+                    "该设备未结束的指令已达 " + props.maxPendingPerDevice() + " 条，请等待完成后再下发", "TOO_MANY_PENDING");
+            case DISPATCH_UNCERTAIN -> throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "下发结果未知，请查看指令记录",
+                    "COMMAND_DISPATCH_UNCERTAIN");
+        };
+    }
+
+    /**
+     * 批量任务下发一条指令（V0.4-A3 spec 4.3、7）。与 {@link #issue} 走同一套检查与事务，区别只在：
+     * <ul>
+     *   <li>不在线、未结束指令已满、写流结果不确定以返回值表达（见 {@link IssueOutcome}），不抛异常；
+     *       不确定时带出已建的指令 id，执行器据此继续跟踪；</li>
+     *   <li>记录写 {@code batch_job_id}，操作人快照为 {@link BatchContext#operatorLabel()}「用户名（批量 #id）」。</li>
+     * </ul>
+     * 设备不存在 / 范围外（404）、停用（409 DEVICE_DISABLED）、服务不存在（404）、参数不合格（400）仍抛 {@link ApiException}。
+     * <p>在调用方已设置的租户与 {@code AuthorizationContext} 下执行，本方法不解析身份；设备仍经 {@link DeviceService#require}
+     * 做范围检查。
+     */
+    public IssueOutcome issueForBatch(BatchContext ctx, String deviceKey, IssueCommandRequest request) {
+        return attempt(ctx.actor(), ctx.operatorLabel(), ctx.batchJobId(), deviceKey, request).outcome();
+    }
+
+    /**
+     * 单设备与批量下发的共用流程：检查、事务内锁设备行并插入记录、提交后写下行流。可重试与不确定的情形以
+     * {@link IssueOutcome} 返回，校验错误抛 {@link ApiException}。
+     *
+     * @param operatorName 写入 created_by_name 的操作人快照
+     * @param batchJobId   批量任务 id；单设备下发为 null
+     */
+    private Attempt attempt(AuthPrincipal actor, String operatorName, Long batchJobId, String deviceKey,
+                            IssueCommandRequest request) {
         Device device = devices.require(deviceKey);
         if (request == null || request.service() == null || request.service().isBlank()) {
             throw ApiException.badRequest("服务标识不能为空");
@@ -105,7 +142,7 @@ public class CommandService {
             throw new ApiException(HttpStatus.CONFLICT, "设备已停用，不能下发指令", "DEVICE_DISABLED");
         }
         if (!presence.get(device.getDeviceKey()).map(Presence::online).orElse(false)) {
-            throw new ApiException(HttpStatus.CONFLICT, "设备不在线，不能下发指令", "DEVICE_OFFLINE");
+            return new Attempt(IssueOutcome.of(IssueOutcome.Kind.OFFLINE), null, null);
         }
         String productKey = productKey(device);
         ServiceDefinition def = serviceDefinitions.find(productKey, request.service())
@@ -116,10 +153,11 @@ public class CommandService {
         // 截到毫秒：协议里的 ts / expiresAt 是毫秒，库里的 created_at / expires_at 与之严格一致
         Instant createdAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         Instant expiresAt = createdAt.plusSeconds(def.getTimeoutSeconds());
-        DeviceCommand row = newRow(actor, device, productKey, def.getIdentifier(), params, createdAt, expiresAt);
+        DeviceCommand row = newRow(actor, operatorName, batchJobId, device, productKey, def.getIdentifier(), params,
+                createdAt, expiresAt);
         String payload = payload(row.getId(), def.getIdentifier(), params, createdAt, expiresAt);
 
-        tx.execute(status -> {
+        Boolean inserted = tx.execute(status -> {
             // 锁设备行后再计数：并发下发同一设备时串行，不会同时越过上限
             // 锁不到（require 之后设备被删除，或在 enforce 下被移出操作者范围）：按设备不存在处理，不建记录
             if (deviceMapper.lockById(device.getId()) == null) {
@@ -129,14 +167,21 @@ public class CommandService {
                     .eq(DeviceCommand::getDeviceId, device.getId())
                     .in(DeviceCommand::getStatus, DeviceCommand.PENDING, DeviceCommand.SENT));
             if (pending != null && pending >= props.maxPendingPerDevice()) {
-                throw new ApiException(HttpStatus.CONFLICT,
-                        "该设备未结束的指令已达 " + props.maxPendingPerDevice() + " 条，请等待完成后再下发", "TOO_MANY_PENDING");
+                return false;
             }
             commands.insert(row);
-            return null;
+            return true;
         });
-        log.info("Command issued: id={} deviceKey={} service={} user={}", row.getId(), device.getDeviceKey(),
-                def.getIdentifier(), actor.username());
+        if (!Boolean.TRUE.equals(inserted)) {
+            return new Attempt(IssueOutcome.of(IssueOutcome.Kind.TOO_MANY_PENDING), null, null);
+        }
+        if (batchJobId == null) {
+            log.info("Command issued: id={} deviceKey={} service={} user={}", row.getId(), device.getDeviceKey(),
+                    def.getIdentifier(), operatorName);
+        } else {
+            log.info("Command issued: id={} deviceKey={} service={} user={} batchJobId={}", row.getId(),
+                    device.getDeviceKey(), def.getIdentifier(), actor.username(), batchJobId);
+        }
 
         try {
             downlink.publish(new DownlinkCommand(row.getId(), productKey, device.getDeviceKey(), SERVICE_TOPIC,
@@ -144,10 +189,13 @@ public class CommandService {
         } catch (RuntimeException e) {
             log.warn("Command dispatch uncertain, left PENDING: id={} deviceKey={}", row.getId(),
                     device.getDeviceKey(), e);
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "下发结果未知，请查看指令记录",
-                    "COMMAND_DISPATCH_UNCERTAIN");
+            return new Attempt(IssueOutcome.uncertain(row.getId()), row, def.getName());
         }
-        return CommandView.of(row, def.getName(), json);
+        return new Attempt(IssueOutcome.issued(row.getId()), row, def.getName());
+    }
+
+    /** 共用流程的内部结果：对外结果、已建记录（未建为 null）与服务名称（供单设备视图）。 */
+    private record Attempt(IssueOutcome outcome, DeviceCommand row, String serviceName) {
     }
 
     /**
@@ -200,8 +248,9 @@ public class CommandService {
                 .collect(Collectors.toMap(ServiceDefinition::getIdentifier, ServiceDefinition::getName, (a, b) -> a));
     }
 
-    private DeviceCommand newRow(AuthPrincipal actor, Device device, String productKey, String service,
-                                 Map<String, Object> params, Instant createdAt, Instant expiresAt) {
+    private DeviceCommand newRow(AuthPrincipal actor, String operatorName, Long batchJobId, Device device,
+                                 String productKey, String service, Map<String, Object> params, Instant createdAt,
+                                 Instant expiresAt) {
         DeviceCommand row = new DeviceCommand();
         row.setId(CommandIds.next());
         row.setTenantId(device.getTenantId());
@@ -212,7 +261,8 @@ public class CommandService {
         row.setParams(json.valueToTree(params));
         row.setStatus(DeviceCommand.PENDING);
         row.setCreatedBy(actor.userId());
-        row.setCreatedByName(actor.username());
+        row.setCreatedByName(operatorName);
+        row.setBatchJobId(batchJobId);
         row.setImpersonated(actor.impersonating());
         row.setCreatedAt(OffsetDateTime.ofInstant(createdAt, ZoneOffset.UTC));
         row.setExpiresAt(OffsetDateTime.ofInstant(expiresAt, ZoneOffset.UTC));

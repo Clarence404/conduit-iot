@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.common.command.DownlinkCommand;
 import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.batch.BatchContext;
 import dev.conduit.server.command.CommandDtos.CommandView;
 import dev.conduit.server.command.CommandDtos.IssueCommandRequest;
 import dev.conduit.server.device.Device;
@@ -268,5 +269,78 @@ class CommandServiceTest {
         assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND);
         verify(deviceService).require("dk1");
         verify(deviceMapper, never()).lockById(anyLong());
+    }
+    // ---- 批量入口（V0.4-A3 spec 7）----
+
+    private BatchContext batch() {
+        return new BatchContext(42L, admin);
+    }
+
+    @Test
+    void issueForBatchReturnsOfflineInsteadOfThrowing() throws Exception {
+        when(presence.get("dk1")).thenReturn(Optional.empty());
+        IssueOutcome out = service.issueForBatch(batch(), "dk1", request("setValve", "{\"open\":true}"));
+        assertThat(out.kind()).isEqualTo(IssueOutcome.Kind.OFFLINE);
+        assertThat(out.commandId()).isNull();
+        verify(commands, never()).insert(any(DeviceCommand.class));
+        verify(downlink, never()).publish(any());
+    }
+
+    @Test
+    void issueForBatchReturnsTooManyPending() throws Exception {
+        when(commands.selectCount(any())).thenReturn(5L);
+        IssueOutcome out = service.issueForBatch(batch(), "dk1", request("setValve", "{\"open\":true}"));
+        assertThat(out.kind()).isEqualTo(IssueOutcome.Kind.TOO_MANY_PENDING);
+        assertThat(out.commandId()).isNull();
+        verify(commands, never()).insert(any(DeviceCommand.class));
+        verify(downlink, never()).publish(any());
+    }
+
+    @Test
+    void issueForBatchUncertainCarriesCommandId() throws Exception {
+        when(downlink.publish(any())).thenThrow(new IllegalStateException("redis timeout"));
+        IssueOutcome out = service.issueForBatch(batch(), "dk1", request("setValve", "{\"open\":true}"));
+        assertThat(out.kind()).isEqualTo(IssueOutcome.Kind.DISPATCH_UNCERTAIN);
+        ArgumentCaptor<DeviceCommand> row = ArgumentCaptor.forClass(DeviceCommand.class);
+        verify(commands).insert(row.capture());
+        assertThat(out.commandId()).isEqualTo(row.getValue().getId());
+    }
+
+    @Test
+    void issueForBatchWritesBatchJobIdAndLabel() throws Exception {
+        IssueOutcome out = service.issueForBatch(batch(), "dk1", request("setValve", "{\"open\":true}"));
+        assertThat(out.kind()).isEqualTo(IssueOutcome.Kind.ISSUED);
+        ArgumentCaptor<DeviceCommand> row = ArgumentCaptor.forClass(DeviceCommand.class);
+        verify(commands).insert(row.capture());
+        DeviceCommand r = row.getValue();
+        assertThat(out.commandId()).isEqualTo(r.getId());
+        assertThat(r.getBatchJobId()).isEqualTo(42L);
+        assertThat(r.getCreatedBy()).isEqualTo(7L);
+        assertThat(r.getCreatedByName()).isEqualTo("ops-admin（批量 #42）");
+        verify(downlink).publish(any());
+    }
+
+    @Test
+    void issueForBatchStillThrowsValidationErrors() throws Exception {
+        when(serviceDefinitions.find("pk1", "nope")).thenReturn(Optional.empty());
+        ApiException e = assertThrows(ApiException.class,
+                () -> service.issueForBatch(batch(), "dk1", request("nope", "{}")));
+        assertCode(e, HttpStatus.NOT_FOUND, "SERVICE_NOT_FOUND");
+        e = assertThrows(ApiException.class,
+                () -> service.issueForBatch(batch(), "dk1", request("setValve", "{\"open\":1}")));
+        assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+        device.setStatus(Device.DISABLED);
+        e = assertThrows(ApiException.class,
+                () -> service.issueForBatch(batch(), "dk1", request("setValve", "{\"open\":true}")));
+        assertCode(e, HttpStatus.CONFLICT, "DEVICE_DISABLED");
+        verify(commands, never()).insert(any(DeviceCommand.class));
+    }
+
+    @Test
+    void singleIssueKeepsBatchJobIdNull() throws Exception {
+        service.issue(admin, "dk1", request("setValve", "{\"open\":true}"));
+        ArgumentCaptor<DeviceCommand> row = ArgumentCaptor.forClass(DeviceCommand.class);
+        verify(commands).insert(row.capture());
+        assertThat(row.getValue().getBatchJobId()).isNull();
     }
 }

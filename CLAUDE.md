@@ -475,7 +475,8 @@
 - 只有物模型中 `writable` 的属性能设期望值（`product_property.writable`，V14）。
 - 下发 `conduit/{pk}/{dk}/down/shadow`，QoS 1，**总是完整文档** `{"version","desired","ts"}`，下发前按当前物模型去掉不可写属性；下行条目 id 为 `s-` + ULID，过期 60 秒（只用于 MQTT 过期，影子本身不过期）。
 - 设备只原子应用 `version` 大于已处理版本的文档，等于或更小的重发上次回应；文档里没有的属性 = 平台不再管理，不恢复默认。
-- `up/shadow`，QoS 1：`{"method":"ack","version","code","message","property"}`（`version`、`code` 必填，`message` ≤ 256，`property` 1～64）或 `{"method":"get"}`。不合法、或确认版本大于当前版本进死信 `INVALID_SHADOW`。没有业务回执。
+- `up/shadow`，QoS 1：`{"method":"ack","version","code","message","property"}`（`version`、`code` 必填，`message` ≤ 256，`property` 须为属性标识 `^[A-Za-z][A-Za-z0-9_]{0,63}$`）或 `{"method":"get"}`。不合法、或确认版本大于当前版本进死信 `INVALID_SHADOW`。没有业务回执。
+- 设备持久保存已处理版本（按 deviceKey）。设备保存的版本高于平台（如平台数据库从备份恢复）时，平台的文档都会被当作旧版本、确认进死信 `INVALID_SHADOW`；协议不变，运维上清除设备保存的版本（恢复出厂 / 删状态文件）即可恢复。
 
 *存储与状态*
 - `device_shadow` 每台设备最多一行（没设过期望值的没有行），整台设备一个 `version`；`desired` 每项存值、修改时间与人、修改时的文档版本。
@@ -487,30 +488,34 @@
 *接口*（`/api/v1/devices/{deviceKey}/shadow`）
 - `GET`：无行返回 version 0 的空影子；上报值、状态需另有读最新值权限，没有时为 null。
 - `PATCH …/desired` `{"desired":{…},"expectedVersion"}`：范围外 404 → 停用 409 `DEVICE_DISABLED` → 超过 32 个 400 `TOO_MANY_PROPERTIES` → 不存在或不可写 400 `PROPERTY_NOT_WRITABLE`（null 清除不查）→ 值不合格 400 → 版本冲突 409 `SHADOW_VERSION_CONFLICT` → 合并后超过 64 个或 16 KiB 400 `SHADOW_TOO_LARGE`（按存储形式含元数据计算）。值完全相同不加版本。
-- `POST …/resync`：内容不变、版本 +1；空影子 409 `SHADOW_EMPTY`。
-- 写操作在事务提交返回后下发，响应 `dispatch`：SENT / DEVICE_OFFLINE / RETRY_PENDING（写流失败，200 + WARN，清扫补发）/ UNCHANGED / SUPERSEDED（认领失败，并发的另一次负责）。每次修改记一行 INFO（设备、属性标识、版本、操作人），不记期望值。
+- `POST …/resync`：内容不变、版本 +1；无影子、期望值为空，或期望项全部已不可写 / 已删除（下发文档里一个属性都没有）409 `SHADOW_EMPTY`。
+- 写操作在事务提交返回后下发，响应 `dispatch`：SENT / DEVICE_OFFLINE / RETRY_PENDING（读在线状态或写下行流失败，200 + WARN，清扫补发）/ UNCHANGED / SUPERSEDED（认领失败，并发的另一次负责）。每次修改记一行 INFO（设备、属性标识、版本、操作人），不记期望值。
 
 *下发与认领*（`ShadowPublisher`）
 - 先以条件 UPDATE 认领（`last_sent_version / last_sent_at / send_attempts`），再写下行流；写流失败认领已生效，等清扫。
-- 三种模式：RESEND（修改后与清扫；已确认或已拒绝当前版本不发；同一版本须超过退避 30 秒起翻倍、封顶 10 分钟）；RECONNECT（上线事件；同样跳过，但**不看退避**）；FORCE（设备 `get`；总是发，无行发 version 0 空文档、不建行）。
+- 三种模式：RESEND（修改后与清扫；已确认或已拒绝当前版本不发；同一版本须超过退避 30 秒起翻倍、封顶 10 分钟）；RECONNECT（上线事件；同样跳过，但**不看退避**）；FORCE（设备 `get`；不看退避与确认 / 拒绝，但按设备节流：同一版本在 `get-min-interval`（默认 5 秒）内已下发给该设备则不发，由认领条件 UPDATE 原子判断，不另存 Redis 状态；无行时产品至少有一个可写属性才发 version 0 空文档，不建行）。
 - RESEND / RECONNECT 都比较读到的 `last_sent_at`（+1 微秒为阈值），多实例、时钟略有先后也只发一次。
 - 设备拒绝当前版本后不自动重发，等用户改值或设备 `get`。
 
 *流水线*
 - SHADOW 与指令消息同位置：先写本批属性并 ack，再处理；可恢复错误不 ack、不进死信，等认领重投。停用租户 / 设备按现有死信原因。
-- 上线事件在批末按租户一次查询未确认影子，逐台 RECONNECT 下发；失败只记日志（WARN 每分钟最多一条），不影响在线状态与 ack。
+- 上线事件在批末按租户一次查询未确认影子，逐台 RECONNECT 下发；失败只记日志（WARN 每分钟最多一条），不影响在线状态与 ack。同一批里已处理过该设备 `get` 的不再补发（get 已发当前版本）。没有反过来丢弃 `get`：上线补发只发未确认的影子，设备丢失状态后靠 `get` 取回已确认的文档。
+- **容量限制**：每条 `get` / 确认都是逐条的 PostgreSQL 读写；下发与 A1 指令共用 transport 的单个下行分发线程；已有压测数字均不含影子 `get`。大规模集中重连（每台都 `get`）的开销未测，按租户合批处理 `get` 记入 roadmap。
 - `switch` 增加 `default`：未分流的新消息类型进死信 `UNSUPPORTED_TYPE`。
 
 *重发清扫*（`ShadowResendSweeper`，自带守护线程，`callAsSystemQuietly("shadow-sweep")`）
-- `conduit.shadow.*`：`sweep-interval` 10s、`batch` 500、`backoff-base` 30s、`backoff-max` 10m；非正或 max < base 启动失败。
-- 按 `device_id` 游标跨租户分页（`tenant.system.ShadowSweepMapper`），过滤离线后在各租户内重读、RESEND 下发；每轮最多 `batch` 台在线、最多扫 10 页，游标跨轮保留、回绕，只在内存。原因：离线设备一直到期，按 `last_sent_at` 从头取会让离线积压挡住在线设备。上界：前面有 N 台离线未确认时在线设备约等 ⌈N / 5000⌉ 轮 × 10 秒。
-- 扫描暂无 `(device_id)` 专用索引，未确认影子很多时再加（roadmap）。
+- `conduit.shadow.*`：`sweep-interval` 10s、`batch` 500、`backoff-base` 30s、`backoff-max` 10m、`get-min-interval` 5s（设备 `get` 节流）；非正或 max < base 启动失败。
+- 按 `device_id` 游标跨租户分页（`tenant.system.ShadowSweepMapper`），只取启用设备与 ACTIVE 租户，过滤离线后先按主键复查设备与租户仍启用，再在各租户内重读、RESEND 下发；每轮最多 `batch` 台在线、最多扫 10 页，游标跨轮保留、回绕，只在内存。原因：离线设备一直到期，按 `last_sent_at` 从头取会让离线积压挡住在线设备。上界：前面有 N 台离线未确认时在线设备约等 ⌈N / 5000⌉ 轮 × 10 秒。
+- 部分索引 `device_shadow (device_id) where acked_version < version`（V14）供扫描与上线补发使用，确认后的行自动移出。
 
 *权限与界面*
 - 读 `device.read`，改与重新下发 `device.command`，可写标记 `product.manage`；授权模式同指令。
-- 设备详情「影子」标签（`?tab=shadow`）：整台状态与版本行、拒绝提示、逐行期望 / 上报 / 状态、设置 / 编辑 / 清除 / 重新下发；保存带 `expectedVersion`，409 提示并刷新；可见时每 5 秒轮询。只读身份隐藏写按钮。属性表格有「可写」列与开关。
+- 设备详情「影子」标签（`?tab=shadow`）：整台状态与版本行、拒绝提示、逐行期望 / 上报 / 状态、设置 / 编辑 / 清除 / 重新下发；保存带**打开编辑区时**的 `expectedVersion`（编辑期间轮询刷新也不变），409 提示并刷新；可见时每 5 秒轮询，版本更低的迟到轮询响应丢弃；没有可写且有期望值的行时隐藏「重新下发」。只读身份隐藏写按钮。属性表格有「可写」列与开关。
+- 物模型缓存 60 秒只在本实例内失效：属性刚改为可写后，其他实例下发的文档最长 60 秒内可能不含它，设备照常确认，界面显示「上报值与期望不符」，「重新下发」即可。
 
-*部署*：先升级 transport（识别 `up/shadow` 与 SHADOW 条目），再升级 server。
+*部署*
+- 先升级 transport（识别 `up/shadow` 与 SHADOW 条目），再升级 server。滚动升级期间：旧 server 把 SHADOW 上行按 `MALFORMED_ENVELOPE` 进死信；旧 transport 把影子下行条目当指令处理，产生 `UNKNOWN_COMMAND` 死信。都是暂时的，升级完成后由重发清扫补发。
+- V14 给共用的 InfluxDB `property` 表带来测点列 `powerLimit`（INT）与 `alarmThreshold`（DOUBLE）。部署到已有环境前确认没有其他产品以不同类型写这两个名字（同名测点全表必须同一类型）。
 
 *演示*
 - V14（演示租户、存在即跳过、不覆盖人工数据）：智能水表 `valve` 设为可写；光伏逆变器新增 `powerLimit`（INT 0～100 %）；变压器温控器新增 `alarmThreshold`（DOUBLE 60～120 ℃，1 位小数）；3 个产品各按设备 Key 倒序取 2 台预置期望值（version 1）。
@@ -744,6 +749,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-02：JFR 剖析后两项 server 优化：Lua 脚本改文本型脚本源（server CPU 约降 63%），身份缓存未命中批量回源（同时过期那一批的身份阶段 9～19 秒 → 0.69 秒，积压峰值约降 88%）（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md` 第 11 节）。
 - 2026-12-03：**分布式部署（三节点 Docker Compose 版）已实现、未演练**：keepalived + HAProxy VIP 入口、EMQX 静态集群、Patroni + etcd 同步复制、Redis 哨兵；总线可选复制确认 `conduit.bus.replica-acks`（确认不足按写失败，重试可能重复 XADD）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`（缺省均不启用）；重放任务存 PostgreSQL（V13，租约 30 秒 / 心跳 10 秒）、平台吞吐改全集群口径、管理员并发初始化容错；InfluxDB 高可用所有者决定不做（节点 1 单点）；EMQX 集群许可项目不处理，由使用者自行购买；Redis 复制积压缓冲缺省 512mb、从库输出缓冲 `1gb 512mb 120`，NOREPLICAS 会停掉全部 Redis 写入；平台吞吐实例汇总存单个 hash、经 Lua 原子发布（`2026-12-03-conduit-distributed-deployment-design.md`、`docs/test-reports/2026-12-03-distributed-deployment.md`）。
 - 2026-12-03 V0.4-A2：设备影子。期望值存 PostgreSQL（每台设备一行、一个版本号、下发完整文档），复用下行流（SHADOW 条目不写发送报告），设备按版本原子应用并确认 / 拒绝；「已同步」须确认版本且上报值等于期望值，不比较时间；整台设备新增 EMPTY；下发分 RESEND / RECONNECT（上线不看退避）/ FORCE，认领比较读到的 `last_sent_at` 防多实例重复；清扫按 `device_id` 游标分页防离线积压挡住在线设备；拒绝后不自动重发、偏离不自动纠正；流水线未分流类型进 `UNSUPPORTED_TYPE`；先升级 transport 再升级 server（`2026-12-03-conduit-v0.4a2-device-shadow-design.md`、`docs/test-reports/2026-12-03-v0.4a2-device-shadow.md`）。
+- 2026-12-03 V0.4-A2 终审修复：重发清扫只发启用设备与 ACTIVE 租户（并在下发前复查）；设备 `get` 按设备节流（同一版本 5 秒内不重发，`conduit.shadow.get-min-interval`），无影子行且产品无可写属性时不发空文档，同批已处理 `get` 的设备跳过上线补发（不反过来丢弃 `get`，因上线补发不发已确认的影子）；按租户合批 `get` 记入 roadmap；拒绝回执 `property` 须为属性标识；期望项全部不可写或已删除时重新下发 409；界面保存带打开编辑区时的版本；未确认部分索引改为 `(device_id)`（spec 4.2、5.2、6.1、6.2，测试报告「终审修复」一节）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

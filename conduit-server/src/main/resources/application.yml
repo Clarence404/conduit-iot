@@ -101,6 +101,8 @@ conduit:
     batch: 500
     backoff-base: 30s
     backoff-max: 10m
+    # 设备 get 的节流：同一版本 5 秒内已下发给该设备时不再下发
+    get-min-interval: 5s
 
 management:
   endpoint:

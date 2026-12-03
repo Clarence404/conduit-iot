@@ -53,7 +53,7 @@ class ShadowResendSweeperTest {
 
     private ShadowResendSweeper sweeper(int batch) {
         return new ShadowResendSweeper(mapper, store, publisher, presence, thingModels,
-                new ShadowProperties(Duration.ofSeconds(10), batch, Duration.ofSeconds(30), Duration.ofMinutes(10)),
+                new ShadowProperties(Duration.ofSeconds(10), batch, Duration.ofSeconds(30), Duration.ofMinutes(10), Duration.ofSeconds(5)),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

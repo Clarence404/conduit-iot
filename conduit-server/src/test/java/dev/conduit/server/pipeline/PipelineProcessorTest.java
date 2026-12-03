@@ -909,6 +909,34 @@ class PipelineProcessorTest {
     }
 
     @Test
+    void connectedEventIsNotTriggeredWhenSameBatchServedGet() {
+        // 设备上线后立即 get：同批的 get 已下发当前版本，上线补发跳过该设备，避免一次重连发两份
+        when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 7L, "ENABLED", "h", "s",
+                "pk-real", "ACTIVE")));
+        when(identities.find("d2")).thenReturn(Optional.of(new DeviceIdentity("d2", 7L, "ENABLED", "h", "s",
+                "pk-real", "ACTIVE")));
+
+        processor.process(List.of(connectedEvent("1-0", "d1"), connectedEvent("2-0", "d2"),
+                shadowMsg("3-0", "d1", "{\"method\":\"get\"}")));
+
+        verify(shadows).handle(7L, "pk-real", "d1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null));
+        verify(shadows).onConnected(7L, Map.of("d2", "pk-real"));
+        verify(shadows, never()).onConnected(eq(7L), argThat((Map<String, String> m) -> m.containsKey("d1")));
+    }
+
+    @Test
+    void failedGetDoesNotSuppressConnectTrigger() {
+        when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 7L, "ENABLED", "h", "s",
+                "pk-real", "ACTIVE")));
+        doThrow(new CannotGetJdbcConnectionException("down")).when(shadows)
+                .handle(anyLong(), anyString(), anyString(), any());
+
+        processor.process(List.of(connectedEvent("1-0", "d1"), shadowMsg("2-0", "d1", "{\"method\":\"get\"}")));
+
+        verify(shadows).onConnected(7L, Map.of("d1", "pk-real"));
+    }
+
+    @Test
     void connectedEventOfDisabledDeviceDoesNotTriggerShadow() {
         when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 7L, "DISABLED", "h", "s",
                 "pk", "ACTIVE")));

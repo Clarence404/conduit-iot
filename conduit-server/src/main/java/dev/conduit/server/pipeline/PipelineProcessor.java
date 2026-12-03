@@ -51,7 +51,8 @@ import java.util.stream.Collectors;
  * 该条保持未 ACK 等认领重投，PostgreSQL 故障不阻塞遥测入库（见 {@link #processCommands}）。
  * 设备影子报文（SHADOW，V0.4-A2）与指令消息走同一路径与规则：本批属性 ACK 之后交给 {@link ShadowUplinkHandler}，
  * 可恢复错误不 ACK、等认领重投，不合法进死信 INVALID_SHADOW。上线事件（PRESENCE_CONNECTED）的在线状态写入并 ACK 之后，
- * 在批末触发影子补发（尽力而为，失败只记 WARN，见 {@link #triggerShadowOnConnect}）。
+ * 在批末触发影子补发（尽力而为，失败只记 WARN，见 {@link #triggerShadowOnConnect}）；同一批里已处理过该设备影子 {@code get} 的
+ * 不再补发（get 已下发当前版本）。
  * 未处理的消息类型进死信 UNSUPPORTED_TYPE。
  * 重复投递由 InfluxDB 同 ts 覆盖与最新值按 ts 比较吸收；指令状态改写只在允许的源状态下生效，同样幂等。
  */
@@ -259,7 +260,10 @@ public class PipelineProcessor {
             // 中途抛出时不记录：半截的耗时混进百分位只会误导，宁可少一个样本。
             stageTimers.get("total").record(System.nanoTime() - batchStart, TimeUnit.NANOSECONDS);
         }
-        processCommands(commandMessages, known);
+        Set<String> servedGets = new java.util.HashSet<>();
+        processCommands(commandMessages, known, servedGets);
+        // 本批已处理过 get 的设备不再做上线补发：get 已按当前版本下发（或在节流间隔内刚发过），再补发只会重复
+        connected.removeAll(servedGets);
         triggerShadowOnConnect(connected, known);
     }
 
@@ -318,9 +322,11 @@ public class PipelineProcessor {
      * MAX_DELIVERY_EXCEEDED，指令由清扫记为 TIMED_OUT）。解析错误、找不到设备 / 指令照旧进死信；其他意外错误进 PROCESSING_ERROR。
      * 日志：可恢复失败首次 WARN、之后 DEBUG，恢复时 INFO（多个 worker 共用一个标志）。
      *
-     * @param known 属性的批量身份预取结果（可能为 null，或不含只发指令消息的设备）
+     * @param known      属性的批量身份预取结果（可能为 null，或不含只发指令消息的设备）
+     * @param servedGets 输出：本批成功处理了影子 {@code get} 的设备 Key（调用方据此跳过同批的上线补发）
      */
-    private void processCommands(List<PendingCommand> pending, Map<String, DeviceIdentity> known) {
+    private void processCommands(List<PendingCommand> pending, Map<String, DeviceIdentity> known,
+                                 Set<String> servedGets) {
         if (pending.isEmpty()) {
             return;
         }
@@ -357,7 +363,9 @@ public class PipelineProcessor {
                 }
                 String type;
                 if (message.type() == MessageType.SHADOW) {
-                    handleShadow(message, identities);
+                    if (handleShadow(message, identities)) {
+                        servedGets.add(message.deviceKey());
+                    }
                     type = "shadow";
                 } else if (message.type() == MessageType.COMMAND_REPLY) {
                     handleReply(message, identities);
@@ -445,8 +453,10 @@ public class PipelineProcessor {
     /**
      * 设备影子报文：解析（不合法抛 INVALID_SHADOW）→ 取可信身份（查不到抛 UNKNOWN_DEVICE）→ 停用租户 / 设备进死信
      * （影子报文可能触发下发，与属性上报同样拒收）→ 交给 {@link ShadowUplinkHandler#handle}（不退避；可恢复错误抛给调用方）。
+     *
+     * @return 是否为已处理的 {@code get}（同批同一设备的上线补发据此跳过）
      */
-    private void handleShadow(RawMessage message, Map<String, DeviceIdentity> identities) {
+    private boolean handleShadow(RawMessage message, Map<String, DeviceIdentity> identities) {
         ShadowMessage parsed = ShadowMessageParser.parse(message.payload());
         DeviceIdentity identity = commandIdentity(message, identities);
         if (!identity.tenantActive()) {
@@ -456,6 +466,7 @@ public class PipelineProcessor {
             throw new DecodeException(DeadReason.DEVICE_DISABLED, message.deviceKey());
         }
         shadows.handle(identity.tenantId(), identity.productKey(), identity.deviceKey(), parsed);
+        return parsed.method() == ShadowMessage.Method.GET;
     }
 
     /**

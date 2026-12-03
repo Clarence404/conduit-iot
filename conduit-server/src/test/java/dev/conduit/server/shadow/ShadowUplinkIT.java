@@ -240,6 +240,53 @@ class ShadowUplinkIT extends IntegrationTestBase {
     }
 
     @Test
+    void repeatedGetIsThrottledPerDevice() {
+        // 同一版本 5 秒（get-min-interval）内已下发：第二次 get 不再下发；间隔过后照常下发
+        shadowRow(device, 2, 2, 60);
+
+        publishShadow(device, "{\"method\":\"get\"}");
+        process();
+        publishShadow(device, "{\"method\":\"get\"}");
+        process();
+        assertThat(downlinkFor(device.deviceKey())).hasSize(1);
+        assertThat(row(device).get("send_attempts")).isEqualTo(1);
+        assertThat(pendingCount()).isZero();
+
+        jdbc.update("update device_shadow set last_sent_at = last_sent_at - interval '6 seconds' where device_id = ?",
+                deviceId(device));
+        publishShadow(device, "{\"method\":\"get\"}");
+        process();
+        assertThat(downlinkFor(device.deviceKey())).hasSize(2);
+        assertThat(row(device).get("send_attempts")).isEqualTo(2);
+    }
+
+    @Test
+    void getWithoutShadowSendsNothingWhenProductHasNoWritableProperty() {
+        TestDevice readOnly = createDevice(defaultTenantId(), "ENABLED");
+        insertProperty(readOnly.productKey(), "temp", "温度", "DOUBLE", "℃", null, null, 1, null);
+
+        publishShadow(readOnly, "{\"method\":\"get\"}");
+        process();
+
+        assertThat(downlinkFor(readOnly.deviceKey())).isEmpty();
+        assertThat(jdbc.queryForObject("select count(*) from device_shadow where device_id = ?", Integer.class,
+                deviceId(readOnly))).isZero();
+        assertThat(pendingCount()).isZero();
+    }
+
+    @Test
+    void connectAndGetInSameBatchSendOnce() {
+        shadowRow(device, 1, 0, 60);
+        publishConnected(device, System.currentTimeMillis());
+        publishShadow(device, "{\"method\":\"get\"}");
+
+        assertThat(runner.pollOnce()).isEqualTo(2);
+
+        assertThat(downlinkFor(device.deviceKey())).hasSize(1);
+        assertThat(row(device).get("send_attempts")).isEqualTo(1);
+    }
+
+    @Test
     void connectedEventTriggersPublishWhenUnacked() throws Exception {
         TestDevice acked = createDevice(defaultTenantId(), "ENABLED");
         TestDevice rejected = createDevice(defaultTenantId(), "ENABLED");

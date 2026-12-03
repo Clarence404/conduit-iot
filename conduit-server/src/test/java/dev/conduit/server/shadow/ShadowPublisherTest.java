@@ -98,6 +98,52 @@ class ShadowPublisherTest {
         verify(store, never()).markSent(any(Long.class), any(Long.class), any(), any());
     }
 
+    // ---- 设备 get（FORCE）：节流与无可写属性 ----
+
+    private static final Map<String, dev.conduit.server.thingmodel.PropertySpec> WRITABLE = Map.of("powerLimit",
+            new dev.conduit.server.thingmodel.PropertySpec("powerLimit", "powerLimit",
+                    dev.conduit.server.thingmodel.DataType.INT, null, null, null, null, Map.of(), true));
+    private static final Map<String, dev.conduit.server.thingmodel.PropertySpec> READ_ONLY = Map.of("temp",
+            new dev.conduit.server.thingmodel.PropertySpec("temp", "temp",
+                    dev.conduit.server.thingmodel.DataType.DOUBLE, null, null, null, null, Map.of(), false));
+
+    @Test
+    void forceClaimsWithGetMinIntervalThreshold() {
+        // 已确认的设备 get 也下发；认领阈值 = now − get-min-interval（5 秒）+ 1 毫秒：同一版本 5 秒内发过则认领失败
+        DeviceShadow acked = row(2, 2L, NOW.minusSeconds(60), 3);
+        acked.setAckedVersion(2L);
+        when(store.markSent(any(Long.class), any(Long.class), any(), any())).thenReturn(true);
+
+        assertThat(publisher.publish(acked, "pk", "dk", WRITABLE, NOW, ShadowPublisher.Mode.FORCE)).isTrue();
+
+        verify(store).markSent(11L, 2L, NOW, NOW.minusSeconds(5).plusMillis(1));
+        verify(downlink).publish(any());
+    }
+
+    @Test
+    void forceIsThrottledWhenSameVersionWasJustSent() {
+        when(store.markSent(any(Long.class), any(Long.class), any(), any())).thenReturn(false);
+
+        assertThat(publisher.publish(row(2, 2L, NOW.minusSeconds(1), 1), "pk", "dk", WRITABLE, NOW,
+                ShadowPublisher.Mode.FORCE)).isFalse();
+
+        verify(downlink, never()).publish(any());
+    }
+
+    @Test
+    void forceWithoutRowSendsVersionZeroOnlyWhenProductHasWritableProperty() {
+        DeviceShadow none = new DeviceShadow();
+        none.setVersion(0L);
+
+        assertThat(publisher.publish(none, "pk", "dk", READ_ONLY, NOW, ShadowPublisher.Mode.FORCE)).isFalse();
+        assertThat(publisher.publish(none, "pk", "dk", Map.of(), NOW, ShadowPublisher.Mode.FORCE)).isFalse();
+        verify(downlink, never()).publish(any());
+
+        assertThat(publisher.publish(none, "pk", "dk", WRITABLE, NOW, ShadowPublisher.Mode.FORCE)).isTrue();
+        verify(downlink).publish(any());
+        verify(store, never()).markSent(any(Long.class), any(Long.class), any(), any());
+    }
+
     @Test
     void neverSentUsesEpoch() {
         publish(row(1, null, null, 0));
@@ -128,15 +174,17 @@ class ShadowPublisherTest {
 
     @Test
     void nonPositivePropertiesFailStartup() {
-        assertThatThrownBy(() -> new ShadowProperties(Duration.ZERO, 500, Duration.ofSeconds(30), Duration.ofMinutes(10)))
+        assertThatThrownBy(() -> new ShadowProperties(Duration.ZERO, 500, Duration.ofSeconds(30), Duration.ofMinutes(10), Duration.ofSeconds(5)))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new ShadowProperties(Duration.ofSeconds(10), 0, Duration.ofSeconds(30), Duration.ofMinutes(10)))
+        assertThatThrownBy(() -> new ShadowProperties(Duration.ofSeconds(10), 0, Duration.ofSeconds(30), Duration.ofMinutes(10), Duration.ofSeconds(5)))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new ShadowProperties(Duration.ofSeconds(10), 500, Duration.ofSeconds(-1), Duration.ofMinutes(10)))
+        assertThatThrownBy(() -> new ShadowProperties(Duration.ofSeconds(10), 500, Duration.ofSeconds(-1), Duration.ofMinutes(10), Duration.ofSeconds(5)))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new ShadowProperties(Duration.ofSeconds(10), 500, Duration.ofSeconds(30), Duration.ZERO))
+        assertThatThrownBy(() -> new ShadowProperties(Duration.ofSeconds(10), 500, Duration.ofSeconds(30), Duration.ZERO, Duration.ofSeconds(5)))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new ShadowProperties(Duration.ofSeconds(10), 500, Duration.ofMinutes(5), Duration.ofMinutes(1)))
+        assertThatThrownBy(() -> new ShadowProperties(Duration.ofSeconds(10), 500, Duration.ofSeconds(30), Duration.ofMinutes(10), Duration.ZERO))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ShadowProperties(Duration.ofSeconds(10), 500, Duration.ofMinutes(5), Duration.ofMinutes(1), Duration.ofSeconds(5)))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

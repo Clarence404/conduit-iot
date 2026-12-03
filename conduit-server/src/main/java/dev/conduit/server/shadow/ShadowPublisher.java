@@ -31,9 +31,11 @@ import java.util.Map;
  *   与 {@code ShadowSweepMapper.findDue} 一致）。</li>
  *   <li>{@link Mode#RECONNECT}（上线触发，spec 6.2 第 2 条）：跳过条件同 RESEND，但<b>不看退避</b>——在线状态可能滞后，
  *   清扫可能刚对「看似在线」的设备发过一次而丢失，设备真正重连时不能再等最长 10 分钟。</li>
- *   <li>{@link Mode#FORCE}（设备 {@code get}；即 {@code force = true}）：不受退避与确认 / 拒绝限制，总是下发；
- *   仍以「不早于此刻」为阈值调用 markSent 记录下发（认领失败也照发：设备按版本去重，多发一次无害）。
- *   设备从未设过期望值（无影子行或版本 0）时下发 version 0、desired 为空对象的文档，不记录。</li>
+ *   <li>{@link Mode#FORCE}（设备 {@code get}；即 {@code force = true}）：不受退避与确认 / 拒绝限制，但按设备节流——
+ *   以 {@code now − get-min-interval} 为阈值认领（{@link ShadowProperties#getMinInterval}，默认 5 秒）：同一版本在这段时间内
+ *   已下发给该设备（任何途径）时认领失败、不下发，防止设备反复 get 放大成下行流量；认领同样比较版本，版本刚变时也不下发。
+ *   有影子行才认领；无影子行（从未设过期望值）时，产品至少有一个可写属性才下发 version 0、desired 为空对象的文档（不建行、不记录），
+ *   否则什么也不发。</li>
  * </ul>
  * <p>RESEND 与 RECONNECT 的认领都比较读到的 last_sent_at（乐观并发）：若读行之后别的实例（清扫、另一个上线事件、修改）已下发，
  * 认领失败、不重复下发；多个实例对同一行同时调用只有一个成功，即使各自的 now 略有先后。
@@ -91,7 +93,7 @@ public class ShadowPublisher {
      * @param model      产品当前物模型属性
      * @param now        下发时刻（报文 ts、认领时间与条目过期的基准）
      * @param mode       见类注释
-     * @return 是否写入了下行流；false 表示按规则不需下发或已被别的实例认领
+     * @return 是否写入了下行流；false 表示按规则不需下发、被节流（FORCE）或已被别的实例认领
      * @throws RuntimeException 写下行流失败（结果未知）
      */
     public boolean publish(DeviceShadow shadow, String productKey, String deviceKey, Map<String, PropertySpec> model,
@@ -107,9 +109,17 @@ public class ShadowPublisher {
             if (!store.markSent(shadow.getDeviceId(), version, now, threshold)) {
                 return false;
             }
-        } else if (hasRow) {
-            // 阈值取「此刻之后」：只要上次下发早于此刻就认领；失败（时钟偏差或版本刚变）也照发
-            store.markSent(shadow.getDeviceId(), version, now, now.plusMillis(1));
+        } else if (version == 0 && !anyWritable(model)) {
+            // 从未设过期望值、产品又没有可写属性：version 0 的空文档对设备没有用，不下发
+            return false;
+        } else if (shadow.getDeviceId() != null) {
+            // 节流：同一版本在 get-min-interval 内已下发给该设备时认领失败、不下发（设备会收到那一次或之后的重发）；
+            // 版本刚变时同样失败，新版本由修改 / 上线 / 清扫各自下发
+            Instant threshold = now.minus(props.getMinInterval()).plusMillis(1);
+            if (!store.markSent(shadow.getDeviceId(), version, now, threshold)) {
+                log.debug("Shadow get throttled: deviceKey={} version={}", deviceKey, version);
+                return false;
+            }
         }
         String payload = payload(shadow, version, model, now);
         downlink.publish(new DownlinkCommand(ID_PREFIX + CommandIds.next().substring(CommandIds.PREFIX.length()),
@@ -150,6 +160,11 @@ public class ShadowPublisher {
      */
     private static Instant casLimit(DeviceShadow shadow) {
         return shadow.getLastSentAt() == null ? Instant.EPOCH : shadow.getLastSentAt().toInstant().plus(DB_TICK);
+    }
+
+    /** 产品是否至少有一个可写属性。 */
+    private static boolean anyWritable(Map<String, PropertySpec> model) {
+        return model.values().stream().anyMatch(PropertySpec::writable);
     }
 
     /** 下发文档（spec 4.1）：字段顺序 version、desired、ts；desired 只含当前可写的属性，保持期望值顺序。 */

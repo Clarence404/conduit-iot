@@ -142,6 +142,7 @@ class ShadowUplinkHandlerTest {
     @Test
     void getForcePublishesCurrentDocumentEvenWhenAcked() throws Exception {
         when(store.find(11L)).thenReturn(Optional.of(shadow(3, 3)));
+        when(store.markSent(anyLong(), anyLong(), any(), any())).thenReturn(true);
 
         handler.handle(7L, "pk1", "dk1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null));
 
@@ -151,7 +152,32 @@ class ShadowUplinkHandlerTest {
         assertThat(doc.get("version").asLong()).isEqualTo(3);
         assertThat(doc.get("desired")).isEqualTo(JSON.readTree("{\"powerLimit\":60}"));
         assertThat(c.getValue().productKey()).isEqualTo("pk1");
-        verify(store).markSent(eq(11L), eq(3L), eq(NOW), any());
+        verify(store).markSent(11L, 3L, NOW, NOW.minusSeconds(5).plusMillis(1));
+    }
+
+    @Test
+    void getIsThrottledWhenSameVersionWasJustSent() {
+        // 认领失败 = 同一版本 get-min-interval 内已下发：不再写下行流，正常返回（流水线照常 ACK）
+        when(store.find(11L)).thenReturn(Optional.of(shadow(3, 3)));
+        when(store.markSent(anyLong(), anyLong(), any(), any())).thenReturn(false);
+
+        assertThatCode(() -> handler.handle(7L, "pk1", "dk1",
+                new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null))).doesNotThrowAnyException();
+
+        verify(downlink, never()).publish(any());
+    }
+
+    @Test
+    void getWithoutShadowSendsNothingWhenProductHasNoWritableProperty() {
+        when(store.find(11L)).thenReturn(Optional.empty());
+        when(thingModels.find("pk2")).thenReturn(Optional.of(new ProductProfile("standard-json",
+                Map.of("temp", new PropertySpec("temp", "temp", DataType.DOUBLE, null, null, null, null, Map.of(),
+                        false)))));
+
+        handler.handle(7L, "pk2", "dk1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null));
+
+        verify(downlink, never()).publish(any());
+        verify(store, never()).markSent(anyLong(), anyLong(), any(), any());
     }
 
     @Test
@@ -171,6 +197,7 @@ class ShadowUplinkHandlerTest {
     @Test
     void getDownlinkFailurePropagatesForRedelivery() {
         when(store.find(11L)).thenReturn(Optional.of(shadow(3, 0)));
+        when(store.markSent(anyLong(), anyLong(), any(), any())).thenReturn(true);
         doThrow(new RedisConnectionFailureException("down")).when(downlink).publish(any());
         assertThatThrownBy(() -> handler.handle(7L, "pk1", "dk1",
                 new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null)))

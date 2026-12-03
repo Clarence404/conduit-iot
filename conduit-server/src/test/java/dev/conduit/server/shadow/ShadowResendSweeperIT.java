@@ -71,7 +71,7 @@ class ShadowResendSweeperIT extends IntegrationTestBase {
 
     private ShadowResendSweeper sweeper(int batch, Duration clockOffset) {
         ShadowProperties props = new ShadowProperties(Duration.ofSeconds(10), batch, Duration.ofSeconds(30),
-                Duration.ofMinutes(10));
+                Duration.ofMinutes(10), Duration.ofSeconds(5));
         Clock clock = Clock.offset(Clock.system(ZoneOffset.UTC), clockOffset);
         return new ShadowResendSweeper(sweepMapper, store, publisher, presence, thingModels, props, clock);
     }

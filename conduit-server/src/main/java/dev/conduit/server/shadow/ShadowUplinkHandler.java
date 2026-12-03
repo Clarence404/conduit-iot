@@ -62,7 +62,9 @@ public class ShadowUplinkHandler {
      * <ul>
      *   <li>ack：确认的版本高于平台当前版本（无影子行时为 0）→ INVALID_SHADOW；code = 0 推进已确认版本，否则记录拒绝。
      *   旧版本晚到、重复的确认与拒绝不改字段（条件 UPDATE），视为已处理。</li>
-     *   <li>get：强制下发当前文档，不受退避与确认 / 拒绝限制；设备从未设过期望值时下发 version 0 的空文档。</li>
+     *   <li>get：下发当前文档，不受退避与确认 / 拒绝限制，但同一版本在 {@code conduit.shadow.get-min-interval}（默认 5 秒）内
+     *   已下发给该设备时不再下发（节流，见 {@link ShadowPublisher.Mode#FORCE}）；设备从未设过期望值时，产品有可写属性才下发
+     *   version 0 的空文档，不建行。</li>
      * </ul>
      *
      * @param tenantId   身份缓存给出的租户
@@ -81,8 +83,8 @@ public class ShadowUplinkHandler {
             Instant now = clock.instant();
             if (msg.method() == ShadowMessage.Method.GET) {
                 DeviceShadow doc = shadow != null ? shadow : emptyShadow();
-                publisher.publish(doc, productKey, deviceKey, model(productKey), now, true);
-                log.debug("Shadow get served: deviceKey={} version={}", deviceKey, doc.getVersion());
+                boolean sent = publisher.publish(doc, productKey, deviceKey, model(productKey), now, true);
+                log.debug("Shadow get: deviceKey={} version={} sent={}", deviceKey, doc.getVersion(), sent);
                 return;
             }
             long current = shadow == null || shadow.getVersion() == null ? 0 : shadow.getVersion();

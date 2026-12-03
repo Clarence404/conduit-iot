@@ -4,10 +4,15 @@ import dev.conduit.server.metrics.ThroughputSampler.ThroughputView;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 吞吐采样器：速率由两次采样的差值算出，采样不足时必须是 null 而不是 0。 */
 class ThroughputSamplerTest {
@@ -91,5 +96,54 @@ class ThroughputSamplerTest {
         meters.counter("conduit.pipeline.dead", "reason", "TENANT_DISABLED").increment(2);
         sampler.sample();
         assertThat(sampler.snapshot().deadTotal()).isEqualTo(5);
+    }
+
+    /** 驱动一个采样器走完「基线 + 500 条 + 5 秒」的固定剧本。 */
+    private static ThroughputView drive(ThroughputSampler sampler, MeterRegistry m, AtomicLong clock) {
+        sampler.sample();
+        m.counter("conduit.pipeline.processed", "type", "property").increment(500);
+        clock.addAndGet(5_000);
+        sampler.sample();
+        return sampler.snapshot();
+    }
+
+    @Test
+    void fallsBackToLocalViewWhenRedisFails() {
+        StringRedisTemplate broken = mock(StringRedisTemplate.class);
+        when(broken.opsForHash()).thenThrow(new RedisConnectionFailureException("redis down"));
+        when(broken.delete(org.mockito.ArgumentMatchers.anyString()))
+                .thenThrow(new RedisConnectionFailureException("redis down"));
+
+        ThroughputView expected = drive(sampler, meters, now);
+
+        MeterRegistry m2 = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        AtomicLong clock2 = new AtomicLong(1_000_000L);
+        ThroughputSampler withRedis = new ThroughputSampler(m2, clock2::get, broken, "i-1");
+        ThroughputView actual = drive(withRedis, m2, clock2);
+
+        assertThat(actual).isEqualTo(expected);
+        assertThat(actual.ingestTps()).isEqualTo(100.0);
+    }
+
+    @Test
+    void fallsBackWhenRedisTimesOutMidway() {
+        StringRedisTemplate broken = mock(StringRedisTemplate.class);
+        when(broken.delete(org.mockito.ArgumentMatchers.anyString()))
+                .thenThrow(new QueryTimeoutException("timeout"));
+        MeterRegistry m2 = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        AtomicLong clock2 = new AtomicLong(1_000_000L);
+        ThroughputSampler withRedis = new ThroughputSampler(m2, clock2::get, broken, "i-1");
+        assertThat(drive(withRedis, m2, clock2).ingestTotal()).isEqualTo(500);
+    }
+
+    @Test
+    void singleInstanceEqualsLocalView() {
+        // 没有 Redis 的采样器就是纯本进程口径：快照与手工推算的数一致
+        ThroughputView v = drive(sampler, meters, now);
+        assertThat(v.ingestTps()).isEqualTo(100.0);
+        assertThat(v.peakTps()).isEqualTo(100.0);
+        assertThat(v.ingestTotal()).isEqualTo(500);
+        assertThat(v.deadTotal()).isZero();
+        assertThat(v.windowSeconds()).isEqualTo(60);
     }
 }

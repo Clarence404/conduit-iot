@@ -128,7 +128,7 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker AP
 6. HAProxy 各后端 UP / DOWN 与当前连接数；
 7. 上行流 `conduit:stream:up` 长度，以及消费组 `conduit-server` 的 pending 与 lag。
 
-某一项取不到（容器没起、命令失败）时会打印原因并继续；有取不到的项或发现异常时退出码为 1。**本节点挂了时，请到另一台上运行**。
+某一项取不到（容器没起、命令失败）时会打印原因并继续；有取不到的项或发现异常时退出码为 1。**本节点挂了时，请到另一台上运行**。`python check.py --self-test` 只跑解析函数自检（含 EMQX 真实输出样例），不访问 Docker。
 
 ## 5. 演练
 

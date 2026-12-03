@@ -1,0 +1,4 @@
+Cluster status: #{running_nodes =>
+                      ['emqx@n1.cdt-emqx-probe-3384651',
+                       'emqx@n2.cdt-emqx-probe-3384651'],
+                  stopped_nodes => []}

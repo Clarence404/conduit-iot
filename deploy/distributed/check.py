@@ -157,12 +157,45 @@ def check_emqx(env, dh):
     if not ok:
         return unavailable("emqx ctl 失败：%s" % out)
     print("\n".join("  " + l for l in out.strip().splitlines()[:12]))
-    running = re.search(r"running_nodes\s*:\s*\[([^\]]*)\]", out)
-    if running:
-        n = len([x for x in running.group(1).split(",") if x.strip()])
-        print("  运行中的节点数：%d（期望 3；挂一台时为 2）" % n)
-        if n < 3:
-            problems.append("EMQX 运行节点数 %d < 3" % n)
+    nodes = parse_emqx_running(out)
+    if nodes is None:
+        # 解析不到成员段时不能当作通过：演练依赖这一项发现节点丢失
+        unavailable("无法解析 emqx ctl cluster status 的 running_nodes（输出格式变化？）")
+        return
+    print("  运行中的节点数：%d（期望 3；挂一台时为 2）" % len(nodes))
+    if len(nodes) < 3:
+        problems.append("EMQX 运行节点数 %d < 3" % len(nodes))
+
+
+def parse_emqx_running(text):
+    """从 `emqx ctl cluster status` 输出解析 running_nodes，返回节点名列表；找不到该段返回 None。
+
+    EMQX 5.10.5 实测输出是 Erlang map（键值用 =>，可跨多行，stopped_nodes 另列）：
+    `Cluster status: #{running_nodes => ['emqx@a','emqx@b'], stopped_nodes => []}`。
+    同时容忍 `running_nodes: [...]` 写法；只统计 running_nodes 方括号内的 emqx@ 节点名。
+    """
+    m = re.search(r"running_nodes\s*(?:=>|:)\s*\[([^\]]*)\]", text)
+    if not m:
+        return None
+    return re.findall(r"emqx@[^'\",\s\]]+", m.group(1))
+
+
+def self_test():
+    """解析函数自检：真实输出（2 节点）、3 节点、3 挂 1，以及无法解析的输入。返回 0 / 1。"""
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests", "fixtures")
+    cases = [("emqx-cluster-status-real-2nodes.txt", 2), ("emqx-cluster-status-3nodes.txt", 3),
+             ("emqx-cluster-status-2of3.txt", 2)]
+    failed = 0
+    for name, want in cases:
+        with open(os.path.join(base, name), encoding="utf-8") as f:
+            got = parse_emqx_running(f.read())
+        ok = got is not None and len(got) == want
+        failed += 0 if ok else 1
+        print("%s %s：期望 %d，解析到 %s" % ("PASS" if ok else "FAIL", name, want, None if got is None else len(got)))
+    ok = parse_emqx_running("something unexpected") is None
+    failed += 0 if ok else 1
+    print("%s 无法解析的输入返回 None" % ("PASS" if ok else "FAIL"))
+    return 1 if failed else 0
 
 
 def check_patroni(env, dh):
@@ -305,7 +338,10 @@ def main():
     ap = argparse.ArgumentParser(description="分布式部署集群状态检查（只读）")
     ap.add_argument("--env", default=".env", help=".env 路径（缺省 .env）")
     ap.add_argument("--docker-host", default=None, help="经 Docker API 远程检查，如 tcp://192.0.2.11:2375")
+    ap.add_argument("--self-test", action="store_true", help="只运行解析函数自检（不访问 Docker）")
     args = ap.parse_args()
+    if args.self_test:
+        return self_test()
 
     env = load_env(args.env)
     print("节点 %s（%s）%s" % (env["NODE_ID"] or "?", env["NODE_ADDR"] or "未知地址",

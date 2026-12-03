@@ -28,8 +28,8 @@ import java.util.concurrent.TimeUnit;
  * {@code CommandSweeper}，两者各用各的线程。
  *
  * <p>每 {@code conduit.shadow.sweep-interval}（默认 10 秒）一轮：经 {@code TenantContext.callAsSystemQuietly("shadow-sweep", …)}
- * 用 tenant.system 包中的 {@link ShadowSweepMapper#findDue} 跨租户、按设备 id 分页查出到期的影子（未确认、当前版本未被拒绝、
- * 距上次下发已超过退避），按 Redis 在线状态过滤掉离线设备，对其余设备在<b>各自的租户上下文</b>中重读影子行并非强制下发
+ * 用 tenant.system 包中的 {@link ShadowSweepMapper#findDue} 跨租户、按设备 id 分页查出到期的影子（设备启用且租户 ACTIVE、
+ * 未确认、当前版本未被拒绝、距上次下发已超过退避），按 Redis 在线状态过滤掉离线设备，对其余设备先复查设备与租户仍启用（{@link ShadowSweepMapper#isSendable}），再在<b>各自的租户上下文</b>中重读影子行并非强制下发
  * （{@link ShadowPublisher}，markSent 受租户拦截器过滤）。
  *
  * <p>每轮最多处理 {@code batch}（默认 500）台在线设备，最多扫 {@value #MAX_PAGES_PER_ROUND} 页（每页 batch 行）。
@@ -197,8 +197,15 @@ public class ShadowResendSweeper {
         return new Result(due, online, sent, failed);
     }
 
-    /** 在设备租户内重读影子并非强制下发；行已不在（设备删除）或状态已变（已确认 / 被认领）时返回 false。 */
+    /**
+     * 先复查设备仍启用、租户仍为 ACTIVE（findDue 之后可能刚被停用；系统模式下按主键查），再在设备租户内重读影子并非强制下发。
+     * 设备或租户已停用、行已不在（设备删除）或状态已变（已确认 / 被认领）时返回 false。
+     */
     private boolean resend(DueShadow row, Instant now) {
+        if (!TenantContext.callAsSystemQuietly("shadow-sweep",
+                () -> sweep.isSendable(row.tenantId(), row.deviceId()))) {
+            return false;
+        }
         return TenantContext.callAs(row.tenantId(), () -> store.find(row.deviceId())
                 .map(shadow -> publisher.publish(shadow, row.productKey(), row.deviceKey(), model(row.productKey()),
                         now, false))

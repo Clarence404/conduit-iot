@@ -80,6 +80,7 @@ class ShadowResendSweeperTest {
             return Optional.of(s);
         });
         when(publisher.publish(any(), anyString(), anyString(), anyMap(), any(), anyBoolean())).thenReturn(true);
+        when(mapper.isSendable(anyLong(), anyLong())).thenReturn(true);
     }
 
     private void rows(int from, int to, boolean online) {
@@ -89,6 +90,18 @@ class ShadowResendSweeperTest {
                 onlineKeys.add("dk" + i);
             }
         }
+    }
+
+    @Test
+    void deviceDisabledAfterFindDueIsNotSent() {
+        rows(1, 2, true);
+        when(mapper.isSendable(1L, 1L)).thenReturn(false);
+
+        ShadowResendSweeper.Result r = sweeper(5).runOnce();
+
+        assertThat(r.sent()).isEqualTo(1);
+        verify(publisher, never()).publish(any(), anyString(), eq("dk1"), anyMap(), any(), anyBoolean());
+        verify(publisher).publish(any(), anyString(), eq("dk2"), anyMap(), any(), anyBoolean());
     }
 
     @Test

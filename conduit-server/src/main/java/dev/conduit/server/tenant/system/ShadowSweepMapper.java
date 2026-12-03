@@ -31,7 +31,8 @@ public interface ShadowSweepMapper {
     }
 
     /**
-     * 按设备 id 分页查询需要（重新）下发的影子：{@code acked_version < version}、未拒绝当前版本，且从未下发过，或距上次下发已超过退避。
+     * 按设备 id 分页查询需要（重新）下发的影子：设备已启用、所属租户为 ACTIVE，{@code acked_version < version}、未拒绝当前版本，
+     * 且从未下发过，或距上次下发已超过退避。停用设备与停用租户的影子不下发，重新启用后照常补发。
      * 退避为 {@code min(base × 2^(send_attempts-1), cap)}（指数截到 {@code ShadowProperties.MAX_EXPONENT}，与 Java 一致）。
      * 在线过滤由调用方经 Redis 在线状态完成。
      * <p>为什么按 device_id 分页而不是按上次下发时间：离线设备不会被下发，last_sent_at 不变，按时间排序时它们会永远占据每轮的前几百行，
@@ -50,7 +51,10 @@ public interface ShadowSweepMapper {
               from device_shadow s
               join device d on d.id = s.device_id and d.tenant_id = s.tenant_id
               join product p on p.id = d.product_id and p.tenant_id = d.tenant_id
+              join tenant t on t.id = s.tenant_id
              where s.acked_version < s.version
+               and d.status = 'ENABLED'
+               and t.status = 'ACTIVE'
                and s.rejected_version is distinct from s.version
                and s.device_id > #{afterId}
                and (s.last_sent_at is null
@@ -61,4 +65,19 @@ public interface ShadowSweepMapper {
             """)
     List<DueShadow> findDue(@Param("now") Instant now, @Param("base") double base, @Param("cap") double cap,
                             @Param("afterId") long afterId, @Param("limit") int limit);
+
+    /**
+     * 下发前的复查：设备仍存在且已启用、所属租户仍为 ACTIVE（findDue 与下发之间设备或租户可能刚被停用）。按主键查找，开销很小。
+     *
+     * @param tenantId 租户 id
+     * @param deviceId 设备 id
+     * @return 可以下发时为 true
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("""
+            select exists(select 1 from device d join tenant t on t.id = d.tenant_id
+                           where d.id = #{deviceId} and d.tenant_id = #{tenantId}
+                             and d.status = 'ENABLED' and t.status = 'ACTIVE')
+            """)
+    boolean isSendable(@Param("tenantId") long tenantId, @Param("deviceId") long deviceId);
 }

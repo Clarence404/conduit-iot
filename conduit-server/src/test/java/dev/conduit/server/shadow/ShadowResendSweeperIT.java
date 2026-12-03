@@ -171,6 +171,36 @@ class ShadowResendSweeperIT extends IntegrationTestBase {
     }
 
     @Test
+    void skipsDisabledDeviceAndDisabledTenant() {
+        TestDevice disabledDevice = device(defaultTenantId(), 1, 0, true);
+        jdbc.update("update device set status = 'DISABLED' where device_key = ?", disabledDevice.deviceKey());
+        long tenant = createTenant("shrd-");
+        TestDevice inDisabledTenant = device(tenant, 1, 0, true);
+        jdbc.update("update tenant set status = 'DISABLED' where id = ?", tenant);
+
+        sweeper.runOnce();
+
+        assertThat(downlinkFor(disabledDevice.deviceKey())).isEmpty();
+        assertThat(downlinkFor(inDisabledTenant.deviceKey())).isEmpty();
+        assertThat(row(disabledDevice).get("last_sent_version")).isNull();
+        assertThat(row(inDisabledTenant).get("last_sent_version")).isNull();
+        assertThat(sweepMapper.isSendable(disabledDevice.tenantId(), deviceId(disabledDevice))).isFalse();
+        assertThat(sweepMapper.isSendable(tenant, deviceId(inDisabledTenant))).isFalse();
+
+        // 重新启用后照常补发
+        jdbc.update("update device set status = 'ENABLED' where device_key = ?", disabledDevice.deviceKey());
+        jdbc.update("update tenant set status = 'ACTIVE' where id = ?", tenant);
+        assertThat(sweepMapper.isSendable(tenant, deviceId(inDisabledTenant))).isTrue();
+        sweeper.runOnce();
+        assertThat(downlinkFor(disabledDevice.deviceKey())).hasSize(1);
+        assertThat(downlinkFor(inDisabledTenant.deviceKey())).hasSize(1);
+    }
+
+    private long deviceId(TestDevice d) {
+        return jdbc.queryForObject("select id from device where device_key = ?", Long.class, d.deviceKey());
+    }
+
+    @Test
     void twoSweepersSendOncePerRound() throws Exception {
         long tenant = createTenant("shrs-");
         List<TestDevice> devices = new ArrayList<>();

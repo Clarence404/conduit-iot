@@ -171,15 +171,15 @@ class ThingModelApiIT extends IntegrationTestBase {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.writable").value(false));
 
         String exported = export(a);
-        assertThat(JsonPath.<Boolean>read(exported, "$.properties[?(@.identifier=='st')].writable[0]")).isTrue();
-        assertThat(JsonPath.<Boolean>read(exported, "$.properties[?(@.identifier=='Ua')].writable[0]")).isFalse();
+        assertThat(JsonPath.<java.util.List<Boolean>>read(exported, "$.properties[?(@.identifier=='st')].writable").get(0)).isTrue();
+        assertThat(JsonPath.<java.util.List<Boolean>>read(exported, "$.properties[?(@.identifier=='Ua')].writable").get(0)).isFalse();
 
         String b = createProduct();
         importModel(b, "replace", exported).andExpect(status().isOk());
         assertThat(export(b)).isEqualTo(exported);
         // 合并导入不带 writable 时保持原值
         importModel(b, "merge", "{\"properties\":[" + ST + "]}").andExpect(status().isOk());
-        assertThat(JsonPath.<Boolean>read(export(b), "$.properties[?(@.identifier=='st')].writable[0]")).isTrue();
+        assertThat(JsonPath.<java.util.List<Boolean>>read(export(b), "$.properties[?(@.identifier=='st')].writable").get(0)).isTrue();
     }
 
     @Test

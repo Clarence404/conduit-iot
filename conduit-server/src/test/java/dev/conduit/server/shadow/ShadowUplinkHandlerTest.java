@@ -144,7 +144,8 @@ class ShadowUplinkHandlerTest {
         when(store.find(11L)).thenReturn(Optional.of(shadow(3, 3)));
         when(store.markSent(anyLong(), anyLong(), any(), any())).thenReturn(true);
 
-        handler.handle(7L, "pk1", "dk1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null));
+        assertThat(handler.handle(7L, "pk1", "dk1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null)))
+                .isTrue();
 
         ArgumentCaptor<DownlinkCommand> c = ArgumentCaptor.forClass(DownlinkCommand.class);
         verify(downlink).publish(c.capture());
@@ -161,8 +162,8 @@ class ShadowUplinkHandlerTest {
         when(store.find(11L)).thenReturn(Optional.of(shadow(3, 3)));
         when(store.markSent(anyLong(), anyLong(), any(), any())).thenReturn(false);
 
-        assertThatCode(() -> handler.handle(7L, "pk1", "dk1",
-                new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null))).doesNotThrowAnyException();
+        assertThat(handler.handle(7L, "pk1", "dk1",
+                new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null))).isFalse();
 
         verify(downlink, never()).publish(any());
     }

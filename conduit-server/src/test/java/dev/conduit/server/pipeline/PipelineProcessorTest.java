@@ -915,6 +915,7 @@ class PipelineProcessorTest {
                 "pk-real", "ACTIVE")));
         when(identities.find("d2")).thenReturn(Optional.of(new DeviceIdentity("d2", 7L, "ENABLED", "h", "s",
                 "pk-real", "ACTIVE")));
+        when(shadows.handle(anyLong(), anyString(), anyString(), any())).thenReturn(true);
 
         processor.process(List.of(connectedEvent("1-0", "d1"), connectedEvent("2-0", "d2"),
                 shadowMsg("3-0", "d1", "{\"method\":\"get\"}")));
@@ -922,6 +923,20 @@ class PipelineProcessorTest {
         verify(shadows).handle(7L, "pk-real", "d1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null));
         verify(shadows).onConnected(7L, Map.of("d2", "pk-real"));
         verify(shadows, never()).onConnected(eq(7L), argThat((Map<String, String> m) -> m.containsKey("d1")));
+    }
+
+    @Test
+    void throttledGetDoesNotSuppressConnectTrigger() {
+        // get 被节流（没有下发）：上次下发可能发给了已失效的连接而丢失，同批的上线补发照常进行（RECONNECT 不看节流与退避）
+        when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 7L, "ENABLED", "h", "s",
+                "pk-real", "ACTIVE")));
+        when(shadows.handle(anyLong(), anyString(), anyString(), any())).thenReturn(false);
+
+        processor.process(List.of(connectedEvent("1-0", "d1"), shadowMsg("2-0", "d1", "{\"method\":\"get\"}")));
+
+        verify(shadows).handle(7L, "pk-real", "d1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null));
+        verify(shadows).onConnected(7L, Map.of("d1", "pk-real"));
+        verify(bus).ack(GROUP, List.of("2-0"));
     }
 
     @Test

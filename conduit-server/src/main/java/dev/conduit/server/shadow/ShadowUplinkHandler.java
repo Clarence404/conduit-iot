@@ -70,11 +70,13 @@ public class ShadowUplinkHandler {
      * @param tenantId   身份缓存给出的租户
      * @param productKey 身份缓存给出的产品 Key（下发 topic 用）
      * @param deviceKey  设备 Key
+     * @return 是否为 {@code get} 且确实写入了下行流；被节流、无可下发内容或报文是 ack 时为 false
+     *         （流水线据此决定是否跳过同批的上线补发：被节流的 get 不能顶替补发，上次下发可能已丢失）
      * @throws DecodeException UNKNOWN_DEVICE（该租户下没有此设备）或 INVALID_SHADOW（确认版本超前）
      * @throws RuntimeException 数据库或写下行流失败（可恢复，流水线不 ACK、等重投）
      */
-    public void handle(long tenantId, String productKey, String deviceKey, ShadowMessage msg) {
-        TenantContext.runAs(tenantId, () -> {
+    public boolean handle(long tenantId, String productKey, String deviceKey, ShadowMessage msg) {
+        return TenantContext.callAs(tenantId, () -> {
             Device device = devices.selectOne(new LambdaQueryWrapper<Device>().eq(Device::getDeviceKey, deviceKey));
             if (device == null) {
                 throw new DecodeException(DeadReason.UNKNOWN_DEVICE, deviceKey);
@@ -85,7 +87,7 @@ public class ShadowUplinkHandler {
                 DeviceShadow doc = shadow != null ? shadow : emptyShadow();
                 boolean sent = publisher.publish(doc, productKey, deviceKey, model(productKey), now, true);
                 log.debug("Shadow get: deviceKey={} version={} sent={}", deviceKey, doc.getVersion(), sent);
-                return;
+                return sent;
             }
             long current = shadow == null || shadow.getVersion() == null ? 0 : shadow.getVersion();
             if (msg.version() > current) {
@@ -102,6 +104,7 @@ public class ShadowUplinkHandler {
                 log.debug("Shadow reject ignored (stale or duplicate): deviceKey={} version={}", deviceKey,
                         msg.version());
             }
+            return false;
         });
     }
 

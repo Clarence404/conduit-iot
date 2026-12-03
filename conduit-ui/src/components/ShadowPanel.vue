@@ -5,10 +5,13 @@
  *   待同步原因、「期望版本 · 设备已确认 · 最近下发（第 n 次）」，以及最近一次设备拒绝的提示。
  * - 表格每行一个期望属性：期望值（枚举显示标签、数值带单位）、上报值与时间（reportedVisible 为假时整列隐藏）、状态标签、修改人与时间、操作。
  *   拒绝原因显示在 rejection.property 指定的行，其余被牵连的行显示「同批修改被设备拒绝」。属性已不可写的行只能清除。
- * - 编辑区（内联，不弹窗）：「设置期望值」从可写但未设的属性中选，按类型生成控件（与指令参数表单一致）；保存带 expectedVersion，
- *   409 SHADOW_VERSION_CONFLICT 时提示「影子已被他人修改」并刷新。修改与重新下发返回的下发结果以消息提示。
+ * - 编辑区（内联，不弹窗）：「设置期望值」从可写但未设的属性中选，按类型生成控件（与指令参数表单一致）；保存带的 expectedVersion
+ *   是<b>打开编辑区（编辑 / 选定属性）时</b>看到的版本，编辑期间轮询刷新了视图也不变，他人已修改时得到
+ *   409 SHADOW_VERSION_CONFLICT，提示「影子已被他人修改」并刷新，不会静默覆盖。修改与重新下发返回的下发结果以消息提示。
+ * - 「重新下发」只在至少一行可写且有期望值时显示（否则服务端返回 SHADOW_EMPTY，下发的文档里一个属性都没有）。
  * - 编辑相关按钮只在 canCommand 为真时渲染（只读身份隐藏而非禁用）；产品没有可写属性时显示空状态，有 product.manage 才显示引导按钮。
- * - 每 5 秒轮询（setTimeout 链，同时最多一个请求），页面不可见时跳过；卸载与切换设备后丢弃迟到的响应、清除计时器。
+ * - 每 5 秒轮询（setTimeout 链，同时最多一个请求），页面不可见时跳过；卸载与切换设备后丢弃迟到的响应、清除计时器；
+ *   轮询响应的版本低于当前显示的版本时丢弃（保存前发出、保存后才返回的旧响应）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -65,6 +68,8 @@ const saving = ref(false)
 const editing = ref<ShadowPropertyDef | null>(null)
 const picking = ref(false)
 const editValue = ref<unknown>(undefined)
+/** 打开编辑区时看到的影子版本，保存时作为 expectedVersion */
+const editBaseVersion = ref<number | undefined>(undefined)
 
 /* ---------- 加载与轮询 ---------- */
 
@@ -72,7 +77,10 @@ let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 let inflight = false
 
-/** 查询影子；返回前已切换设备或卸载（代数变化）则丢弃。silent 为真（轮询）时失败不提示、不改变已显示的内容 */
+/**
+ * 查询影子；返回前已切换设备或卸载（代数变化）则丢弃。silent 为真（轮询）时失败不提示、不改变已显示的内容，
+ * 且版本低于当前显示版本的响应被丢弃（请求在保存前发出、保存后才返回）
+ */
 async function load(silent = false) {
   const gen = generation
   const key = props.deviceKey
@@ -80,6 +88,7 @@ async function load(silent = false) {
   try {
     const next = await shadowApi.get(key)
     if (gen !== generation) return
+    if (silent && view.value && next.version < view.value.version) return
     view.value = next
     failed.value = false
   } catch (e) {
@@ -137,6 +146,8 @@ const status = computed(() => (view.value?.status ? STATUS_META[view.value.statu
 const reasonText = computed(() => (view.value?.status === 'PENDING' && view.value.reason ? REASON_TEXT[view.value.reason] : ''))
 const rows = computed(() => view.value?.properties ?? [])
 const available = computed(() => view.value?.available ?? [])
+/** 至少一行可写且有期望值：重新下发才有内容可发 */
+const canResync = computed(() => rows.value.some((r) => r.writable && r.desired !== null && r.desired !== undefined))
 /** 产品没有任何可写属性（既没有已设置的，也没有可设置的）：显示空状态 */
 const noWritable = computed(() => loaded.value && !failed.value && rows.value.length === 0 && available.value.length === 0)
 
@@ -194,13 +205,14 @@ function openSet() {
   editValue.value = undefined
 }
 
-/** 选定要设置的属性 */
+/** 选定要设置的属性：记下此刻的版本作为保存时的 expectedVersion */
 function pick(id: string) {
   editing.value = available.value.find((p) => p.id === id) ?? null
   editValue.value = undefined
+  editBaseVersion.value = view.value?.version
 }
 
-/** 编辑已有期望值：用当前期望值回填 */
+/** 编辑已有期望值：用当前期望值回填，记下此刻的版本作为保存时的 expectedVersion */
 function openEdit(row: ShadowRow) {
   if (!row.type) return
   picking.value = false
@@ -215,12 +227,14 @@ function openEdit(row: ShadowRow) {
     enumItems: row.enumItems,
   }
   editValue.value = row.desired
+  editBaseVersion.value = view.value?.version
 }
 
 function closeEditor() {
   editing.value = null
   picking.value = false
   editValue.value = undefined
+  editBaseVersion.value = undefined
 }
 
 const canSave = computed(
@@ -236,15 +250,15 @@ function notify(dispatch: ShadowDispatch | null) {
 }
 
 /**
- * 提交一次修改（保存、清除共用）：带 expectedVersion；成功后用返回的影子替换视图并提示下发结果；
+ * 提交一次修改（保存、清除共用）：带 expectedVersion（保存用打开编辑区时的版本，清除用当前显示的版本）；成功后用返回的影子替换视图并提示下发结果；
  * 409 SHADOW_VERSION_CONFLICT 提示「影子已被他人修改」并刷新；其他错误提示服务端原因。切换设备 / 卸载后迟到的响应被丢弃。
  */
-async function submit(desired: Record<string, unknown>): Promise<boolean> {
+async function submit(desired: Record<string, unknown>, expectedVersion: number | undefined): Promise<boolean> {
   if (saving.value) return false
   const gen = generation
   saving.value = true
   try {
-    const next = await shadowApi.patch(props.deviceKey, desired, view.value?.version)
+    const next = await shadowApi.patch(props.deviceKey, desired, expectedVersion)
     if (gen !== generation) return false
     view.value = next
     notify(next.dispatch)
@@ -268,12 +282,12 @@ async function submit(desired: Record<string, unknown>): Promise<boolean> {
 async function save() {
   const def = editing.value
   if (!def || !canSave.value) return
-  if (await submit({ [def.id]: editValue.value })) closeEditor()
+  if (await submit({ [def.id]: editValue.value }, editBaseVersion.value)) closeEditor()
 }
 
 /** 清除一个属性的期望值：平台不再管理它，设备保持当前值 */
 async function clear(row: ShadowRow) {
-  await submit({ [row.id]: null })
+  await submit({ [row.id]: null }, view.value?.version)
 }
 
 /** 重新下发：期望值内容不变、版本加一 */
@@ -321,7 +335,7 @@ function gotoModel() {
         </span>
         <span class="spacer" />
         <el-button v-if="canCommand" data-test="open-set" :disabled="available.length === 0" @click="openSet">设置期望值</el-button>
-        <el-button v-if="canCommand && rows.length > 0" data-test="resync" :loading="saving" @click="resync">重新下发</el-button>
+        <el-button v-if="canCommand && canResync" data-test="resync" :loading="saving" @click="resync">重新下发</el-button>
       </section>
 
       <el-alert

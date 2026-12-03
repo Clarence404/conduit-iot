@@ -1,7 +1,8 @@
 /**
  * ShadowPanel 组件测试：四种状态标签与中文原因、只读身份隐藏编辑 / 设置 / 重新下发、保存带 expectedVersion、
  * 409 版本冲突提示并刷新、reported 为 null 时只显示期望值列、产品无可写属性的空状态与引导按钮（需 product.manage）、
- * 拒绝原因落在指定行而其余行提示同批被拒、每 5 秒轮询（假计时器）且卸载后停止。
+ * 拒绝原因落在指定行而其余行提示同批被拒、每 5 秒轮询（假计时器）且卸载后停止；编辑期间轮询刷新后保存仍带打开时的版本（→ 409），
+ * 版本更低的迟到轮询响应被丢弃，没有可写且有期望值的行时隐藏「重新下发」。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -270,6 +271,85 @@ describe('ShadowPanel', () => {
     expect(notes[1]).toBe('同批修改被设备拒绝')
     expect(wrapper.findAll('[data-test="desired"]')[1].text()).toBe('开启（1）')
     wrapper.unmount()
+  })
+
+  it('saves with the version seen when the editor opened even if a poll refreshed the view', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.mocked(shadowApi.patch).mockRejectedValue(problem(409, 'SHADOW_VERSION_CONFLICT'))
+    const { wrapper } = await mountPanel()
+
+    await wrapper.find('[data-test="row-edit"]').trigger('click')
+    wrapper.findComponent({ name: 'ElInputNumber' }).vm.$emit('update:modelValue', 55)
+    await settle()
+    // 编辑期间他人把版本改到 8，轮询刷新了视图
+    vi.mocked(shadowApi.get).mockResolvedValue(shadow({ version: 8 }))
+    await vi.advanceTimersByTimeAsync(5000)
+    await flushPromises()
+    expect(wrapper.find('[data-test="versions"]').text()).toContain('期望版本 8')
+
+    await wrapper.find('[data-test="save"]').trigger('click')
+    await flushPromises()
+
+    // 带的是打开编辑区时看到的版本 7，服务端据此返回 409，而不是静默覆盖他人的修改
+    expect(shadowApi.patch).toHaveBeenCalledWith('dk1', { powerLimit: 55 }, 7)
+    expect(document.body.textContent).toContain('影子已被他人修改')
+    expect(wrapper.find('[data-test="editor"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('captures the version when a property is picked for setting', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.mocked(shadowApi.patch).mockResolvedValue(shadow({ version: 9, dispatch: 'SENT' }))
+    const { wrapper } = await mountPanel()
+
+    await wrapper.find('[data-test="open-set"]').trigger('click')
+    wrapper.findAllComponents({ name: 'ElSelect' })[0].vm.$emit('update:modelValue', 'valve')
+    await settle()
+    vi.mocked(shadowApi.get).mockResolvedValue(shadow({ version: 8 }))
+    await vi.advanceTimersByTimeAsync(5000)
+    await flushPromises()
+    wrapper.findAllComponents({ name: 'ElSelect' })[0].vm.$emit('update:modelValue', 1)
+    await settle()
+    await wrapper.find('[data-test="save"]').trigger('click')
+    await flushPromises()
+
+    expect(shadowApi.patch).toHaveBeenCalledWith('dk1', { valve: 1 }, 7)
+    wrapper.unmount()
+  })
+
+  it('ignores a stale poll response with a lower version than the shown one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    let resolvePoll: (v: ShadowView) => void = () => {}
+    const { wrapper } = await mountPanel()
+    vi.mocked(shadowApi.patch).mockResolvedValue(shadow({ version: 8, dispatch: 'SENT' }))
+    // 轮询请求在保存之前发出、在保存之后才返回旧版本 7
+    vi.mocked(shadowApi.get).mockImplementationOnce(() => new Promise((r) => (resolvePoll = r)))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(shadowApi.get).toHaveBeenCalledTimes(2)
+    await wrapper.find('[data-test="row-clear"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="versions"]').text()).toContain('期望版本 8')
+
+    resolvePoll(shadow({ version: 7 }))
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="versions"]').text()).toContain('期望版本 8')
+    wrapper.unmount()
+  })
+
+  it('hides resync when no row is writable with a desired value', async () => {
+    vi.mocked(shadowApi.get).mockResolvedValue(shadow({ properties: [row({ writable: false, state: null })] }))
+    const { wrapper } = await mountPanel()
+    expect(wrapper.find('[data-test="resync"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="row-clear"]').exists()).toBe(true)
+    wrapper.unmount()
+
+    vi.mocked(shadowApi.get).mockResolvedValue(
+      shadow({ properties: [row({ writable: false, state: null }), row({ id: 'mode', name: '模式', type: 'TEXT', desired: 'eco' })] }),
+    )
+    const mixed = await mountPanel()
+    expect(mixed.wrapper.find('[data-test="resync"]').exists()).toBe(true)
+    mixed.wrapper.unmount()
   })
 
   it('polls every 5 seconds and stops after unmount', async () => {

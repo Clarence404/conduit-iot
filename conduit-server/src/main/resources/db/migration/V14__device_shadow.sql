@@ -27,8 +27,8 @@ create table device_shadow (
         foreign key (tenant_id, device_id) references device (tenant_id, id) on delete cascade
 );
 create index idx_device_shadow_tenant on device_shadow (tenant_id);
--- 重发扫描只关心尚未确认的行。
-create index idx_device_shadow_unacked on device_shadow (last_sent_at) where acked_version < version;
+-- 重发扫描（按 device_id 游标分页）与上线补发只关心尚未确认的行：部分索引只含这些行，确认后自动移出。
+create index idx_device_shadow_unacked on device_shadow (device_id) where acked_version < version;
 
 -- 演示数据（只对演示租户、按产品与标识存在即跳过，不覆盖人工数据）。
 -- 1) 智能水表的阀门状态设为可写。

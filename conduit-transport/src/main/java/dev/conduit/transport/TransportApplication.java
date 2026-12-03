@@ -2,6 +2,7 @@ package dev.conduit.transport;
 
 import dev.conduit.common.bus.MessageBus;
 import dev.conduit.common.bus.MessageBusConfiguration;
+import dev.conduit.common.redis.RedisDeadPeerConfiguration;
 import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.transport.allocation.AllocationHealthIndicator;
 import dev.conduit.transport.allocation.AllocationProperties;
@@ -53,7 +54,7 @@ import java.util.concurrent.TimeUnit;
  * 适配器下发，适配器不会在提交器关闭后还投递消息，释放租约与写下发结果时 Redis 连接仍可用。
  */
 @SpringBootApplication
-@Import(MessageBusConfiguration.class)
+@Import({MessageBusConfiguration.class, RedisDeadPeerConfiguration.class})
 @EnableConfigurationProperties({MqttTransportProperties.class, AllocationProperties.class,
         SessionMonitorProperties.class, DownlinkProperties.class})
 public class TransportApplication {

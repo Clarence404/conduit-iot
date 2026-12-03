@@ -49,6 +49,9 @@ public class DeviceSimulator {
     private final Duration ackTimeout;
     private final int maxPending;
     private ConnectRetry connectRetry = new ConnectRetry();
+    /** 间歇在线设备此刻是否应在线；测试可替换为更短的作息。 */
+    private java.util.function.BiPredicate<String, Long> onlinePolicy = IntermittentSchedule::online;
+    private long intermittentCheckMillis = 5_000;
 
     public DeviceSimulator(String host, int port, Duration interval, int messagesPerDevice) {
         this(host, port, interval, messagesPerDevice, DEFAULT_COMPLETION_TIMEOUT, PayloadFormat.STANDARD, false);
@@ -96,6 +99,13 @@ public class DeviceSimulator {
         }
         this.ackTimeout = ackTimeout;
         this.maxPending = maxPending;
+    }
+
+    /** 替换间歇在线作息与对账间隔（测试用）。 */
+    DeviceSimulator withIntermittent(java.util.function.BiPredicate<String, Long> policy, long checkMillis) {
+        this.onlinePolicy = policy;
+        this.intermittentCheckMillis = checkMillis;
+        return this;
     }
 
     /** 替换连接重试策略（测试用较短的间隔与次数）。 */
@@ -357,7 +367,7 @@ public class DeviceSimulator {
         AtomicBoolean busy = new AtomicBoolean();
         scheduler.scheduleWithFixedDelay(() -> {
             try {
-                boolean wantOnline = IntermittentSchedule.online(d.deviceKey(), System.currentTimeMillis());
+                boolean wantOnline = onlinePolicy.test(d.deviceKey(), System.currentTimeMillis());
                 if (wantOnline != offline.get() || !busy.compareAndSet(false, true)) {
                     return;
                 }
@@ -383,7 +393,7 @@ public class DeviceSimulator {
                 busy.set(false);
                 log.warn("Intermittent schedule failed for {}", d.deviceKey(), e);
             }
-        }, 1, 5, TimeUnit.SECONDS);
+        }, intermittentCheckMillis, intermittentCheckMillis, TimeUnit.MILLISECONDS);
     }
 
     /**

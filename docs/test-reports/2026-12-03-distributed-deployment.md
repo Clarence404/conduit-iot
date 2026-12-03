@@ -125,7 +125,7 @@ patronictl、HAProxy CSV、XINFO / SENTINEL 的解析只用合成输入核对过
 | conduit-server | 2,463 通过 | 331 通过（含 ReplayApiIT 9、ReplayIT 3、ReplayJobStoreIT 6、ReplayRunnerIT 3、ThroughputClusterIT 4、PlatformOverviewApiIT 2、AdminBootstrapIT 3） |
 | 合计 | 2,685，0 失败 0 错误 0 跳过 | 384，0 失败 0 错误 0 跳过 |
 
-架构测试 `ComponentConstructorArchitectureTest`、`InterceptorIgnoreArchitectureTest` 通过。日志中的 WARN 均为用例故意制造的故障（如「模拟 InfluxDB 短暂不可用」的退避重试、历史查询 InfluxDB 不可达）与测试环境无 Prometheus 注册表的提示，不是失败。conduit-simulator、conduit-e2e 与前端不在本次范围（本分支未改动）。
+架构测试 `ComponentConstructorArchitectureTest`、`InterceptorIgnoreArchitectureTest` 通过。日志中的 WARN 均为用例故意制造的故障（如「模拟 InfluxDB 短暂不可用」的退避重试、历史查询 InfluxDB 不可达）与测试环境无 Prometheus 注册表的提示，不是失败。conduit-simulator、conduit-e2e 不在本次范围（本分支未改动）。前端在此轮之前未改动；终审修复轮改了平台首页吞吐文案与类型注释，前端测试见第 7 节。
 
 ## 5. 未执行的测试
 
@@ -144,3 +144,31 @@ patronictl、HAProxy CSV、XINFO / SENTINEL 的解析只用合成输入核对过
 
 - 各任务的测试机日志位于本地临时目录 `ci-logs/`（不入库）；全量运行日志同上。
 - 已知偶发风险：`ReplayRunnerTest` 心跳中止用例与 `RedisReplicaAckIT` 不阻塞用例依赖真实时间（4 秒 / 500 ms 上限），负载很高的机器上可能偶发失败。
+
+## 7. 终审修复轮
+
+终审结论「修复后可合并」，本轮一次修完。代码提交：`6e242cf`（吞吐采样改用索引并原子发布）、`984c381`（前端吞吐文案）、`26bf389`（Redis 复制积压与输出缓冲、CLAUDE.md 与 web.Dockerfile 小修）、`8806e4e`（总线复制确认参数校验、管理员初始化日志顺序）、`443f253`（spec / 计划去掉内部主机编号）。
+
+**改动要点**
+- 平台吞吐不再 `SCAN` 全库：全部实例明细放在一个 hash `conduit:throughput:instances`，每次采样一个 Lua 脚本（`throughput-publish.lua`）原子地写本实例字段、续期 hash（30 秒）、汇总并更新峰值；`at` 取 Redis 服务端时钟，超过 30 秒的字段剔除；格式不对的字段删除；正常停止时删除本实例字段。任何运行时异常都退回本进程口径。旧 `throughput-peak.lua` 删除。
+- 分布式部署 Redis：`repl-backlog-size` 512mb、`client-output-buffer-limit replica 1gb 512mb 120`（`.env` 可调），README / CLAUDE.md 写明 `NOREPLICAS` 会拒绝一切写入，演练增加「挂一台后重启存活从库」步骤。
+- `conduit.bus.replica-acks` 为负、`replica-ack-timeout` 非正时绑定即失败。
+
+**实际执行**
+
+| 命令 | 结果 |
+|---|---|
+| 本机 `mvn -q -pl conduit-server -am -Dtest=ThroughputSamplerTest ... test`（实现前） | 编译失败（新常量 `INSTANCES_KEY` 不存在，预期的红） |
+| 同上（实现后） | 14 通过（新增：一次脚本往返且从不 SCAN / KEYS、任意运行时异常与应答格式不对时退回本进程、合计未知保持 null、停止时删除本实例字段且容忍 Redis 出错） |
+| 本机 `mvn -q -pl conduit-common -Dtest=MessageBusPropertiesTest test` | 实现前 3 项中 2 项失败（预期的红）；实现后 3 通过 |
+| 本机 `mvn -q -pl conduit-server -am -Dtest=AdminBootstrapTest test` | 新用例实现前失败（重读为空时仍记「已被别的实例创建」）；实现后 7 通过 |
+| 本机 `npx vitest run src/views/PlatformHomeView.spec.ts`（旧组件 + 新断言） | 「renders the throughput row」失败（预期的红） |
+| 本机 `npm test`（`vitest run`，实现后） | 71 个文件、476 项全部通过，42.7 秒 |
+| 测试机 `-B verify -pl conduit-server -am -Dit.test=ThroughputClusterIT,PlatformOverviewApiIT ...`（`6e242cf`） | ThroughputClusterIT 8、PlatformOverviewApiIT 2 通过，57 秒（首次因缺 `-Dfailsafe.failIfNoSpecifiedTests=false` 在根工程报「无匹配用例」失败，属命令错误，已补参数重跑） |
+| 测试机 `-B verify -pl conduit-common,conduit-server -am -Dit.test=ThroughputClusterIT,PlatformOverviewApiIT,RedisReplicaAckIT ...`（`443f253`） | RedisReplicaAckIT 6、ThroughputClusterIT 8、PlatformOverviewApiIT 2 通过，68 秒 |
+| 测试机 `deploy/distributed/tests/render-configs.sh`（工作区副本，全新临时目录，一次性容器） | PASS，EXIT=0，ok 481 项（新增：三个节点编排中的积压与输出缓冲变量；Redis 以渲染配置启动后回读 `repl-backlog-size=536870912`、`slave 1073741824 536870912 120`）。之后核对无残留测试容器与临时目录，删除本次新拉的 haproxy / etcd / alpine 镜像，镜像列表与运行前一致 |
+| 测试机全量 `-B verify -pl conduit-common,conduit-server,conduit-transport -am`（`443f253`） | exit 0，BUILD SUCCESS，Maven 计时 06:21（含上传 383 秒）。单元：common 31、transport 194、server 2,468，共 2,693；集成：common 34、transport 19、server 335，共 388；均 0 失败 0 错误 0 跳过 |
+
+ThroughputClusterIT 新增覆盖：一个实例速率未知、另一个已知时合计取已知值；过期字段（服务端时刻早于 30 秒前）不计入并被删除；格式不对的字段跳过；hash 始终带过期时间、停止后本实例退出合计；`CONFIG RESETSTAT` 后两次采样，`INFO commandstats` 中没有 `cmdstat_scan` 与 `cmdstat_keys`。用例前停掉上下文中真实的采样器 bean、用例后再启动，避免它的明细混入合计。
+
+**未执行**：Redis 全量同步拒写窗口、积压是否足以让短暂断开走增量同步，只能在三机演练中实测（README 第 5.1 节步骤 4）。

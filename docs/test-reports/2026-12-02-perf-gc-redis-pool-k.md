@@ -165,6 +165,6 @@ server 进程 CPU 为 `process_cpu_usage`（占全部核的比例）。Lua 第 1
 
 **合并前全量测试**（129 上 Maven 容器，`mvn -B verify -pl conduit-common,conduit-server,conduit-transport -am`，提交 `78429b2`）：Common 单元 16 / IT 26，Transport 194 / 19，Server 2,446 / 318，全部通过，约 6 分钟。e2e 未跑（本次改动只在 server 内部，不涉及 transport 与 EMQX 交互）。
 
-**仍未做**（候选，均需单独压测）：合并最新值与在线状态两个 Lua 为一次调用；InfluxDB 分块并行写；流里存原始字节代替 Base64、去掉 `attr.topic`；身份进程内短缓存（会推迟停用 / 重置密钥生效，涉及语义，未做）。断网补传在两项优化后未复测。
+**仍未做**（候选，均需单独压测）：优化后的拆分部署最大无损 QPS / TPS 尚未重测（所有者 2026-12-03 决定资源空闲时再测：从 10,000 条/秒起逐档提速至不守恒）；合并最新值与在线状态两个 Lua 为一次调用；InfluxDB 分块并行写；流里存原始字节代替 Base64、去掉 `attr.topic`；身份进程内短缓存（会推迟停用 / 重置密钥生效，涉及语义，未做）。断网补传在两项优化后未复测。
 
 结果目录（本地、未提交）：`results-perf-jfr`、`results-perf-lua-1`～`4`、`results-perf-id-1`～`2`。`ladder.py` 在 GBK 控制台打印 ✅ 时抛 `UnicodeEncodeError`，需设 `PYTHONIOENCODING=utf-8`（Lua 第 1、2 轮的汇总由 `ladder.py check` 补生成）。

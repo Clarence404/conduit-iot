@@ -109,4 +109,17 @@ class ShadowMessageParserTest {
     void propertyLongerThan64IsInvalid() {
         assertInvalid("{\"method\":\"ack\",\"version\":1,\"code\":1,\"property\":\"" + "p".repeat(65) + "\"}");
     }
+
+    @Test
+    void propertyMustBeAnIdentifier() {
+        // 与物模型标识同一规则 ^[A-Za-z][A-Za-z0-9_]{0,63}$：换行、回车、空格、数字开头、其他符号都不合法
+        assertInvalid("{\"method\":\"ack\",\"version\":1,\"code\":1,\"property\":\"power\\nLimit\"}");
+        assertInvalid("{\"method\":\"ack\",\"version\":1,\"code\":1,\"property\":\"powerLimit\\r\"}");
+        assertInvalid("{\"method\":\"ack\",\"version\":1,\"code\":1,\"property\":\"power Limit\"}");
+        assertInvalid("{\"method\":\"ack\",\"version\":1,\"code\":1,\"property\":\"1power\"}");
+        assertInvalid("{\"method\":\"ack\",\"version\":1,\"code\":1,\"property\":\"功率\"}");
+        assertInvalid("{\"method\":\"ack\",\"version\":1,\"code\":1,\"property\":\"p-1\"}");
+        assertThat(parse("{\"method\":\"ack\",\"version\":1,\"code\":1,\"property\":\"p" + "_".repeat(63) + "\"}")
+                .property()).hasSize(64);
+    }
 }

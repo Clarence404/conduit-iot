@@ -92,6 +92,8 @@ conduit/
 ├── deploy/
 │   ├── dev/                         开发环境包（deploy/dev）：compose、.env.example、EMQX 鉴权与 ACL 配置
 │   ├── standalone/                  独立部署包：extends 基础服务 + 应用服务，Dockerfile（预编译产物 / 源码两种来源）
+│   ├── split/                       拆分部署包：EMQX 主机与应用主机
+│   ├── distributed/                 三节点分布式部署包：VIP、EMQX 集群、Patroni、Redis 哨兵，check.py 状态脚本
 │   └── package.sh                   开发机打独立部署包 target/conduit-standalone-<短提交>.tar.gz
 ├── .dockerignore                    独立部署包镜像的构建上下文（仓库根目录）排除规则
 ├── docs/                            设备接入指南、待办清单、设计文档与实现计划
@@ -104,9 +106,13 @@ conduit/
 |---|---|---|---|---|
 | 独立部署（`deploy/standalone`） | 1 台 | 全部组件同机 | 演示、小规模私有部署 | 已实现 |
 | 拆分部署（`deploy/split`，见其 README） | 2 台 | EMQX 一台，其余一台 | 单套环境需要更多设备连接 | 已实现 |
-| 分布式部署 | 多台 | EMQX 集群、应用多实例、存储高可用 | 高可用与水平扩展 | 规划中（V0.8） |
+| 分布式部署（`deploy/distributed`，见其 README） | 3 台 | 每台同一份编排：VIP 入口（keepalived + HAProxy）、EMQX 集群、transport、server、web、Patroni PostgreSQL、Redis 哨兵；InfluxDB 只在节点 1 | 高可用与水平扩展（V0.8 第一步，Compose 版） | 已实现，未演练 |
 
-前两种使用同一代码、镜像与会话上限，都只有一个 EMQX 节点；容量与限制见 `CLAUDE.md`「部署形态」与「容量结论」。
+三种使用同一代码、镜像与会话上限；前两种都只有一个 EMQX 节点，容量与限制见 `CLAUDE.md`「部署形态」与「容量结论」。
+
+![Conduit 分布式部署：三台主机经 VIP 接入，EMQX 集群、Patroni 同步复制与 Redis 哨兵，InfluxDB 为节点 1 单点](docs/images/distributed-deployment.svg)
+
+分布式部署：三台主机运行同一份编排，任一台失效时除 InfluxDB（只在节点 1，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用。应用侧为多实例补了三项：数据重放任务存 PostgreSQL、任意实例可提交查询取消，平台吞吐改为全集群口径，多个 server 同时首次启动不再因唯一约束失败；另有两个缺省不启用的选项：总线复制确认 `conduit.bus.replica-acks`（至少一个 Redis 从库确认后 transport 才回 PUBACK）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`。目前只通过了配置渲染与各组件自带的配置检查，**三机部署、故障演练与 1 节点对 3 节点的吞吐对比尚未执行**；EMQX 5.10.5 社区许可对多节点集群的限制待所有者决定。步骤与通过标准见 `deploy/distributed/README.md`，设计见 [spec](docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md)，测试记录见 [测试报告](docs/test-reports/2026-12-03-distributed-deployment.md)。
 
 ## 部署：开发环境包与独立部署包
 
@@ -445,7 +451,7 @@ InfluxDB 3 Core 的写入响应不代表数据已落盘（`object_store` 的本�
 
 重放是幂等的：同设备同时间戳的数据点会被覆盖为相同值，最新值按时间戳比较、旧值不会盖掉新值。重放不更新在线状态，也不重复写死信，因此不会影响首页的在线数与死信统计；重放中被物模型拒绝的测点只计入 `conduit.pipeline.rejected_fields` 指标，并带 `source=replay` 标签（实时上报为 `source=live`），与实时上报的拒绝区分开；加上该标签会把原有的 `conduit.pipeline.rejected_fields` 序列一分为二，实时看板请固定 `source="live"`。不确定丢了哪一段时，直接重放最近一段即可，重复重放无害。
 
-接口为 `POST` / `GET` / `DELETE` `/api/v1/platform/telemetry/replay`，仅平台管理员可用，同一时刻只允许一个任务（已有任务运行中再次提交返回 409）。任务状态保存在 server 进程内存中，server 重启后状态丢失（重放本身也已中断）。
+接口为 `POST` / `GET` / `DELETE` `/api/v1/platform/telemetry/replay`，仅平台管理员可用，同一时刻只允许一个任务（已有任务运行中再次提交返回 409）。任务存在 PostgreSQL 表 `telemetry_replay_job` 中，任意 server 实例都能提交、查询、取消；某个 server 每 2 秒认领一次待执行的任务，执行者宕机或重启后，租约（30 秒）过期即由其他实例或重启后的自己从断点继续。提交后最多约 2 秒开始执行。
 
 ## 已知限制
 

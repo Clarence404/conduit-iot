@@ -1,6 +1,6 @@
 # 分布式部署（三节点）设计
 
-日期：2026-12-03　状态：已定稿（所有者 2026-12-03 批准；先实现，部署与演练待资源空闲时进行）
+日期：2026-12-03　状态：已实现、未演练（所有者 2026-12-03 批准；代码与部署包已完成并通过静态校验，三机部署、演练与吞吐对比待资源空闲时进行，见 `docs/test-reports/2026-12-03-distributed-deployment.md`、`docs/handoffs/2026-12-03-distributed-deployment-drill.md`）
 
 ## 1. 意图
 
@@ -101,15 +101,22 @@
 - 主库设 `min-replicas-to-write 1`、`min-replicas-max-lag 10`：没有从库在线时拒绝写入，宁可报错也不在只剩主库时接收数据。
 - **新增总线选项 `conduit.bus.replica-acks`**（默认 0，表示不等待，独立部署与拆分部署不受影响）。设为 1 时，`RedisStreamMessageBus` 每批 XADD 之后执行一次 `WAIT 1 <超时>`：确认至少 1 个从库收到才返回成功。transport 据此才回 PUBACK；没有确认时按写失败处理（不回 PUBACK，由 EMQX 重投）。超时默认 1 秒，可配置。
 - 原因：Redis 复制是异步的。主库收下 XADD、尚未传给从库就宕机时，哨兵提升的新主库里没有这批消息，而 transport 已经回了 PUBACK，这批消息就会静默丢失。这是反目标第 2 条。
-- 实现方式：在同一次 pipeline 的末尾追加 `WAIT`，与这批 XADD 走同一条连接，不增加往返；确认数不足时，这批已成功的条目一律按失败返回（EMQX 会重投，至多重复写入，符合至少一次）。
+- 实现方式：在同一次 pipeline 的末尾追加 `WAIT`，与这批 XADD 走同一条连接，不增加往返；确认数不足时，这批已成功的条目一律按失败返回（EMQX 会重投，至多重复写入，符合至少一次）。单条发布（含下行流）同样经 pipeline 专用连接发 XADD + WAIT，不阻塞共享连接上的其他命令（实现时补充）。
+- **已知语义**（实现时确认）：确认不足时这批消息其实已写入主库，transport 退避重试会再次 XADD；从库掉线期间流内可能出现重复条目。下游按设备 + ts 幂等覆盖，在线状态有 `since` 守护，不产生重复数据。
 - 下行流（server 写 `conduit:stream:down`）同样遵守该选项。死信流、身份缓存、在线状态、最新值、身份租约不等待复制：丢失这些只会造成短暂的重复或重新计算，不丢遥测。
 - 切换后的 `NOSCRIPT`：流水线每批先 `SCRIPT LOAD` 再 `EVALSHA`，新主库没有脚本缓存也能正常执行；transport 的租约脚本经 `DefaultRedisScript` 执行，会自动回退到 `EVAL`。实现时须用测试验证这两点。
+
+### 6.3a 整机断电的失联检测（实现时补充）
+- 整机断电时对端发不出 TCP RST，应用到失联主库的连接成为「黑洞」，在途请求会挂约 15 分钟，远超第 11 节的 30 秒标准。
+- Redis：新增配置 `conduit.redis.dead-peer-timeout`（conduit-common，默认不启用，现有部署行为不变；分布式部署设 10s）。启用后每条 Lettuce 连接管道最前端加一个 Netty 处理器：自上次收到字节后首次写出起，超时仍未收到任何字节即关闭连接，Lettuce 自动重连并重新向哨兵查主库；另开 TCP keepalive。取值须明显大于最长阻塞读（1 秒）。没有用 epoll 的 `TCP_USER_TIMEOUT`，因为引入 netty epoll 会改变所有部署的默认传输。Redis 连接超时设 3s。
+- JDBC：`connectTimeout=3&socketTimeout=60&tcpKeepAlive=true`；`socketTimeout` 同样作用于启动时的 Flyway，将来有超过 60 秒的迁移时需临时调大。
 
 ### 6.4 PostgreSQL（Patroni）
 - 镜像：在 `postgres` 16 官方镜像上安装 Patroni（etcd3 客户端），放在 `deploy/distributed/docker/patroni.Dockerfile`，版本固定。
 - `synchronous_mode: true`：至少一个同步从库确认后事务才提交，切换不丢已提交的数据（指令、用户、组织等）。三台挂一台时仍有一个同步从库。
 - Flyway 迁移由先启动的 server 执行；Flyway 自带的 PostgreSQL advisory lock 保证不并发执行，无需额外处理。
 - 应用只经 JDBC 多主机地址连主库；从库只做故障切换备用，不做读写分离（非目标）。
+- 旧主库重新加入（实现时补充）：pg_rewind 沿用超级用户；开启 `remove_data_directory_on_rewind_failure` 与 `remove_data_directory_on_diverged_timelines`，rewind 失败或时间线分叉时自动删本机数据目录并从新主库重新克隆，无需人工操作。
 
 ### 6.5 server 的多实例修正
 1. **数据重放任务存 PostgreSQL**（所有者要求）：
@@ -152,7 +159,7 @@
 
 ## 8. 架构同步
 
-需更新：`README.md` 部署形态与架构说明、`docs/images/architecture.svg`（标注分布式形态的拓扑或新增一张分布式部署图）、`CLAUDE.md` 1.2「部署形态」与第 4 节决定记录、`docs/roadmap-saas.md` V0.8（分布式部署已落地 Compose 版、InfluxDB 高可用不做）。模块依赖图不变。
+需更新：`README.md` 部署形态与架构说明、`docs/images/architecture.svg`（标注分布式形态的拓扑或新增一张分布式部署图；实施时选择新增 `docs/images/distributed-deployment.svg`，`architecture.svg` 描述的逻辑数据流不变）、`CLAUDE.md` 1.2「部署形态」与第 4 节决定记录、`docs/roadmap-saas.md` V0.8（分布式部署已落地 Compose 版、InfluxDB 高可用不做）。模块依赖图不变。
 
 ## 9. 留给实现者的事
 

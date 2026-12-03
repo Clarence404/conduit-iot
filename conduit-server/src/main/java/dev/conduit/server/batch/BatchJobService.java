@@ -10,6 +10,7 @@ import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.batch.BatchJobDtos.BatchItemView;
 import dev.conduit.server.batch.BatchJobDtos.BatchJobView;
 import dev.conduit.server.batch.BatchJobDtos.Counts;
+import dev.conduit.server.batch.BatchJobDtos.ThresholdSample;
 import dev.conduit.server.batch.BatchJobDtos.CreateBatchJobRequest;
 import dev.conduit.server.batch.BatchJobDtos.DeviceBrief;
 import dev.conduit.server.batch.BatchJobDtos.PreviewRequest;
@@ -455,6 +456,9 @@ public class BatchJobService {
     private BatchJobView view(BatchJob j, String productName) {
         Set<String> permissions = AuthorizationContext.current() == null ? null
                 : batchPermissions(AuthorizationContext.permissions(j.getScopeProjectId(), j.getScopeSiteId()));
+        // 只在灰度暂停时统计「等上线」台数，避免列表每行多一次查询
+        int waitingOnline = j.getState() == BatchJobState.PAUSED && j.getPauseReason() == PauseReason.CANARY
+                ? items.countWaitingOnline(j.getId()) : 0;
         return new BatchJobView(j.getId(), j.getName(), name(j.getType()), j.getProductKey(), productName,
                 j.getTarget(), j.getPayload(), j.getRate(), j.getMaxInFlight(), j.getCanarySize(),
                 j.getFailureThreshold(), j.getMinSamplesForThreshold(), j.getDeadline(), j.getTrackingUntil(),
@@ -462,7 +466,20 @@ public class BatchJobService {
                 new Counts(j.getTotal(), j.getPendingCount(), j.getRunningCount(), j.getSucceededCount(),
                         j.getFailedCount(), j.getSkippedCount(), j.getUnknownCount()),
                 j.getCreatedByName(), Boolean.TRUE.equals(j.getImpersonated()), j.getResumedByName(),
-                j.getResumedAt(), j.getCreatedAt(), j.getStartedAt(), j.getFinishedAt(), permissions);
+                j.getResumedAt(), j.getCreatedAt(), j.getStartedAt(), j.getFinishedAt(), waitingOnline,
+                thresholdSample(j), permissions);
+    }
+
+    /** 与执行器阈值判断相同的样本：累计数减去上次继续时的基线，各项不小于 0。 */
+    static ThresholdSample thresholdSample(BatchJob j) {
+        int succeeded = Math.max(nz(j.getSucceededCount()) - nz(j.getThresholdBaseSucceeded()), 0);
+        int failed = Math.max(nz(j.getFailedCount()) - nz(j.getThresholdBaseFailed()), 0);
+        int unknown = Math.max(nz(j.getUnknownCount()) - nz(j.getThresholdBaseUnknown()), 0);
+        return new ThresholdSample(succeeded + failed + unknown, failed);
+    }
+
+    private static int nz(Integer v) {
+        return v == null ? 0 : v;
     }
 
     private static Set<String> batchPermissions(Set<String> all) {

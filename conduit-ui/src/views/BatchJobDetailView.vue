@@ -22,6 +22,7 @@ import {
   JOB_TYPE_LABELS,
   jobStateMeta,
   pauseExplain,
+  sampleRate,
   payloadSummary,
   targetSummary,
 } from '@/utils/batchJob'
@@ -56,6 +57,8 @@ const { items, total, page, size, loading, loaded, failed, load: loadItems, onSi
 const meta = computed(() => (job.value ? jobStateMeta(job.value.state, job.value.pauseReason) : null))
 const explain = computed(() => (job.value ? pauseExplain(job.value) : ''))
 const rate = computed(() => (job.value ? failureRate(job.value.counts) : null))
+/** 本阶段（上次继续之后）的失败率：服务端按它判断是否超阈值 */
+const stageRate = computed(() => (job.value ? sampleRate(job.value.thresholdSample) : null))
 const manageable = computed(() => (job.value ? canControl(job.value) : false))
 const final = computed(() => (job.value ? isJobFinal(job.value.state) : false))
 const canRetry = computed(() => manageable.value && job.value !== null && job.value.counts.failed + job.value.counts.unknown > 0)
@@ -216,7 +219,9 @@ defineExpose({ stateFilter, search })
         <h3 class="section-title">进度</h3>
         <BatchProgress :counts="job.counts" show-legend />
         <p class="cd-muted rate">
-          共 {{ job.counts.total }} 台 · 失败率 <span data-test="failure-rate">{{ rate === null ? '—' : `${rate}%` }}</span>（阈值 {{ job.failureThreshold }}%，已结束不足 {{ job.minSamplesForThreshold }} 台时不判断）
+          共 {{ job.counts.total }} 台 · 累计失败率 <span data-test="failure-rate">{{ rate === null ? '—' : `${rate}%` }}</span>
+          · 本阶段失败率（上次继续后，用于判断阈值）<span data-test="stage-rate">{{ stageRate === null ? '—' : `${stageRate}%` }}</span>
+          （阈值 {{ job.failureThreshold }}%，已结束不足 {{ job.minSamplesForThreshold }} 台时不判断）
         </p>
       </div>
 

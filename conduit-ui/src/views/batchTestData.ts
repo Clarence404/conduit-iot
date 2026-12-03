@@ -8,7 +8,7 @@ export function counts(patch: Partial<BatchCounts> = {}): BatchCounts {
 
 /** 任务夹具：默认是一个运行中的「设期望值」任务 */
 export function job(patch: Partial<BatchJobView> = {}): BatchJobView {
-  return {
+  const base: BatchJobView = {
     id: 7,
     name: '逆变器限值 80%',
     type: 'SET_DESIRED',
@@ -33,9 +33,17 @@ export function job(patch: Partial<BatchJobView> = {}): BatchJobView {
     createdAt: '2026-12-03T08:00:00Z',
     startedAt: '2026-12-03T08:00:01Z',
     finishedAt: null,
+    waitingOnline: 0,
+    thresholdSample: { finished: 0, failed: 0 },
     permissions: null,
     ...patch,
   }
+  // 阈值样本默认等于累计数（从未继续过）；测试要模拟继续过的任务时显式传入
+  if (!patch.thresholdSample) {
+    const c = base.counts
+    base.thresholdSample = { finished: c.succeeded + c.failed + c.unknown, failed: c.failed }
+  }
+  return base
 }
 
 /** 设备明细夹具 */

@@ -57,10 +57,22 @@ public final class BatchJobDtos {
     }
 
     /**
+     * 失败率阈值判断所用的样本，与执行器 {@code BatchJobRound.thresholdExceeded} 同一口径：只统计上次「继续」之后
+     * 结束的设备（累计数减去基线，各项不小于 0）。
+     *
+     * @param finished 样本中的结束台数（成功 + 失败 + 结果未知，跳过不计）
+     * @param failed   样本中的失败台数；失败率 = failed / finished
+     */
+    public record ThresholdSample(int finished, int failed) {
+    }
+
+    /**
      * 任务视图。
      *
      * @param target      圈选条件快照（type 与对象 id / 编码 / 名称），仅展示
      * @param payload     规范化后的载荷
+     * @param waitingOnline 灰度暂停时首批中「等上线」且未结束的台数（其余状态为 0）；这些设备在 running 中，不计入 pending
+     * @param thresholdSample 阈值判断样本（上次继续之后），见 {@link ThresholdSample}
      * @param permissions enforce 授权模式下调用者对该任务范围持有的 batch.* 权限（界面据此显示控制按钮）；shadow 模式为 null
      */
     public record BatchJobView(long id, String name, String type, String productKey, String productName,
@@ -69,7 +81,8 @@ public final class BatchJobDtos {
                                OffsetDateTime trackingUntil, String state, String pauseReason, Counts counts,
                                String createdByName, boolean impersonated, String resumedByName,
                                OffsetDateTime resumedAt, OffsetDateTime createdAt, OffsetDateTime startedAt,
-                               OffsetDateTime finishedAt, Set<String> permissions) {
+                               OffsetDateTime finishedAt, int waitingOnline, ThresholdSample thresholdSample,
+                               Set<String> permissions) {
     }
 
     /**

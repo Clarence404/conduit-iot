@@ -9,6 +9,7 @@ import type {
   BatchJobType,
   BatchJobView,
   BatchPauseReason,
+  BatchThresholdSample,
   ServiceView,
 } from '@/api/types'
 import type { TagType } from './commandStatus'
@@ -112,7 +113,7 @@ export function itemReasonText(reason: string | null, detail?: string | null): s
 /** 接口错误码的中文；没有映射时调用方退回服务端的 detail */
 const ERROR_MESSAGES: Record<string, string> = {
   NO_TARGET_DEVICES: '所选范围内没有可执行的启用设备',
-  TOO_MANY_TARGETS: '目标设备超过 1 万台，请缩小范围后分批执行',
+  TOO_MANY_TARGETS: '目标设备数超过单个任务的上限，请缩小范围后分批执行',
   TOO_MANY_ACTIVE_JOBS: '进行中（含已暂停）的批量任务已达上限，请先完成或取消其他任务',
   JOB_STATE_CONFLICT: '任务状态已变化，请刷新后再操作',
   SERVICE_NOT_FOUND: '所选服务不存在或已被删除',
@@ -146,6 +147,11 @@ export function failureRate(c: BatchCounts): number | null {
   return done > 0 ? Math.round((c.failed / done) * 1000) / 10 : null
 }
 
+/** 阈值判断样本的失败率（失败 / 结束，保留 1 位）；样本为空时为 null */
+export function sampleRate(s: BatchThresholdSample): number | null {
+  return s.finished > 0 ? Math.round((s.failed / s.finished) * 1000) / 10 : null
+}
+
 /** 进度条的一段 */
 export interface ProgressSegment {
   key: 'succeeded' | 'failed' | 'unknown' | 'skipped'
@@ -168,19 +174,23 @@ export function progressSegments(c: BatchCounts): ProgressSegment[] {
 
 /**
  * 灰度暂停的说明：首批 N 台已完成：成功 x、失败 y，确认后继续剩余 M 台。
- * @param waitingOffline 首批中离线等待的台数，大于 0 时另注明
+ * 首批中「等上线」的设备处于执行中，既不在已完成里也不在剩余（待执行）里，只在 waitingOnline > 0 时另行注明。
  */
-export function canaryPauseText(job: Pick<BatchJobView, 'canarySize' | 'counts'>, waitingOffline = 0): string {
+export function canaryPauseText(job: Pick<BatchJobView, 'canarySize' | 'counts' | 'waitingOnline'>): string {
   const c = job.counts
   let text = `首批 ${job.canarySize} 台已完成：成功 ${c.succeeded}、失败 ${c.failed}，确认后继续剩余 ${c.pending} 台`
-  if (waitingOffline > 0) text += `（首批中 ${waitingOffline} 台离线，结果待上线后更新）`
+  if (job.waitingOnline > 0) text += `（首批中 ${job.waitingOnline} 台离线，结果待上线后更新）`
   return text
 }
 
-/** 阈值暂停的说明：失败率与阈值 */
-export function thresholdPauseText(job: Pick<BatchJobView, 'failureThreshold' | 'counts'>): string {
-  const rate = failureRate(job.counts)
-  return `失败率 ${rate ?? '—'}% 超过阈值 ${job.failureThreshold}%，已自动暂停；可确认后继续，或取消任务`
+/**
+ * 阈值暂停的说明：用服务端判断暂停所用的样本（上次继续之后结束的设备）算失败率，并写明样本台数，
+ * 避免与累计失败率混淆。
+ */
+export function thresholdPauseText(job: Pick<BatchJobView, 'failureThreshold' | 'thresholdSample'>): string {
+  const s = job.thresholdSample
+  const rate = sampleRate(s)
+  return `失败率 ${rate ?? '—'}%（统计自上次继续后已结束的 ${s.finished} 台，失败 ${s.failed} 台）超过阈值 ${job.failureThreshold}%，已自动暂停；可确认后继续，或取消任务`
 }
 
 /** 暂停原因的完整说明；非暂停状态为空串 */

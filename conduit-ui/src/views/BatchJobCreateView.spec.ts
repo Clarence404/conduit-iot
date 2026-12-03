@@ -138,7 +138,7 @@ describe('BatchJobCreateView', () => {
   it('shows preview error codes in Chinese and blocks the next step', async () => {
     vi.mocked(batchJobApi.preview).mockRejectedValue(apiError(400, 'TOO_MANY_TARGETS', 'x'))
     const { wrapper } = await mountView()
-    expect(wrapper.find('[data-test="preview-error"]').text()).toContain('超过 1 万台')
+    expect(wrapper.find('[data-test="preview-error"]').text()).toContain('超过单个任务的上限')
     expect(wrapper.find('[data-test="next"]').attributes('disabled')).toBeDefined()
   })
 
@@ -173,6 +173,43 @@ describe('BatchJobCreateView', () => {
     await settle()
     expect(vm.step).toBe(2)
     expect(wrapper.find('[data-test="canary-size"]').text()).toContain('13 台')
+  })
+
+  it('treats a canary not smaller than the device count as no canary and says so', async () => {
+    vi.mocked(batchJobApi.preview).mockResolvedValue({ count: 1, sample: [{ deviceKey: 'dk1', name: '1号逆变器', online: true }] })
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    vm.desiredSel = { powerLimit: true }
+    vm.desiredVals = { powerLimit: 80 }
+    await settle()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    vm.canaryChoice = '5'
+    await settle()
+    expect(wrapper.find('[data-test="canary-ignored"]').exists()).toBe(true)
+    await wrapper.find('[data-test="submit"]').trigger('click')
+    await settle()
+    expect(batchJobApi.create).toHaveBeenCalledWith(expect.objectContaining({ canarySize: 0 }))
+  })
+
+  it('pages through all products', async () => {
+    const mk = (n: number) => ({ productKey: `p${n}`, name: `产品${n}`, description: null, codec: 'standard-json', propertyCount: 0, deviceCount: 0, onlineCount: 0, createdAt: '2026-12-01T00:00:00Z' })
+    vi.mocked(productApi.list)
+      .mockResolvedValueOnce({ items: Array.from({ length: 100 }, (_, i) => mk(i)), total: 130, page: 1, size: 100 })
+      .mockResolvedValueOnce({ items: Array.from({ length: 30 }, (_, i) => mk(100 + i)), total: 130, page: 2, size: 100 })
+    await mountView('/batch-jobs/new')
+    expect(productApi.list).toHaveBeenCalledWith(1, 100)
+    expect(productApi.list).toHaveBeenCalledWith(2, 100)
+  })
+
+  it('lists properties dropped from the prefill because they are no longer writable', async () => {
+    vi.mocked(batchJobApi.get).mockResolvedValue(job({ id: 7, payload: { desired: { powerLimit: 80, oldProp: 1 } } }))
+    const { wrapper, vm } = await mountView('/batch-jobs/new?fromJobId=7')
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-test="dropped-props"]').text()).toContain('oldProp')
+    expect(wrapper.find('[data-test="dropped-props"]').text()).not.toContain('powerLimit')
+    expect(vm.desiredSel).toEqual({ powerLimit: true })
+    expect(vm.desiredVals).toEqual({ powerLimit: 80 })
   })
 
   it('asks for confirmation with the key points and creates the job', async () => {

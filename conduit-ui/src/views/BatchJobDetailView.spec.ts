@@ -95,6 +95,43 @@ describe('BatchJobDetailView', () => {
     expect(wrapper.find('[data-test="cancel"]').exists()).toBe(true)
   })
 
+  it('notes first-batch devices that are offline without counting them as done or remaining', async () => {
+    vi.mocked(batchJobApi.get).mockResolvedValue(
+      job({ state: 'PAUSED', pauseReason: 'CANARY', canarySize: 10, waitingOnline: 3, counts: counts({ pending: 90, running: 3, succeeded: 5, failed: 2 }) }),
+    )
+    const { wrapper } = await mountView()
+    const text = wrapper.find('[data-test="pause-explain"]').text()
+    expect(text).toContain('成功 5、失败 2，确认后继续剩余 90 台')
+    expect(text).toContain('首批中 3 台离线，结果待上线后更新')
+  })
+
+  it('omits the offline note when no first-batch device is waiting', async () => {
+    vi.mocked(batchJobApi.get).mockResolvedValue(
+      job({ state: 'PAUSED', pauseReason: 'CANARY', canarySize: 10, waitingOnline: 0, counts: counts({ pending: 90, succeeded: 8, failed: 2 }) }),
+    )
+    const { wrapper } = await mountView()
+    expect(wrapper.find('[data-test="pause-explain"]').text()).not.toContain('离线')
+  })
+
+  it('explains a threshold pause with the server sample since the last resume, not the cumulative rate', async () => {
+    vi.mocked(batchJobApi.get).mockResolvedValue(
+      job({
+        state: 'PAUSED',
+        pauseReason: 'THRESHOLD',
+        failureThreshold: 20,
+        counts: counts({ pending: 30, succeeded: 58, failed: 12 }),
+        thresholdSample: { finished: 10, failed: 4 },
+      }),
+    )
+    const { wrapper } = await mountView()
+    const text = wrapper.find('[data-test="pause-explain"]').text()
+    expect(text).toContain('失败率 40%')
+    expect(text).toContain('已结束的 10 台')
+    expect(text).not.toContain('17.1%')
+    expect(wrapper.find('[data-test="stage-rate"]').text()).toBe('40%')
+    expect(wrapper.find('[data-test="failure-rate"]').text()).toBe('17.1%')
+  })
+
   it('cancel confirmation says dispatched devices are not revoked', async () => {
     vi.mocked(batchJobApi.cancel).mockResolvedValue(job({ state: 'CANCELLED' }))
     const { wrapper } = await mountView()

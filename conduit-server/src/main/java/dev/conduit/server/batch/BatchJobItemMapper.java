@@ -56,6 +56,11 @@ public interface BatchJobItemMapper extends BaseMapper<BatchJobItem> {
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
     List<BatchJobItem> selectDue(@Param("jobId") long jobId, @Param("now") OffsetDateTime now, @Param("limit") int limit);
 
+    /** 「等上线」且尚未结束的设备数（RUNNING 且 waiting_online）：界面在灰度暂停时提示首批中有多少台离线。 */
+    @Select("select count(*) from batch_job_item where job_id = #{jobId} and state = 'RUNNING' and waiting_online")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+    int countWaitingOnline(@Param("jobId") long jobId);
+
     /** 在途设备数：已下发、设备在线、等结果（RUNNING 且不是「等上线」，含尚未回写 ref_id 的）。 */
     @Select("select count(*) from batch_job_item where job_id = #{jobId} and state = 'RUNNING' and not waiting_online")
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)

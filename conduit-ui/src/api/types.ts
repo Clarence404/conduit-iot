@@ -579,7 +579,17 @@ export interface BatchJobView {
   createdAt: string
   startedAt: string | null
   finishedAt: string | null
+  /** 灰度暂停时首批中「等上线」且未结束的台数（其余状态为 0）；这些设备在 running 中，不计入 pending */
+  waitingOnline: number
+  /** 阈值判断样本：与服务端同一口径，只含上次「继续」之后结束的设备 */
+  thresholdSample: BatchThresholdSample
   permissions?: string[] | null
+}
+
+/** 阈值判断样本：finished 为成功 + 失败 + 结果未知，failed 为其中失败数 */
+export interface BatchThresholdSample {
+  finished: number
+  failed: number
 }
 
 /** 设备执行记录；refId 为指令 id（INVOKE_SERVICE）或影子版本（SET_DESIRED） */

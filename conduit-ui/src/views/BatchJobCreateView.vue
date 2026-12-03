@@ -50,6 +50,19 @@ const step = ref(0)
 
 /* ---------- 第 1 步：选设备 ---------- */
 
+/** 每页取的产品数（接口上限 100） */
+const PRODUCT_PAGE = 100
+
+/** 翻页取全部产品，避免超过 100 个时下拉里静默缺项 */
+async function loadAllProducts(): Promise<ProductView[]> {
+  const all: ProductView[] = []
+  for (let page = 1; ; page++) {
+    const res = await productApi.list(page, PRODUCT_PAGE)
+    all.push(...res.items)
+    if (res.items.length === 0 || all.length >= res.total) return all
+  }
+}
+
 const products = ref<ProductView[]>([])
 const productKey = ref('')
 const scopeKind = ref<ScopeKind>('all')
@@ -131,7 +144,9 @@ const serviceId = ref('')
 const serviceVals = ref<Record<string, unknown>>({})
 const modelLoading = ref(false)
 const modelSeq = createRequestSeq()
-/** 从来源任务带来的内容；物模型加载完成后补全默认选中项，不覆盖它 */
+/** 来源任务里要设置的属性标识；物模型加载后与当前可写属性比对，不再可写的被剔除并提示 */
+let prefillKeys: string[] = []
+const droppedProps = ref<string[]>([])
 
 const currentService = computed(() => services.value.find((s) => s.identifier === serviceId.value) ?? null)
 
@@ -193,6 +208,7 @@ async function loadModel() {
     if (!modelSeq.isLatest(id)) return
     properties.value = props.filter((p) => p.writable)
     services.value = svcs
+    pruneDropped()
     if (!svcs.some((s) => s.identifier === serviceId.value)) {
       serviceId.value = svcs[0]?.identifier ?? ''
       serviceVals.value = {}
@@ -204,6 +220,22 @@ async function loadModel() {
   }
 }
 
+/**
+ * 剔除来源任务中已不可写（或已删除）的属性：从勾选与取值里去掉，并记下标识供页面提示。
+ * 只在从来源任务预填后的第一次物模型加载时生效。
+ */
+function pruneDropped() {
+  if (prefillKeys.length === 0) return
+  const writable = new Set(properties.value.map((p) => p.identifier))
+  const dropped = prefillKeys.filter((k) => !writable.has(k))
+  prefillKeys = []
+  droppedProps.value = dropped
+  for (const k of dropped) {
+    delete desiredSel.value[k]
+    delete desiredVals.value[k]
+  }
+}
+
 /** 用户换服务：清空参数，避免把上一个服务的同名参数带过去 */
 function onServiceChange() {
   serviceVals.value = {}
@@ -211,6 +243,8 @@ function onServiceChange() {
 
 /** 用户换产品：已填内容属于旧产品，全部清空 */
 function onProductChange() {
+  prefillKeys = []
+  droppedProps.value = []
   desiredSel.value = {}
   desiredVals.value = {}
   serviceId.value = ''
@@ -231,12 +265,16 @@ let nameTouched = false
 const submitting = ref(false)
 const submitError = ref('')
 
-/** 灰度首批台数：按比例换算（向上取整、至少 1 台），自定义台数不超过总数；不灰度为 0 */
-const canarySize = computed(() => {
+/** 所选灰度换算出的首批台数（未做「不小于总数」处理）：按比例向上取整、至少 1 台；不灰度为 0 */
+const rawCanary = computed(() => {
   if (canaryChoice.value === 'none') return 0
-  if (canaryChoice.value === 'custom') return Math.max(0, Math.min(canaryCustom.value || 0, count.value))
+  if (canaryChoice.value === 'custom') return Math.max(0, canaryCustom.value || 0)
   return canarySizeFor(count.value, Number(canaryChoice.value))
 })
+/** 首批不少于设备总数时灰度没有意义（暂停时已无剩余设备），按不灰度处理并提示 */
+const canaryIgnored = computed(() => rawCanary.value > 0 && rawCanary.value >= count.value)
+/** 实际提交的灰度首批台数 */
+const canarySize = computed(() => (canaryIgnored.value ? 0 : rawCanary.value))
 
 const autoName = computed(() => defaultJobName(jobType.value, contentText.value, scopeLabel.value, count.value))
 watch(
@@ -309,6 +347,7 @@ function next() {
 
 /** 把来源任务的类型、载荷与执行参数复制进表单（目标另由 fromJob 决定；灰度不沿用，失败设备重跑一般不需要） */
 function applyFromJob(source: BatchJobView) {
+  prefillKeys = source.type === 'SET_DESIRED' ? Object.keys(source.payload?.desired ?? {}) : []
   productKey.value = source.productKey
   jobType.value = source.type
   rate.value = source.rate
@@ -331,7 +370,7 @@ onMounted(async () => {
   const queryProduct = route.query.productKey
   const fromId = Number(route.query.fromJobId)
   const loads: Promise<unknown>[] = [
-    productApi.list(1, 100).then((r) => (products.value = r.items)),
+    loadAllProducts().then((all) => (products.value = all)),
     projectApi.list().then((r) => (projects.value = r)),
     siteApi.list().then((r) => (sites.value = r)),
     assetApi.list().then((r) => (assets.value = r)),
@@ -445,6 +484,15 @@ defineExpose({
             </el-form-item>
 
             <template v-if="jobType === 'SET_DESIRED'">
+              <el-alert
+                v-if="droppedProps.length > 0"
+                data-test="dropped-props"
+                type="warning"
+                show-icon
+                :closable="false"
+                :title="`来源任务中的以下属性已不可写或已删除，未带入：${droppedProps.join('、')}`"
+                class="alert"
+              />
               <el-empty v-if="!modelLoading && properties.length === 0" description="该产品没有可写属性，先在物模型中把属性设为可写" :image-size="64" />
               <el-form-item
                 v-for="p in properties"
@@ -503,6 +551,9 @@ defineExpose({
               <span data-test="canary-size" class="cd-muted hint">
                 {{ canarySize > 0 ? `首批 ${canarySize} 台，完成后暂停等你确认` : '连续执行，不暂停' }}
               </span>
+              <p v-if="canaryIgnored" data-test="canary-ignored" class="cd-muted note-inline">
+                首批台数不小于设备总数（{{ count }} 台），灰度没有意义，已按不灰度处理。
+              </p>
             </el-form-item>
             <el-form-item label="失败率阈值">
               <el-input-number v-model="threshold" :min="0" :max="100" controls-position="right" />
@@ -559,6 +610,10 @@ defineExpose({
 }
 .hint {
   margin-left: 8px;
+}
+.note-inline {
+  margin: 4px 0 0;
+  width: 100%;
 }
 .note {
   margin: 0 0 var(--cd-space-2) 100px;

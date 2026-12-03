@@ -37,8 +37,8 @@
 
 ## 3. 约束
 
-- 只有三台本地 VM：128（Ubuntu，只能经 Docker API 操作，没有 SSH；常驻所有者在用的 AcuCloud 服务与拆分部署的 `conduit-emqx`）、129（Rocky，压测机）、130（Alpine，所有者的 mall 高可用实验机）。部署包本身不写死任何主机，这三台只是首次试用的环境。
-- 128 上已有容器占用 5432、6379 等常见端口，所有对外端口都必须能在 `.env` 中改。
+- 只有三台本地 VM：主机 A（只能经 Docker API 操作，没有 SSH；常驻所有者的其他服务与拆分部署的 `conduit-emqx`）、主机 B（压测机）、主机 C（所有者的另一个高可用实验机）。部署包本身不写死任何主机，这三台只是首次试用的环境。
+- 主机 A 上已有容器占用 5432、6379 等常见端口，所有对外端口都必须能在 `.env` 中改。
 - 多数派：etcd、Redis 哨兵、EMQX 都要过半数存活才能选主，三台挂一台时仍有多数，挂两台时不保证可用（这是三节点的上限，写进 README）。
 - 仓库公开：文档与示例不写 IP、主机名、口令。
 - 三台主机须时钟同步（chrony / NTP）：在线状态按 EMQX 节点时钟比较 `eventTime >= since`，节点间时钟偏差会导致上下线误判。
@@ -48,9 +48,9 @@
 
 | 方案 | 做法 | 取舍 |
 |---|---|---|
-| **A. 每台一套 Compose（选定）** | 三台用同一份编排文件、各自 `docker compose up`；有状态组件靠自身复制（Patroni、Redis 哨兵、EMQX 集群）；入口为 HAProxy + keepalived 虚拟 IP | 与现有部署包一脉相承，经 Docker API 也能在 128 上操作；代价是每台都多跑 etcd、Patroni、哨兵、HAProxy、keepalived |
+| **A. 每台一套 Compose（选定）** | 三台用同一份编排文件、各自 `docker compose up`；有状态组件靠自身复制（Patroni、Redis 哨兵、EMQX 集群）；入口为 HAProxy + keepalived 虚拟 IP | 与现有部署包一脉相承，经 Docker API 也能在主机 A 上操作；代价是每台都多跑 etcd、Patroni、哨兵、HAProxy、keepalived |
 | B. Docker Swarm | 无状态服务交给 Swarm 调度 | 有状态组件仍要固定节点、自己复制，Swarm 的主要好处用不上；入口仍需虚拟 IP；不能复用 `extends` |
-| C. k3s + Helm | 与路线图 V0.8 一致，有现成 operator | 128 没有 SSH，装不了 k3s；比 A 重得多；留到真正做 V0.8 云原生时 |
+| C. k3s + Helm | 与路线图 V0.8 一致，有现成 operator | 主机 A 没有 SSH，装不了 k3s；比 A 重得多；留到真正做 V0.8 云原生时 |
 
 ## 5. 拓扑
 
@@ -132,13 +132,13 @@
 
 ### 6.6 HAProxy 与 keepalived
 - HAProxy 官方镜像，配置模板按 `.env` 渲染三个后端。健康检查：EMQX 走 TCP；server 走已有的 `/actuator/health/liveness`（`management.endpoint.health.probes.enabled` 已开启，只含应用自身存活，**不含 Redis 与数据库**）；web 走 HTTP 200。原因：现有 `/actuator/health` 包含 Redis 与数据库检查，Redis 切换的几秒里三个 server 会同时变 DOWN、被 HAProxy 全部摘掉，鉴权回调随之失败，正在重连的设备被拒。
-- keepalived 以 `network_mode: host` 与 `NET_ADMIN` 运行，VRRP 单播（不依赖组播），对端为另外两台地址；检查本机 HAProxy 是否存活，不存活即降低优先级让出 VIP。VIP、网卡名、`virtual_router_id`、VRRP 口令都在 `.env` 中配置；主机上已有其他 keepalived（如 130 的实验）时，换一个 `virtual_router_id` 即可并存。
+- keepalived 以 `network_mode: host` 与 `NET_ADMIN` 运行，VRRP 单播（不依赖组播），对端为另外两台地址；检查本机 HAProxy 是否存活，不存活即降低优先级让出 VIP。VIP、网卡名、`virtual_router_id`、VRRP 口令都在 `.env` 中配置；主机上已有其他 keepalived（如主机 C 的实验）时，换一个 `virtual_router_id` 即可并存。
 
 ### 6.7 编排文件
 - `deploy/distributed/docker-compose.yml`：项目名 `conduit-dist`，数据卷以此为前缀。**容器名统一改为 `conduit-dist-*` 前缀**（覆盖 `extends` 带来的固定名，如 `conduit-dist-emqx`、`conduit-dist-server`），以便与拆分部署的 `conduit-emqx` 等在同一台主机上并存（设计者决定；CLAUDE.md「容器名」一节补充这一例外）。
 - 应用服务以 `extends` 复用 `deploy/standalone/docker-compose.yml` 的定义（镜像、内存上限、JVM 参数），只覆盖连接地址与依赖。
 - 节点 1 专属的服务（InfluxDB、Mailpit、模拟器、观测栈）放在 profile `node1` 中，节点 1 启动时加 `--profile node1`。
-- 所有端口经 `.env` 配置，避开 128 已占用的端口。`.env.example` 写清每个变量，不含真实地址与口令。
+- 所有端口经 `.env` 配置，避开主机 A 已占用的端口。`.env.example` 写清每个变量，不含真实地址与口令。
 
 ## 7. 演示与验证
 
@@ -179,7 +179,7 @@
 6. web 的 API 上游改为环境变量渲染，缺省值不变。
 7. HAProxy 对 server 的健康检查用不含 Redis 与数据库的 liveness 组。
 8. 吞吐对比时设备直连三个 EMQX，发压机不当集群节点。
-9. 节点 1（InfluxDB 与演示服务所在）用哪台、哪台当发压机、128 / 130 上的其他服务停不停，都在试用时按当时资源定，部署包不写死。
+9. 节点 1（InfluxDB 与演示服务所在）用哪台、哪台当发压机、主机 A / C 上的其他服务停不停，都在试用时按当时资源定，部署包不写死。
 
 ## 11. 演练的通过标准
 

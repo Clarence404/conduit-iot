@@ -18,7 +18,7 @@
 - 所有对外端口经 `.env` 配置；文档与示例中不写 IP、主机名、口令（仓库公开）。
 - 会话上限沿用：队列 5 万、信箱 10000、开启强杀、堆 256MB；zone `transport` 单连接队列 6 万、信箱 20 万；K 缺省 16。
 - 每个类写中文 Javadoc，重点方法写注释；日志不记口令、token、payload；后台线程不用全局 `@EnableScheduling`，按现有守护线程模式实现（参照 `ThroughputSampler`、`CommandSweeper`）。
-- TDD：先写失败测试；集成测试用 Testcontainers（经 `ci129.py` 在测试机上跑）。
+- TDD：先写失败测试；集成测试用 Testcontainers（经远程 CI 脚本在测试机上跑）。
 - 提交信息用 Conventional Commits，不加任何 AI 署名行。
 - 演练通过标准（spec 第 11 节）：VIP 5 秒内漂移；PostgreSQL / Redis 30 秒内自动切换；设备 60 秒内重连；带 `id` 设备零丢失。
 
@@ -50,7 +50,7 @@
   - `publishBatchFailsWhenReplicaAckMissing`：对一个没有从库的单独 Redis，replicaAcks=1、超时 200ms，publish 2 条 → 2 个 failed，失败信息含 `replica ack 0/1`。
   - `zeroReplicaAcksSendsNoWait`：replicaAcks=0，对无从库的 Redis publish → 全部 ok，且 `INFO commandstats` 中没有 `cmdstat_wait`。
   - `downlinkPublishThrowsWhenReplicaAckMissing`：同上条件下 `RedisDownlinkBus.publish` 抛 `IllegalStateException`。
-- [ ] **Step 2: 运行确认失败**：`python ci129.py "-B verify -pl conduit-common -am -Dit.test=RedisReplicaAckIT -Dtest=NoUnit -Dsurefire.failIfNoSpecifiedTests=false"`，预期编译失败或断言失败。
+- [ ] **Step 2: 运行确认失败**：`python <CI 脚本> "-B verify -pl conduit-common -am -Dit.test=RedisReplicaAckIT -Dtest=NoUnit -Dsurefire.failIfNoSpecifiedTests=false"`，预期编译失败或断言失败。
 - [ ] **Step 3: 实现**：按上面的 Interfaces 修改属性与两个总线类；`MessageBusPropertiesTest`（若存在）补缺省值断言。
 - [ ] **Step 4: 运行通过**：同 Step 2 的命令，再加 `-Dit.test='RedisReplicaAckIT,RedisStreamMessageBusIT*,RedisDownlinkBus*IT'` 确认原有测试不回归。
 - [ ] **Step 5: Commit** `feat(bus): 可选的复制确认 replica-acks，确认不足按写失败处理`
@@ -81,7 +81,7 @@
   - `ReplayJobStoreIT`：`secondRunningInsertIsRejected`；`onlyOneOfTwoClaimersGetsTheLease`（两个 owner 并发 claim，恰好一个 present）；`expiredLeaseIsClaimableByAnother`；`renewByNonOwnerFails`；`saveProgressAfterLosingLeaseReturnsFalseAndDoesNotCount`。
   - `ReplayRunnerIT`（Redis 流中预置 1,200 条属性消息，lease 2s、heartbeat 500ms、poll 200ms）：`resumesFromCursorAfterOwnerDies`（runner A 处理第一批后被强制停止且不 finish；runner B 在租约过期后接手，最终 SUCCEEDED，`scanned == 1200`，InfluxDB 行数与单次重放一致）；`leaseKeepsRenewingWhileBatchIsBackingOff`（让 ingestor 在第二批前 3 秒内抛可恢复异常，期间 B 不能认领到任务，最终仍由 A 完成）；`cancelRequestedWithoutLiveOwnerEndsCancelled`。
   - `ReplayServiceTest`：沿用原有关于参数校验、409、取消的用例，改为对 `ReplayJobStore` 打桩。
-- [ ] **Step 2: 运行确认失败**（ci129，`-pl conduit-server -am -Dit.test='ReplayJobStoreIT,ReplayRunnerIT' -Dtest=ReplayServiceTest`）。
+- [ ] **Step 2: 运行确认失败**（远程 CI，`-pl conduit-server -am -Dit.test='ReplayJobStoreIT,ReplayRunnerIT' -Dtest=ReplayServiceTest`）。
 - [ ] **Step 3: 实现**迁移、实体、Mapper、Store、Runner、Service 改造；删除 `ReplayTask`；`application.yml` 增加 `conduit.replay` 三项缺省值并注释。
 - [ ] **Step 4: 运行通过**：上面的测试加 `ReplayIT`、`ReplayApiIT`、`ComponentConstructorArchitectureTest` 全部通过。
 - [ ] **Step 5: Commit** `feat(replay): 重放任务存 PostgreSQL，租约认领与断点续跑，任意实例可提交查询取消`
@@ -128,9 +128,9 @@
 **Interfaces:**
 - Produces: web 镜像读取 `CONDUIT_API_UPSTREAM`；未设置时渲染结果与原 `nginx.conf` 一致。
 
-- [ ] **Step 1: 写渲染检查脚本** `deploy/distributed/tests/render-web.sh`：用 `nginx:1.27.4-alpine` 容器，分别在不设变量、设为 `http://10.0.0.1:18091` 时执行 envsubst 渲染并 `nginx -t`；断言前者含 `set $upstream http://conduit-server:8080;`，后者含新地址，两者都保留 `$host`、`$proxy_add_x_forwarded_for`。先运行确认失败（模板尚不存在）。
+- [ ] **Step 1: 写渲染检查脚本** `deploy/distributed/tests/render-web.sh`：用 `nginx:1.27.4-alpine` 容器，分别在不设变量、设为 `http://192.0.2.10:8091` 时执行 envsubst 渲染并 `nginx -t`；断言前者含 `set $upstream http://conduit-server:8080;`，后者含新地址，两者都保留 `$host`、`$proxy_add_x_forwarded_for`。先运行确认失败（模板尚不存在）。
 - [ ] **Step 2: 实现模板与 Dockerfile 修改。**
-- [ ] **Step 3: 运行脚本通过**（经 129 的 Docker：`docker -H <测试机> run --rm …`，只起一次性容器）。
+- [ ] **Step 3: 运行脚本通过**（经测试机的 Docker：`docker -H <测试机> run --rm …`，只起一次性容器）。
 - [ ] **Step 4: Commit** `feat(web): API 上游经 CONDUIT_API_UPSTREAM 配置，缺省不变`
 
 ### Task 6: 分布式部署包
@@ -145,7 +145,7 @@
 
 **设计要点（实现者照此写，不另做选择）：**
 - 网络：`etcd`、`postgres`（Patroni）、`redis`、`sentinel`、`emqx`、`haproxy`、`keepalived` 用 `network_mode: host`，按 `.env` 的本机地址 `NODE_ADDR` 与 `NODE1_ADDR` / `NODE2_ADDR` / `NODE3_ADDR` 互联；server、transport、web 用默认桥接网络，经节点地址访问这些组件。
-- 端口（全部可配，缺省值）：HAProxy 前端 `DIST_MQTT_PORT=1883`、`DIST_WEB_PORT=8090`、`DIST_API_PORT=8091`；EMQX 设备监听 `EMQX_NODE_MQTT_PORT=21883`、内部监听 `EMQX_NODE_INTERNAL_PORT=21884`、dashboard `EMQX_NODE_DASHBOARD_PORT=28083`；server 主机端口 `SERVER_NODE_PORT=28091`、web `WEB_NODE_PORT=28090`；PostgreSQL `PG_PORT=15432`、Patroni REST `PATRONI_PORT=18008`；etcd `ETCD_CLIENT_PORT=12379`、`ETCD_PEER_PORT=12380`；Redis `REDIS_PORT=16379`、哨兵 `SENTINEL_PORT=26379`。缺省值避开拆分部署与 128 常见服务的端口。
+- 端口（全部可配，缺省值）：HAProxy 前端 `DIST_MQTT_PORT=1883`、`DIST_WEB_PORT=8090`、`DIST_API_PORT=8091`；EMQX 设备监听 `EMQX_NODE_MQTT_PORT=21883`、内部监听 `EMQX_NODE_INTERNAL_PORT=21884`、dashboard `EMQX_NODE_DASHBOARD_PORT=28083`；server 主机端口 `SERVER_NODE_PORT=28091`、web `WEB_NODE_PORT=28090`；PostgreSQL `PG_PORT=15432`、Patroni REST `PATRONI_PORT=18008`；etcd `ETCD_CLIENT_PORT=12379`、`ETCD_PEER_PORT=12380`；Redis `REDIS_PORT=16379`、哨兵 `SENTINEL_PORT=26379`。缺省值避开拆分部署与常见服务的端口。
 - EMQX：节点名 `emqx@${NODE_ADDR}`，`EMQX_CLUSTER__DISCOVERY_STRATEGY=static`，种子为三个节点名；其余环境变量与 `deploy/dev/docker-compose.yml` 的 emqx 一致；`CONDUIT_AUTH_URL=http://${VIP}:${DIST_API_PORT}`。
 - PostgreSQL：Patroni `synchronous_mode: true`、`ttl: 20`、`loop_wait: 5`、`retry_timeout: 5`（满足 30 秒切换）；bootstrap 时创建 `conduit` 库与用户，口令来自 `.env`。
 - Redis：主库判定由哨兵完成，`sentinel monitor conduit <NODE1_ADDR> <REDIS_PORT> 2`、`down-after-milliseconds 5000`、`failover-timeout 20000`；节点 2、3 初始以 `replicaof NODE1` 启动；主库 `min-replicas-to-write 1`、`min-replicas-max-lag 10`；`appendonly yes`、`appendfsync always`；`replica-announce-ip ${NODE_ADDR}`。
@@ -169,7 +169,7 @@
 
 **Interfaces:**
 - `python check.py --env .env [--docker-host tcp://…]`，可对三台各执行一次。只读输出：本机是否持有 VIP；EMQX `cluster status` 成员；`patronictl list`（主从、同步状态、延迟）；哨兵 `SENTINEL get-master-addr-by-name conduit` 与从库数；Redis `conduit:transport:id:*` 按 owner 统计持有数；HAProxy 后端状态（stats socket）；`conduit:stream:up` 消费组 pending 与 lag。任一项取不到时打印原因并继续。脚本不得打印口令。
-- README：组件与拓扑表（来自 spec 第 5 节）、前提（三台时钟同步、节点间端口互通清单、Compose ≥ 2.24.4）、首次安装步骤（三台各 `cp .env.example .env`，先节点 1 `--profile node1`，再 2、3）、演练步骤与 spec 第 11 节的通过标准表、已知限制（InfluxDB 单点、EMQX 会话不跨节点、未重连设备在线状态、物模型缓存 60 秒、所有设备流量经 VIP 那台的 HAProxy、挂两台时不保证可用）、吞吐对比方法（直连三个 EMQX、发压机不当节点）、在 128 等已有服务的主机上并存时要改的端口与 `VRRP_ROUTER_ID`。
+- README：组件与拓扑表（来自 spec 第 5 节）、前提（三台时钟同步、节点间端口互通清单、Compose ≥ 2.24.4）、首次安装步骤（三台各 `cp .env.example .env`，先节点 1 `--profile node1`，再 2、3）、演练步骤与 spec 第 11 节的通过标准表、已知限制（InfluxDB 单点、EMQX 会话不跨节点、未重连设备在线状态、物模型缓存 60 秒、所有设备流量经 VIP 那台的 HAProxy、挂两台时不保证可用）、吞吐对比方法（直连三个 EMQX、发压机不当节点）、在已有其他服务的主机上并存时要改的端口与 `VRRP_ROUTER_ID`。
 
 - [ ] **Step 1: 写 `check.py`**，并用 `python -m py_compile` 与对一台无该部署的主机运行（应逐项打印「取不到」而不崩溃）验证。
 - [ ] **Step 2: 写 README。**
@@ -185,5 +185,5 @@
 
 - [ ] **Step 1: 画图并自检**文字、间距、连线与亮暗主题。
 - [ ] **Step 2: 更新各文档。**
-- [ ] **Step 3: 运行全量测试**：`python ci129.py "-B verify -pl conduit-common,conduit-server,conduit-transport -am"`，结果写入测试报告。
+- [ ] **Step 3: 运行全量测试**：`python <CI 脚本> "-B verify -pl conduit-common,conduit-server,conduit-transport -am"`，结果写入测试报告。
 - [ ] **Step 4: Commit** `docs: 分布式部署架构同步、测试报告与演练交接`

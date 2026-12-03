@@ -24,6 +24,10 @@ conduit:
   shadow:
     # 重发清扫的后台线程在测试中实际不运行，避免它在断言之间另行下发；用到清扫的测试直接调用 runOnce
     sweep-interval: 1h
+  batch:
+    executor:
+      # 批量任务执行器默认不运行：接口测试断言任务保持 RUNNING / PENDING。执行器的集成测试显式打开（并在结束后关闭上下文）或手动驱动
+      enabled: false
   bus:
     stream-key: test:up
     dead-key: test:dead

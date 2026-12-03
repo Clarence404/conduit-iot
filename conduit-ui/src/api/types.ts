@@ -489,3 +489,125 @@ export interface PatchDesiredRequest {
   desired: Record<string, unknown>
   expectedVersion?: number
 }
+
+/* ---------- 批量任务（V0.4-A3，与服务端 BatchJobDtos 一致） ---------- */
+
+/** 批量任务类型：设期望值（A2 影子）/ 调用服务（A1 指令） */
+export type BatchJobType = 'SET_DESIRED' | 'INVOKE_SERVICE'
+/** 任务状态；CREATED 只是数据库瞬态，界面不会遇到 */
+export type BatchJobState = 'CREATED' | 'RUNNING' | 'PAUSED' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED'
+/** 暂停原因：手动 / 灰度首批结束 / 失败率超阈值 / 执行身份已无权限 */
+export type BatchPauseReason = 'MANUAL' | 'CANARY' | 'THRESHOLD' | 'PERMISSION'
+/** 设备执行状态 */
+export type BatchItemState = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'SKIPPED' | 'UNKNOWN'
+
+/** 圈选范围：项目 / 站点 / 资产至多选一个（用编码），或以来源任务的失败 / 未知设备为目标 */
+export interface BatchTargetRequest {
+  projectCode?: string | null
+  siteCode?: string | null
+  assetCode?: string | null
+  fromJobId?: number | null
+  states?: BatchItemState[] | null
+}
+
+export interface BatchPreviewRequest {
+  productKey: string
+  target: BatchTargetRequest
+}
+
+/** 圈选预览中的一台设备；online 为 null 表示在线状态读取失败 */
+export interface BatchDeviceBrief {
+  deviceKey: string
+  name: string
+  online: boolean | null
+}
+
+export interface BatchPreviewView {
+  count: number
+  sample: BatchDeviceBrief[]
+}
+
+/** 创建请求；payload：SET_DESIRED 为 {desired:{…}}，INVOKE_SERVICE 为 {service, params} */
+export interface CreateBatchJobRequest {
+  name: string
+  type: BatchJobType
+  productKey: string
+  target: BatchTargetRequest
+  payload: Record<string, unknown>
+  rate: number
+  maxInFlight?: number
+  canarySize: number
+  failureThreshold: number
+  deadlineHours: number
+}
+
+/** 各状态台数，之和等于 total */
+export interface BatchCounts {
+  total: number
+  pending: number
+  running: number
+  succeeded: number
+  failed: number
+  skipped: number
+  unknown: number
+}
+
+/** 任务视图；permissions 在细粒度授权下给出调用者对该任务范围的 batch.* 权限，其余模式为 null */
+export interface BatchJobView {
+  id: number
+  name: string
+  type: BatchJobType
+  productKey: string
+  productName: string | null
+  /** 圈选快照，仅展示：{type, projectName, siteName, assetName, fromJobId …} */
+  target: Record<string, unknown> | null
+  payload: { desired?: Record<string, unknown>; service?: string; params?: Record<string, unknown> } | null
+  rate: number
+  maxInFlight: number
+  canarySize: number
+  failureThreshold: number
+  minSamplesForThreshold: number
+  deadline: string
+  trackingUntil: string | null
+  state: BatchJobState
+  pauseReason: BatchPauseReason | null
+  counts: BatchCounts
+  createdByName: string | null
+  impersonated: boolean
+  resumedByName: string | null
+  resumedAt: string | null
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  /** 灰度暂停时首批中「等上线」且未结束的台数（其余状态为 0）；这些设备在 running 中，不计入 pending */
+  waitingOnline: number
+  /** 阈值判断样本：与服务端同一口径，只含上次「继续」之后结束的设备 */
+  thresholdSample: BatchThresholdSample
+  permissions?: string[] | null
+}
+
+/**
+ * 阈值判断样本（与服务端 ThresholdSample.of 同一口径）：finished 为上次继续之后新结束的台数（成功 + 失败 + 结果未知总量的增量，
+ * 结果未知被事后改写不算新样本）；failed 为失败数的增量，不超过 finished
+ */
+export interface BatchThresholdSample {
+  finished: number
+  failed: number
+}
+
+/** 设备执行记录；refId 为指令 id（INVOKE_SERVICE）或影子版本（SET_DESIRED） */
+export interface BatchItemView {
+  seq: number
+  deviceKey: string
+  deviceName: string | null
+  deviceDeleted: boolean
+  state: BatchItemState
+  reason: string | null
+  detail: string | null
+  refId: string | null
+  attempts: number
+  waitingOnline: boolean
+  nextAttemptAt: string | null
+  startedAt: string | null
+  finishedAt: string | null
+}

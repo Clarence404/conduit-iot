@@ -34,6 +34,23 @@ export function hasPermission(user: UserView | null, permission: string, tenant 
   return Boolean((tenant ? user.tenantPermissions : user.permissions)?.includes(permission))
 }
 
+/**
+ * 能否查看批量任务（batch.read）：细粒度授权下租户级或项目 / 站点级持有即可；兼容窗口（shadow）下租户管理员与只读用户都能看。
+ * 平台管理员未代入租户时没有租户数据，不显示。
+ */
+export function canReadBatch(user: UserView | null): boolean {
+  if (!user || user.role === 'PLATFORM_ADMIN') return false
+  if (!user.authorizationEnforced) return true
+  return Boolean(user.permissions?.includes('batch.read') || user.tenantPermissions?.includes('batch.read'))
+}
+
+/** 能否创建与控制批量任务（batch.manage）：细粒度授权下按权限码，兼容窗口下为租户管理员（含代入的平台管理员） */
+export function canManageBatch(user: UserView | null): boolean {
+  if (!user || user.role === 'PLATFORM_ADMIN') return false
+  if (!user.authorizationEnforced) return user.role === 'TENANT_ADMIN'
+  return Boolean(user.permissions?.includes('batch.manage') || user.tenantPermissions?.includes('batch.manage'))
+}
+
 const ROLE_LABELS: Record<Role, string> = {
   PLATFORM_ADMIN: '平台管理员',
   TENANT_ADMIN: '租户管理员',

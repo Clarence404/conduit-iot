@@ -16,6 +16,7 @@ import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
 import { siteApi } from '@/api/organization'
 import { useAuthStore } from '@/stores/auth'
+import { canManageBatch } from '@/utils/permissions'
 import { problemMessage } from '@/api/errors'
 import type { DeviceStatus, DeviceView, ProductView, SiteView } from '@/api/types'
 import { PAGE_SIZES } from '@/utils/pagination'
@@ -44,6 +45,12 @@ const route = useRoute()
 const { can } = usePermission()
 const auth = useAuthStore()
 const canWrite = computed(() => can('device.manage'))
+const canBatch = computed(() => canManageBatch(auth.user))
+
+/** 新建批量任务：带上当前已应用筛选里的产品（设备列表没有项目 / 站点筛选，范围在向导里选） */
+function openBatchCreate() {
+  void router.push({ name: 'batch-job-create', query: applied.productKey ? { productKey: applied.productKey } : {} })
+}
 function rowCan(row: DeviceView, permission: string) { return row.permissions ? row.permissions.includes(permission) : can(permission) }
 const sites = ref<SiteView[]>([])
 
@@ -287,6 +294,7 @@ onMounted(() => {
     <PageHeader title="设备" subtitle="接入平台的设备：查看在线状态与最后上报，管理启用状态与密钥。">
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <el-button v-if="canBatch" data-test="batch-create" @click="openBatchCreate">新建批量任务</el-button>
         <el-button v-if="canWrite" type="primary" :icon="Plus" :disabled="products.length === 0" @click="openCreate">新建设备</el-button>
       </template>
     </PageHeader>

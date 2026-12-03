@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.authorization.AuthorizationContext;
+import dev.conduit.server.batch.BatchContext;
+import dev.conduit.server.batch.BatchLeaseFence;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceService;
 import dev.conduit.server.organization.Site;
@@ -14,6 +16,7 @@ import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.product.Product;
 import dev.conduit.server.product.ProductMapper;
 import dev.conduit.server.shadow.ShadowDtos.PatchDesiredRequest;
+import dev.conduit.server.shadow.ShadowDtos.ShadowBatchOutcome;
 import dev.conduit.server.shadow.ShadowDtos.ShadowDispatch;
 import dev.conduit.server.shadow.ShadowDtos.ShadowView;
 import dev.conduit.server.telemetry.LatestValue;
@@ -48,6 +51,7 @@ import java.util.Set;
  * （与 A1 {@code CommandService} 相同的理由：不用 {@code afterCommit} 回调，写流结果才能如实反映在响应里；
  * 回滚或提交失败时不会下发）。下发不持有事务；写流失败仍返回 200，{@code dispatch = RETRY_PENDING}，记 WARN，由重发清扫补发。
  * <p>日志：每次修改 / 重新下发记一行 INFO（设备、属性标识、新版本、操作人），<b>不记期望值</b>。
+ * <p>批量任务经 {@link #patchDesiredForBatch} 复用同一修改流程（V0.4-A3）。
  */
 @Service
 public class ShadowService {
@@ -74,10 +78,11 @@ public class ShadowService {
     private final TransactionTemplate tx;
     private final ObjectMapper json;
     private final Clock clock;
+    private final BatchLeaseFence fence;
 
     public ShadowService(DeviceService devices, ProductMapper products, SiteMapper sites, ThingModelCache thingModels,
                          ShadowStore store, ShadowPublisher publisher, PresenceStore presence, LatestValueStore latest,
-                         TransactionTemplate tx, ObjectMapper json, Clock clock) {
+                         TransactionTemplate tx, ObjectMapper json, Clock clock, BatchLeaseFence fence) {
         this.devices = devices;
         this.products = products;
         this.sites = sites;
@@ -89,6 +94,7 @@ public class ShadowService {
         this.tx = tx;
         this.json = json;
         this.clock = clock;
+        this.fence = fence;
     }
 
     /**
@@ -115,32 +121,85 @@ public class ShadowService {
      * @return 修改后的影子与下发结果
      */
     public ShadowView patchDesired(AuthPrincipal actor, String deviceKey, PatchDesiredRequest request) {
-        Device device = devices.require(deviceKey);
-        requireEnabled(device);
-        JsonNode body = request == null ? null : request.desired();
+        PatchResult r = applyPatch(deviceKey, request == null ? null : request.desired(),
+                request == null ? null : request.expectedVersion(), actor.username(), null);
+        return respond(r.device(), r.model(), r.dispatch());
+    }
+
+    /**
+     * 批量任务修改一台设备的期望值（V0.4-A3 spec 4.3、7）。与 {@link #patchDesired} 走同一套校验、事务与下发，区别只在：
+     * <ul>
+     *   <li>不比较 {@code expectedVersion}：与其他人的修改按「后写为准」合并，只改本次涉及的属性；</li>
+     *   <li>新写入的条目带 {@code batchJobId}，{@code updatedBy} 为 {@link BatchContext#operatorLabel()}；</li>
+     *   <li>不重新读影子组装视图，只返回执行器需要的版本、在线与下发结果；</li>
+     *   <li>{@code ctx} 带租约 owner 时，写期望值的事务先经 {@link BatchLeaseFence} 锁任务行确认租约，失效则回滚并抛
+     *       {@link dev.conduit.server.batch.BatchLeaseLostException}（不写期望值）。</li>
+     * </ul>
+     * 校验错误（范围外 404、停用 409、属性不可写 / 值不合格 / 文档过大 400）抛原 {@link ApiException}。
+     * <p>在调用方已设置的租户与 {@code AuthorizationContext} 下执行，本方法不解析身份；设备仍经 {@link DeviceService#require}
+     * 做范围检查。
+     *
+     * @return 影子版本（内容不变时为当前版本）、设备当时是否在线、下发结果
+     */
+    public ShadowBatchOutcome patchDesiredForBatch(BatchContext ctx, String deviceKey, JsonNode desired) {
+        PatchResult r = applyPatch(deviceKey, desired, null, ctx.operatorLabel(), ctx);
+        return new ShadowBatchOutcome(r.version(), onlineAfter(r), r.dispatch());
+    }
+
+    /**
+     * 按产品物模型预校验一组期望值，不读写任何设备（V0.4-A3 批量任务创建时用，spec 6.2 第 3 步）。
+     * 规则与 {@link #patchDesired} 相同：非空对象、最多 32 个属性 400 TOO_MANY_PROPERTIES、属性不存在或不可写
+     * 400 PROPERTY_NOT_WRITABLE、值不合格 400；值为 null 表示清除，原样保留为 null。
+     *
+     * @return 属性标识 → 规范化后的值（按请求顺序）
+     */
+    public Map<String, JsonNode> validateDesired(String productKey, JsonNode desired) {
+        checkBody(desired);
+        return validate(desired, model(productKey));
+    }
+
+    /** 请求体须为非空 JSON 对象，最多 {@value #MAX_CHANGES} 个属性。 */
+    private static void checkBody(JsonNode body) {
         if (body == null || !body.isObject() || body.isEmpty()) {
             throw ApiException.badRequest("desired 必须是非空的 JSON 对象");
         }
         if (body.size() > MAX_CHANGES) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "单次最多修改 " + MAX_CHANGES + " 个属性", "TOO_MANY_PROPERTIES");
         }
+    }
+
+    /**
+     * 单设备与批量修改的共用流程：校验、事务内锁影子行合并写入、提交后下发（顺序见 {@link #patchDesired}）。
+     *
+     * @param expected   期望的当前版本；null 不比较
+     * @param operator   写入 updatedBy 与日志的操作人快照
+     * @param batch      批量上下文（任务 id 写入 DesiredEntry.batchJobId，租约 owner 用于租约栅栏）；单设备修改为 null
+     */
+    private PatchResult applyPatch(String deviceKey, JsonNode body, Long expected, String operator, BatchContext batch) {
+        Long batchJobId = batch == null ? null : batch.batchJobId();
+        Device device = devices.require(deviceKey);
+        requireEnabled(device);
+        checkBody(body);
         String productKey = productKey(device);
         Map<String, PropertySpec> model = model(productKey);
         Map<String, JsonNode> changes = validate(body, model);
-        Long expected = request.expectedVersion();
 
         // 无影子行且全是清除：什么也不用做，不建行（没有设过期望值的设备没有行）
         Optional<DeviceShadow> existing = store.find(device.getId());
         if (existing.isEmpty() && changes.values().stream().allMatch(v -> v == null)) {
             checkVersion(expected, 0);
-            return respond(device, model, ShadowDispatch.UNCHANGED);
+            return new PatchResult(device, model, 0, ShadowDispatch.UNCHANGED);
         }
 
         Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         List<String> changed = new ArrayList<>();
+        long[] currentVersion = new long[1];
         DeviceShadow saved = tx.execute(status -> {
+            // 批量调用：先锁任务行确认租约仍属于本执行者（锁顺序 任务行 → 影子行），失效则回滚、不写期望值
+            fence.hold(batch);
             DeviceShadow locked = store.lockOrCreate(device.getTenantId(), device.getId());
             long current = locked.getVersion() == null ? 0 : locked.getVersion();
+            currentVersion[0] = current;
             checkVersion(expected, current);
             long next = current + 1;
             Map<String, DesiredEntry> merged = locked.getDesired() == null
@@ -154,7 +213,7 @@ public class ShadowService {
                 }
                 DesiredEntry old = merged.get(id);
                 if (old == null || !sameValue(old.value(), value)) {
-                    merged.put(id, new DesiredEntry(value, now.toEpochMilli(), actor.username(), next));
+                    merged.put(id, new DesiredEntry(value, now.toEpochMilli(), operator, next, batchJobId));
                     changed.add(id);
                 }
             });
@@ -168,11 +227,41 @@ public class ShadowService {
             return locked;
         });
         if (saved == null) {
-            return respond(device, model, ShadowDispatch.UNCHANGED);
+            return new PatchResult(device, model, currentVersion[0], ShadowDispatch.UNCHANGED);
         }
-        log.info("Shadow desired updated: deviceKey={} properties={} version={} user={}", device.getDeviceKey(),
-                changed, saved.getVersion(), actor.username());
-        return respond(device, model, dispatch(saved, productKey, device.getDeviceKey(), model, now));
+        if (batchJobId == null) {
+            log.info("Shadow desired updated: deviceKey={} properties={} version={} user={}", device.getDeviceKey(),
+                    changed, saved.getVersion(), operator);
+        } else {
+            log.info("Shadow desired updated: deviceKey={} properties={} version={} user={} batchJobId={}",
+                    device.getDeviceKey(), changed, saved.getVersion(), operator, batchJobId);
+        }
+        return new PatchResult(device, model, saved.getVersion(),
+                dispatch(saved, productKey, device.getDeviceKey(), model, now));
+    }
+
+    /**
+     * 批量结果中的「设备当时是否在线」：已下发或被并发修改取代（只在在线时发生）为 true，离线只保存为 false；
+     * 内容不变或下发失败时另读一次在线状态，读失败按离线处理（执行器将其视为「等上线」，不占在途名额）。
+     */
+    private boolean onlineAfter(PatchResult r) {
+        return switch (r.dispatch()) {
+            case SENT, SUPERSEDED -> true;
+            case DEVICE_OFFLINE -> false;
+            case UNCHANGED, RETRY_PENDING -> {
+                try {
+                    yield online(r.device().getDeviceKey());
+                } catch (RuntimeException e) {
+                    log.warn("Presence unavailable, treating device as offline: deviceKey={}",
+                            r.device().getDeviceKey(), e);
+                    yield false;
+                }
+            }
+        };
+    }
+
+    /** 共用修改流程的结果：设备、物模型、修改后（或不变时的当前）版本与下发结果。 */
+    private record PatchResult(Device device, Map<String, PropertySpec> model, long version, ShadowDispatch dispatch) {
     }
 
     /**
@@ -198,7 +287,7 @@ public class ShadowService {
             long next = (locked.getVersion() == null ? 0 : locked.getVersion()) + 1;
             Map<String, DesiredEntry> rebased = new LinkedHashMap<>();
             locked.getDesired().forEach((id, e) ->
-                    rebased.put(id, new DesiredEntry(e.value(), e.updatedAt(), e.updatedBy(), next)));
+                    rebased.put(id, new DesiredEntry(e.value(), e.updatedAt(), e.updatedBy(), next, e.batchJobId())));
             store.saveDesired(device.getId(), rebased, next);
             locked.setDesired(rebased);
             locked.setVersion(next);

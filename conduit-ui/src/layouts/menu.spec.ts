@@ -24,6 +24,12 @@ describe('menuGroupsFor', () => {
     ])
   })
 
+  it('adds the batch job menu under 设备控制 only when batch.read is held', () => {
+    const viewer = { isPlatformAdmin: false, isImpersonating: false, canWrite: false, canManageUsers: false }
+    expect(menuGroupsFor(viewer, true).map((g) => `${g.title}:${g.items.map((i) => i.path).join(',')}`)).toContain('设备控制:/batch-jobs')
+    expect(layout(viewer).join('|')).not.toContain('/batch-jobs')
+  })
+
   it('gives viewers only the overview and devices', () => {
     expect(layout({ isPlatformAdmin: false, isImpersonating: false, canWrite: false, canManageUsers: false })).toEqual([
       '概览:/home',

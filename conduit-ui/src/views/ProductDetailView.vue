@@ -29,6 +29,8 @@ import { downloadJson } from '@/utils/download'
 import { useTable } from '@/composables/useTable'
 import { useBreadcrumb } from '@/composables/useBreadcrumb'
 import { usePermission } from '@/composables/usePermission'
+import { useAuthStore } from '@/stores/auth'
+import { canManageBatch } from '@/utils/permissions'
 import PageHeader from '@/components/PageHeader.vue'
 import OnlineDot from '@/components/OnlineDot.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
@@ -43,6 +45,13 @@ const router = useRouter()
 const { setName } = useBreadcrumb()
 const { can } = usePermission()
 const canWrite = computed(() => can('product.manage', true))
+const auth = useAuthStore()
+const canBatch = computed(() => canManageBatch(auth.user))
+
+/** 新建批量任务：带上本产品，范围在向导里选 */
+function openBatchCreate() {
+  void router.push({ name: 'batch-job-create', query: { productKey: props.productKey } })
+}
 
 // 当前标签与 ?tab= 同步；用 replace 切换，不产生历史记录
 const activeTab = computed<ProductTab>({
@@ -257,6 +266,9 @@ onMounted(() => {
         产品 Key：<code>{{ productKey }}</code>
         <el-button link type="primary" :icon="DocumentCopy" @click="copyProductKey">复制</el-button>
         <span v-if="product" class="summary"> · {{ deviceSummary }}</span>
+      </template>
+      <template v-if="canBatch" #actions>
+        <el-button data-test="batch-create" @click="openBatchCreate">新建批量任务</el-button>
       </template>
     </PageHeader>
 

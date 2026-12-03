@@ -25,8 +25,8 @@ declare module 'vue-router' {
      * 不设表示所有登录用户（首页、404）。规则见 router/access.ts。
      */
     scope?: 'tenant' | 'platform'
-    /** 额外要求：manageUsers 只有租户管理员（含代入的平台管理员）可以进入 */
-    requires?: 'manageUsers'
+    /** 额外要求：manageUsers 只有租户管理员（含代入的平台管理员）可以进入；batchRead 需要批量任务查看权限 */
+    requires?: 'manageUsers' | 'batchRead'
   }
 }
 
@@ -64,6 +64,27 @@ export const ROUTE_META = {
     menu: '/devices',
     scope: 'tenant',
     breadcrumb: [{ label: '设备接入' }, { label: '设备', to: { name: 'devices' } }],
+  },
+  'batch-jobs': {
+    title: '批量任务',
+    menu: '/batch-jobs',
+    scope: 'tenant',
+    requires: 'batchRead',
+    breadcrumb: [{ label: '设备控制' }, { label: '批量任务' }],
+  },
+  'batch-job-create': {
+    title: '新建批量任务',
+    menu: '/batch-jobs',
+    scope: 'tenant',
+    requires: 'batchRead',
+    breadcrumb: [{ label: '设备控制' }, { label: '批量任务', to: { name: 'batch-jobs' } }, { label: '新建' }],
+  },
+  'batch-job-detail': {
+    title: '批量任务详情',
+    menu: '/batch-jobs',
+    scope: 'tenant',
+    requires: 'batchRead',
+    breadcrumb: [{ label: '设备控制' }, { label: '批量任务', to: { name: 'batch-jobs' } }],
   },
   tenants: {
     title: '租户',

@@ -35,7 +35,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
             if(authorization.enforcing()) {
                 if(!allowed) {
                     // 直接资源访问统一404；集合/动作入口403。
-                    boolean resource=path.matches("/api/v1/(devices|products|projects|sites|assets|customers)/[^/]+.*");
+                    boolean resource=path.matches("/api/v1/(devices|products|projects|sites|assets|customers)/[^/]+.*")
+                            || path.matches("/api/v1/batch-jobs/\\d+(?:/.*)?");
                     throw resource ? ApiException.notFound("资源不存在") : AuthorizationService.forbidden();
                 }
                 AuthorizationContext.set(scope,permission);
@@ -65,6 +66,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         }
         for(String name:List.of("device","product","customer","project","site","asset"))
             if(path.equals("/api/v1/"+name+"s") || path.startsWith("/api/v1/"+name+"s/")) return name+(read ? ".read" : ".manage");
+        // 批量任务：查看 batch.read；预览、创建、暂停、继续、取消 batch.manage（任务范围在服务内显式判断）
+        if(path.equals("/api/v1/batch-jobs") || path.startsWith("/api/v1/batch-jobs/")) return read ? "batch.read" : "batch.manage";
         if(path.equals("/api/v1/overview")) return "device.read";
         if(path.equals("/api/v1/codecs")) return "product.read";
         return "__unregistered__";

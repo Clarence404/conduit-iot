@@ -30,6 +30,7 @@ import java.util.Set;
  * @param maxPending        每台设备最多保留的待确认消息数，达到后暂停产生新数据
  * @param excludedProducts  多租户发现时排除的产品（名称或 productKey），默认排除压测脚本的「压测产品」：
  *                          模拟器会重置所模拟设备的密钥，与压测脚本共用设备会互相作废对方的密钥
+ * @param intermittentDevicesPerProduct 每个有可写属性的产品里「间歇在线」设备数（按设备 Key 取最后几台），0 表示关闭
  */
 public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPassword,
                               String mqttHost, int mqttPort, String productName,
@@ -37,7 +38,8 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
                               PayloadFormat payloadFormat,
                               String platformUsername, String platformPassword,
                               TenantFilter tenants, int maxDevicesPerProduct,
-                              Duration ackTimeout, int maxPending, Set<String> excludedProducts) {
+                              Duration ackTimeout, int maxPending, Set<String> excludedProducts,
+                              int intermittentDevicesPerProduct) {
 
     public SimulatorConfig {
         excludedProducts = Set.copyOf(excludedProducts);
@@ -85,7 +87,8 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
                 atLeastOne(env, "SIM_MAX_DEVICES_PER_PRODUCT", 100),
                 positiveDuration(env, "SIM_ACK_TIMEOUT_MS", 30_000),
                 atLeastOne(env, "SIM_MAX_PENDING", 1000),
-                commaSet(env.getOrDefault("SIM_EXCLUDE_PRODUCTS", "压测产品")));
+                commaSet(env.getOrDefault("SIM_EXCLUDE_PRODUCTS", "压测产品")),
+                nonNegative(env, "SIM_INTERMITTENT_DEVICES_PER_PRODUCT", 1));
     }
 
     /** 是否模拟各租户的产品：平台管理员密码非空时才开启。 */
@@ -133,6 +136,15 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
         int value = Integer.parseInt(env.getOrDefault(name, Integer.toString(defaultValue)).trim());
         if (value < 1) {
             throw new IllegalStateException(name + " must be at least 1, got: " + value);
+        }
+        return value;
+    }
+
+    /** 读取不小于 0 的整数配置，缺省取 defaultValue。 */
+    private static int nonNegative(Map<String, String> env, String name, int defaultValue) {
+        int value = Integer.parseInt(env.getOrDefault(name, Integer.toString(defaultValue)).trim());
+        if (value < 0) {
+            throw new IllegalStateException(name + " must not be negative, got: " + value);
         }
         return value;
     }

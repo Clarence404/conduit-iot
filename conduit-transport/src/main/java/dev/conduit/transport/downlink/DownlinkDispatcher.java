@@ -36,6 +36,8 @@ import java.util.function.Supplier;
  *       可能已经发出、设备收到后才断开；发布异常或 {@link #PUBLISH_TIMEOUT} 内无应答则不报、不 ack，
  *       条目留在待确认列表，空闲 claimIdle 后由任一实例认领再试（设备按 id 去重）。</li>
  *   <li>上行写入失败同样不 ack。单条的任何异常都不影响同批其他条目。</li>
+ *   <li>影子条目（kind=SHADOW）：任何分支都不写发送报告；发布成功、无订阅者、已过期都直接 ack
+ *       （影子靠设备上线或 server 重发补齐，不追踪投递结果）；发布异常或无 PUBACK 仍不 ack，留给认领重试。</li>
  * </ul>
  *
  * <p>线程：独立的单个平台守护线程 {@code transport-downlink}，与合批提交器、分配器线程不共享锁，下发不拖慢上行。
@@ -242,7 +244,7 @@ public class DownlinkDispatcher implements SmartLifecycle {
         try {
             handle(d);
         } catch (RuntimeException e) {
-            log.warn("Handling downlink entry {} (command {}) failed, left pending: {}", d.id(),
+            log.warn("Handling downlink entry {} ({} {}) failed, left pending: {}", d.id(), kind(d.command()),
                     d.command().commandId(), describe(e));
         }
     }
@@ -283,9 +285,11 @@ public class DownlinkDispatcher implements SmartLifecycle {
                 reason = "TAKEOVER_UNKNOWN";
             }
         }
-        upBus.publish(CommandDispatch.toMessage(c.productKey(), c.deviceKey(), c.commandId(), outcome, reason, at));
+        if (c.kind() == DownlinkCommand.Kind.COMMAND) {
+            upBus.publish(CommandDispatch.toMessage(c.productKey(), c.deviceKey(), c.commandId(), outcome, reason, at));
+        }
         bus.ack(props.group(), List.of(d.id()));
-        log.debug("Downlink command {} to device {}: {}{} (entry {}, delivery {})", c.commandId(), c.deviceKey(),
+        log.debug("Downlink {} {} to device {}: {}{} (entry {}, delivery {})", kind(c), c.commandId(), c.deviceKey(),
                 outcome, reason == null ? "" : "/" + reason, d.id(), d.deliveryCount());
     }
 
@@ -325,15 +329,15 @@ public class DownlinkDispatcher implements SmartLifecycle {
     /** 发布失败：首次 WARN、之后 DEBUG；条目不 ack，空闲 claimIdle 后被认领再试。 */
     private void publishFailed(DownlinkCommand c, String problem) {
         if (stopping) {
-            log.debug("Publishing downlink command {} interrupted by shutdown: {}", c.commandId(), problem);
+            log.debug("Publishing downlink {} {} interrupted by shutdown: {}", kind(c), c.commandId(), problem);
             return;
         }
         if (!publishFailing) {
             publishFailing = true;
-            log.warn("Publishing downlink command {} to device {} failed, left pending for retry: {}",
-                    c.commandId(), c.deviceKey(), problem);
+            log.warn("Publishing downlink {} {} to device {} failed, left pending for retry: {}",
+                    kind(c), c.commandId(), c.deviceKey(), problem);
         } else {
-            log.debug("Publishing downlink command {} to device {} failed again: {}", c.commandId(),
+            log.debug("Publishing downlink {} {} to device {} failed again: {}", kind(c), c.commandId(),
                     c.deviceKey(), problem);
         }
     }
@@ -341,8 +345,13 @@ public class DownlinkDispatcher implements SmartLifecycle {
     private void publishRecovered() {
         if (publishFailing) {
             publishFailing = false;
-            log.info("Publishing downlink commands recovered");
+            log.info("Publishing downlink entries recovered");
         }
+    }
+
+    /** 日志用的条目种类：{@code command}（设备指令）或 {@code shadow}（影子期望值）。 */
+    private static String kind(DownlinkCommand c) {
+        return c.kind() == DownlinkCommand.Kind.SHADOW ? "shadow" : "command";
     }
 
     private static String describe(Throwable e) {

@@ -52,17 +52,36 @@ public final class SimulationPlanner {
         List<SimulatedDevice> devices = new ArrayList<>();
         for (TenantDiscovery.DiscoveredProduct product : TenantDiscovery.discover(platform, config.tenants(),
                 config.maxDevicesPerProduct(), demoProductKeys, config.excludedProducts())) {
+            Set<String> intermittent = intermittentKeys(product.devices(), product.properties(),
+                    config.intermittentDevicesPerProduct());
             for (DeviceCredentials credentials : product.devices()) {
                 DeviceOverrides overrides = new DeviceOverrides(pacMax(product.properties()));
                 ReadingSource base = new ThingModelReadingSource(product.properties(), credentials.deviceKey(), zone);
                 devices.add(new SimulatedDevice(credentials, product.format(),
-                        overrides.wrap(base, product.productName()), product.productName(), overrides));
+                        overrides.wrap(base, product.productName()), product.productName(), overrides,
+                        intermittent.contains(credentials.deviceKey())));
+            }
+            if (!intermittent.isEmpty()) {
+                log.info("Intermittent (8 min online / 2 min offline) devices of product '{}': {}",
+                        product.productName(), intermittent);
             }
             log.info("Simulating {} devices of product '{}' ({}) in tenant {} with {} payloads",
                     product.devices().size(), product.productName(), product.productKey(), product.tenantCode(),
                     product.format().codec());
         }
         return devices;
+    }
+
+    /**
+     * 挑选「间歇在线」设备：产品至少有一个可写属性时，取设备 Key 排序最后的 count 台；否则、或 count 不大于 0 时为空。
+     * 最后一台与 V14 演示数据预置期望值的设备一致，离线时设期望值即可演示上线补发。
+     */
+    static Set<String> intermittentKeys(List<DeviceCredentials> devices, List<PropertyDef> properties, int count) {
+        if (count <= 0 || properties.stream().noneMatch(PropertyDef::writable)) {
+            return Set.of();
+        }
+        List<String> keys = devices.stream().map(DeviceCredentials::deviceKey).sorted().toList();
+        return new java.util.LinkedHashSet<>(keys.subList(Math.max(0, keys.size() - count), keys.size()));
     }
 
     /** 物模型中 pac 测点的上限，供逆变器有功限值换算；没有则为 null。 */

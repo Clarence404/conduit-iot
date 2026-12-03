@@ -15,24 +15,36 @@ public final class ThingModelDtos {
     public record EnumItemRequest(Number value, String label) {
     }
 
-    /** 新增、修改、导入共用；dataType 用字符串接收，非法值作为校验错误返回而不是解析失败。 */
+    /**
+     * 新增、修改、导入共用；dataType 用字符串接收，非法值作为校验错误返回而不是解析失败。
+     * writable 为 null 时：新增按 false，修改与导入合并保持原值。
+     */
     public record PropertyRequest(String identifier, String name, String dataType, String unit,
                                   Double minValue, Double maxValue, Integer decimals,
-                                  List<EnumItemRequest> enumItems, String description) {
+                                  List<EnumItemRequest> enumItems, String description, Boolean writable) {
+
+        /** 兼容旧调用：不指定可写标记。 */
+        public PropertyRequest(String identifier, String name, String dataType, String unit,
+                               Double minValue, Double maxValue, Integer decimals,
+                               List<EnumItemRequest> enumItems, String description) {
+            this(identifier, name, dataType, unit, minValue, maxValue, decimals, enumItems, description, null);
+        }
 
         /**
          * 复制一份并替换标识（修改属性时以路径参数为准）。
          */
         PropertyRequest withIdentifier(String id) {
-            return new PropertyRequest(id, name, dataType, unit, minValue, maxValue, decimals, enumItems, description);
+            return new PropertyRequest(id, name, dataType, unit, minValue, maxValue, decimals, enumItems, description,
+                    writable);
         }
 
-        /** 导出格式：9 个可编辑字段。 */
+        /** 导出格式：10 个可编辑字段（含可写标记）。 */
         static PropertyRequest of(ProductProperty p) {
             List<EnumItemRequest> items = p.getEnumItems() == null ? null
                     : p.getEnumItems().stream().map(i -> new EnumItemRequest(i.value(), i.label())).toList();
             return new PropertyRequest(p.getIdentifier(), p.getName(), p.getDataType().name(), p.getUnit(),
-                    p.getMinValue(), p.getMaxValue(), p.getDecimals(), items, p.getDescription());
+                    p.getMinValue(), p.getMaxValue(), p.getDecimals(), items, p.getDescription(),
+                    Boolean.TRUE.equals(p.getWritable()));
         }
     }
 
@@ -47,12 +59,13 @@ public final class ThingModelDtos {
      */
     public record PropertyView(String identifier, String name, DataType dataType, String unit,
                                Double minValue, Double maxValue, Integer decimals, List<EnumItem> enumItems,
-                               String description, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+                               String description, boolean writable, OffsetDateTime createdAt,
+                               OffsetDateTime updatedAt) {
 
         static PropertyView of(ProductProperty p) {
             return new PropertyView(p.getIdentifier(), p.getName(), p.getDataType(), p.getUnit(), p.getMinValue(),
-                    p.getMaxValue(), p.getDecimals(), p.getEnumItems(), p.getDescription(), p.getCreatedAt(),
-                    p.getUpdatedAt());
+                    p.getMaxValue(), p.getDecimals(), p.getEnumItems(), p.getDescription(),
+                    Boolean.TRUE.equals(p.getWritable()), p.getCreatedAt(), p.getUpdatedAt());
         }
     }
 

@@ -72,7 +72,8 @@ public class ThingModelService {
     }
 
     /**
-     * 修改属性。标识取路径参数；属性不存在抛 404，数据类型与现有不同抛 409，字段不合法抛 400。可清空的字段（单位、范围、说明等）传 null 即清空。成功后清除物模型缓存。
+     * 修改属性。标识取路径参数；属性不存在抛 404，数据类型与现有不同抛 409，字段不合法抛 400。可清空的字段（单位、范围、说明等）传 null 即清空；
+     * {@code writable}（可写，V0.4-A2 设备影子）例外：传 null 保持原值。成功后清除物模型缓存。
      */
     public PropertyView update(String productKey, String identifier, PropertyRequest request) {
         Product product = products.require(productKey);
@@ -100,7 +101,7 @@ public class ThingModelService {
     }
 
     /**
-     * 导出产品的全部属性（仅 9 个可编辑字段，不含时间戳），可直接再导入。
+     * 导出产品的全部属性（仅 10 个可编辑字段，含 {@code writable}，不含时间戳），可直接再导入。
      */
     public ThingModelDocument export(String productKey) {
         return new ThingModelDocument(rows(products.require(productKey).getId()).stream()
@@ -110,6 +111,7 @@ public class ThingModelService {
     /**
      * 导入物模型，在单个事务内完成：锁产品行，先校验整份文件（任一错误抛 ItemErrorsException，未做任何修改），
      * 再逐项新增或更新，REPLACE 模式最后删除文件中没有的属性。提交后清除缓存，返回导入后的全部属性。文档缺 properties 数组抛 400。
+     * 条目的 {@code writable} 为 null（旧版导出文件没有该字段）时：新增按 false，更新已有属性保持原值。
      */
     public List<PropertyView> importModel(String productKey, ThingModelDocument document, ImportMode mode) {
         Product product = products.require(productKey);

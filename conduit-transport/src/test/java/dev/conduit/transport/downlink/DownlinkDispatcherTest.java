@@ -115,6 +115,62 @@ class DownlinkDispatcherTest {
         assertThat(a.calls).extracting(Call::expirySeconds).containsExactly(1L, 2L, 3L);
     }
 
+    private static DownlinkDelivery shadowDelivery(String id, long expiresAt, long deliveryCount) {
+        return new DownlinkDelivery(id, new DownlinkCommand("s-" + id, "pk1", "dk1", "down/shadow",
+                "{\"version\":1}", expiresAt, DownlinkCommand.Kind.SHADOW), deliveryCount);
+    }
+
+    @Test
+    void shadowEntryPublishesWithoutDispatchReport() {
+        FakeAdapter a = adapter(DispatchOutcome.SENT);
+        bus.toRead.add(shadowDelivery("1-0", NOW + 10_000, 1));
+
+        dispatcher.pollOnce();
+
+        assertThat(a.calls).singleElement()
+                .satisfies(c -> assertThat(c.topic()).isEqualTo("conduit/pk1/dk1/down/shadow"));
+        assertThat(up.published).isEmpty();
+        assertThat(bus.acked).containsExactly("1-0");
+    }
+
+    @Test
+    void shadowEntryWithoutSubscriberIsAckedWithoutReport() {
+        adapter(DispatchOutcome.NO_SUBSCRIBER);
+        bus.toRead.add(shadowDelivery("1-0", NOW + 10_000, 1));
+        bus.toClaim.add(shadowDelivery("2-0", NOW + 10_000, 2));
+
+        dispatcher.pollOnce();
+
+        assertThat(up.published).isEmpty();
+        assertThat(bus.acked).containsExactlyInAnyOrder("1-0", "2-0");
+    }
+
+    @Test
+    void expiredShadowEntryIsAckedWithoutReport() {
+        FakeAdapter a = adapter(DispatchOutcome.SENT);
+        bus.toRead.add(shadowDelivery("1-0", NOW, 1));
+        bus.toClaim.add(shadowDelivery("2-0", NOW, 2));
+
+        dispatcher.pollOnce();
+
+        assertThat(a.calls).isEmpty();
+        assertThat(up.published).isEmpty();
+        assertThat(bus.acked).containsExactlyInAnyOrder("1-0", "2-0");
+    }
+
+    @Test
+    void shadowEntryPublishFailureIsLeftPendingWithoutReport() {
+        FakeAdapter a = adapter(DispatchOutcome.SENT);
+        // 无 PUBACK（超时）时不 ack、不报告，沿用指令条目的认领重试
+        a.result = call -> new CompletableFuture<>();
+        bus.toRead.add(shadowDelivery("1-0", NOW + 10_000, 1));
+
+        dispatcher.pollOnce();
+
+        assertThat(up.published).isEmpty();
+        assertThat(bus.acked).isEmpty();
+    }
+
     @Test
     void noSubscriberIsReportedAsNotSentAndAcked() {
         adapter(DispatchOutcome.NO_SUBSCRIBER);

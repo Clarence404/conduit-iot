@@ -21,6 +21,9 @@ conduit:
   replay:
     # 认领轮询缩短，ReplayIT 提交后很快开始执行
     poll: 200ms
+  shadow:
+    # 重发清扫的后台线程在测试中实际不运行，避免它在断言之间另行下发；用到清扫的测试直接调用 runOnce
+    sweep-interval: 1h
   bus:
     stream-key: test:up
     dead-key: test:dead

@@ -44,6 +44,7 @@ docker compose up -d --build
 - EMQX 的鉴权回调固定为 `http://conduit-server:8080`。
 - 浏览器打开 `http://<docker-host>:8090`（`WEB_PORT`），用 `CONDUIT_ADMIN_USERNAME` / `CONDUIT_ADMIN_PASSWORD` 登录；平台管理员用 `CONDUIT_PLATFORM_ADMIN_USERNAME` / `CONDUIT_PLATFORM_ADMIN_PASSWORD`。
 - 升级：先删除旧的 `deploy/standalone/artifacts/`，再把新包解压到同一目录（`.env` 不在包内，会保留），然后 `docker compose up -d --build`。从 2026-11-19 之前的版本（transport 单活多备）升级时，改按下文「升级到 transport 身份池多活」执行。
+- 升级到设备影子（V0.4-A2，2026-12-03）：**先升级 transport 再升级 server**——换上新包后先 `docker compose up -d --build conduit-transport conduit-transport-2`，再 `docker compose up -d --build`。两者之间的短暂窗口里，旧 server 把设备的 `up/shadow` 上行按 `MALFORMED_ENVELOPE` 进死信；若先升 server，旧 transport 会把影子下行条目当指令处理，产生 `UNKNOWN_COMMAND` 死信。都是暂时的，升级完成后由重发清扫补发，无需人工处理。Flyway V14 会在 InfluxDB 共用的 `property` 表引入测点 `powerLimit`（INT）与 `alarmThreshold`（DOUBLE）：已有环境升级前确认没有其他产品以不同类型上报这两个名字。
 - 更换 InfluxDB token：token 在首次启动时写入库中，之后要改需 `docker compose down`、`docker volume rm conduit_influx3-data`（会丢失时序数据）再启动。
 - 预编译前端里「连接信息」显示的 MQTT 端口在打包时确定（`VITE_MQTT_PORT`，默认 1883）；宿主机 `MQTT_PORT` 不是 1883 时，打包前设置 `VITE_MQTT_PORT`。
 - 日志在命名卷 `conduit_conduit-logs`（第二个 transport 在其 `transport-2` 子目录）。

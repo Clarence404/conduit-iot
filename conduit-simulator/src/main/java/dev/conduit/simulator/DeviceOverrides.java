@@ -12,7 +12,14 @@ public final class DeviceOverrides {
     static final String WATER_METER = "智能水表";
     static final String INVERTER = "光伏逆变器";
 
+    static final String TEMP_CONTROLLER = "变压器温控器";
+
     private final Double pacMax;
+    /** 未设置超温阈值时设备按此值（℃）工作并上报。 */
+    static final double DEFAULT_ALARM_THRESHOLD = 100.0;
+
+    /** 超温阈值（℃）；null 表示尚未设置，按默认值工作。 */
+    private volatile Double alarmThreshold;
     private volatile boolean valveOpen = true;
     private volatile boolean valveCommanded;
     private volatile int powerLimitPercent = 100;
@@ -48,6 +55,16 @@ public final class DeviceOverrides {
         this.powerLimitPercent = percent;
     }
 
+    /** 超温阈值（℃），尚未通过设备影子设置时为 null。 */
+    public Double alarmThreshold() {
+        return alarmThreshold;
+    }
+
+    /** 记录超温阈值；此后温控器读数中的 overTemp 为「绕组温度大于阈值」，并上报阈值本身。 */
+    public void setAlarmThreshold(double threshold) {
+        this.alarmThreshold = threshold;
+    }
+
     /**
      * 把状态叠加到读数来源上。水表：关阀时 flow 与 valve 为 0；收到过开关阀指令后开阀时 valve 为 1、flow 取原值。
      * 逆变器：pac 不超过 pacMax × 限值 / 100（无 pacMax 时为原值 × 限值 / 100）。
@@ -78,6 +95,24 @@ public final class DeviceOverrides {
                     if (limited != original) {
                         reading.put("pac", limited);
                     }
+                }
+                // 有功限值本身也上报（物模型里有该属性才写，避免产生未定义测点）
+                if (reading.containsKey("powerLimit")) {
+                    reading.put("powerLimit", (long) powerLimitPercent);
+                }
+                return reading;
+            };
+        }
+        if (TEMP_CONTROLLER.equals(productName)) {
+            return (ts, seconds) -> {
+                Map<String, Object> reading = new LinkedHashMap<>(base.next(ts, seconds));
+                Double set = alarmThreshold;
+                double threshold = set != null ? set : DEFAULT_ALARM_THRESHOLD;
+                if (reading.containsKey("alarmThreshold")) {
+                    reading.put("alarmThreshold", threshold);
+                }
+                if (reading.containsKey("overTemp") && reading.get("oilTemp") instanceof Number temp) {
+                    reading.put("overTemp", temp.doubleValue() > threshold);
                 }
                 return reading;
             };

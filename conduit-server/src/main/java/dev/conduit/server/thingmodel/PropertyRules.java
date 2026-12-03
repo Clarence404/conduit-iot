@@ -152,6 +152,11 @@ final class PropertyRules {
                 ? r.enumItems().stream().map(i -> new EnumItem(integerValue(i.value()), i.label().trim())).toList()
                 : null);
         target.setDescription(blankToNull(r.description()));
+        if (r.writable() != null) {
+            target.setWritable(r.writable());
+        } else if (target.getWritable() == null) {
+            target.setWritable(false);
+        }
     }
 
     /**

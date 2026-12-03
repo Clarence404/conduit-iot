@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 设备详情页：上方设备信息卡（名称、在线与启用状态、所属产品、设备 Key、最后上报、创建日期，「连接参数」弹窗与「编辑」，「编辑」只对可写身份显示）；
- * 下方「最新值 | 历史 | 控制」三个标签页，标签与 ?tab= 同步（router.replace，不产生历史记录）。
+ * 下方「最新值 | 历史 | 控制 | 影子」四个标签页，标签与 ?tab= 同步（router.replace，不产生历史记录）。
  * 最新值每 5 秒轮询，交给 LatestValuesPanel 以卡片或表格展示；点击卡片切到历史标签并只选中该测点（?tab=history&props=Ua）。
  * HistoryPanel 只在历史标签激活时挂载，从 ?props= 读取初始选中。CommandPanel（下发指令与指令记录）只在控制标签激活时挂载，
  * 离开标签即卸载，其轮询随之停止；能否下发取设备行权限 device.command，没有行权限时回退到 usePermission().can('device.command')。设备名称写入面包屑与浏览器标题；
@@ -28,6 +28,7 @@ import ConnectionDialog from '@/components/ConnectionDialog.vue'
 import LatestValuesPanel from '@/components/LatestValuesPanel.vue'
 import HistoryPanel from '@/components/HistoryPanel.vue'
 import CommandPanel from '@/components/CommandPanel.vue'
+import ShadowPanel from '@/components/ShadowPanel.vue'
 
 // 不能叫 key：key 是 Vue 保留属性，不会作为 prop 传入
 const props = defineProps<{ deviceKey: string }>()
@@ -269,6 +270,14 @@ usePolling(loadLatest, 5000)
             :device-key="device.deviceKey"
             :product-key="device.productKey"
             :online="device.online"
+            :can-command="canCommand"
+          />
+        </el-tab-pane>
+        <el-tab-pane label="影子" name="shadow">
+          <ShadowPanel
+            v-if="activeTab === 'shadow'"
+            :device-key="device.deviceKey"
+            :product-key="device.productKey"
             :can-command="canCommand"
           />
         </el-tab-pane>

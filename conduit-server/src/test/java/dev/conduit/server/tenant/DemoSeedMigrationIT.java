@@ -25,7 +25,8 @@ class DemoSeedMigrationIT extends IntegrationTestBase {
             assertThat(count(schema, "tenant")).isEqualTo(4);
             assertThat(count(schema, "product")).isEqualTo(8);
             assertThat(count(schema, "device")).isEqualTo(174);
-            assertThat(count(schema, "product_property")).isEqualTo(36);
+            // V4 的 36 个 + V14 影子演示新增的 powerLimit、alarmThreshold
+            assertThat(count(schema, "product_property")).isEqualTo(38);
             assertThat(count(schema, "customer")).isEqualTo(8);
             assertThat(count(schema, "project")).isEqualTo(12);
             assertThat(count(schema, "site")).isEqualTo(20);

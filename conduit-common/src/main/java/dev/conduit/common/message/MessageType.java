@@ -15,5 +15,7 @@ public enum MessageType {
     /** 设备对下发指令的回复（up/reply），server 据此推进指令状态。 */
     COMMAND_REPLY,
     /** transport 报告某条指令的下发结果（已发出 / 未发出 / 未知）。 */
-    COMMAND_DISPATCH
+    COMMAND_DISPATCH,
+    /** 设备影子上报（up/shadow），含 reported 与对期望版本的确认；不发业务回执。 */
+    SHADOW
 }

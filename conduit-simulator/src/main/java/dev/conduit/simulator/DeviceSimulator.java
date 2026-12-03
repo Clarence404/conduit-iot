@@ -49,6 +49,9 @@ public class DeviceSimulator {
     private final Duration ackTimeout;
     private final int maxPending;
     private ConnectRetry connectRetry = new ConnectRetry();
+    /** 间歇在线设备此刻是否应在线；测试可替换为更短的作息。 */
+    private java.util.function.BiPredicate<String, Long> onlinePolicy = IntermittentSchedule::online;
+    private long intermittentCheckMillis = 5_000;
 
     public DeviceSimulator(String host, int port, Duration interval, int messagesPerDevice) {
         this(host, port, interval, messagesPerDevice, DEFAULT_COMPLETION_TIMEOUT, PayloadFormat.STANDARD, false);
@@ -98,6 +101,13 @@ public class DeviceSimulator {
         this.maxPending = maxPending;
     }
 
+    /** 替换间歇在线作息与对账间隔（测试用）。 */
+    DeviceSimulator withIntermittent(java.util.function.BiPredicate<String, Long> policy, long checkMillis) {
+        this.onlinePolicy = policy;
+        this.intermittentCheckMillis = checkMillis;
+        return this;
+    }
+
     /** 替换连接重试策略（测试用较短的间隔与次数）。 */
     DeviceSimulator withConnectRetry(ConnectRetry retry) {
         this.connectRetry = retry;
@@ -134,12 +144,16 @@ public class DeviceSimulator {
         try {
             List<Mqtt5AsyncClient> clients = new ArrayList<>();
             List<PendingReportQueue> queues = new ArrayList<>();
+            // 「间歇在线」设备离线期间为 true：不产生新数据、不重发
+            List<AtomicBoolean> offline = new ArrayList<>();
             for (SimulatedDevice device : devices) {
+                offline.add(new AtomicBoolean());
                 PendingReportQueue queue = new PendingReportQueue(maxPending);
                 AtomicInteger completed = new AtomicInteger();
                 queues.add(queue);
                 CommandResponder responder = new CommandResponder(java.time.Clock.systemUTC(), new java.util.Random());
-                clients.add(connect(device.credentials(), connected, scheduler, device, responder, id -> {
+                ShadowResponder shadow = new ShadowResponder(new java.util.Random());
+                clients.add(connect(device.credentials(), connected, scheduler, device, responder, shadow, id -> {
                     if (queue.acknowledge(id)) {
                         int totalDone = doneMessages.incrementAndGet();
                         log.debug("Platform ack received: deviceKey={} id={} pending={} totalDone={}",
@@ -163,11 +177,12 @@ public class DeviceSimulator {
                 AtomicInteger sent = new AtomicInteger();
                 AtomicLong lastTs = new AtomicLong();
                 AtomicBoolean deviceFailed = new AtomicBoolean();
+                AtomicBoolean deviceOffline = offline.get(i);
                 long initialDelay = intervalMs * i / Math.max(1, devices.size());
 
                 scheduler.scheduleAtFixedRate(() -> {
                     try {
-                        if (deviceFailed.get() || (finite && sent.get() >= messagesPerDevice)
+                        if (deviceFailed.get() || deviceOffline.get() || (finite && sent.get() >= messagesPerDevice)
                                 || !queue.hasCapacity()) {
                             return;
                         }
@@ -200,12 +215,19 @@ public class DeviceSimulator {
 
                 long retryScanMs = Math.max(10, Math.min(1000, ackTimeout.toMillis() / 2));
                 scheduler.scheduleWithFixedDelay(() -> {
+                    if (deviceOffline.get()) {
+                        return;
+                    }
                     for (PendingReportQueue.PendingReport report
                             : queue.claimExpired(System.currentTimeMillis(), ackTimeout)) {
                         log.debug("Platform ack timed out, resending: deviceKey={} id={}", d.deviceKey(), report.id());
                         publish(client, d.deviceKey(), report.topic(), report.payload());
                     }
                 }, retryScanMs, retryScanMs, TimeUnit.MILLISECONDS);
+
+                if (device.intermittent()) {
+                    scheduleIntermittent(scheduler, client, d, deviceOffline);
+                }
             }
 
             log.info("Simulating {} devices every {} ms", devices.size(), intervalMs);
@@ -238,13 +260,13 @@ public class DeviceSimulator {
      */
     private Mqtt5AsyncClient connect(DeviceCredentials d, List<Mqtt5AsyncClient> connected,
                                      ScheduledExecutorService scheduler, SimulatedDevice device,
-                                     CommandResponder responder, Consumer<String> onAck)
+                                     CommandResponder responder, ShadowResponder shadow, Consumer<String> onAck)
             throws InterruptedException {
         return connectRetry.call("device " + d.deviceKey() + " to " + host + ":" + port, () -> {
             CompletableFuture<Void> firstSubscription = new CompletableFuture<>();
             AtomicReference<Mqtt5AsyncClient> reference = new AtomicReference<>();
             Mqtt5AsyncClient client = buildClient(d, reference, firstSubscription, onAck,
-                    new CommandHandler(scheduler, device, responder));
+                    new CommandHandler(scheduler, device, responder), new ShadowHandler(scheduler, device, shadow));
             reference.set(client);
             try {
                 client.connectWith().cleanStart(false).sessionExpiryInterval(SESSION_EXPIRY_SECONDS).send()
@@ -263,7 +285,7 @@ public class DeviceSimulator {
     /** 构造一台设备的 MQTT5 客户端；每次连接都安装回执订阅，避免会话丢失后停止接收回执。 */
     private Mqtt5AsyncClient buildClient(DeviceCredentials d, AtomicReference<Mqtt5AsyncClient> reference,
                                          CompletableFuture<Void> firstSubscription, Consumer<String> onAck,
-                                         CommandHandler commands) {
+                                         CommandHandler commands, ShadowHandler shadow) {
         String ackTopic = "conduit/%s/%s/down/ack".formatted(d.productKey(), d.deviceKey());
         return MqttClient.builder().useMqttVersion5()
                 .identifier(d.deviceKey())
@@ -277,6 +299,7 @@ public class DeviceSimulator {
                         return;
                     }
                     subscribeForCommands(client, d, commands);
+                    subscribeForShadow(client, d, shadow);
                     subscribeForAcks(client, ackTopic, d.deviceKey(), onAck).whenComplete((ignored, error) -> {
                         if (error == null) {
                             firstSubscription.complete(null);
@@ -317,6 +340,104 @@ public class DeviceSimulator {
                         log.warn("Device {} command subscription rejected: {}", d.deviceKey(), ack.getReasonCodes());
                     }
                 });
+    }
+
+    /** 每次连接（含重连）都订阅影子下行 topic（QoS 1），订阅成功后发 get 请求平台补发期望文档；失败只记 WARN。 */
+    private void subscribeForShadow(Mqtt5AsyncClient client, DeviceCredentials d, ShadowHandler shadow) {
+        String topic = "conduit/%s/%s/down/shadow".formatted(d.productKey(), d.deviceKey());
+        client.subscribeWith().topicFilter(topic).qos(MqttQos.AT_LEAST_ONCE)
+                .callback(publish -> shadow.onShadow(client, publish.getPayloadAsBytes()))
+                .send().whenComplete((ack, error) -> {
+                    if (error != null) {
+                        log.warn("Device {} could not subscribe to shadow: {}", d.deviceKey(), error.getMessage());
+                    } else if (ack.getReasonCodes().stream().anyMatch(Mqtt5SubAckReasonCode::isError)) {
+                        log.warn("Device {} shadow subscription rejected: {}", d.deviceKey(), ack.getReasonCodes());
+                    } else {
+                        shadow.requestCurrent(client);
+                    }
+                });
+    }
+
+    /**
+     * 「间歇在线」设备的上下线：每 5 秒按 {@link IntermittentSchedule} 对账一次，应离线而在线则干净断开
+     * （并停止上报），应在线而离线则重新连接（连接监听器会重订阅并发 get）。
+     */
+    private void scheduleIntermittent(ScheduledExecutorService scheduler, Mqtt5AsyncClient client,
+                                      DeviceCredentials d, AtomicBoolean offline) {
+        AtomicBoolean busy = new AtomicBoolean();
+        scheduler.scheduleWithFixedDelay(() -> {
+            try {
+                boolean wantOnline = onlinePolicy.test(d.deviceKey(), System.currentTimeMillis());
+                if (wantOnline != offline.get() || !busy.compareAndSet(false, true)) {
+                    return;
+                }
+                if (wantOnline) {
+                    log.info("Intermittent device {} going online", d.deviceKey());
+                    client.connectWith().cleanStart(false).sessionExpiryInterval(SESSION_EXPIRY_SECONDS).send()
+                            .whenComplete((ack, error) -> {
+                                if (error == null) {
+                                    offline.set(false);
+                                } else {
+                                    log.warn("Intermittent device {} cannot reconnect, will retry: {}",
+                                            d.deviceKey(), error.getMessage());
+                                }
+                                busy.set(false);
+                            });
+                } else {
+                    log.info("Intermittent device {} going offline", d.deviceKey());
+                    offline.set(true);
+                    disconnectQuietly(client);
+                    busy.set(false);
+                }
+            } catch (RuntimeException e) {
+                busy.set(false);
+                log.warn("Intermittent schedule failed for {}", d.deviceKey(), e);
+            }
+        }, intermittentCheckMillis, intermittentCheckMillis, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * 一台设备的影子处理：收到文档立即按版本规则应用（保持到达顺序），响应延迟 200～800 ms 后以 QoS 1
+     * 发到 up/shadow；上线时发 get。
+     */
+    private final class ShadowHandler {
+        private final ScheduledExecutorService scheduler;
+        private final SimulatedDevice device;
+        private final ShadowResponder responder;
+
+        ShadowHandler(ScheduledExecutorService scheduler, SimulatedDevice device, ShadowResponder responder) {
+            this.scheduler = scheduler;
+            this.device = device;
+            this.responder = responder;
+        }
+
+        private String topic() {
+            DeviceCredentials d = device.credentials();
+            return "conduit/%s/%s/up/shadow".formatted(d.productKey(), d.deviceKey());
+        }
+
+        /** 收到一份期望文档；调度器已关闭（模拟结束）时忽略。 */
+        void onShadow(Mqtt5AsyncClient client, byte[] payload) {
+            try {
+                responder.handle(payload, device.overrides()).ifPresent(response -> {
+                    log.debug("Replying to shadow: deviceKey={} bytes={}", device.credentials().deviceKey(),
+                            response.length);
+                    try {
+                        scheduler.schedule(() -> publish(client, device.credentials().deviceKey(), topic(), response),
+                                responder.replyDelayMillis(), TimeUnit.MILLISECONDS);
+                    } catch (java.util.concurrent.RejectedExecutionException e) {
+                        log.debug("Scheduler closed, dropping shadow reply for {}", device.credentials().deviceKey());
+                    }
+                });
+            } catch (RuntimeException e) {
+                log.warn("Shadow handling failed for {}", device.credentials().deviceKey(), e);
+            }
+        }
+
+        /** 上线后请求平台补发当前期望文档。 */
+        void requestCurrent(Mqtt5AsyncClient client) {
+            publish(client, device.credentials().deviceKey(), topic(), ShadowResponder.getRequest());
+        }
     }
 
     /**

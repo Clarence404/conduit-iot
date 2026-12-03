@@ -157,6 +157,32 @@ class ThingModelApiIT extends IntegrationTestBase {
     }
 
     @Test
+    void writableFlagRoundTripsThroughApiAndImport() throws Exception {
+        String a = createProduct();
+        postProperty(a, UA).andExpect(status().isCreated()).andExpect(jsonPath("$.writable").value(false));
+        postProperty(a, ST.replace("\"name\"", "\"writable\":true,\"name\""))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.writable").value(true));
+
+        // 修改时不带 writable 保持原值；显式给出才改
+        putProperty(a, "st", ST).andExpect(status().isOk()).andExpect(jsonPath("$.writable").value(true));
+        putProperty(a, "Ua", UA.replace("\"name\"", "\"writable\":true,\"name\""))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.writable").value(true));
+        putProperty(a, "Ua", UA.replace("\"name\"", "\"writable\":false,\"name\""))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.writable").value(false));
+
+        String exported = export(a);
+        assertThat(JsonPath.<java.util.List<Boolean>>read(exported, "$.properties[?(@.identifier=='st')].writable").get(0)).isTrue();
+        assertThat(JsonPath.<java.util.List<Boolean>>read(exported, "$.properties[?(@.identifier=='Ua')].writable").get(0)).isFalse();
+
+        String b = createProduct();
+        importModel(b, "replace", exported).andExpect(status().isOk());
+        assertThat(export(b)).isEqualTo(exported);
+        // 合并导入不带 writable 时保持原值
+        importModel(b, "merge", "{\"properties\":[" + ST + "]}").andExpect(status().isOk());
+        assertThat(JsonPath.<java.util.List<Boolean>>read(export(b), "$.properties[?(@.identifier=='st')].writable").get(0)).isTrue();
+    }
+
+    @Test
     void exportThenImportRoundTrips() throws Exception {
         String a = createProduct();
         postProperty(a, UA).andExpect(status().isCreated());
@@ -166,7 +192,7 @@ class ThingModelApiIT extends IntegrationTestBase {
         assertThat(JsonPath.<Integer>read(exported, "$.properties.length()")).isEqualTo(3);
         assertThat(JsonPath.<java.util.Map<String, Object>>read(exported, "$.properties[0]"))
                 .containsOnlyKeys("identifier", "name", "dataType", "unit", "minValue", "maxValue", "decimals",
-                        "enumItems", "description");
+                        "enumItems", "description", "writable");
 
         String b = createProduct();
         importModel(b, "replace", exported).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(3));

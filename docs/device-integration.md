@@ -1,6 +1,6 @@
 # 设备接入指南
 
-本文说明一台设备从开通、连接、可靠数据上报到接收平台指令的完整流程，以及对接时需要遵守的约定。上报部分对应 V0.2-R2，指令部分对应 V0.4-A1 的实际实现。
+本文说明一台设备从开通、连接、可靠数据上报到接收平台指令的完整流程，以及对接时需要遵守的约定。上报部分对应 V0.2-R2，指令部分对应 V0.4-A1，设备影子部分对应 V0.4-A2 的实际实现。
 
 管理 API 已增加项目/站点授权：创建或移动设备时，操作者必须具备目标站点内的 device.manage；建议显式传 `siteCode`（可选 `assetCode`）。未传站点时只在操作者有默认站点权限的兼容路径下成功。设备最新值、历史、密钥重置和指令下发 / 查询均先在 PostgreSQL 校验设备范围，无权返回404；MQTT 鉴权和设备上报仍按可信设备身份处理，不使用登录用户的数据范围，详见[授权说明](authorization.md)。
 
@@ -30,7 +30,7 @@ sequenceDiagram
 
 设备上下线不需要设备自己上报：EMQX 的连接、断开事件经 transport 进入同一条总线，由 server 更新在线状态。
 
-平台指令走反方向：server 写 Redis 下行流，transport 经自己的 MQTT 连接发给设备，设备的执行回执再沿上行链路回到 server，见第 6 节。
+平台指令走反方向：server 写 Redis 下行流，transport 经自己的 MQTT 连接发给设备，设备的执行回执再沿上行链路回到 server，见第 6 节。设备影子（期望属性）也走这条下行链路，设备离线时平台保存期望值、上线后补发，见第 7 节。
 
 ## 2. 准备：产品和设备
 
@@ -248,7 +248,145 @@ client.loop_forever()
 
 演示租户的产品已预置服务（Flyway V12）：智能水表 `setValve`（开关阀，关阀后上报的瞬时流量为 0）与 `selfTest`；光伏逆变器 `setPowerLimit`（0～100 %，之后功率按额定功率 × 百分比截顶）与 `diagnose`；两个三相电表演示产品的 `selfTest`。模拟器的 `selfTest` 固定回执失败（`code = 2`），`diagnose` 不回执，用于观察「失败」和「结果未知」。演示步骤与实测结果见 [`docs/test-reports/2026-11-25-v0.4a1-device-commands.md`](test-reports/2026-11-25-v0.4a1-device-commands.md)。
 
-## 7. 对接示例
+## 7. 设备影子（期望属性）
+
+指令是「现在做一件事」，只能发给在线设备；设备影子是「这台设备应该处于什么状态」，例如阀门应关闭、有功限值应为 60 %。平台为每台设备保存一份期望值文档，设备在线时立即下发，离线时保存、上线后自动补发，并把期望值与设备上报的最新值对比，显示是否已同步。
+
+只有物模型中标为「可写」的属性能设期望值（「产品详情 → 物模型 → 属性」的「可写」开关）。
+
+### 7.1 订阅与下发格式
+
+设备每次（重）连接后订阅 `conduit/{productKey}/{deviceKey}/down/shadow`，QoS 1。平台总是下发**完整文档**，不是增量：
+
+```json
+{ "version": 7, "desired": { "valve": 0, "powerLimit": 60 }, "ts": 1764800000000 }
+```
+
+| 字段 | 含义 |
+|---|---|
+| `version` | 本设备期望值文档的版本号，每次修改加 1；从未设置过期望值时为 0 |
+| `desired` | 当前全部期望值（属性标识 → 值），值已按物模型校验过类型、范围、小数位和枚举项 |
+| `ts` | 平台下发时间（毫秒） |
+
+平台在这些时机下发：修改期望值时设备在线；设备上线且还没确认当前版本；收到设备的 `get`；设备在线但一直不确认时定期重发（同一版本间隔 30 秒起翻倍，最长 10 分钟）。设备拒绝了当前版本后平台不再自动重发它，等用户改值或设备发 `get`。下发的 MQTT 消息带 60 秒过期间隔。
+
+设备必须遵守：
+
+- **只应用版本更大的文档**：`version` 大于自己已处理的版本才应用；等于或更小的不再应用，直接重发自己对该版本的上次回应（确认或拒绝）。重复投递与乱序都靠这条吸收，旧文档不会覆盖新设置。
+- **整份原子应用**：要么全部生效并确认，要么一个都不改并拒绝。
+- **不在文档里的属性 = 平台不再管理**：设备保持当前值，**不要**恢复默认值。清除某个期望值不应触发设备动作。
+- **持久化已处理的版本号与回应**：按 deviceKey 存到非易失存储；做不到时，重启后从 0 算起也安全，只是会把当前文档重新应用一次。若设备保存的版本高于平台（例如平台数据库从备份恢复），平台的文档都会被当作旧版本、设备的确认进死信 `INVALID_SHADOW`；协议上不做特殊处理，运维清除设备保存的版本（恢复出厂设置 / 删除状态文件）即可恢复。
+- **应用后照常上报**：经 `up/property` 上报这些属性的实际值。平台只有在「设备已确认该版本」且「最新上报值等于期望值」时才显示「已同步」；只确认不上报会一直显示「待同步」。
+
+### 7.2 确认、拒绝与请求
+
+都发布到 `conduit/{productKey}/{deviceKey}/up/shadow`，QoS 1：
+
+```json
+{ "method": "ack", "version": 7, "code": 0, "message": "ok" }
+{ "method": "ack", "version": 7, "code": 3, "message": "低于设备最小限值", "property": "powerLimit" }
+{ "method": "get" }
+```
+
+| 字段 | 规则 |
+|---|---|
+| `method` | 必填，`ack` 或 `get`（区分大小写） |
+| `version` | `ack` 必填，非负整数，原样带回所处理文档的版本 |
+| `code` | `ack` 必填整数：0 表示已应用，非 0 表示拒绝（如超出设备能力） |
+| `message` | 可选字符串，最长 256 字符；拒绝时显示在界面上 |
+| `property` | 可选，导致拒绝的属性标识，须符合属性标识规则（字母开头，字母、数字、下划线，最长 64 字符；不合法则整条报文进 `INVALID_SHADOW`）；界面把原因显示在该属性行上，同一文档中其他新改的属性提示「同批修改被设备拒绝」 |
+
+- `get`：平台收到后下发当前文档，不论是否已确认；没有期望值时下发 `desired` 为空对象的文档（从未设置过时 `version` 为 0；产品没有任何可写属性时不下发）。同一版本 5 秒内已下发给该设备时，平台不再响应 `get`（防止反复请求放大流量；设备会收到那一次或之后的重发），因此不要用 `get` 轮询。**设备每次连上后都应先发一次 `get`**，不依赖平台检测到上线（上线补发是平台侧的兜底）。
+- 字符串不得含 NUL 字符（U+0000）。不合法的报文（不是 JSON 对象、`method` 未知、`version` 或 `code` 缺失或类型不对、超长）进死信 `INVALID_SHADOW`，不影响影子状态；`version` 大于平台当前版本的确认同样进 `INVALID_SHADOW`。
+- 平台对 `up/shadow` 不发 `down/ack` 业务回执；设备的回应丢失时，平台会按 7.1 重发同一版本，设备重发上次回应即可。
+- 已确认版本只增不减：较旧版本的确认或拒绝不会让状态倒退；确认了更高版本后，旧的拒绝随之清除。
+
+### 7.3 平台侧状态
+
+设备详情的「影子」标签显示整台设备状态与每个期望属性的状态：
+
+| 状态 | 含义 |
+|---|---|
+| 已同步 | 设备已确认包含这次修改的版本，且最新上报值等于期望值（浮点按物模型小数位比较，不比较时间） |
+| 待同步 | 设备离线（上线后自动下发）、等待设备确认，或已确认但上报值与期望不符（含尚未上报） |
+| 设备拒绝 | 这次修改落在设备拒绝的文档里，且还没被更高版本的确认覆盖 |
+| 属性已不可写 | 属性已从物模型删除或改为只读；不再下发，可清除 |
+
+设备确认后实际值又被改掉（例如调用了服务），平台不自动纠正，显示「待同步：上报值与期望不符」；在界面点「重新下发」（版本加 1、内容不变）即可让设备重新应用。
+
+### 7.4 示例（paho-mqtt 2.x）
+
+```python
+import json, os
+import paho.mqtt.client as mqtt
+
+HOST, PORT = "<docker-host>", 1883
+PRODUCT_KEY, DEVICE_KEY, SECRET = "<productKey>", "<deviceKey>", "<deviceSecret>"
+BASE = f"conduit/{PRODUCT_KEY}/{DEVICE_KEY}"
+STATE_FILE = "shadow-state.json"         # 真实设备存到非易失存储
+
+def load_state():
+    if os.path.exists(STATE_FILE):
+        with open(STATE_FILE) as f:
+            return json.load(f)
+    return {"version": 0, "response": None}
+
+state = load_state()
+
+def save_state():
+    tmp = STATE_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, STATE_FILE)          # 原子替换，掉电不留半个文件
+
+def apply_all(desired):
+    """先整体校验，再整体应用；返回 (code, message, property)。"""
+    limit = desired.get("powerLimit")
+    if limit is not None and limit < 10:
+        return 3, "低于设备最小限值", "powerLimit"
+    if "valve" in desired:
+        set_valve(desired["valve"])      # 设备自己的执行逻辑
+    if limit is not None:
+        set_power_limit(limit)
+    return 0, "ok", None                 # 不在 desired 里的属性保持原值
+
+def on_message(client, userdata, message):
+    doc = json.loads(message.payload)
+    version = doc["version"]
+    if version > state["version"]:       # 只应用更新的版本
+        code, msg, prop = apply_all(doc.get("desired", {}))
+        resp = {"method": "ack", "version": version, "code": code, "message": msg}
+        if prop:
+            resp["property"] = prop
+        state["version"], state["response"] = version, resp
+        save_state()
+    else:                                # 重复或更旧：只重发上次回应
+        resp = state["response"]
+        if resp is None:                 # 从未处理过（如 version 0 的空文档）：无需回应
+            return
+    client.publish(f"{BASE}/up/shadow", json.dumps(resp), qos=1)
+    report_properties(client)            # 照常经 up/property 上报实际值
+
+def on_connect(client, userdata, flags, reason_code, properties):
+    if not reason_code.is_failure:
+        client.subscribe(f"{BASE}/down/shadow", qos=1)
+        client.publish(f"{BASE}/up/shadow", json.dumps({"method": "get"}), qos=1)
+
+client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=DEVICE_KEY)
+client.username_pw_set(DEVICE_KEY, SECRET)
+client.on_connect = on_connect
+client.on_message = on_message
+client.connect(HOST, PORT, keepalive=60)
+client.loop_forever()
+```
+
+同时订阅指令与影子时，在 `on_message` 中按 `message.topic` 的结尾（`down/service` / `down/shadow`）分别处理。设备发 `get` 后收到的若是已处理过的版本，示例同样重发上次回应；平台按版本幂等处理，无害。仓库模拟器 `conduit-simulator` 的 `ShadowResponder` 是同样逻辑的 Java 参考实现（已处理版本只存在内存，重启后从 0 起）。
+
+### 7.5 演示
+
+演示租户已预置可写属性与期望值（Flyway V14）：智能水表 `valve`（关闭 / 开启）、光伏逆变器 `powerLimit`「有功限值」（0～100 %，小于 10 时模拟器拒绝）、变压器温控器 `alarmThreshold`「超温阈值」（60～120 ℃，模拟器据此上报 `overTemp`）。每个产品设备 Key 最后的一台是「间歇在线」设备，每 10 分钟离线 2 分钟，用于演示离线设置、上线补发。演示步骤与实测结果见 [`docs/test-reports/2026-12-03-v0.4a2-device-shadow.md`](test-reports/2026-12-03-v0.4a2-device-shadow.md)。
+
+## 8. 对接示例
 
 **命令行（mosquitto_pub）**
 
@@ -301,12 +439,12 @@ while True:
 
 仓库里的设备模拟器 `conduit-simulator` 是 Java 参考实现，使用 HiveMQ MQTT Client，支持业务回执、断线重连、超时重发与待确认队列背压。其待确认队列仅在内存中，不能直接照搬为生产设备的持久化方案。
 
-## 8. 核对结果
+## 9. 核对结果
 
 - **Web**：「设备」页能看到设备「在线」，「最后上报」时间在更新；进入设备详情，最新值表格每 5 秒刷新一次。
 - **API**：`GET /api/v1/devices/{deviceKey}/latest` 返回 `{deviceKey, values}`，`values` 每项为一个测点：`identifier`（测点标识）、`name`（物模型中的名称）、`value`、`ts`（采样时间）、`unit`、`decimals`、`enumLabel`（枚举值对应的名称）；测点在物模型中未定义时 `name`、`unit`、`decimals`、`enumLabel` 为 null。V0.1 中测点标识放在 `name` 字段，V0.2-A 起改为 `identifier`。
 
-## 9. 常见问题
+## 10. 常见问题
 
 **连接被拒绝（CONNACK 返回未授权）**
 
@@ -338,6 +476,7 @@ docker compose exec redis \
 | `UNSUPPORTED_TYPE` | 发到了 `up/event`，暂不支持事件 |
 | `INVALID_REPLY` | 指令回执不合法：不是 JSON 对象、缺 `id`、`code` 不是整数、超长或含 NUL 字符，见 6.2 |
 | `UNKNOWN_COMMAND` | 指令回执的 `id` 找不到属于本设备的指令 |
+| `INVALID_SHADOW` | `up/shadow` 报文不合法：不是 JSON 对象、`method` 未知、`version` / `code` 缺失或类型不对、超长、含 NUL，或确认的 `version` 大于平台当前版本，见 7.2 |
 | `MALFORMED_ENVELOPE` | 总线上的消息缺少必要字段（平台内部问题，与设备 payload 无关） |
 | `PROCESSING_ERROR` | 平台内部处理异常，只影响这一条消息 |
 | `MAX_DELIVERY_EXCEEDED` | 同一条消息投递超过 5 次仍未处理成功 |
@@ -348,10 +487,11 @@ docker compose exec redis \
 
 PUBACK 不能证明消息已持久进入平台。设备继续保留本地副本，并在自己的回执超时后原样重发。Redis 或 transport 暂时不可用时也采用同一处理；收到业务回执后才可删除副本。
 
-## 10. 当前限制
+## 11. 当前限制
 
-- 上行只支持属性上报（`up/property`）与指令回执（`up/reply`），事件上报尚未支持。
-- 指令只对在线设备下发，不排队、不能取消；离线设备的期望属性 / 设备影子见 V0.4-A2，批量下发见 V0.4-A3（[roadmap](roadmap-saas.md)）。
+- 上行只支持属性上报（`up/property`）、指令回执（`up/reply`）与影子确认 / 请求（`up/shadow`），事件上报尚未支持。
+- 指令只对在线设备下发，不排队、不能取消；需要离线下发的设置请用设备影子（第 7 节）。批量下发见 V0.4-A3（[roadmap](roadmap-saas.md)）。
+- 设备影子整台设备一个版本号，不支持按属性分别计版本或多人编辑合并（并发修改以版本冲突拒绝）；期望值修改只记日志，没有修改历史页面。
 - 未启用 TLS，凭证在网络中明文传输，只适合内网和演示环境。
 - 禁用设备不会立即断开它已有的 MQTT 连接，之后上报的数据会进入死信。
 - 只支持 MQTT 直连；HTTP、Modbus TCP 等协议计划在 V1.1 提供。

@@ -33,6 +33,8 @@ public class ProductProperty {
     private List<EnumItem> enumItems;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
+    /** 是否允许设置期望值并下发给设备（设备影子）；缺省 false。 */
+    private Boolean writable;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

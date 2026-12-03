@@ -26,6 +26,10 @@
 
 V0.4-A1 起，`POST /api/v1/devices/{deviceKey}/commands` 需要 `device.command`，查询指令记录（`GET …/commands`、`GET …/commands/{id}`）需要 `device.read`；服务定义读需要 `product.read`、写需要 `product.manage`。内置角色中 TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN、OPERATOR 有 `device.command`，VIEWER 没有。enforce 下按设备的项目 / 站点范围执行，范围外设备或缺少权限一律 404（与重置密钥一致，不泄露设备是否存在）；shadow 下按旧路径矩阵放行，即租户管理员可对本租户全部设备下发，只读用户不能下发。界面按 `device.command` 显示「控制」标签的发送区，只读身份只看记录。协议与状态见[设备接入指南](device-integration.md#6-接收平台指令)。
 
+## 设备影子
+
+V0.4-A2 起，读影子 `GET /api/v1/devices/{deviceKey}/shadow` 需要 `device.read`，修改期望值 `PATCH …/shadow/desired` 与重新下发 `POST …/shadow/resync` 需要 `device.command`，不新增权限点；属性「可写」标记属于物模型，需要 `product.manage`。影子中的上报值、上报时间与同步状态另需读最新值的权限（与 `GET …/latest` 相同，enforce 下为设备所在范围的 `telemetry.latest.read`），没有时这些字段为 null、界面只显示期望值，避免借影子接口绕过最新值权限。enforce 下范围外设备或缺少权限一律 404；shadow 模式（授权灰度模式，与设备影子无关）下按旧路径矩阵，租户管理员可改、只读用户只能看。界面按 `device.command` 显示「影子」标签的编辑、设置与重新下发按钮。协议见[设备接入指南](device-integration.md#7-设备影子期望属性)。
+
 ## 兼容迁移
 
 Flyway V8 只扩展表，不删除旧 `app_user.role` 或 JWT role。`authz_managed=false` 的用户继续按数据库当前旧角色获得兼容权限：最早创建且启用的未接管管理员为兼容 OWNER，其他管理员为 TENANT_ADMIN，旧 viewer 为租户级 VIEWER。新建账号同样适用，直到显式保存资源权限。

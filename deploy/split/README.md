@@ -232,6 +232,19 @@ Redis 中的值不是正整数（写错）时 transport 记 ERROR 并保持当�
    done   # 两个实例 held 之和为 16
    ```
 
+### 9. 升级到设备影子（V0.4-A2，2026-12-03）
+
+**先升级 transport 再升级 server**（transport 要先认识 `up/shadow` 上行与影子下行条目）。应用主机换上新包后：
+
+```bash
+cd deploy/split/app
+docker compose up -d --build conduit-transport conduit-transport-2
+docker compose up -d --build
+```
+
+- 两步之间的短暂窗口里，旧 server 把设备的 `up/shadow` 上行按 `MALFORMED_ENVELOPE` 进死信；若顺序反了，旧 transport 会把影子下行条目当指令处理，产生 `UNKNOWN_COMMAND` 死信。都是暂时的，升级完成后由重发清扫补发，无需人工处理。EMQX 主机不需要改动。
+- Flyway V14 会在 InfluxDB 共用的 `property` 表引入测点 `powerLimit`（INT）与 `alarmThreshold`（DOUBLE）。已有环境升级前确认没有其他产品以不同类型上报这两个名字（同名测点全表必须同一类型）。
+
 ## 可选：Linux 宿主机网络对照
 
 `emqx/docker-compose.host.yml` 提供去掉 Docker 桥接与 DNAT 的可选模式，目标是降低收包路径开销。

@@ -91,6 +91,10 @@ async function save() {
         class="hint"
       />
       <ConstraintFields v-model="form" />
+      <el-form-item label="可写">
+        <el-switch v-model="form.writable" data-test="writable-switch" />
+        <span class="cd-muted writable-hint">开启后可在设备「影子」标签设置期望值</span>
+      </el-form-item>
       <el-form-item label="说明">
         <el-input v-model="form.description" type="textarea" maxlength="256" />
       </el-form-item>
@@ -105,5 +109,9 @@ async function save() {
 <style scoped>
 .hint {
   margin-bottom: 18px;
+}
+.writable-hint {
+  margin-left: var(--cd-space-3);
+  font-size: 12px;
 }
 </style>

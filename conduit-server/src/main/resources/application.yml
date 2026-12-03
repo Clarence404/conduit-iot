@@ -91,6 +91,18 @@ conduit:
     lease: 30s
     # 执行期间续期租约的间隔，必须小于 lease；一批内退避重试（最长约 90 秒）期间也照常续期
     heartbeat: 10s
+  # 设备影子重发清扫（V0.4-A2 spec 6.2）：每轮扫描在线、未确认、当前版本未被拒绝且退避已到期的设备，重新下发期望值文档。
+  # 同一版本第 n 次下发后的退避 = min(backoff-base × 2^(n-1), backoff-max)，版本变化时重新从 backoff-base 算起。
+  # 四项都必须为正数（backoff-max 不小于 backoff-base），否则启动失败。
+  shadow:
+    # 清扫间隔
+    sweep-interval: 10s
+    # 每轮最多处理的到期设备数
+    batch: 500
+    backoff-base: 30s
+    backoff-max: 10m
+    # 设备 get 的节流：同一版本 5 秒内已下发给该设备时不再下发
+    get-min-interval: 5s
 
 management:
   endpoint:

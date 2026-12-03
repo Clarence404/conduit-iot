@@ -51,11 +51,11 @@ public final class CommandParamValidator {
             JsonNode v = params.get(def.identifier());
             if (v == null || v.isNull()) {
                 if (def.required()) {
-                    errors.add(msg(def, "必填"));
+                    errors.add(msg("参数 " + def.identifier(), "必填"));
                 }
                 continue;
             }
-            Object value = convert(def, v, errors);
+            Object value = convertValue(def, v, "参数 " + def.identifier(), errors);
             if (value != null) {
                 result.put(def.identifier(), value);
             }
@@ -71,32 +71,41 @@ public final class CommandParamValidator {
         return result;
     }
 
-    /** 转换单个值；不合格时追加错误并返回 null。 */
-    private static Object convert(ServiceParam def, JsonNode v, List<String> errors) {
+    /**
+     * 按一个参数（或属性）定义校验并规范化单个非 null 值，规则同 {@link #validate}；设备影子的期望值校验也复用本方法，
+     * 保证两处的类型与约束规则一致。
+     *
+     * @param def     类型与约束（min / max / decimals / enumItems）
+     * @param v       非 null、非 JSON null 的值
+     * @param subject 错误消息的主语，如「参数 open」「属性 valve」
+     * @param errors  不合格时追加形如「主语：原因」的错误
+     * @return 规范化后的值（INT/ENUM 为 Long，DOUBLE 为 Double，BOOL 为 Boolean，TEXT 为 String）；不合格返回 null
+     */
+    public static Object convertValue(ServiceParam def, JsonNode v, String subject, List<String> errors) {
         if (v.isContainerNode()) {
-            errors.add(msg(def, "不能是对象或数组"));
+            errors.add(msg(subject, "不能是对象或数组"));
             return null;
         }
         switch (def.dataType()) {
             case BOOL:
                 if (!v.isBoolean()) {
-                    errors.add(msg(def, "必须是布尔值"));
+                    errors.add(msg(subject, "必须是布尔值"));
                     return null;
                 }
                 return v.booleanValue();
             case INT: {
                 if (!v.isIntegralNumber() || !v.canConvertToLong()) {
-                    errors.add(msg(def, "必须是整数"));
+                    errors.add(msg(subject, "必须是整数"));
                     return null;
                 }
                 long n = v.longValue();
-                return inRange(def, BigDecimal.valueOf(n), errors) ? (Object) n : null;
+                return inRange(def, subject, BigDecimal.valueOf(n), errors) ? (Object) n : null;
             }
             case DOUBLE: {
                 // 1e400 会解析为 Infinity 的 DoubleNode（decimalValue() 抛异常），400 位整数是 BigIntegerNode
                 // （doubleValue() 为 Infinity）；任何数值节点都要先确认能表示为有限 double
                 if (!v.isNumber() || !Double.isFinite(v.doubleValue())) {
-                    errors.add(msg(def, "必须是数值"));
+                    errors.add(msg(subject, "必须是数值"));
                     return null;
                 }
                 BigDecimal d = v.decimalValue();
@@ -105,30 +114,30 @@ public final class CommandParamValidator {
                 }
                 double out = d.doubleValue();
                 if (!Double.isFinite(out)) {
-                    errors.add(msg(def, "必须是数值"));
+                    errors.add(msg(subject, "必须是数值"));
                     return null;
                 }
-                return inRange(def, d, errors) ? (Object) out : null;
+                return inRange(def, subject, d, errors) ? (Object) out : null;
             }
             case ENUM: {
                 if (!v.isIntegralNumber() || !v.canConvertToLong() || !isEnumValue(def, v.longValue())) {
-                    errors.add(msg(def, "必须是枚举值之一"));
+                    errors.add(msg(subject, "必须是枚举值之一"));
                     return null;
                 }
                 return v.longValue();
             }
             case TEXT:
                 if (!v.isTextual()) {
-                    errors.add(msg(def, "必须是文本"));
+                    errors.add(msg(subject, "必须是文本"));
                     return null;
                 }
                 if (v.textValue().length() > MAX_TEXT_LENGTH) {
-                    errors.add(msg(def, "不能超过 " + MAX_TEXT_LENGTH + " 个字符"));
+                    errors.add(msg(subject, "不能超过 " + MAX_TEXT_LENGTH + " 个字符"));
                     return null;
                 }
                 return v.textValue();
             default:
-                errors.add(msg(def, "不支持的数据类型"));
+                errors.add(msg(subject, "不支持的数据类型"));
                 return null;
         }
     }
@@ -146,13 +155,13 @@ public final class CommandParamValidator {
     }
 
     /** 检查上下限，越界时追加错误。 */
-    private static boolean inRange(ServiceParam def, BigDecimal v, List<String> errors) {
+    private static boolean inRange(ServiceParam def, String subject, BigDecimal v, List<String> errors) {
         if (def.min() != null && v.compareTo(BigDecimal.valueOf(def.min())) < 0) {
-            errors.add(msg(def, "不能小于 " + num(def.min())));
+            errors.add(msg(subject, "不能小于 " + num(def.min())));
             return false;
         }
         if (def.max() != null && v.compareTo(BigDecimal.valueOf(def.max())) > 0) {
-            errors.add(msg(def, "不能大于 " + num(def.max())));
+            errors.add(msg(subject, "不能大于 " + num(def.max())));
             return false;
         }
         return true;
@@ -163,7 +172,7 @@ public final class CommandParamValidator {
         return BigDecimal.valueOf(d).stripTrailingZeros().toPlainString();
     }
 
-    private static String msg(ServiceParam def, String reason) {
-        return "参数 " + def.identifier() + "：" + reason;
+    private static String msg(String subject, String reason) {
+        return subject + "：" + reason;
     }
 }

@@ -81,9 +81,12 @@ export interface PropertyRequest {
   decimals: number | null
   enumItems: EnumItem[] | null
   description: string | null
+  /** 是否可写（设备影子可设置期望值）；省略时新增为 false、修改与导入合并保持原值 */
+  writable?: boolean
 }
 
 export interface PropertyView extends PropertyRequest {
+  writable: boolean
   createdAt: string
   updatedAt: string
 }
@@ -414,3 +417,75 @@ export interface ProjectView { permissions?: string[] | null; code: string; name
 export interface SiteView { permissions?: string[] | null; code: string; name: string; projectCode: string; timezone: string; status: OrganizationStatus; systemDefault: boolean; createdAt: string }
 export interface AssetView { permissions?: string[] | null; code: string; name: string; siteCode: string; parentCode: string | null; type: string | null; status: OrganizationStatus; createdAt: string }
 export interface DeviceAssignmentView { deviceKey: string; siteCode: string; assetCode: string | null }
+
+/* ---------- 设备影子（V0.4-A2，与服务端 ShadowDtos 一致） ---------- */
+
+/** 单个期望属性的同步状态 */
+export type ShadowPropertyState = 'NOT_WRITABLE' | 'REJECTED' | 'SYNCED' | 'PENDING'
+/** 待同步的原因 */
+export type ShadowPendingReason = 'DEVICE_OFFLINE' | 'AWAITING_ACK' | 'VALUE_MISMATCH'
+/** 整台设备的影子状态；EMPTY 表示没有需要同步的期望值 */
+export type ShadowStatus = 'SYNCED' | 'PENDING' | 'REJECTED' | 'EMPTY'
+/** 修改 / 重新下发后的下发结果；GET 时为 null */
+export type ShadowDispatch = 'SENT' | 'DEVICE_OFFLINE' | 'RETRY_PENDING' | 'UNCHANGED' | 'SUPERSEDED'
+
+/** 属性的物模型定义（供「设置期望值」选择与生成输入控件） */
+export interface ShadowPropertyDef {
+  id: string
+  name: string
+  type: DataType
+  unit: string | null
+  min: number | null
+  max: number | null
+  decimals: number | null
+  enumItems: EnumItem[]
+}
+
+/** 设备最近一次拒绝；property 为导致拒绝的属性标识（可空） */
+export interface ShadowRejection {
+  version: number
+  code: number
+  message: string | null
+  property: string | null
+  at: string
+}
+
+/** 一个期望属性行；reported / reportedTs / state / reason 在没有读最新值权限时为 null */
+export interface ShadowRow extends Omit<ShadowPropertyDef, 'name' | 'type'> {
+  /** 名称与类型：属性已从物模型删除时为 null */
+  name: string | null
+  type: DataType | null
+  writable: boolean
+  desired: unknown
+  desiredVersion: number
+  updatedAt: number
+  updatedBy: string | null
+  reported: unknown
+  reportedTs: number | null
+  state: ShadowPropertyState | null
+  reason: ShadowPendingReason | null
+}
+
+/** 设备影子视图（GET 与修改 / 重新下发的响应） */
+export interface ShadowView {
+  version: number
+  ackedVersion: number
+  ackedAt: string | null
+  rejection: ShadowRejection | null
+  lastSentVersion: number | null
+  lastSentAt: string | null
+  sendAttempts: number
+  online: boolean
+  reportedVisible: boolean
+  status: ShadowStatus | null
+  reason: ShadowPendingReason | null
+  properties: ShadowRow[]
+  available: ShadowPropertyDef[]
+  dispatch: ShadowDispatch | null
+}
+
+/** 修改期望值请求：值为 null 表示清除该属性的期望值 */
+export interface PatchDesiredRequest {
+  desired: Record<string, unknown>
+  expectedVersion?: number
+}

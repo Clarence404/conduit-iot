@@ -22,7 +22,7 @@ public final class TopicParser {
         return topic.startsWith("$SYS/") ? parseSystemTopic(topic) : parseDeviceTopic(topic);
     }
 
-    /** conduit/{productKey}/{deviceKey}/up/{property|event|reply}；reply 为设备对下行指令的回执。 */
+    /** conduit/{productKey}/{deviceKey}/up/{property|event|reply|shadow}；reply 为设备对下行指令的回执，shadow 为影子上报。 */
     private static Optional<ParsedTopic> parseDeviceTopic(String topic) {
         String[] p = topic.split("/", -1);
         if (p.length != 5 || !"conduit".equals(p[0]) || !"up".equals(p[3])
@@ -33,6 +33,7 @@ public final class TopicParser {
             case "property" -> MessageType.PROPERTY;
             case "event" -> MessageType.EVENT;
             case "reply" -> MessageType.COMMAND_REPLY;
+            case "shadow" -> MessageType.SHADOW;
             default -> null;
         };
         return Optional.ofNullable(type).map(t -> new ParsedTopic(p[1], p[2], t));

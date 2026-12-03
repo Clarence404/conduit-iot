@@ -7,6 +7,7 @@ describe('deviceTabFromQuery', () => {
     expect(deviceTabFromQuery('latest')).toBe('latest')
     expect(deviceTabFromQuery('history')).toBe('history')
     expect(deviceTabFromQuery('control')).toBe('control')
+    expect(deviceTabFromQuery('shadow')).toBe('shadow')
   })
 
   it('defaults to latest for missing or unknown values', () => {

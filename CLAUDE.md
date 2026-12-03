@@ -514,7 +514,7 @@
 
 *演示*
 - V14（演示租户、存在即跳过、不覆盖人工数据）：智能水表 `valve` 设为可写；光伏逆变器新增 `powerLimit`（INT 0～100 %）；变压器温控器新增 `alarmThreshold`（DOUBLE 60～120 ℃，1 位小数）；3 个产品各按设备 Key 倒序取 2 台预置期望值（version 1）。
-- 模拟器订阅 `down/shadow`，每次连接后发 `get`，按版本应用，回应前随机延迟 200～800 毫秒，已应用版本只在内存；`powerLimit` < 10 回 `code = 3`「低于设备最小限值」；`alarmThreshold` 决定 `overTemp`（油温超过阈值，未设时按 100）。
+- 模拟器订阅 `down/shadow`，每次连接后发 `get`，按版本应用，回应前随机延迟 200～800 毫秒，已应用版本只在内存；`powerLimit` < 10 回 `code = 3`「低于设备最小限值」；`alarmThreshold` 决定 `overTemp`（绕组温度 `oilTemp` 超过阈值，未设时按 100）。
 - 间歇在线：有可写属性的产品按设备 Key 取最后 `SIM_INTERMITTENT_DEVICES_PER_PRODUCT` 台（缺省 1，0 关闭），每 10 分钟离线 2 分钟（按 Key 错开相位）。
 
 #### 界面与总览

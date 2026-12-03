@@ -104,6 +104,18 @@ class AdminBootstrapTest {
     }
 
     @Test
+    void duplicateKeyOnTenantInsertWithoutRowRethrowsAndDoesNotClaimConcurrentCreation(CapturedOutput output) {
+        // 冲突后重新读取仍然没有：抛出原异常，且不能先记一条「已被别的实例创建」的误导日志
+        when(tenants.selectOne(any())).thenReturn(null, null);
+        DuplicateKeyException dup = new DuplicateKeyException("dup");
+        when(tenants.insert(any(Tenant.class))).thenThrow(dup);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> bootstrap("Platform-pass-1").run(null))
+                .isSameAs(dup);
+        assertThat(output).doesNotContain("created concurrently by another instance");
+    }
+
+    @Test
     void duplicateKeyOnPlatformAdminInsertIsTolerated(CapturedOutput output) {
         // 角色检查不存在、用户名检查不存在、插入冲突后再次按角色检查已存在
         when(users.exists(any())).thenReturn(false, false, true);

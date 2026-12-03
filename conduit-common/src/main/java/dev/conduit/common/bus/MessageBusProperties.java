@@ -24,4 +24,17 @@ public record MessageBusProperties(
         @DefaultValue("100000") long deadMaxLen,
         @DefaultValue("0") int replicaAcks,
         @DefaultValue("1s") Duration replicaAckTimeout) {
+
+    /**
+     * 绑定时校验复制确认参数，配错即启动失败：确认数为负没有意义；等待时间为 0 时 WAIT 会无限阻塞（Redis 语义），
+     * 为负或缺失同样不合法。
+     */
+    public MessageBusProperties {
+        if (replicaAcks < 0) {
+            throw new IllegalArgumentException("conduit.bus.replica-acks 不能为负数（实际 " + replicaAcks + "）");
+        }
+        if (replicaAckTimeout == null || replicaAckTimeout.isNegative() || replicaAckTimeout.isZero()) {
+            throw new IllegalArgumentException("conduit.bus.replica-ack-timeout 必须为正数（实际 " + replicaAckTimeout + "）");
+        }
+    }
 }

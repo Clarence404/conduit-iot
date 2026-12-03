@@ -69,10 +69,10 @@ public class AdminBootstrap implements ApplicationRunner {
             } catch (DuplicateKeyException e) {
                 // 多实例同时首次启动：别的实例已创建，重新读取沿用（此处无外层事务，插入失败不影响再次查询）
                 tenant = tenants.selectOne(new LambdaQueryWrapper<Tenant>().eq(Tenant::getCode, DEFAULT_TENANT_CODE));
-                log.info("Default tenant '{}' was created concurrently by another instance", DEFAULT_TENANT_CODE);
                 if (tenant == null) {
                     throw e;
                 }
+                log.info("Default tenant '{}' was created concurrently by another instance", DEFAULT_TENANT_CODE);
             }
         }
         return tenant;

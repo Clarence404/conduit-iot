@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
@@ -62,8 +63,17 @@ public class AdminBootstrap implements ApplicationRunner {
             tenant.setCode(DEFAULT_TENANT_CODE);
             tenant.setName("Default");
             tenant.setStatus(Tenant.ACTIVE);
-            tenants.insert(tenant);
-            log.info("Created default tenant id={}", tenant.getId());
+            try {
+                tenants.insert(tenant);
+                log.info("Created default tenant id={}", tenant.getId());
+            } catch (DuplicateKeyException e) {
+                // 多实例同时首次启动：别的实例已创建，重新读取沿用（此处无外层事务，插入失败不影响再次查询）
+                tenant = tenants.selectOne(new LambdaQueryWrapper<Tenant>().eq(Tenant::getCode, DEFAULT_TENANT_CODE));
+                log.info("Default tenant '{}' was created concurrently by another instance", DEFAULT_TENANT_CODE);
+                if (tenant == null) {
+                    throw e;
+                }
+            }
         }
         return tenant;
     }
@@ -80,8 +90,15 @@ public class AdminBootstrap implements ApplicationRunner {
             admin.setRole(Roles.TENANT_ADMIN);
             admin.setStatus(AppUser.ACTIVE);
             admin.setMustChangePassword(false);
-            users.insert(admin);
-            log.info("Created tenant admin '{}' in the default tenant", props.adminUsername());
+            try {
+                users.insert(admin);
+                log.info("Created tenant admin '{}' in the default tenant", props.adminUsername());
+            } catch (DuplicateKeyException e) {
+                if (!users.exists(new LambdaQueryWrapper<AppUser>().eq(AppUser::getUsername, props.adminUsername()))) {
+                    throw e;
+                }
+                log.info("Tenant admin '{}' was created concurrently by another instance", props.adminUsername());
+            }
         }
     }
 
@@ -110,7 +127,14 @@ public class AdminBootstrap implements ApplicationRunner {
         admin.setRole(Roles.PLATFORM_ADMIN);
         admin.setStatus(AppUser.ACTIVE);
         admin.setMustChangePassword(false);
-        users.insert(admin);
-        log.info("Created platform admin '{}'", username);
+        try {
+            users.insert(admin);
+            log.info("Created platform admin '{}'", username);
+        } catch (DuplicateKeyException e) {
+            if (!users.exists(new LambdaQueryWrapper<AppUser>().eq(AppUser::getRole, Roles.PLATFORM_ADMIN))) {
+                throw e;
+            }
+            log.info("Platform admin '{}' was created concurrently by another instance", username);
+        }
     }
 }

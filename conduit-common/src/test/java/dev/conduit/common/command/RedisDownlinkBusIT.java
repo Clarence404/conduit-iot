@@ -72,6 +72,24 @@ class RedisDownlinkBusIT {
     }
 
     @Test
+    void shadowKindRoundTrips() {
+        DownlinkCommand shadow = new DownlinkCommand("s-1", "pk1", "dev-1", "down/shadow", "{}", 99L,
+                DownlinkCommand.Kind.SHADOW);
+        bus.publish(shadow);
+        List<DownlinkDelivery> got = bus.read(GROUP, "a", 10, Duration.ofMillis(200));
+        assertThat(got).singleElement().satisfies(d -> assertThat(d.command()).isEqualTo(shadow));
+    }
+
+    @Test
+    void entryWithoutKindReadsAsCommand() {
+        // 旧版 server 写的条目没有 kind 字段
+        bus.publish(cmd("c-1"));
+        List<DownlinkDelivery> got = bus.read(GROUP, "a", 10, Duration.ofMillis(200));
+        assertThat(got).singleElement()
+                .satisfies(d -> assertThat(d.command().kind()).isEqualTo(DownlinkCommand.Kind.COMMAND));
+    }
+
+    @Test
     void aMalformedEntryIsAckedAndSkippedWithoutPoisoningTheBatch() {
         bus.publish(cmd("c-1"));
         redis.opsForStream().add(KEY, java.util.Map.of("cid", "c-bad", "pk", "pk1"));

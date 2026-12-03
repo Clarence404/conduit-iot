@@ -11,11 +11,28 @@ import java.util.Objects;
  * @param topic      相对 topic 后缀（如 {@code down/service}），transport 拼为 {@code conduit/{pk}/{dk}/<后缀>}
  * @param payload    已序列化的下发报文（JSON 文本）
  * @param expiresAt  过期时刻（毫秒），超过后 transport 不再下发
+ * @param kind       条目种类：{@link Kind#COMMAND} 设备指令（transport 回写发送报告）；
+ *                   {@link Kind#SHADOW} 影子下发（尽力投递，不写发送报告）
  */
 public record DownlinkCommand(String commandId, String productKey, String deviceKey, String topic,
-                              String payload, long expiresAt) {
+                              String payload, long expiresAt, Kind kind) {
+
+    /** 下行条目种类。 */
+    public enum Kind {
+        /** 设备指令。 */
+        COMMAND,
+        /** 设备影子期望属性下发。 */
+        SHADOW
+    }
+
+    /** 旧 6 参构造：种类为 {@link Kind#COMMAND}。 */
+    public DownlinkCommand(String commandId, String productKey, String deviceKey, String topic,
+                           String payload, long expiresAt) {
+        this(commandId, productKey, deviceKey, topic, payload, expiresAt, Kind.COMMAND);
+    }
 
     public DownlinkCommand {
+        Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(commandId, "commandId");
         Objects.requireNonNull(productKey, "productKey");
         Objects.requireNonNull(deviceKey, "deviceKey");

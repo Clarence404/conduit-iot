@@ -5,7 +5,8 @@ import java.util.Map;
 
 /**
  * {@link DownlinkCommand} 与 Redis Stream 字段之间的转换。
- * 字段：cid、pk、dk、topic、payload、expiresAt；payload 为 JSON 文本，原样存放。
+ * 字段：cid、pk、dk、topic、payload、expiresAt，影子条目另有 kind=SHADOW；payload 为 JSON 文本，原样存放。
+ * 指令条目不写 kind（与旧版条目格式一致），读取时缺 kind 按 COMMAND 解析。
  */
 public final class DownlinkCodec {
 
@@ -15,6 +16,7 @@ public final class DownlinkCodec {
     static final String TOPIC = "topic";
     static final String PAYLOAD = "payload";
     static final String EXPIRES_AT = "expiresAt";
+    static final String KIND = "kind";
 
     private DownlinkCodec() {
     }
@@ -28,18 +30,25 @@ public final class DownlinkCodec {
         fields.put(TOPIC, c.topic());
         fields.put(PAYLOAD, c.payload());
         fields.put(EXPIRES_AT, Long.toString(c.expiresAt()));
+        if (c.kind() != DownlinkCommand.Kind.COMMAND) {
+            fields.put(KIND, c.kind().name());
+        }
         return fields;
     }
 
     /**
      * 从 Stream 字段还原指令。
      *
-     * @throws IllegalArgumentException 任一字段缺失，或 expiresAt 不是数字
+     * @throws IllegalArgumentException 必需字段缺失，expiresAt 不是数字，或 kind 不认识（kind 缺省为 COMMAND）
      */
     public static DownlinkCommand fromFields(Map<String, String> fields) {
         return new DownlinkCommand(require(fields, COMMAND_ID), require(fields, PRODUCT_KEY),
                 require(fields, DEVICE_KEY), require(fields, TOPIC), require(fields, PAYLOAD),
-                Long.parseLong(require(fields, EXPIRES_AT)));
+                Long.parseLong(require(fields, EXPIRES_AT)), kindOf(fields.get(KIND)));
+    }
+
+    private static DownlinkCommand.Kind kindOf(String raw) {
+        return raw == null ? DownlinkCommand.Kind.COMMAND : DownlinkCommand.Kind.valueOf(raw);
     }
 
     private static String require(Map<String, String> fields, String key) {

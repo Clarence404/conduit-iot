@@ -36,6 +36,8 @@ import java.util.function.Supplier;
  *       可能已经发出、设备收到后才断开；发布异常或 {@link #PUBLISH_TIMEOUT} 内无应答则不报、不 ack，
  *       条目留在待确认列表，空闲 claimIdle 后由任一实例认领再试（设备按 id 去重）。</li>
  *   <li>上行写入失败同样不 ack。单条的任何异常都不影响同批其他条目。</li>
+ *   <li>影子条目（kind=SHADOW）：任何分支都不写发送报告；发布成功、无订阅者、已过期都直接 ack
+ *       （影子靠设备上线或 server 重发补齐，不追踪投递结果）；发布异常或无 PUBACK 仍不 ack，留给认领重试。</li>
  * </ul>
  *
  * <p>线程：独立的单个平台守护线程 {@code transport-downlink}，与合批提交器、分配器线程不共享锁，下发不拖慢上行。
@@ -283,7 +285,9 @@ public class DownlinkDispatcher implements SmartLifecycle {
                 reason = "TAKEOVER_UNKNOWN";
             }
         }
-        upBus.publish(CommandDispatch.toMessage(c.productKey(), c.deviceKey(), c.commandId(), outcome, reason, at));
+        if (c.kind() == DownlinkCommand.Kind.COMMAND) {
+            upBus.publish(CommandDispatch.toMessage(c.productKey(), c.deviceKey(), c.commandId(), outcome, reason, at));
+        }
         bus.ack(props.group(), List.of(d.id()));
         log.debug("Downlink command {} to device {}: {}{} (entry {}, delivery {})", c.commandId(), c.deviceKey(),
                 outcome, reason == null ? "" : "/" + reason, d.id(), d.deliveryCount());

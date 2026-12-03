@@ -39,6 +39,12 @@ class TopicParserTest {
                 .contains(new ParsedTopic(null, "dk1", MessageType.PRESENCE_DISCONNECTED));
     }
 
+    @Test
+    void upShadowIsShadowType() {
+        assertThat(TopicParser.parse("conduit/pk1/dk1/up/shadow"))
+                .contains(new ParsedTopic("pk1", "dk1", MessageType.SHADOW));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "conduit/pk1/dk1/up/unknown",

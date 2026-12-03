@@ -57,13 +57,37 @@ public final class BatchJobDtos {
     }
 
     /**
-     * 失败率阈值判断所用的样本，与执行器 {@code BatchJobRound.thresholdExceeded} 同一口径：只统计上次「继续」之后
-     * 结束的设备（累计数减去基线，各项不小于 0）。
+     * 失败率阈值判断所用的样本（spec 5.2 第 6 步、6.3），执行器 {@code BatchJobRound.thresholdExceeded} 与任务视图共用
+     * {@link #of}：只统计上次「继续」之后新结束的设备。
      *
      * @param finished 样本中的结束台数（成功 + 失败 + 结果未知，跳过不计）
      * @param failed   样本中的失败台数；失败率 = failed / finished
      */
     public record ThresholdSample(int finished, int failed) {
+
+        /**
+         * 按总量增量计算样本。记 S / F / U 为当前成功 / 失败 / 结果未知台数，S0 / F0 / U0 为上次继续时的基线（未继续过为 0）：
+         * <ul>
+         *   <li>{@code finished = max((S + F + U) − (S0 + F0 + U0), 0)}：继续之后新结束的台数。UNKNOWN 被迟到证据改写为
+         *       SUCCEEDED / FAILED 只在三项之间挪动，总量不变，所以不算新样本——继续之后只发生改写时样本为 0，不会立刻又暂停；
+         *       成功改写也不会虚增样本、稀释失败率；</li>
+         *   <li>{@code failed = min(max(F − F0, 0), finished)}：继续之后失败数的增量，含继续之后才确定为失败的改写（真实失败不被掩盖），
+         *       但不超过样本数，失败率不超过 100 %。</li>
+         * </ul>
+         * 跳过（SKIPPED）不计入任何一项。
+         */
+        public static ThresholdSample of(BatchJob job) {
+            int now = nz(job.getSucceededCount()) + nz(job.getFailedCount()) + nz(job.getUnknownCount());
+            int base = nz(job.getThresholdBaseSucceeded()) + nz(job.getThresholdBaseFailed())
+                    + nz(job.getThresholdBaseUnknown());
+            int finished = Math.max(now - base, 0);
+            int failed = Math.min(Math.max(nz(job.getFailedCount()) - nz(job.getThresholdBaseFailed()), 0), finished);
+            return new ThresholdSample(finished, failed);
+        }
+
+        private static int nz(Integer v) {
+            return v == null ? 0 : v;
+        }
     }
 
     /**

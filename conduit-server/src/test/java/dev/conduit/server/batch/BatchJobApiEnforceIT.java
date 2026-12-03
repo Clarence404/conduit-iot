@@ -222,6 +222,31 @@ class BatchJobApiEnforceIT extends IntegrationTestBase {
                 .andExpect(jsonPath("$.items[1].deviceDeleted").value(true));
     }
 
+    /**
+     * 终审 M1：自定义角色只有 batch.manage、没有 batch.read。控制操作按 batch.manage 判断可见（spec 6.5），
+     * 生效后返回任务视图（200），而不是「已生效却 404」；没有 batch.read 仍看不到详情与列表。
+     */
+    @Test
+    void manageWithoutReadControlsAndGetsView() throws Exception {
+        long onPa = createdId(admin, "{\"projectId\":%d}".formatted(paId));
+        mvc.perform(post("/api/v1/roles").header(HttpHeaders.AUTHORIZATION, admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"roleKey\":\"CUSTOM_BATCH_CTRL\",\"name\":\"批量任务控制（不可查看）\",\"scopeMask\":\"PROJECT,SITE\","
+                        + "\"permissions\":[\"batch.manage\"]}")).andExpect(status().is2xxSuccessful());
+        String user = projectRole("CUSTOM_BATCH_CTRL", pa);
+
+        control(user, onPa, "pause").andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id(onPa)))
+                .andExpect(jsonPath("$.state").value("PAUSED"))
+                .andExpect(jsonPath("$.permissions", containsInAnyOrder("batch.manage")));
+        control(user, onPa, "resume").andExpect(status().isOk()).andExpect(jsonPath("$.state").value("RUNNING"));
+        control(user, onPa, "cancel").andExpect(status().isOk()).andExpect(jsonPath("$.state").value("CANCELLED"));
+        assertThat(jdbc.queryForObject("select state from batch_job where id = ?", String.class, onPa))
+                .isEqualTo("CANCELLED");
+        // 没有 batch.read：详情、列表仍不可见
+        read(user, "/api/v1/batch-jobs/{id}", onPa).andExpect(status().isNotFound());
+        read(user, "/api/v1/batch-jobs").andExpect(status().isForbidden());
+    }
+
     @Test
     void targetsAreFilteredByDeviceCommand() throws Exception {
         mvc.perform(post("/api/v1/roles").header(HttpHeaders.AUTHORIZATION, admin).contentType(MediaType.APPLICATION_JSON)

@@ -207,6 +207,33 @@ class BatchJobApiIT extends IntegrationTestBase {
         assertThat(jdbc.queryForObject("select count(*) from batch_job where tenant_id = ?", Integer.class, tenant)).isZero();
     }
 
+    /** 终审 I2：圈选或请求体里拼错 / 不认识的字段一律 400，不会静默变成全租户圈选，也不建任务。 */
+    @Test
+    void unknownFieldsAreRejected() throws Exception {
+        String payload = "{\"desired\":{\"powerLimit\":80}}";
+        // 圈选字段拼错：{"project": …}、{"projectID": …}
+        create(admin, body("x", "SET_DESIRED", "{\"project\":" + project + "}", payload, null))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNKNOWN_FIELD"));
+        create(admin, body("x", "SET_DESIRED", "{\"projectID\":" + project + "}", payload, null))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNKNOWN_FIELD"));
+        // 顶层字段拼错（"targets"）：同样 400，而不是当作没有圈选
+        String misspelledTop = """
+                {"name":"x","type":"SET_DESIRED","productKey":"%s","targets":{"siteId":%d},"payload":%s}
+                """.formatted(productKey, site, payload);
+        create(admin, misspelledTop).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNKNOWN_FIELD"));
+        // 预览同样拒绝
+        mvc.perform(post("/api/v1/batch-jobs/preview").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"productKey\":\"%s\",\"target\":{\"site\":%d}}".formatted(productKey, site)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNKNOWN_FIELD"));
+        // 类型不符
+        create(admin, body("x", "SET_DESIRED", "{\"siteId\":\"abc\"}", payload, null))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("select count(*) from batch_job where tenant_id = ?", Integer.class, tenant)).isZero();
+        // 拼写正确时照常创建
+        createdId(admin, desired(80));
+    }
+
     @Test
     void activeJobLimitPerTenant() throws Exception {
         for (int i = 0; i < 3; i++) {

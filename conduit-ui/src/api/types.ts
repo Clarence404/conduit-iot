@@ -586,7 +586,10 @@ export interface BatchJobView {
   permissions?: string[] | null
 }
 
-/** 阈值判断样本：finished 为成功 + 失败 + 结果未知，failed 为其中失败数 */
+/**
+ * 阈值判断样本（与服务端 ThresholdSample.of 同一口径）：finished 为上次继续之后新结束的台数（成功 + 失败 + 结果未知总量的增量，
+ * 结果未知被事后改写不算新样本）；failed 为失败数的增量，不超过 finished
+ */
 export interface BatchThresholdSample {
   finished: number
   failed: number

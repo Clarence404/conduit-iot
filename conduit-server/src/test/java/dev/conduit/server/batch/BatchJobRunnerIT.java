@@ -107,8 +107,8 @@ class BatchJobRunnerIT extends BatchExecutionSupport {
 
     /** 与 Spring 中的轮次相同，只是 A1 / A2 换成给定实例（用于让某个执行者的调用停住）。 */
     private BatchJobRound roundWith(CommandService commands, ShadowService shadows) {
-        return new BatchJobRound(jobMapper, itemMapper, deviceMapper, commands, shadows, identity, tracker, recovery, tx,
-                clock, props);
+        return new BatchJobRound(jobMapper, itemMapper, deviceMapper, commands, shadows, presence, identity, tracker,
+                recovery, tx, clock, props);
     }
 
     /** 反复认领直到持有给定任务（共享库里可能有更早的任务排在前面）。 */

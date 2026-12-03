@@ -173,7 +173,7 @@ public class ShadowService {
      *
      * @param expected   期望的当前版本；null 不比较
      * @param operator   写入 updatedBy 与日志的操作人快照
-     * @param batchJobId 批量任务 id；单设备修改为 null
+     * @param batch      批量上下文（任务 id 写入 DesiredEntry.batchJobId，租约 owner 用于租约栅栏）；单设备修改为 null
      */
     private PatchResult applyPatch(String deviceKey, JsonNode body, Long expected, String operator, BatchContext batch) {
         Long batchJobId = batch == null ? null : batch.batchJobId();

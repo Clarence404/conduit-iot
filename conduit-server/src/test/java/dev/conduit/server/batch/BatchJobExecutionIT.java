@@ -81,8 +81,46 @@ class BatchJobExecutionIT extends BatchExecutionSupport {
         online(late);
         waitUntil("job completed", () -> "COMPLETED".equals(state(id)));
         assertThat(item(id, late).get("state")).isEqualTo("SUCCEEDED");
-        assertThat(((Number) item(id, late).get("attempts")).intValue()).isGreaterThanOrEqualTo(2);
+        // 离线检查只读在线状态、不认领（终审 C1）：只有上线后那一次真正的下发计入尝试次数
+        assertThat(((Number) item(id, late).get("attempts")).intValue()).isEqualTo(1);
         assertThat(commandsFor(id, late)).isEqualTo(1);
+        assertCountsConsistent(id);
+    }
+
+    /**
+     * 终审 C1：执行顺序靠前的 200 台离线、靠后的 50 台在线，速率 5 台 / 秒（离线重试间隔本类为 1 秒）。
+     * 离线检查只读在线状态、不耗令牌，且推后重试的排在从未尝试过的设备之后：在线的 50 台约 10 秒内全部下发，
+     * 不会被离线重试占满令牌、拖到截止时间。旧实现中离线设备每次重试都占一个令牌且按 seq 排在前面，要 40 秒以上。
+     */
+    @Test
+    void offlineRetriesDoNotStarveOnlineDevices() throws Exception {
+        List<String> offline = devices(200, "a", false);
+        List<String> online = devices(50, "b", true);
+        sim.reply(online, 0);
+        long started = System.nanoTime();
+        long id = invokeJob("\"rate\":5");
+
+        waitUntil("all online devices dispatched", Duration.ofSeconds(25), () -> jdbc.queryForObject(
+                "select count(*) from device_command where batch_job_id = ? and device_key like ?", Integer.class,
+                id, key("b-") + "%") == online.size());
+        long seconds = Duration.ofNanos(System.nanoTime() - started).toSeconds();
+        assertThat(seconds).as("online devices dispatched within").isLessThan(25);
+        // 离线设备没有建任何指令、没有被认领（尝试次数 0），仍在等待重试
+        assertThat(commandsOf(id)).isEqualTo(online.size());
+        assertThat(jdbc.queryForObject("select count(*) from batch_job_item where job_id = ? and device_key like ? "
+                + "and state = 'PENDING' and reason = 'DEVICE_OFFLINE' and attempts = 0", Integer.class, id,
+                key("a-") + "%")).isEqualTo(offline.size());
+        assertThat(state(id)).isEqualTo("RUNNING");
+        waitUntil("online devices succeeded", () -> items(id, "SUCCEEDED") == online.size());
+        assertCountsConsistent(id);
+
+        // 离线设备上线后照常执行，每台只下发一次
+        offline.subList(0, 5).forEach(this::online);
+        sim.reply(offline.subList(0, 5), 0);
+        waitUntil("first offline devices done after coming online", () -> items(id, "SUCCEEDED") == online.size() + 5);
+        for (String k : offline.subList(0, 5)) {
+            assertThat(commandsFor(id, k)).as(k).isEqualTo(1);
+        }
         assertCountsConsistent(id);
     }
 

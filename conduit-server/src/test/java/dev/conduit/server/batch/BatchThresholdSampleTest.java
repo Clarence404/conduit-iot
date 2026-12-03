@@ -6,31 +6,64 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 任务视图的阈值样本与执行器判断同一口径：累计数减去上次继续时的基线，不小于 0，跳过不计。
+ * 阈值样本 {@link ThresholdSample#of}（执行器判断与任务视图共用）：样本 = 成功 + 失败 + 未知的总量相对上次继续时基线的增量，
+ * 失败 = 失败数增量且不超过样本，跳过不计；UNKNOWN 在继续之后被改写为 SUCCEEDED / FAILED 不算新样本（终审 I1）。
  */
 class BatchThresholdSampleTest {
 
-    @Test
-    void subtractsBaselineAndIgnoresSkipped() {
+    private static BatchJob job(int succeeded, int failed, int unknown, int skipped) {
         BatchJob job = new BatchJob();
-        job.setSucceededCount(30);
-        job.setFailedCount(12);
-        job.setUnknownCount(4);
-        job.setSkippedCount(50);
-        job.setThresholdBaseSucceeded(20);
-        job.setThresholdBaseFailed(10);
-        job.setThresholdBaseUnknown(3);
-        assertThat(BatchJobService.thresholdSample(job)).isEqualTo(new ThresholdSample(13, 2));
+        job.setSucceededCount(succeeded);
+        job.setFailedCount(failed);
+        job.setUnknownCount(unknown);
+        job.setSkippedCount(skipped);
+        return job;
+    }
+
+    private static void baseline(BatchJob job, int succeeded, int failed, int unknown) {
+        job.setThresholdBaseSucceeded(succeeded);
+        job.setThresholdBaseFailed(failed);
+        job.setThresholdBaseUnknown(unknown);
     }
 
     @Test
-    void treatsMissingBaselineAsZeroAndClampsNegatives() {
-        BatchJob job = new BatchJob();
-        job.setSucceededCount(5);
-        job.setFailedCount(1);
-        job.setUnknownCount(0);
-        assertThat(BatchJobService.thresholdSample(job)).isEqualTo(new ThresholdSample(6, 1));
-        job.setThresholdBaseSucceeded(9);
-        assertThat(BatchJobService.thresholdSample(job)).isEqualTo(new ThresholdSample(1, 1));
+    void subtractsBaselineAndIgnoresSkipped() {
+        BatchJob job = job(30, 12, 4, 50);
+        baseline(job, 20, 10, 3);
+        assertThat(ThresholdSample.of(job)).isEqualTo(new ThresholdSample(13, 2));
+    }
+
+    @Test
+    void treatsMissingBaselineAsZero() {
+        assertThat(ThresholdSample.of(job(5, 1, 0, 0))).isEqualTo(new ThresholdSample(6, 1));
+    }
+
+    @Test
+    void totalBelowBaselineGivesEmptySample() {
+        // 总量低于基线（例如改写把 UNKNOWN 推回在途）：样本 0、失败 0，不出现负数
+        BatchJob job = job(5, 1, 0, 0);
+        baseline(job, 9, 0, 0);
+        assertThat(ThresholdSample.of(job)).isEqualTo(new ThresholdSample(0, 0));
+    }
+
+    @Test
+    void rewriteAfterResumeIsNotANewSample() {
+        // 继续时成功 20、未知 10；之后只有 10 台 UNKNOWN 被迟到回执改写为 FAILED，没有新设备结束
+        BatchJob job = job(20, 10, 0, 0);
+        baseline(job, 20, 0, 10);
+        assertThat(ThresholdSample.of(job)).isEqualTo(new ThresholdSample(0, 0));
+        // 改写为 SUCCEEDED 同样不增加样本，不会稀释失败率
+        BatchJob ok = job(30, 0, 0, 0);
+        baseline(ok, 20, 0, 10);
+        assertThat(ThresholdSample.of(ok)).isEqualTo(new ThresholdSample(0, 0));
+    }
+
+    @Test
+    void rewrittenFailuresCountOnceNewDevicesFinish() {
+        // 继续后 10 台 UNKNOWN 改写为 FAILED，又新结束 4 台（成功 3、失败 1）：样本 4，失败增量 11 截到 4
+        BatchJob job = job(23, 11, 0, 0);
+        baseline(job, 20, 0, 10);
+        // （旧口径逐项夹紧会得到样本 14、失败 11）；失败率不超过 100 %
+        assertThat(ThresholdSample.of(job)).isEqualTo(new ThresholdSample(4, 4));
     }
 }

@@ -46,11 +46,15 @@ public interface BatchJobItemMapper extends BaseMapper<BatchJobItem> {
             """)
     int skipPending(@Param("jobId") long jobId, @Param("reason") String reason, @Param("now") OffsetDateTime now);
 
-    /** 按序号取到期可开始的待执行设备：PENDING 且 next_attempt_at 为空或已到。 */
+    /**
+     * 取到期可开始的待执行设备：PENDING 且 next_attempt_at 为空或已到。顺序：从未推后过的（next_attempt_at 为空，含宕机补回
+     * 置回的）在前、按 seq；推后重试的在后、按到期先后再按 seq。这样大量离线重试不会因 seq 更小而一直排在从未尝试过的设备
+     * 前面；重试之间按到期先后轮转，每台都会被再次检查。
+     */
     @Select("""
             select * from batch_job_item
              where job_id = #{jobId} and state = 'PENDING' and (next_attempt_at is null or next_attempt_at <= #{now})
-             order by seq
+             order by (next_attempt_at is not null), next_attempt_at, seq
              limit #{limit}
             """)
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
@@ -132,6 +136,23 @@ public interface BatchJobItemMapper extends BaseMapper<BatchJobItem> {
             """)
     int backToPending(@Param("id") long id, @Param("reason") String reason,
                       @Param("nextAttemptAt") OffsetDateTime nextAttemptAt);
+
+    /**
+     * 推后仍为 PENDING 的设备（INVOKE_SERVICE 离线检查）：记重试原因与下次尝试时刻，不改状态，故不调整任务计数。
+     * 条件 {@code state = 'PENDING'}：与认领、取消 / 到期收尾互斥。调用方保证 ids 非空，并在同一事务中先经
+     * {@link BatchJobMapper#guard} 锁任务行。
+     *
+     * @return 实际改动的行数
+     */
+    @Update("""
+            <script>
+            update batch_job_item set reason = #{reason}, next_attempt_at = #{nextAttemptAt}
+             where job_id = #{jobId} and state = 'PENDING' and id in
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
+            """)
+    int deferPending(@Param("jobId") long jobId, @Param("ids") List<Long> ids, @Param("reason") String reason,
+                     @Param("nextAttemptAt") OffsetDateTime nextAttemptAt);
 
     /**
      * 改写一台设备的状态：from → to，写原因、说明与结束时刻。条件为源状态（UNKNOWN 改写时另要求不是收口产生的 NO_RESULT）。

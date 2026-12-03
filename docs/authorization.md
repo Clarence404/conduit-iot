@@ -36,7 +36,7 @@ V0.4-A2 起，读影子 `GET /api/v1/devices/{deviceKey}/shadow` 需要 `device.
 V0.4-A3 新增两个权限点：`batch.read`（查看任务与明细）与 `batch.manage`（预览、创建、暂停、继续、取消）。内置角色中 TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN 两者都有；OPERATOR 与 VIEWER 只有 `batch.read`（批量操作影响面大，留给管理员）。内置角色权限只在代码的权限目录里，`role_permission` 只存自定义角色，所以迁移不写授予行；自定义角色可以勾选这两项。
 
 - 创建：`batch.manage` 必须覆盖圈选范围（选项目 / 站点 / 资产时在该项目或站点上持有；选「全租户」须在租户级持有），并且只圈调用者有 `device.command` 的设备；范围外或无权一律 404。
-- 任务的范围 = 圈选范围（`scope_project_id` / `scope_site_id`，资产取其所属站点，全租户为空）。列表、详情、控制在 SQL 中按范围过滤：项目授权能看到该项目下项目级与站点级任务，站点授权只能看到该站点的任务，全租户任务须租户级；设备明细另按 `device.read` 过滤。
+- 任务的范围 = 圈选范围（`scope_project_id` / `scope_site_id`，资产取其所属站点，全租户为空）。列表在 SQL 中按范围过滤；详情与控制先取出任务，再在 Java 中按任务范围检查（详情要 `batch.read`，控制要 `batch.manage`），范围外 404。项目授权能看到该项目下项目级与站点级任务，站点授权只能看到该站点的任务，全租户任务须租户级；设备明细另按 `device.read` 过滤。控制成功后直接返回任务视图，不再要求 `batch.read`（只有 `batch.manage` 的自定义角色也得到 200）。
 - 后台执行以「执行身份」调用单设备逻辑：每轮检查账号、租户、`read-only` 与 `batch.manage`，不满足则任务暂停（`PERMISSION`）；enforce 下对某台设备已无 `device.command` 则该台跳过（`PERMISSION_REVOKED`）。撤权在下一轮生效。
 - `shadow` 模式按旧路径矩阵：租户管理员可管理，只读用户只能看；`read-only` 模式下整个平台只读，任务暂停而不是逐台跳过。
 - `PermissionGateFilter` 把 `/api/v1/batch-jobs` 的 GET 映射到 `batch.read`、其他方法映射到 `batch.manage`，`/batch-jobs/{id}` 加入资源 404 规则。

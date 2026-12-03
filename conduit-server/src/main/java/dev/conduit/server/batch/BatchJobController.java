@@ -1,5 +1,7 @@
 package dev.conduit.server.batch;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.batch.BatchJobDtos.BatchItemView;
 import dev.conduit.server.batch.BatchJobDtos.BatchJobView;
@@ -26,6 +28,8 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>权限由 PermissionGateFilter 映射：GET 为 batch.read，其余（预览、创建、暂停、继续、取消）为 batch.manage；
  * 任务范围与圈选范围在 {@link BatchJobService} 中显式判断，enforce 下范围外 404。shadow 授权模式按旧路径矩阵：
  * 租户管理员可管理，只读用户只能 GET。
+ * <p>创建与预览的请求体经 {@link BatchRequestReader} 严格读取：未知字段（含 {@code target} 内）400 {@code UNKNOWN_FIELD}，
+ * 不会因拼错圈选字段而静默变成全租户圈选。
  */
 @RestController
 @Validated
@@ -33,23 +37,25 @@ import org.springframework.web.bind.annotation.RestController;
 public class BatchJobController {
 
     private final BatchJobService service;
+    private final ObjectMapper json;
 
-    public BatchJobController(BatchJobService service) {
+    public BatchJobController(BatchJobService service, ObjectMapper json) {
         this.service = service;
+        this.json = json;
     }
 
     /** 创建并开始，返回 201 与 RUNNING 任务；错误码见 {@link BatchJobService#create}。 */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public BatchJobView create(@AuthenticationPrincipal AuthPrincipal actor,
-                               @RequestBody CreateBatchJobRequest request) {
-        return service.create(actor, request);
+                               @RequestBody JsonNode body) {
+        return service.create(actor, BatchRequestReader.read(json, body, CreateBatchJobRequest.class));
     }
 
     /** 圈选预览：匹配台数与前 20 台。 */
     @PostMapping("/preview")
-    public PreviewView preview(@RequestBody PreviewRequest request) {
-        return service.preview(request);
+    public PreviewView preview(@RequestBody JsonNode body) {
+        return service.preview(BatchRequestReader.read(json, body, PreviewRequest.class));
     }
 
     /** 分页列出可见任务，按创建倒序；state、type、productKey 可选。 */

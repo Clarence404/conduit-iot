@@ -63,7 +63,7 @@
 
   <rect class="group" x="400" y="190" width="640" height="340" rx="12"/>
   <text class="name" x="420" y="220">conduit-server</text>
-  <text class="sub" x="1030" y="220" text-anchor="end">同一进程 · 三类工作</text>
+  <text class="sub" x="1030" y="220" text-anchor="end">同一进程 · 两个入口 + 后台执行器</text>
   <rect class="box" x="430" y="250" width="250" height="70" rx="10"/>
   <text class="name" x="555" y="278" text-anchor="middle">① 同步鉴权回调</text>
   <text class="sub" x="555" y="301" text-anchor="middle">/internal/mqtt/auth</text>
@@ -71,7 +71,7 @@
   <text class="name" x="880" y="278" text-anchor="middle">REST 接口</text>
   <text class="sub" x="880" y="301" text-anchor="middle">鉴权 · 租户 · 查询 · 指令 · 影子 · 批量</text>
   <rect class="box" x="430" y="334" width="300" height="46" rx="10"/>
-  <text class="name" x="580" y="354" text-anchor="middle">③ 批量任务执行器</text>
+  <text class="name" x="580" y="354" text-anchor="middle">批量任务执行器（后台）</text>
   <text class="sub" x="580" y="371" text-anchor="middle">租约认领 · 逐台调用指令 / 影子 · 跟踪结果</text>
   <text class="sub" x="860" y="363" text-anchor="middle">各入口与后台任务共享业务服务和存储</text>
   <rect class="box" x="430" y="430" width="580" height="70" rx="10"/>

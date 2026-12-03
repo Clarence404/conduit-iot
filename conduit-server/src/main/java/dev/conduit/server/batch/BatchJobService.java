@@ -199,6 +199,11 @@ public class BatchJobService {
         if (targets.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "圈选范围内没有可执行的启用设备", "NO_TARGET_DEVICES");
         }
+        // 计数与取设备是两次查询，其间可能新增设备：按实际取到的台数再判一次上限
+        if (targets.size() > props.maxTargets()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "目标设备 " + targets.size() + " 台，超过上限 " + props.maxTargets() + " 台", "TOO_MANY_TARGETS");
+        }
         long tenant = TenantContext.require();
         OffsetDateTime now = now();
         BatchJob job = new BatchJob();
@@ -373,7 +378,7 @@ public class BatchJobService {
             throw stateConflict("只有运行中的任务可以暂停");
         }
         log.info("Batch job paused: id={} tenant={} user={}", job.getId(), job.getTenantId(), actor.username());
-        return get(job.getId());
+        return controlled(job.getId());
     }
 
     /**
@@ -387,7 +392,7 @@ public class BatchJobService {
         }
         log.info("Batch job resumed: id={} tenant={} user={} previousReason={}", job.getId(), job.getTenantId(),
                 actor.username(), job.getPauseReason());
-        return get(job.getId());
+        return controlled(job.getId());
     }
 
     /**
@@ -420,7 +425,20 @@ public class BatchJobService {
         }
         log.info("Batch job cancelled: id={} tenant={} user={} finalizedBy={} skipped={}", job.getId(),
                 job.getTenantId(), actor.username(), skipped < 0 ? "executor" : "api", Math.max(skipped, 0));
-        return get(job.getId());
+        return controlled(job.getId());
+    }
+
+    /**
+     * 控制操作（暂停 / 继续 / 取消）成功后的响应：重新读取任务并组装视图，不再检查 batch.read。
+     * 调用者已在任务范围上通过 batch.manage 检查（spec 6.5：控制要 batch.manage 即可见），只有 batch.manage 的自定义角色
+     * 也拿到生效后的任务视图，而不是「操作已生效却返回 404」。
+     */
+    private BatchJobView controlled(long id) {
+        BatchJob job = jobs.selectById(id);
+        if (job == null) {
+            throw ApiException.notFound("批量任务不存在: " + id);
+        }
+        return view(job, productNames(List.of(job)).get(job.getProductId()));
     }
 
     /** 取当前租户的任务并检查调用者在任务范围上持有给定权限；否则 404（不泄露任务是否存在）。 */
@@ -467,19 +485,7 @@ public class BatchJobService {
                         j.getFailedCount(), j.getSkippedCount(), j.getUnknownCount()),
                 j.getCreatedByName(), Boolean.TRUE.equals(j.getImpersonated()), j.getResumedByName(),
                 j.getResumedAt(), j.getCreatedAt(), j.getStartedAt(), j.getFinishedAt(), waitingOnline,
-                thresholdSample(j), permissions);
-    }
-
-    /** 与执行器阈值判断相同的样本：累计数减去上次继续时的基线，各项不小于 0。 */
-    static ThresholdSample thresholdSample(BatchJob j) {
-        int succeeded = Math.max(nz(j.getSucceededCount()) - nz(j.getThresholdBaseSucceeded()), 0);
-        int failed = Math.max(nz(j.getFailedCount()) - nz(j.getThresholdBaseFailed()), 0);
-        int unknown = Math.max(nz(j.getUnknownCount()) - nz(j.getThresholdBaseUnknown()), 0);
-        return new ThresholdSample(succeeded + failed + unknown, failed);
-    }
-
-    private static int nz(Integer v) {
-        return v == null ? 0 : v;
+                ThresholdSample.of(j), permissions);
     }
 
     private static Set<String> batchPermissions(Set<String> all) {

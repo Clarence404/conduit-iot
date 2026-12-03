@@ -7,6 +7,8 @@ import dev.conduit.server.command.CommandService;
 import dev.conduit.server.command.IssueOutcome;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.presence.Presence;
+import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.shadow.ShadowDtos.ShadowBatchOutcome;
 import dev.conduit.server.shadow.ShadowService;
 import dev.conduit.server.tenant.TenantContext;
@@ -22,11 +24,13 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -42,12 +46,17 @@ import java.util.stream.Collectors;
  *   <li>检查执行身份（{@link BatchRunIdentity}），无权 → PAUSED(PERMISSION)；</li>
  *   <li>失败率：只统计上次「继续」之后结束的设备，样本 ≥ min_samples 且超过阈值 → PAUSED(THRESHOLD)；</li>
  *   <li>灰度：未人工继续过（{@code resumed_at} 为空）且已开始数达到首批台数、首批全部结束或「等上线」→ PAUSED(CANARY)；</li>
- *   <li>开始新设备：数量 = min(令牌, max_in_flight − 在途, 灰度剩余)；逐台预检 → 条件认领 → 调用 A1 / A2 → 回写 ref_id；</li>
+ *   <li>开始新设备：数量 = min(令牌, max_in_flight − 在途, 灰度剩余)；按「从未尝试的在前、重试的按到期先后、再按 seq」取到期设备，
+ *       逐台预检 →（INVOKE_SERVICE）批量读在线状态，离线的只推后、不认领 → 条件认领 → 调用 A1 / A2 → 回写 ref_id；</li>
  *   <li>没有待执行设备且没有在途设备 → COMPLETED（之后在跟踪期内继续推进「等上线」设备）。</li>
  * </ol>
  * <p><b>预检</b>（spec 4.3，执行器自己判断原因，不靠 A1 / A2 的返回码区分）：设备不存在 → SKIPPED(DEVICE_DELETED)；
  * 停用 → SKIPPED(DEVICE_DISABLED)；enforce 下执行身份对该设备无 device.command → SKIPPED(PERMISSION_REVOKED)；
  * 服务已删除 → FAILED(SERVICE_NOT_FOUND)；属性已不可写 → FAILED(PROPERTY_NOT_WRITABLE)。
+ * <p><b>令牌</b>（spec 5.4）：令牌只由真正调用了 A1 / A2 的设备消耗。预检结论（跳过 / 失败）、离线推后、A1 返回离线或
+ * 未结束指令已满、调用被拒（校验错误）、认领落空都不消耗（取到后退回）。INVOKE_SERVICE 每轮在令牌数之外最多多看
+ * {@link #OFFLINE_SCAN_PER_ROUND} 台做离线检查（只读 Redis、不建指令记录），离线重试再多也不会占掉令牌，
+ * 也不会挡住从未尝试过的设备。
  * <p><b>授权上下文</b>：enforce / read-only 下预检权限与调用 A1 / A2 期间设置 {@code AuthorizationContext(scope, device.command)}，
  * 调用结束即清除；本类自己的任务 / 设备记录读写不在授权上下文中进行（这两张表没有范围拦截）。
  * <p><b>并发安全</b>：所有写入都以「本实例持有未过期的租约」为条件（{@link BatchJobMapper#guard}），并在同一事务中先锁任务行再改设备记录；
@@ -63,6 +72,13 @@ public class BatchJobRound {
     static final String DEVICE_COMMAND = "device.command";
     /** 原因码：INVOKE_SERVICE 设备不在线，稍后再试（到期时转 OFFLINE_UNTIL_DEADLINE）。 */
     static final String REASON_DEVICE_OFFLINE = "DEVICE_OFFLINE";
+    /**
+     * INVOKE_SERVICE 每轮在令牌数之外最多多取的到期设备数，用于离线检查（只读 Redis 在线状态，离线的推后重试，不消耗令牌）。
+     * 每轮取 min(result-batch, 令牌 + 本值) 台：大量离线设备每轮最多被检查这么多台，在线设备不会被它们挡住。
+     */
+    static final int OFFLINE_SCAN_PER_ROUND = 100;
+    /** 在线状态读失败的 WARN 最短间隔（毫秒）：Redis 故障期间每个任务每秒一轮，不能每轮一条。 */
+    private static final long PRESENCE_WARN_INTERVAL_MILLIS = 60_000L;
     /** 原因码：该设备未结束的指令已满，稍后再试。 */
     static final String REASON_TOO_MANY_PENDING = "TOO_MANY_PENDING";
     /** 原因码：服务已从物模型删除。 */
@@ -79,21 +95,26 @@ public class BatchJobRound {
     private final DeviceMapper devices;
     private final CommandService commands;
     private final ShadowService shadows;
+    private final PresenceStore presence;
     private final BatchRunIdentity identity;
     private final BatchResultTracker tracker;
     private final BatchRecovery recovery;
     private final TransactionTemplate tx;
     private final Clock clock;
     private final BatchProperties props;
+    /** 上次记「在线状态读失败」WARN 的时刻（毫秒）。 */
+    private final AtomicLong lastPresenceWarn = new AtomicLong();
 
     public BatchJobRound(BatchJobMapper jobs, BatchJobItemMapper items, DeviceMapper devices, CommandService commands,
-                         ShadowService shadows, BatchRunIdentity identity, BatchResultTracker tracker,
-                         BatchRecovery recovery, TransactionTemplate tx, Clock clock, BatchProperties props) {
+                         ShadowService shadows, PresenceStore presence, BatchRunIdentity identity,
+                         BatchResultTracker tracker, BatchRecovery recovery, TransactionTemplate tx, Clock clock,
+                         BatchProperties props) {
         this.jobs = jobs;
         this.items = items;
         this.devices = devices;
         this.commands = commands;
         this.shadows = shadows;
+        this.presence = presence;
         this.identity = identity;
         this.tracker = tracker;
         this.recovery = recovery;
@@ -267,18 +288,15 @@ public class BatchJobRound {
     }
 
     /**
-     * 失败率是否超过阈值：{@code 失败 / (成功 + 失败 + 结果未知)}，跳过不计；只统计上次「继续」之后结束的设备（减去基线）。
-     * 结束台数少于 {@code min_samples_for_threshold} 不判；「超过」为严格大于。
+     * 失败率是否超过阈值。样本见 {@link BatchJobDtos.ThresholdSample#of}（只看上次「继续」之后新结束的设备，跳过不计）；
+     * 样本少于 {@code min_samples_for_threshold} 不判；失败率 = 失败 / 样本，「超过」为严格大于。
      */
     static boolean thresholdExceeded(BatchJob job) {
-        int succeeded = nz(job.getSucceededCount()) - nz(job.getThresholdBaseSucceeded());
-        int failed = nz(job.getFailedCount()) - nz(job.getThresholdBaseFailed());
-        int unknown = nz(job.getUnknownCount()) - nz(job.getThresholdBaseUnknown());
-        int samples = Math.max(succeeded, 0) + Math.max(failed, 0) + Math.max(unknown, 0);
-        if (samples < Math.max(nz(job.getMinSamplesForThreshold()), 1) || failed <= 0) {
+        BatchJobDtos.ThresholdSample sample = BatchJobDtos.ThresholdSample.of(job);
+        if (sample.finished() < Math.max(nz(job.getMinSamplesForThreshold()), 1) || sample.failed() <= 0) {
             return false;
         }
-        return (long) failed * 100 > (long) nz(job.getFailureThreshold()) * samples;
+        return (long) sample.failed() * 100 > (long) nz(job.getFailureThreshold()) * sample.finished();
     }
 
     /** 灰度是否仍生效：设置了首批台数且未人工继续过（继续即视为灰度通过）。 */
@@ -370,7 +388,20 @@ public class BatchJobRound {
                 job.getTenantId(), n);
     }
 
-    /** 第 8 步：按配额取到期的待执行设备，逐台预检、认领、调用。 */
+    /**
+     * 第 8 步：按配额取到期的待执行设备，逐台预检、（INVOKE_SERVICE）检查在线、认领、调用。
+     * <ol>
+     *   <li>先取 min(配额, 可用令牌) 个令牌；取不到就不开始任何设备（离线检查也不做）；</li>
+     *   <li>取到期设备 min(result-batch, 令牌 + {@link #OFFLINE_SCAN_PER_ROUND}) 台（SET_DESIRED 只取令牌数），顺序见
+     *       {@link BatchJobItemMapper#selectDue}；</li>
+     *   <li>按顺序处理：预检未通过的直接结束；INVOKE_SERVICE 中按 Redis 不在线的收集起来，最后在一个事务里推后 retry-offline
+     *       （仍为 PENDING，计数不变，不建指令）；其余认领并调用；</li>
+     *   <li>本轮「开始」名额 = 取到的令牌数：预检结束与认领各占一个（灰度首批台数与每轮上限因此不变），离线推后不占；名额用完后
+     *       剩下的设备留在 PENDING，下一轮再取（离线的照样推后）；</li>
+     *   <li>令牌只由真正调用了 A1 / A2 的设备消耗（{@link #execute} 返回 true），其余全部退回。</li>
+     * </ol>
+     * 在线状态读失败时本轮不开始 INVOKE_SERVICE 设备（令牌全部退回），WARN 每分钟最多一条。
+     */
     private void startDevices(BatchJob job, BatchRunIdentity.Result who, String owner, Instant now, int inFlight,
                               BatchRateLimiter limiter) {
         int quota = startQuota(job, inFlight, props.resultBatch());
@@ -381,28 +412,105 @@ public class BatchJobRound {
         if (granted <= 0) {
             return;
         }
-        List<BatchJobItem> due = items.selectDue(job.getId(), odt(now), granted);
-        limiter.refund(job.getId(), granted - due.size());
-        if (due.isEmpty()) {
-            return;
-        }
-        Prechecks checks = precheck(job, who, due);
-        for (BatchJobItem item : due) {
-            Verdict verdict = checks.verdict(item);
-            if (verdict != null) {
-                finishPending(job, owner, item, verdict);
-                continue;
-            }
-            Claim claimed = claim(job, owner, item);
-            if (claimed == Claim.STOP) {
-                // 任务已不是 RUNNING（暂停 / 取消 / 到期）或已失去租约：本轮不再开始任何设备
-                limiter.refund(job.getId(), 1);
+        int used = 0;
+        try {
+            boolean invoke = job.getType() == BatchJobType.INVOKE_SERVICE;
+            int scan = invoke ? Math.max(granted, Math.min(props.resultBatch(), granted + OFFLINE_SCAN_PER_ROUND))
+                    : granted;
+            List<BatchJobItem> due = items.selectDue(job.getId(), odt(now), scan);
+            if (due.isEmpty()) {
                 return;
             }
-            if (claimed == Claim.CLAIMED) {
-                execute(job, who, owner, item);
+            Prechecks checks = precheck(job, who, due);
+            Set<String> online = null;
+            if (invoke) {
+                List<BatchJobItem> candidates = due.stream().filter(i -> checks.verdict(i) == null).toList();
+                if (!candidates.isEmpty()) {
+                    online = onlineKeys(job, candidates);
+                    if (online == null) {
+                        return;
+                    }
+                }
             }
+            // 本轮「开始」名额 = 令牌数：预检结束与认领都占名额（灰度首批台数与每轮上限据此不变），离线推后不占
+            int slots = granted;
+            List<Long> offline = new ArrayList<>();
+            for (BatchJobItem item : due) {
+                Verdict verdict = checks.verdict(item);
+                if (verdict != null) {
+                    if (slots > 0) {
+                        finishPending(job, owner, item, verdict);
+                        slots--;
+                    }
+                    continue;
+                }
+                if (online != null && !online.contains(item.getDeviceKey())) {
+                    offline.add(item.getId());
+                    continue;
+                }
+                if (slots <= 0) {
+                    continue;
+                }
+                Claim claimed = claim(job, owner, item);
+                if (claimed == Claim.STOP) {
+                    // 任务已不是 RUNNING（暂停 / 取消 / 到期）或已失去租约：本轮不再开始任何设备（离线的下一轮再查）
+                    return;
+                }
+                if (claimed == Claim.CLAIMED) {
+                    slots--;
+                    if (execute(job, who, owner, item)) {
+                        used++;
+                    }
+                }
+            }
+            deferOffline(job, owner, offline);
+        } finally {
+            limiter.refund(job.getId(), granted - used);
         }
+    }
+
+    /** 批量读在线状态（一次 Redis 管道），返回在线的 deviceKey；口径与 A1 相同（有记录且 online）。读失败返回 null。 */
+    private Set<String> onlineKeys(BatchJob job, List<BatchJobItem> candidates) {
+        try {
+            Map<String, Presence> states = presence.getAll(candidates.stream().map(BatchJobItem::getDeviceKey)
+                    .distinct().toList());
+            Set<String> online = new HashSet<>();
+            states.forEach((k, p) -> {
+                if (p.online()) {
+                    online.add(k);
+                }
+            });
+            return online;
+        } catch (RuntimeException e) {
+            long nowMillis = clock.millis();
+            long last = lastPresenceWarn.get();
+            if (nowMillis - last >= PRESENCE_WARN_INTERVAL_MILLIS && lastPresenceWarn.compareAndSet(last, nowMillis)) {
+                log.warn("Batch job {} presence unavailable, not starting devices this round: {}", job.getId(),
+                        e.toString());
+            } else {
+                log.debug("Batch job {} presence unavailable: {}", job.getId(), e.toString());
+            }
+            return null;
+        }
+    }
+
+    /**
+     * 离线设备推后重试（spec 5.4「离线重试只查 Redis 在线状态，不建指令记录」）：仍为 PENDING，原因记 DEVICE_OFFLINE，
+     * next_attempt_at = 现在 + retry-offline。状态与计数都不变；仍以租约为条件（同一事务先锁任务行）。
+     */
+    private void deferOffline(BatchJob job, String owner, List<Long> itemIds) {
+        if (itemIds.isEmpty()) {
+            return;
+        }
+        OffsetDateTime at = odt(now());
+        OffsetDateTime next = odt(now().plus(props.retryOffline()));
+        Integer n = tx.execute(status -> {
+            if (jobs.guard(job.getId(), owner, at) != 1) {
+                throw new BatchLeaseLostException(job.getId());
+            }
+            return items.deferPending(job.getId(), itemIds, REASON_DEVICE_OFFLINE, next);
+        });
+        log.debug("Batch job {} deferred {} offline devices", job.getId(), n);
     }
 
     /** 预检结论：终态与原因。 */
@@ -533,8 +641,11 @@ public class BatchJobRound {
      * 对已认领的设备调用 A1 / A2 并回写结果。调用期间设置授权上下文（enforce / read-only）。
      * 意外异常（数据库或 Redis 暂时不可用）不回滚认领：记录留在「RUNNING 无 ref_id」，超过 stale-claim 后由
      * {@link BatchRecovery} 查明是否已执行，避免在不确定时再下发一份。
+     *
+     * @return 是否消耗令牌：建了指令 / 写了期望值，或结果不确定（意外异常）时为 true；A1 返回离线 / 未结束指令已满、
+     *         调用被拒（校验错误）时为 false
      */
-    private void execute(BatchJob job, BatchRunIdentity.Result who, String owner, BatchJobItem item) {
+    private boolean execute(BatchJob job, BatchRunIdentity.Result who, String owner, BatchJobItem item) {
         // 带上租约 owner：A1 / A2 在写入事务里经租约栅栏确认本执行者仍持有租约（spec 5.3）
         BatchContext ctx = new BatchContext(job.getId(), who.actor(), owner);
         if (who.scope() != null) {
@@ -542,35 +653,42 @@ public class BatchJobRound {
         }
         try {
             if (job.getType() == BatchJobType.INVOKE_SERVICE) {
-                invoke(job, owner, item, ctx);
-            } else {
-                setDesired(job, owner, item, ctx);
+                return invoke(job, owner, item, ctx);
             }
+            setDesired(job, owner, item, ctx);
+            return true;
         } catch (ApiException e) {
             AuthorizationContext.clear();
             Verdict v = rejectedByCall(job.getType(), e);
             finishRunning(job, owner, item, v);
+            return false;
         } catch (BatchLeaseLostException e) {
             throw e;
         } catch (RuntimeException e) {
             log.warn("Batch job {} item {} call failed, left for recovery: {}", job.getId(), item.getDeviceKey(),
                     e.toString());
+            return true;
         } finally {
             AuthorizationContext.clear();
         }
     }
 
-    private void invoke(BatchJob job, String owner, BatchJobItem item, BatchContext ctx) {
+    /** 调用 A1；返回是否建了指令（离线 / 未结束指令已满时未建，稍后再试、不耗令牌）。 */
+    private boolean invoke(BatchJob job, String owner, BatchJobItem item, BatchContext ctx) {
         JsonNode payload = job.getPayload();
         IssueCommandRequest request = new IssueCommandRequest(payload.path("service").asText(), payload.get("params"));
         IssueOutcome outcome = commands.issueForBatch(ctx, item.getDeviceKey(), request);
         AuthorizationContext.clear();
+        log.debug("Batch job {} item {} invoked: {}", job.getId(), item.getDeviceKey(), outcome.kind());
         switch (outcome.kind()) {
-            case ISSUED, DISPATCH_UNCERTAIN -> setRef(job, owner, item, outcome.commandId(), false);
+            case ISSUED, DISPATCH_UNCERTAIN -> {
+                setRef(job, owner, item, outcome.commandId(), false);
+                return true;
+            }
             case OFFLINE -> retryLater(job, owner, item, REASON_DEVICE_OFFLINE);
             case TOO_MANY_PENDING -> retryLater(job, owner, item, REASON_TOO_MANY_PENDING);
         }
-        log.debug("Batch job {} item {} invoked: {}", job.getId(), item.getDeviceKey(), outcome.kind());
+        return false;
     }
 
     private void setDesired(BatchJob job, String owner, BatchJobItem item, BatchContext ctx) {

@@ -535,7 +535,8 @@ public class BatchJobRound {
      * {@link BatchRecovery} 查明是否已执行，避免在不确定时再下发一份。
      */
     private void execute(BatchJob job, BatchRunIdentity.Result who, String owner, BatchJobItem item) {
-        BatchContext ctx = new BatchContext(job.getId(), who.actor());
+        // 带上租约 owner：A1 / A2 在写入事务里经租约栅栏确认本执行者仍持有租约（spec 5.3）
+        BatchContext ctx = new BatchContext(job.getId(), who.actor(), owner);
         if (who.scope() != null) {
             AuthorizationContext.set(who.scope(), DEVICE_COMMAND);
         }

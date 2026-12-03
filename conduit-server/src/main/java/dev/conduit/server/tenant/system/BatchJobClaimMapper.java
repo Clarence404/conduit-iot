@@ -33,14 +33,9 @@ public interface BatchJobClaimMapper {
     }
 
     /**
-     * 认领租约为空或已过期、且仍需要执行者的任务（spec 5.1）：
-     * <ul>
-     *   <li>RUNNING / PAUSED（暂停的任务也要检查截止时间）；</li>
-     *   <li>终态任务中：仍有 PENDING 设备（取消 / 到期后待收尾）、仍有 RUNNING 设备（继续推进结果，跟踪期满时收口），
-     *       或在跟踪期内仍有可被改写的 UNKNOWN 设备（INVOKE_SERVICE 中来自指令暂定终态、带 ref_id、不是收口产生的）。</li>
-     * </ul>
-     * 活跃任务优先，其次按 id。子查询 {@code for update skip locked}：并发认领的实例互相跳过已被锁定的行，
-     * 外层条件再核对一次租约，同一任务只会被一个实例认领。
+     * 认领租约为空或已过期的活跃任务（RUNNING / PAUSED；暂停的任务也要检查截止时间，spec 5.1）。
+     * 计入 {@code max-jobs-per-instance}。按 id 顺序；子查询 {@code for update skip locked}：并发认领的实例互相跳过
+     * 已被锁定的行，外层条件再核对一次租约，同一任务只会被一个实例认领。
      *
      * @return 认领到的任务数
      */
@@ -51,20 +46,43 @@ public interface BatchJobClaimMapper {
              where id in (
                    select j.id from batch_job j
                     where (j.lease_until is null or j.lease_until < #{now})
-                      and (j.state in ('RUNNING', 'PAUSED')
-                           or (j.state in ('COMPLETED', 'CANCELLED', 'EXPIRED')
-                               and (j.pending_count > 0 or j.running_count > 0
-                                    or (j.type = 'INVOKE_SERVICE' and j.tracking_until > #{now}
-                                        and exists (select 1 from batch_job_item i
-                                                     where i.job_id = j.id and i.state = 'UNKNOWN'
-                                                       and i.ref_id is not null and i.reason is distinct from 'NO_RESULT')))))
-                    order by case when j.state in ('RUNNING', 'PAUSED') then 0 else 1 end, j.id
+                      and j.state in ('RUNNING', 'PAUSED')
+                    order by j.id
                     limit #{limit}
                     for update of j skip locked)
                and (lease_until is null or lease_until < #{now})
             """)
-    int claim(@Param("owner") String owner, @Param("now") OffsetDateTime now, @Param("until") OffsetDateTime until,
-              @Param("limit") int limit);
+    int claimActive(@Param("owner") String owner, @Param("now") OffsetDateTime now,
+                    @Param("until") OffsetDateTime until, @Param("limit") int limit);
+
+    /**
+     * 认领租约为空或已过期、只需跟踪的终态任务（spec 5.1）：仍有 PENDING 设备（取消 / 到期后待收尾）、仍有 RUNNING 设备
+     * （继续推进结果，跟踪期满时收口），或在跟踪期内仍有可被改写的 UNKNOWN 设备（INVOKE_SERVICE 中来自指令暂定终态、
+     * 带 ref_id、不是收口产生的）。计入单独的 {@code max-tracking-jobs-per-instance}，不占活跃任务名额；
+     * 执行器先认领活跃任务再认领这一类（活跃优先）。并发安全同 {@link #claimActive}。
+     *
+     * @return 认领到的任务数
+     */
+    @InterceptorIgnore(tenantLine = "true", dataPermission = "true")
+    @Update("""
+            update batch_job
+               set lease_owner = #{owner}, lease_until = #{until}
+             where id in (
+                   select j.id from batch_job j
+                    where (j.lease_until is null or j.lease_until < #{now})
+                      and j.state in ('COMPLETED', 'CANCELLED', 'EXPIRED')
+                      and (j.pending_count > 0 or j.running_count > 0
+                           or (j.type = 'INVOKE_SERVICE' and j.tracking_until > #{now}
+                               and exists (select 1 from batch_job_item i
+                                            where i.job_id = j.id and i.state = 'UNKNOWN'
+                                              and i.ref_id is not null and i.reason is distinct from 'NO_RESULT')))
+                    order by j.id
+                    limit #{limit}
+                    for update of j skip locked)
+               and (lease_until is null or lease_until < #{now})
+            """)
+    int claimTracking(@Param("owner") String owner, @Param("now") OffsetDateTime now,
+                      @Param("until") OffsetDateTime until, @Param("limit") int limit);
 
     /** 由 owner 持有且租约未过期的全部任务（认领后读取，与本地已持有的集合比较得出新认领的任务）。 */
     @InterceptorIgnore(tenantLine = "true", dataPermission = "true")

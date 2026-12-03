@@ -6,6 +6,8 @@ import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.common.command.DownlinkCommand;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.batch.BatchContext;
+import dev.conduit.server.batch.BatchLeaseFence;
+import dev.conduit.server.batch.BatchLeaseLostException;
 import dev.conduit.server.command.CommandDtos.CommandView;
 import dev.conduit.server.command.CommandDtos.IssueCommandRequest;
 import dev.conduit.server.device.Device;
@@ -65,6 +67,7 @@ class CommandServiceTest {
     private DeviceCommandMapper commands;
     private DownlinkBus downlink;
     private TransactionTemplate tx;
+    private BatchLeaseFence fence;
     private CommandService service;
     private Device device;
     private final AuthPrincipal admin = new AuthPrincipal(7L, 1L, "ops-admin", "TENANT_ADMIN");
@@ -82,9 +85,10 @@ class CommandServiceTest {
         downlink = mock(DownlinkBus.class);
         tx = mock(TransactionTemplate.class);
         when(tx.execute(any())).thenAnswer(inv -> ((TransactionCallback<Object>) inv.getArgument(0)).doInTransaction(null));
+        fence = mock(BatchLeaseFence.class);
         service = new CommandService(deviceService, deviceMapper, productMapper, serviceDefinitions, serviceMapper,
                 presence, commands, downlink, tx, JSON, Clock.fixed(NOW, ZoneOffset.UTC),
-                new CommandProperties(5, Duration.ofSeconds(30), Duration.ofDays(90), Duration.ofSeconds(2)));
+                new CommandProperties(5, Duration.ofSeconds(30), Duration.ofDays(90), Duration.ofSeconds(2)), fence);
 
         device = new Device();
         device.setId(11L);
@@ -276,6 +280,28 @@ class CommandServiceTest {
 
     private BatchContext batch() {
         return new BatchContext(42L, admin);
+    }
+
+    @Test
+    void issueForBatchChecksLeaseBeforeLockingDevice() throws Exception {
+        BatchContext ctx = new BatchContext(42L, admin, "runner-a");
+        service.issueForBatch(ctx, "dk1", request("setValve", "{\"open\":true}"));
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(fence, deviceMapper, commands);
+        order.verify(fence).hold(ctx);
+        order.verify(deviceMapper).lockById(11L);
+        order.verify(commands).insert(any(DeviceCommand.class));
+    }
+
+    @Test
+    void issueForBatchWithLostLeaseCreatesNothing() throws Exception {
+        BatchContext ctx = new BatchContext(42L, admin, "runner-a");
+        org.mockito.Mockito.doThrow(new BatchLeaseLostException(42L)).when(fence).hold(ctx);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> service.issueForBatch(ctx, "dk1", request("setValve", "{\"open\":true}")))
+                .isInstanceOf(BatchLeaseLostException.class);
+        verify(deviceMapper, never()).lockById(anyLong());
+        verify(commands, never()).insert(any(DeviceCommand.class));
+        verify(downlink, never()).publish(any());
     }
 
     @Test

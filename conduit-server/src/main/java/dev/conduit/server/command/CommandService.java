@@ -9,6 +9,7 @@ import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.common.command.DownlinkCommand;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.batch.BatchContext;
+import dev.conduit.server.batch.BatchLeaseFence;
 import dev.conduit.server.command.CommandDtos.CommandView;
 import dev.conduit.server.command.CommandDtos.IssueCommandRequest;
 import dev.conduit.server.device.Device;
@@ -69,11 +70,13 @@ public class CommandService {
     private final ObjectMapper json;
     private final Clock clock;
     private final CommandProperties props;
+    private final BatchLeaseFence fence;
 
     public CommandService(DeviceService devices, DeviceMapper deviceMapper, ProductMapper products,
                           ServiceDefinitionService serviceDefinitions, ServiceDefinitionMapper serviceMapper,
                           PresenceStore presence, DeviceCommandMapper commands, DownlinkBus downlink,
-                          TransactionTemplate tx, ObjectMapper json, Clock clock, CommandProperties props) {
+                          TransactionTemplate tx, ObjectMapper json, Clock clock, CommandProperties props,
+                          BatchLeaseFence fence) {
         this.devices = devices;
         this.deviceMapper = deviceMapper;
         this.products = products;
@@ -86,6 +89,7 @@ public class CommandService {
         this.json = json;
         this.clock = clock;
         this.props = props;
+        this.fence = fence;
     }
 
     /**
@@ -116,14 +120,16 @@ public class CommandService {
      * <ul>
      *   <li>不在线、未结束指令已满、写流结果不确定以返回值表达（见 {@link IssueOutcome}），不抛异常；
      *       不确定时带出已建的指令 id，执行器据此继续跟踪；</li>
-     *   <li>记录写 {@code batch_job_id}，操作人快照为 {@link BatchContext#operatorLabel()}「用户名（批量 #id）」。</li>
+     *   <li>记录写 {@code batch_job_id}，操作人快照为 {@link BatchContext#operatorLabel()}「用户名（批量 #id）」；</li>
+     *   <li>{@code ctx} 带租约 owner 时，插入记录的事务先经 {@link BatchLeaseFence} 锁任务行确认租约，失效则回滚并抛
+     *       {@link dev.conduit.server.batch.BatchLeaseLostException}（不建记录、不写下行流）。</li>
      * </ul>
      * 设备不存在 / 范围外（404）、停用（409 DEVICE_DISABLED）、服务不存在（404）、参数不合格（400）仍抛 {@link ApiException}。
      * <p>在调用方已设置的租户与 {@code AuthorizationContext} 下执行，本方法不解析身份；设备仍经 {@link DeviceService#require}
      * 做范围检查。
      */
     public IssueOutcome issueForBatch(BatchContext ctx, String deviceKey, IssueCommandRequest request) {
-        return attempt(ctx.actor(), ctx.operatorLabel(), ctx.batchJobId(), deviceKey, request).outcome();
+        return attempt(ctx.actor(), ctx.operatorLabel(), ctx, deviceKey, request).outcome();
     }
 
     /**
@@ -147,10 +153,12 @@ public class CommandService {
      * {@link IssueOutcome} 返回，校验错误抛 {@link ApiException}。
      *
      * @param operatorName 写入 created_by_name 的操作人快照
-     * @param batchJobId   批量任务 id；单设备下发为 null
+     * @param batch        批量上下文；单设备下发为 null。带租约 owner 时，插入记录的事务先经租约栅栏锁任务行
+     * @throws dev.conduit.server.batch.BatchLeaseLostException 批量调用时租约已失效（未建记录）
      */
-    private Attempt attempt(AuthPrincipal actor, String operatorName, Long batchJobId, String deviceKey,
+    private Attempt attempt(AuthPrincipal actor, String operatorName, BatchContext batch, String deviceKey,
                             IssueCommandRequest request) {
+        Long batchJobId = batch == null ? null : batch.batchJobId();
         Device device = devices.require(deviceKey);
         if (request == null || request.service() == null || request.service().isBlank()) {
             throw ApiException.badRequest("服务标识不能为空");
@@ -175,6 +183,8 @@ public class CommandService {
         String payload = payload(row.getId(), def.getIdentifier(), params, createdAt, expiresAt);
 
         Boolean inserted = tx.execute(status -> {
+            // 批量调用：先锁任务行确认租约仍属于本执行者（锁顺序 任务行 → 设备行），失效则回滚、不建记录
+            fence.hold(batch);
             // 锁设备行后再计数：并发下发同一设备时串行，不会同时越过上限
             // 锁不到（require 之后设备被删除，或在 enforce 下被移出操作者范围）：按设备不存在处理，不建记录
             if (deviceMapper.lockById(device.getId()) == null) {

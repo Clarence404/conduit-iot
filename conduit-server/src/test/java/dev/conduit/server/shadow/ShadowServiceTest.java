@@ -10,6 +10,8 @@ import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.common.command.DownlinkCommand;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.batch.BatchContext;
+import dev.conduit.server.batch.BatchLeaseFence;
+import dev.conduit.server.batch.BatchLeaseLostException;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceService;
 import dev.conduit.server.organization.SiteMapper;
@@ -76,6 +78,7 @@ class ShadowServiceTest {
     private PresenceStore presence;
     private LatestValueStore latest;
     private TransactionTemplate tx;
+    private final BatchLeaseFence fence = mock(BatchLeaseFence.class);
     private ShadowService service;
     private Device device;
     private Map<String, PropertySpec> model;
@@ -108,7 +111,7 @@ class ShadowServiceTest {
         });
         service = new ShadowService(deviceService, products, mock(SiteMapper.class), thingModels, store,
                 new ShadowPublisher(store, downlink, JSON, ShadowProperties.defaults()), presence, latest, tx, JSON,
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                Clock.fixed(NOW, ZoneOffset.UTC), fence);
 
         device = new Device();
         device.setId(11L);
@@ -435,6 +438,29 @@ class ShadowServiceTest {
         }
     }
     // ---- 批量入口（V0.4-A3 spec 7）----
+
+    @Test
+    void patchForBatchChecksLeaseBeforeLockingShadow() throws Exception {
+        row = newRow(5, Map.of());
+        BatchContext ctx = new BatchContext(42L, admin, "runner-a");
+        service.patchDesiredForBatch(ctx, "dk1", JSON.readTree("{\"valve\":1}"));
+        var order = org.mockito.Mockito.inOrder(fence, store);
+        order.verify(fence).hold(ctx);
+        order.verify(store).lockOrCreate(1L, 11L);
+        order.verify(store).saveDesired(anyLong(), any(), anyLong());
+    }
+
+    @Test
+    void patchForBatchWithLostLeaseWritesNothing() throws Exception {
+        row = newRow(5, Map.of());
+        BatchContext ctx = new BatchContext(42L, admin, "runner-a");
+        org.mockito.Mockito.doThrow(new BatchLeaseLostException(42L)).when(fence).hold(ctx);
+        assertThatThrownBy(() -> service.patchDesiredForBatch(ctx, "dk1", JSON.readTree("{\"valve\":1}")))
+                .isInstanceOf(BatchLeaseLostException.class);
+        verify(store, never()).lockOrCreate(anyLong(), anyLong());
+        verify(store, never()).saveDesired(anyLong(), any(), anyLong());
+        verify(downlink, never()).publish(any());
+    }
 
     @Test
     void patchForBatchIgnoresConcurrentVersion() throws Exception {

@@ -11,14 +11,22 @@ import java.util.Objects;
  *
  * @param batchJobId 批量任务 id，写入 {@code device_command.batch_job_id} 与期望值条目的 {@code batchJobId}
  * @param actor      执行身份（创建人或最后一次「继续」的人）；userId 记为指令创建人，用户名用于操作人标签
+ * @param leaseOwner 调用方持有的任务租约 owner（执行器传入）。非空时 A1 / A2 在建指令 / 写期望值的同一事务里
+ *                   先经 {@link BatchLeaseFence} 校验租约仍有效，失效则回滚并抛 {@link BatchLeaseLostException}；
+ *                   为空表示不做租约栅栏（只用于测试与不经执行器的调用）
  */
-public record BatchContext(long batchJobId, AuthPrincipal actor) {
+public record BatchContext(long batchJobId, AuthPrincipal actor, String leaseOwner) {
 
     /** 操作人标签列（{@code device_command.created_by_name}）的最大字符数。 */
     public static final int MAX_LABEL_LENGTH = 64;
 
     public BatchContext {
         Objects.requireNonNull(actor, "actor");
+    }
+
+    /** 不带租约栅栏的上下文（Task 1 的调用方式）。 */
+    public BatchContext(long batchJobId, AuthPrincipal actor) {
+        this(batchJobId, actor, null);
     }
 
     /**

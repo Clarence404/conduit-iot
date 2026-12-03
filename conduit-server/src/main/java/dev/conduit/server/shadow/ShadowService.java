@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.batch.BatchContext;
+import dev.conduit.server.batch.BatchLeaseFence;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceService;
 import dev.conduit.server.organization.Site;
@@ -77,10 +78,11 @@ public class ShadowService {
     private final TransactionTemplate tx;
     private final ObjectMapper json;
     private final Clock clock;
+    private final BatchLeaseFence fence;
 
     public ShadowService(DeviceService devices, ProductMapper products, SiteMapper sites, ThingModelCache thingModels,
                          ShadowStore store, ShadowPublisher publisher, PresenceStore presence, LatestValueStore latest,
-                         TransactionTemplate tx, ObjectMapper json, Clock clock) {
+                         TransactionTemplate tx, ObjectMapper json, Clock clock, BatchLeaseFence fence) {
         this.devices = devices;
         this.products = products;
         this.sites = sites;
@@ -92,6 +94,7 @@ public class ShadowService {
         this.tx = tx;
         this.json = json;
         this.clock = clock;
+        this.fence = fence;
     }
 
     /**
@@ -128,7 +131,9 @@ public class ShadowService {
      * <ul>
      *   <li>不比较 {@code expectedVersion}：与其他人的修改按「后写为准」合并，只改本次涉及的属性；</li>
      *   <li>新写入的条目带 {@code batchJobId}，{@code updatedBy} 为 {@link BatchContext#operatorLabel()}；</li>
-     *   <li>不重新读影子组装视图，只返回执行器需要的版本、在线与下发结果。</li>
+     *   <li>不重新读影子组装视图，只返回执行器需要的版本、在线与下发结果；</li>
+     *   <li>{@code ctx} 带租约 owner 时，写期望值的事务先经 {@link BatchLeaseFence} 锁任务行确认租约，失效则回滚并抛
+     *       {@link dev.conduit.server.batch.BatchLeaseLostException}（不写期望值）。</li>
      * </ul>
      * 校验错误（范围外 404、停用 409、属性不可写 / 值不合格 / 文档过大 400）抛原 {@link ApiException}。
      * <p>在调用方已设置的租户与 {@code AuthorizationContext} 下执行，本方法不解析身份；设备仍经 {@link DeviceService#require}
@@ -137,7 +142,7 @@ public class ShadowService {
      * @return 影子版本（内容不变时为当前版本）、设备当时是否在线、下发结果
      */
     public ShadowBatchOutcome patchDesiredForBatch(BatchContext ctx, String deviceKey, JsonNode desired) {
-        PatchResult r = applyPatch(deviceKey, desired, null, ctx.operatorLabel(), ctx.batchJobId());
+        PatchResult r = applyPatch(deviceKey, desired, null, ctx.operatorLabel(), ctx);
         return new ShadowBatchOutcome(r.version(), onlineAfter(r), r.dispatch());
     }
 
@@ -170,7 +175,8 @@ public class ShadowService {
      * @param operator   写入 updatedBy 与日志的操作人快照
      * @param batchJobId 批量任务 id；单设备修改为 null
      */
-    private PatchResult applyPatch(String deviceKey, JsonNode body, Long expected, String operator, Long batchJobId) {
+    private PatchResult applyPatch(String deviceKey, JsonNode body, Long expected, String operator, BatchContext batch) {
+        Long batchJobId = batch == null ? null : batch.batchJobId();
         Device device = devices.require(deviceKey);
         requireEnabled(device);
         checkBody(body);
@@ -189,6 +195,8 @@ public class ShadowService {
         List<String> changed = new ArrayList<>();
         long[] currentVersion = new long[1];
         DeviceShadow saved = tx.execute(status -> {
+            // 批量调用：先锁任务行确认租约仍属于本执行者（锁顺序 任务行 → 影子行），失效则回滚、不写期望值
+            fence.hold(batch);
             DeviceShadow locked = store.lockOrCreate(device.getTenantId(), device.getId());
             long current = locked.getVersion() == null ? 0 : locked.getVersion();
             currentVersion[0] = current;

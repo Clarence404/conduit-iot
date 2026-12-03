@@ -27,12 +27,15 @@ import java.util.concurrent.TimeUnit;
  * {@link ReplayRunner} 同一套租约模式。
  * <ul>
  *   <li><b>认领</b>：每 {@code conduit.batch.poll}（默认 2 秒）经 {@code callAsSystemQuietly} 以带条件的 UPDATE 认领租约为空或已过期、
- *       仍需执行者的任务（见 {@link BatchJobClaimMapper#claim}），每次最多 {@code claim-per-round}（4）个，
- *       同时持有不超过 {@code max-jobs-per-instance}（50）个；认领记一行 INFO。</li>
+ *       仍需执行者的任务，先活跃任务（{@link BatchJobClaimMapper#claimActive}，RUNNING / PAUSED，同时持有不超过
+ *       {@code max-jobs-per-instance}（50）个），再只需跟踪结果的终态任务（{@link BatchJobClaimMapper#claimTracking}，
+ *       另计上限 {@code max-tracking-jobs-per-instance}（500）个，不占活跃名额）；两类各自每次最多 {@code claim-per-round}（4）个。
+ *       认领记一行 INFO。</li>
  *   <li><b>心跳</b>：独立的定时任务每 {@code heartbeat}（10 秒）续期全部持有的任务（租约 30 秒）。续期失败（已被他人接手、
  *       租约已过期、任务已删除）立即停止持有该任务、不收尾，记 WARN。</li>
- *   <li><b>执行</b>：执行线程每 {@code tick}（1 秒）对每个持有的任务调用一次 {@link BatchJobRound#run}，
- *       在任务的租户上下文中执行一轮；轮内每次写入都核对租约（失去即停）。</li>
+ *   <li><b>执行</b>：执行线程每 {@code tick}（1 秒）对每个持有的活跃任务调用一次 {@link BatchJobRound#run}，
+ *       只需跟踪的终态任务每 {@code poll}（2 秒）才推进一轮（结果只需秒级可见，避免几百个跟踪任务每秒各打一轮数据库）；
+ *       在任务的租户上下文中执行；轮内每次写入都核对租约（失去即停）。</li>
  *   <li><b>限速</b>：每轮前按本机持有的 RUNNING 任务重新分配令牌桶（{@link BatchRateLimiter}，同租户合计不超过
  *       {@code max-rate-per-tenant}，只按本机分配）。</li>
  *   <li><b>保留期</b>：每天一次 {@link BatchRetentionCleaner#purge}（启动后一个认领间隔即首次执行）。</li>
@@ -90,12 +93,19 @@ public class BatchJobRunner implements SmartLifecycle {
         final long tenantId;
         volatile BatchJobState state;
         volatile int rate;
+        /** 上一轮开始的时刻（毫秒）；只需跟踪的终态任务据此按 poll 间隔推进。 */
+        volatile long lastRoundMillis = Long.MIN_VALUE;
 
         Held(long id, long tenantId, BatchJobState state, int rate) {
             this.id = id;
             this.tenantId = tenantId;
             this.state = state;
             this.rate = rate;
+        }
+
+        /** 只需跟踪结果的终态任务（不计入活跃任务上限）。 */
+        boolean tracking() {
+            return state.terminal();
         }
     }
 
@@ -190,20 +200,29 @@ public class BatchJobRunner implements SmartLifecycle {
     }
 
     /**
-     * 认领一次：持有数未达上限时认领至多 {@code min(claim-per-round, 剩余名额)} 个任务，并把新认领的加入持有集合。
+     * 认领一次：先认领活跃任务（持有的活跃任务未达 {@code max-jobs-per-instance} 时），再认领只需跟踪的终态任务
+     * （持有的跟踪任务未达 {@code max-tracking-jobs-per-instance} 时）；每类至多 {@code claim-per-round} 个。
+     * 跟踪任务不占活跃名额：几十个仍在跟踪结果的终态任务不会挡住新的 RUNNING 任务。新认领的加入持有集合。
      *
      * @return 新认领的任务数
      */
     int pollOnce() {
-        int room = props.maxJobsPerInstance() - held.size();
-        if (room <= 0) {
+        long tracking = held.values().stream().filter(Held::tracking).count();
+        int activeRoom = (int) Math.max(0, props.maxJobsPerInstance() - (held.size() - tracking));
+        int trackingRoom = (int) Math.max(0, props.maxTrackingJobsPerInstance() - tracking);
+        if (activeRoom == 0 && trackingRoom == 0) {
             return 0;
         }
         Instant now = clock.instant();
         OffsetDateTime at = odt(now);
         OffsetDateTime until = odt(now.plus(props.lease()));
         List<HeldJob> mine = TenantContext.callAsSystemQuietly("batch-claim", () -> {
-            claims.claim(owner, at, until, Math.min(room, props.claimPerRound()));
+            if (activeRoom > 0) {
+                claims.claimActive(owner, at, until, Math.min(activeRoom, props.claimPerRound()));
+            }
+            if (trackingRoom > 0) {
+                claims.claimTracking(owner, at, until, Math.min(trackingRoom, props.claimPerRound()));
+            }
             return claims.heldBy(owner, at);
         });
         int added = 0;
@@ -245,12 +264,14 @@ public class BatchJobRunner implements SmartLifecycle {
     }
 
     /**
-     * 对每个持有的任务执行一轮。先按本机 RUNNING 任务重新分配限速，再逐个执行；单个任务的失败不影响其他任务。
+     * 对每个持有的任务执行一轮。先按本机 RUNNING 任务重新分配限速，再逐个执行；只需跟踪的终态任务距上一轮不足
+     * {@code poll} 时跳过。单个任务的失败不影响其他任务。
      *
      * @return 本轮执行的任务数
      */
     int roundOnce() {
         long nowMillis = clock.millis();
+        long trackingInterval = props.poll().toMillis();
         limiter.allocate(held.values().stream().filter(h -> h.state == BatchJobState.RUNNING)
                 .map(h -> new BatchRateLimiter.Demand(h.id, h.tenantId, h.rate)).toList(), nowMillis);
         int ran = 0;
@@ -258,6 +279,10 @@ public class BatchJobRunner implements SmartLifecycle {
             if (!held.containsKey(h.id)) {
                 continue;
             }
+            if (h.tracking() && h.lastRoundMillis != Long.MIN_VALUE && nowMillis - h.lastRoundMillis < trackingInterval) {
+                continue;
+            }
+            h.lastRoundMillis = nowMillis;
             try {
                 BatchJobRound.Outcome outcome = round.run(h.id, h.tenantId, owner, limiter);
                 ran++;

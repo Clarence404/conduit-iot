@@ -111,10 +111,13 @@ conduit:
     executor:
       # 关闭后本实例不认领、不执行任务（接口照常可用）
       enabled: true
-    # 每个实例尝试认领任务的间隔；每次最多认领 claim-per-round 个，同时持有不超过 max-jobs-per-instance 个
+    # 每个实例尝试认领任务的间隔；每次最多认领 claim-per-round 个（活跃任务优先）。
+    # 活跃任务（RUNNING / PAUSED）不超过 max-jobs-per-instance 个；只需跟踪结果的终态任务另计，不超过
+    # max-tracking-jobs-per-instance 个，且每个 poll 间隔才推进一轮
     poll: 2s
     claim-per-round: 4
     max-jobs-per-instance: 50
+    max-tracking-jobs-per-instance: 500
     # 租约与心跳：执行者宕机后最多 lease 这么久由其他实例接手；heartbeat 必须小于 lease。租约按应用时钟，多台主机须时钟同步
     lease: 30s
     heartbeat: 10s
@@ -123,7 +126,8 @@ conduit:
     result-batch: 500
     # INVOKE_SERVICE 设备不在线或未结束指令已满时，多久后再试
     retry-offline: 30s
-    # 「已认领、未回写指令 id / 影子版本」超过这么久视为执行者宕机，按 spec 5.3 补回或重做
+    # 「已认领、未回写指令 id / 影子版本」超过这么久视为执行者宕机，按 spec 5.3 补回或重做；必须长于 lease
+    # （不重复下发由 A1 / A2 写入事务中的租约栅栏保证，这个时长只决定多久之后去查）
     stale-claim: 60s
     # 本机同租户全部任务合计的每秒台数上限（只按本机按比例分配，不跨实例精确限速）
     max-rate-per-tenant: 50

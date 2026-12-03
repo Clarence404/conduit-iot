@@ -112,7 +112,8 @@ public class ShadowUplinkHandler {
 
     /**
      * 同一租户的一批设备上线后的补发（spec 6.2 第 2 条）：一次查询找出影子尚待确认、且当前版本未被拒绝的设备，
-     * 逐台非强制下发（同一版本仍受退避与认领约束，避免与清扫、修改重复下发）。
+     * 逐台以 {@link ShadowPublisher.Mode#RECONNECT} 下发：不看退避（在线状态可能滞后，清扫刚发给「看似在线」设备的那次可能已丢失），
+     * 但比较读到的 last_sent_at，读行之后别的实例已下发则不重复。
      * 从不抛出：任何失败只记 WARN（限频），不影响其余设备。
      *
      * @param tenantId           身份缓存给出的租户
@@ -141,7 +142,7 @@ public class ShadowUplinkHandler {
                 return;
             }
             boolean sent = publisher.publish(shadow, productKey, pending.deviceKey(), model(productKey),
-                    clock.instant(), false);
+                    clock.instant(), ShadowPublisher.Mode.RECONNECT);
             log.debug("Shadow on connect: deviceKey={} version={} sent={}", pending.deviceKey(), shadow.getVersion(),
                     sent);
         } catch (RuntimeException e) {

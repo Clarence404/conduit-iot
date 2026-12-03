@@ -24,16 +24,19 @@ import java.util.Map;
  *   <li>不得在数据库事务内调用：认领是一条自动提交的 UPDATE，写 Redis 时不持有事务与行锁。</li>
  *   <li>写下行流的异常原样抛出；此时认领已生效（last_sent_at 已更新），由重发清扫在退避到期后补发。</li>
  * </ul>
- * <p>认领阈值：
+ * <p>三种模式（{@link Mode}）：
  * <ul>
- *   <li>{@code force = false}：已确认当前版本、或设备已拒绝当前版本时不下发；当前版本从未下发过则认领（除非读行之后别的实例已下发了它）
- *   （修改 / 重新下发产生新版本走这里）；同一版本须距上次下发超过退避（{@link ShadowProperties#backoff}，
- *   与 {@code ShadowSweepMapper.findDue} 一致）。认领同时比较读到的 last_sent_at（乐观并发），
- *   多个实例对同一行同时调用只有一个成功，即使各自的 now 略有先后。</li>
- *   <li>{@code force = true}（设备 {@code get}，也适合上线触发）：不受退避与确认 / 拒绝限制，总是下发；
+ *   <li>{@link Mode#RESEND}（修改 / 重新下发后、重发清扫；即 {@code force = false}）：已确认当前版本、或设备已拒绝当前版本时不下发；
+ *   当前版本从未下发过则认领（修改 / 重新下发产生新版本走这里）；同一版本须距上次下发超过退避（{@link ShadowProperties#backoff}，
+ *   与 {@code ShadowSweepMapper.findDue} 一致）。</li>
+ *   <li>{@link Mode#RECONNECT}（上线触发，spec 6.2 第 2 条）：跳过条件同 RESEND，但<b>不看退避</b>——在线状态可能滞后，
+ *   清扫可能刚对「看似在线」的设备发过一次而丢失，设备真正重连时不能再等最长 10 分钟。</li>
+ *   <li>{@link Mode#FORCE}（设备 {@code get}；即 {@code force = true}）：不受退避与确认 / 拒绝限制，总是下发；
  *   仍以「不早于此刻」为阈值调用 markSent 记录下发（认领失败也照发：设备按版本去重，多发一次无害）。
  *   设备从未设过期望值（无影子行或版本 0）时下发 version 0、desired 为空对象的文档，不记录。</li>
  * </ul>
+ * <p>RESEND 与 RECONNECT 的认领都比较读到的 last_sent_at（乐观并发）：若读行之后别的实例（清扫、另一个上线事件、修改）已下发，
+ * 认领失败、不重复下发；多个实例对同一行同时调用只有一个成功，即使各自的 now 略有先后。
  */
 @Component
 public class ShadowPublisher {
@@ -61,6 +64,24 @@ public class ShadowPublisher {
         this.props = props;
     }
 
+    /** 下发模式，见类注释。 */
+    public enum Mode {
+        /** 修改 / 重新下发后与重发清扫：受退避约束。 */
+        RESEND,
+        /** 上线触发：不看退避，仍比较读到的 last_sent_at。 */
+        RECONNECT,
+        /** 设备 get：总是下发。 */
+        FORCE
+    }
+
+    /**
+     * 布尔版本：{@code force = true} 为 {@link Mode#FORCE}，否则 {@link Mode#RESEND}。
+     */
+    public boolean publish(DeviceShadow shadow, String productKey, String deviceKey, Map<String, PropertySpec> model,
+                           Instant now, boolean force) {
+        return publish(shadow, productKey, deviceKey, model, now, force ? Mode.FORCE : Mode.RESEND);
+    }
+
     /**
      * 认领并下发设备的当前期望值文档。下发前按当前物模型去掉已删除或不可写的属性。
      *
@@ -69,20 +90,21 @@ public class ShadowPublisher {
      * @param deviceKey  设备 Key
      * @param model      产品当前物模型属性
      * @param now        下发时刻（报文 ts、认领时间与条目过期的基准）
-     * @param force      见类注释
+     * @param mode       见类注释
      * @return 是否写入了下行流；false 表示按规则不需下发或已被别的实例认领
      * @throws RuntimeException 写下行流失败（结果未知）
      */
     public boolean publish(DeviceShadow shadow, String productKey, String deviceKey, Map<String, PropertySpec> model,
-                           Instant now, boolean force) {
+                           Instant now, Mode mode) {
         long version = shadow.getVersion() == null ? 0 : shadow.getVersion();
         boolean hasRow = shadow.getDeviceId() != null && version > 0;
-        if (!force) {
+        if (mode != Mode.FORCE) {
             long acked = shadow.getAckedVersion() == null ? 0 : shadow.getAckedVersion();
             if (!hasRow || acked >= version || Long.valueOf(version).equals(shadow.getRejectedVersion())) {
                 return false;
             }
-            if (!store.markSent(shadow.getDeviceId(), version, now, notSentSince(shadow, version, now))) {
+            Instant threshold = mode == Mode.RECONNECT ? casLimit(shadow) : notSentSince(shadow, version, now);
+            if (!store.markSent(shadow.getDeviceId(), version, now, threshold)) {
                 return false;
             }
         } else if (hasRow) {
@@ -94,7 +116,7 @@ public class ShadowPublisher {
                 productKey, deviceKey, SHADOW_TOPIC, payload, now.plus(ENTRY_TTL).toEpochMilli(),
                 DownlinkCommand.Kind.SHADOW));
         if (log.isDebugEnabled()) {
-            log.debug("Shadow published: deviceKey={} version={} force={}", deviceKey, version, force);
+            log.debug("Shadow published: deviceKey={} version={} mode={}", deviceKey, version, mode);
         }
         return true;
     }
@@ -112,7 +134,7 @@ public class ShadowPublisher {
      */
     private Instant notSentSince(DeviceShadow shadow, long version, Instant now) {
         Instant observed = shadow.getLastSentAt() == null ? null : shadow.getLastSentAt().toInstant();
-        Instant casLimit = observed == null ? Instant.EPOCH : observed.plus(DB_TICK);
+        Instant casLimit = casLimit(shadow);
         boolean sameVersion = Long.valueOf(version).equals(shadow.getLastSentVersion());
         if (!sameVersion) {
             return casLimit;
@@ -120,6 +142,14 @@ public class ShadowPublisher {
         int attempts = shadow.getSendAttempts() == null ? 0 : shadow.getSendAttempts();
         Instant due = now.minus(props.backoff(attempts)).plusMillis(1);
         return observed == null || due.isBefore(casLimit) ? due : casLimit;
+    }
+
+    /**
+     * 只比较读到的 last_sent_at 的阈值：读到的值 + 1 微秒（从未下发取纪元）。last_sent_at 仍是读到的值才认领，
+     * 读行之后已有别人下发则失败。RECONNECT 直接用它（不看退避），RESEND 取它与退避阈值中较早者。
+     */
+    private static Instant casLimit(DeviceShadow shadow) {
+        return shadow.getLastSentAt() == null ? Instant.EPOCH : shadow.getLastSentAt().toInstant().plus(DB_TICK);
     }
 
     /** 下发文档（spec 4.1）：字段顺序 version、desired、ts；desired 只含当前可写的属性，保持期望值顺序。 */

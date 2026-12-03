@@ -69,6 +69,36 @@ class ShadowPublisherTest {
     }
 
     @Test
+    void reconnectIgnoresBackoffButComparesObservedLastSentAt() {
+        // 同一版本 5 秒前刚发过（退避 30 秒内）：上线触发仍认领，只要 last_sent_at 仍是读到的值
+        Instant observed = NOW.minusSeconds(5);
+        when(store.markSent(any(Long.class), any(Long.class), any(), any())).thenReturn(true);
+        assertThat(publisher.publish(row(2, 2L, observed, 6), "pk", "dk", Map.of(), NOW,
+                ShadowPublisher.Mode.RECONNECT)).isTrue();
+        verify(store).markSent(11L, 2L, NOW, observed.plusNanos(1_000));
+        verify(downlink).publish(any());
+    }
+
+    @Test
+    void reconnectLosingTheClaimDoesNotPublish() {
+        when(store.markSent(any(Long.class), any(Long.class), any(), any())).thenReturn(false);
+        assertThat(publisher.publish(row(2, 2L, NOW.minusSeconds(5), 1), "pk", "dk", Map.of(), NOW,
+                ShadowPublisher.Mode.RECONNECT)).isFalse();
+        verify(downlink, never()).publish(any());
+    }
+
+    @Test
+    void reconnectSkipsAckedAndRejected() {
+        DeviceShadow acked = row(2, null, null, 0);
+        acked.setAckedVersion(2L);
+        DeviceShadow rejected = row(2, null, null, 0);
+        rejected.setRejectedVersion(2L);
+        assertThat(publisher.publish(acked, "pk", "dk", Map.of(), NOW, ShadowPublisher.Mode.RECONNECT)).isFalse();
+        assertThat(publisher.publish(rejected, "pk", "dk", Map.of(), NOW, ShadowPublisher.Mode.RECONNECT)).isFalse();
+        verify(store, never()).markSent(any(Long.class), any(Long.class), any(), any());
+    }
+
+    @Test
     void neverSentUsesEpoch() {
         publish(row(1, null, null, 0));
         verify(store).markSent(11L, 1L, NOW, Instant.EPOCH);

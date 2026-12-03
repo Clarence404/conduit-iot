@@ -14,6 +14,7 @@ import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.support.IntegrationTestBase;
 import dev.conduit.server.telemetry.LatestValueStore;
+import dev.conduit.server.tenant.TenantContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +60,12 @@ class ShadowUplinkIT extends IntegrationTestBase {
 
     @Autowired
     ShadowResendSweeper sweeper;
+
+    @Autowired
+    ShadowStore store;
+
+    @Autowired
+    ShadowPublisher publisher;
 
     TestDevice device;
 
@@ -258,11 +265,73 @@ class ShadowUplinkIT extends IntegrationTestBase {
         assertThat(downlinkFor(none.deviceKey())).isEmpty();
         assertThat(presence.get(device.deviceKey())).map(Presence::online).contains(true);
 
-        // 很快又上线一次：同一版本仍在退避内，不重复下发
+        // 很快又上线一次：上线触发不看退避（spec 6.2 第 2 条），再发一次，次数 2
         publishConnected(device, now + 1);
         process();
-        assertThat(downlinkFor(device.deviceKey())).hasSize(1);
+        assertThat(downlinkFor(device.deviceKey())).hasSize(2);
+        assertThat(row(device).get("send_attempts")).isEqualTo(2);
         assertThat(pendingCount()).isZero();
+    }
+
+    @Test
+    void reconnectAfterLostSweeperSendIsNotHeldByBackoff() {
+        // 清扫刚对「看似在线」的设备发了第 6 次（退避已到 10 分钟）且丢失；设备真正重连时立即补发
+        shadowRow(device, 3, 2, 60);
+        jdbc.update("update device_shadow set last_sent_version = 3, last_sent_at = now() - interval '2 seconds', "
+                + "send_attempts = 6 where device_id = ?", deviceId(device));
+
+        publishConnected(device, System.currentTimeMillis());
+        process();
+
+        List<DownlinkCommand> down = downlinkFor(device.deviceKey());
+        assertThat(down).hasSize(1);
+        assertThat(row(device).get("send_attempts")).isEqualTo(7);
+    }
+
+    @Test
+    void concurrentConnectedEventsSendOnce() {
+        // 同一批里同一设备的两条上线事件按设备去重；两个实例并发的情形由 markSent 比较读到的 last_sent_at 保证（见 ShadowPublisherTest）
+        shadowRow(device, 1, 0, 60);
+        long now = System.currentTimeMillis();
+        publishConnected(device, now);
+        publishConnected(device, now + 1);
+
+        assertThat(runner.pollOnce()).isEqualTo(2);
+
+        assertThat(downlinkFor(device.deviceKey())).hasSize(1);
+    }
+
+    @Test
+    void concurrentReconnectClaimsFromTheSameReadSendOnce() throws Exception {
+        // 两个实例各自读到同一行（同一版本、退避内）后同时以 RECONNECT 下发：只有一个认领成功
+        long id = shadowRow(device, 2, 1, 60);
+        jdbc.update("update device_shadow set last_sent_version = 2, last_sent_at = now() - interval '3 seconds', "
+                + "send_attempts = 1 where device_id = ?", id);
+        DeviceShadow read = TenantContext.callAs(device.tenantId(), () -> store.find(id)).orElseThrow();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+            List<java.util.concurrent.Future<Boolean>> results = new java.util.ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                long offset = i;
+                results.add(pool.submit(() -> {
+                    go.await();
+                    return TenantContext.callAs(device.tenantId(), () -> publisher.publish(read,
+                            device.productKey(), device.deviceKey(), Map.of(), java.time.Instant.now().plusMillis(offset),
+                            ShadowPublisher.Mode.RECONNECT));
+                }));
+            }
+            go.countDown();
+            int sent = 0;
+            for (var f : results) {
+                sent += f.get() ? 1 : 0;
+            }
+            assertThat(sent).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(downlinkFor(device.deviceKey())).hasSize(1);
+        assertThat(row(device).get("send_attempts")).isEqualTo(2);
     }
 
     @Test

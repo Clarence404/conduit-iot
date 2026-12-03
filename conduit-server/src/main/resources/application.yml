@@ -83,6 +83,14 @@ conduit:
     claim-min-idle: ${PIPELINE_CLAIM_MIN_IDLE:60s}
     claim-interval: 10s
     max-deliveries: 5
+  # 遥测重放任务存 PostgreSQL，各实例以租约认领执行（分布式部署 spec 6.5）
+  replay:
+    # 每个实例尝试认领任务的间隔
+    poll: 2s
+    # 租约时长：执行者宕机后最多这么久由其他实例从断点接手
+    lease: 30s
+    # 执行期间续期租约的间隔，必须小于 lease；一批内退避重试（最长约 90 秒）期间也照常续期
+    heartbeat: 10s
 
 management:
   endpoint:

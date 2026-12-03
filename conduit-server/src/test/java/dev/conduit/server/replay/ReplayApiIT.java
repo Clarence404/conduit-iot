@@ -1,25 +1,19 @@
 package dev.conduit.server.replay;
 
 import com.jayway.jsonpath.JsonPath;
-import dev.conduit.common.bus.MessageBus;
 import dev.conduit.server.auth.Roles;
-import dev.conduit.server.pipeline.Backoff;
-import dev.conduit.server.pipeline.TelemetryIngestor;
 import dev.conduit.server.support.IntegrationTestBase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
-import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -32,12 +26,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 遥测重放接口集成测试：参数校验（400）、没有运行中任务时取消返回 409、状态查询可用，
  * 以及只有未代入的平台管理员能访问这三个接口。
+ * 本类把执行者的认领轮询间隔设为 1 小时（因此拥有独立的 Spring 上下文与容器），提交的任务不会被自动认领，
+ * 「任务正在运行」的状态可以确定地构造；需要时由测试直接调用 {@link ReplayRunner#pollOnce()} 放行。
+ * 不要把它「整理」进共享上下文，否则会破坏这个测试缝。
  */
+@TestPropertySource(properties = "conduit.replay.poll=1h")
 class ReplayApiIT extends IntegrationTestBase {
 
     private static final String PATH = "/api/v1/platform/telemetry/replay";
 
     private String sys;
+
+    @Autowired
+    ReplayRunner runner;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -96,7 +97,7 @@ class ReplayApiIT extends IntegrationTestBase {
 
     @Test
     void submittingWhileATaskIsRunningIsAConflictAndCancelStopsIt() throws Exception {
-        // 执行器只收下任务不执行，所以第一次提交后任务一直是 RUNNING，第二次提交走真实的 409 路径。
+        // 执行者不会自动认领，所以第一次提交后任务一直是 RUNNING，第二次提交走真实的 409 路径。
         try {
             submit("{\"from\":0,\"to\":1000}").andExpect(status().isOk())
                     .andExpect(jsonPath("$.state").value("RUNNING"));
@@ -106,8 +107,8 @@ class ReplayApiIT extends IntegrationTestBase {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.state").value("RUNNING"));
         } finally {
-            // 放行被收下的任务：它发现已取消，直接置为 CANCELLED，不影响其他测试看到的「没有运行中任务」。
-            HeldExecutor.releaseAll();
+            // 放行任务：执行者认领后发现已请求取消，直接置为 CANCELLED，不影响其他测试看到的「没有运行中任务」。
+            runner.pollOnce();
         }
         mvc.perform(get(PATH).header(HttpHeaders.AUTHORIZATION, bearer(sys)))
                 .andExpect(jsonPath("$.state").value("CANCELLED"));
@@ -144,35 +145,6 @@ class ReplayApiIT extends IntegrationTestBase {
             assertThat(statusOf(token, HttpMethod.GET)).isEqualTo(403);
             assertThat(statusOf(token, HttpMethod.POST)).isEqualTo(403);
             assertThat(statusOf(token, HttpMethod.DELETE)).isEqualTo(403);
-        }
-    }
-
-    // 本类刻意用嵌套配置替换 ReplayService，因此拥有独立的 Spring 上下文；不要把它「整理」进共享基类，否则会破坏这个测试缝。
-    /** 用只收下任务、等测试放行的执行器替换重放服务，让「任务正在运行」的状态可以确定地构造。 */
-    @TestConfiguration
-    static class HeldExecutorConfig {
-
-        @Bean
-        @Primary
-        ReplayService heldReplayService(MessageBus bus, TelemetryIngestor ingestor, Clock clock) {
-            return new ReplayService(bus, ingestor, clock,
-                    new Backoff(Duration.ofMillis(10), Duration.ofMillis(10), ReplayService.MAX_ATTEMPTS),
-                    HeldExecutor::hold);
-        }
-    }
-
-    /** 收下提交的任务而不执行，直到 {@link #releaseAll()}。 */
-    static final class HeldExecutor {
-        private static final java.util.List<Runnable> HELD = new java.util.concurrent.CopyOnWriteArrayList<>();
-
-        static void hold(Runnable task) {
-            HELD.add(task);
-        }
-
-        /** 依次执行并清空已收下的任务。 */
-        static void releaseAll() {
-            HELD.forEach(Runnable::run);
-            HELD.clear();
         }
     }
 }

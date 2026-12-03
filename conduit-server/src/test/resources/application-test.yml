@@ -18,6 +18,9 @@ conduit:
     enabled: false
     consumer: test-consumer
     claim-min-idle: 0s
+  replay:
+    # 认领轮询缩短，ReplayIT 提交后很快开始执行
+    poll: 200ms
   bus:
     stream-key: test:up
     dead-key: test:dead

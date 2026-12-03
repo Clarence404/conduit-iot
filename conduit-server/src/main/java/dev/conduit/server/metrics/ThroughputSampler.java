@@ -8,18 +8,12 @@ import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataAccessException;
-import org.springframework.data.redis.core.Cursor;
-import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
-import java.time.Duration;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
@@ -34,16 +28,19 @@ import java.util.function.LongSupplier;
  * <ul>
  *   <li>速率为**最近约 60 秒的平均值**，不是瞬时值；采样不足两次（进程刚启动）时速率为 {@code null}，
  *       不得当成 0——那会把「还不知道」说成「确实没有流量」。</li>
- *   <li>口径为**全部存活实例合计；Redis 不可用时为本进程**。每次采样后把本实例的
- *       {tps, ingestTotal, deadTotal, peakTps, at} 写入 Redis hash {@code conduit:throughput:inst:{instanceId}}
- *       （30 秒过期，实例宕机后自然退出合计），再 SCAN 读取全部实例求和；{@link #snapshot()} 只读采样时缓存的结果。
+ *   <li>口径为**全部存活实例合计；Redis 不可用时为本进程**。全部实例的明细放在同一个 hash
+ *       {@code conduit:throughput:instances}（字段为 instanceId，值为 {@code at|tps|ingestTotal|deadTotal}），
+ *       每次采样用一个 Lua 脚本原子地完成「写本实例字段 + 续期 hash + 读全部字段求和 + 更新峰值」，只一次往返，
+ *       **不扫描键空间**（此前按前缀 SCAN，开销随设备数增长）。{@code at} 取 Redis 服务端时钟，
+ *       超过 30 秒未发布的字段视为宕机残留，脚本剔除并删除；hash 本身 30 秒过期、每次发布续期，不会留下无过期的键。
+ *       正常停止时删除本实例字段。{@link #snapshot()} 只读采样时缓存的结果，请求路径不访问 Redis。
  *       所有实例速率均未知时合计也是 null；只要有一个实例已知，未知的实例按缺席处理而不是 0。</li>
  *   <li>累计值是各存活实例**本进程启动以来**之和：实例重启或下线后，它的累计从合计里消失，合计可能回落；
  *       需要跨重启的口径请看 Prometheus。</li>
  *   <li>峰值是集群合计速率的历史最高值，存 Redis {@code conduit:throughput:peak}，用 Lua「大于才写」更新，
  *       每次采样续期 24 小时：只要集群里还有 server 在运行就一直保留，整个集群停机超过 24 小时才归零
  *       （此前是单进程重启即归零，现在跨单实例重启保留）。</li>
- *   <li>Redis 任何一步出错都退回本进程口径（原有逻辑），WARN 日志每 10 分钟最多一条。</li>
+ *   <li>Redis 任何一步出错（含任何运行时异常与格式不对的返回）都退回本进程口径，WARN 日志每 10 分钟最多一条。</li>
  * </ul>
  *
  * <p>自带一个守护线程定时采样，不启用全局 {@code @EnableScheduling}，避免给整个应用引入调度线程池。
@@ -57,13 +54,13 @@ public class ThroughputSampler {
     /** 环形缓冲长度：13 次 × 5 秒，首尾相差 60 秒，正好覆盖 1 分钟窗口。 */
     static final int SAMPLES = 13;
 
-    /** 各实例明细的键前缀；后接 instanceId。 */
-    static final String INSTANCE_KEY_PREFIX = "conduit:throughput:inst:";
+    /** 全部实例明细所在的 hash，字段为 instanceId。 */
+    static final String INSTANCES_KEY = "conduit:throughput:instances";
 
     /** 集群峰值的键。 */
     static final String PEAK_KEY = "conduit:throughput:peak";
 
-    /** 实例明细过期时间：6 个采样间隔，宕机的实例最迟 30 秒后退出合计。 */
+    /** 实例明细过期时间：6 个采样间隔，宕机的实例最迟 30 秒后退出合计（hash 整体也按此过期、每次发布续期）。 */
     static final long INSTANCE_TTL_SECONDS = 30;
 
     /** 峰值过期时间（秒），每次采样续期。 */
@@ -74,7 +71,8 @@ public class ThroughputSampler {
 
     private static final Logger log = LoggerFactory.getLogger(ThroughputSampler.class);
 
-    private static final RedisScript<String> PEAK_SCRIPT = LuaScripts.load("redis/throughput-peak.lua", String.class);
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> PUBLISH_SCRIPT = LuaScripts.load("redis/throughput-publish.lua", List.class);
 
     private final MeterRegistry meters;
     private final LongSupplier clock;
@@ -123,7 +121,7 @@ public class ThroughputSampler {
         this.instanceId = instanceId;
     }
 
-    /** 本进程的实例标识 {@code <主机名>-<pid>-<随机 8 位>}：重启后不同，旧明细靠 30 秒过期退出。 */
+    /** 本进程的实例标识 {@code <主机名>-<pid>-<随机 8 位>}：重启后不同，旧明细 30 秒后被剔除。 */
     static String defaultInstanceId() {
         String host = System.getenv("HOSTNAME");
         if (host == null || host.isBlank()) {
@@ -157,11 +155,25 @@ public class ThroughputSampler {
                 INTERVAL_SECONDS * (SAMPLES - 1));
     }
 
-    /** 停止采样线程。 */
+    /** 停止采样线程，并从集群明细中删除本实例（尽力而为：Redis 出错只记 DEBUG，残留字段 30 秒后被剔除）。 */
     @PreDestroy
     public void stop() {
         if (timer != null) {
             timer.shutdownNow();
+            try {
+                // 等正在进行的一次采样结束，免得它在删除之后又把本实例写回去
+                timer.awaitTermination(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        cluster = null;
+        if (redis != null) {
+            try {
+                redis.opsForHash().delete(INSTANCES_KEY, instanceId);
+            } catch (RuntimeException e) {
+                log.debug("Remove throughput entry failed: {}", e.toString());
+            }
         }
     }
 
@@ -186,7 +198,7 @@ public class ThroughputSampler {
     }
 
     /** 本实例一次采样的结果，用于发布到 Redis。 */
-    private record LocalPoint(Double tps, long ingestTotal, long deadTotal, Double peakTps, long at) {
+    private record LocalPoint(Double tps, long ingestTotal, long deadTotal) {
     }
 
     /** 抄录本进程累计值并更新本地环形缓冲与本地峰值。 */
@@ -203,58 +215,42 @@ public class ThroughputSampler {
             peakTps = tps;
         }
         int newest = (next - 1 + SAMPLES) % SAMPLES;
-        return new LocalPoint(tps, ingested[newest], dead[newest], peakTps, atMillis[newest]);
+        return new LocalPoint(tps, ingested[newest], dead[newest]);
     }
 
-    /** 发布本实例明细、汇总全部实例并缓存；任何 Redis 错误都清空缓存，让 snapshot 退回本进程口径。 */
+    /**
+     * 发布本实例明细、汇总全部实例并缓存（一次 Lua 往返，见类说明）；
+     * 任何异常或格式不对的返回都清空缓存，让 snapshot 退回本进程口径。
+     */
     private void refreshCluster(LocalPoint p) {
         try {
-            String key = INSTANCE_KEY_PREFIX + instanceId;
-            Map<String, String> fields = new HashMap<>();
-            if (p.tps() != null) {
-                fields.put("tps", Double.toString(p.tps()));
+            List<?> r = redis.execute(PUBLISH_SCRIPT, List.of(INSTANCES_KEY, PEAK_KEY),
+                    instanceId,
+                    p.tps() == null ? "" : Double.toString(p.tps()),
+                    Long.toString(p.ingestTotal()),
+                    Long.toString(p.deadTotal()),
+                    Long.toString(INSTANCE_TTL_SECONDS * 1000),
+                    Long.toString(INSTANCE_TTL_SECONDS),
+                    Long.toString(PEAK_TTL_SECONDS));
+            if (r == null || r.size() != 4) {
+                throw new IllegalStateException("Unexpected throughput script reply: " + (r == null ? "null" : r.size()));
             }
-            fields.put("ingestTotal", Long.toString(p.ingestTotal()));
-            fields.put("deadTotal", Long.toString(p.deadTotal()));
-            if (p.peakTps() != null) {
-                fields.put("peakTps", Double.toString(p.peakTps()));
-            }
-            fields.put("at", Long.toString(p.at()));
-            redis.delete(key); // 整体替换：tps 由有变无时不能残留旧值
-            redis.opsForHash().putAll(key, fields);
-            redis.expire(key, Duration.ofSeconds(INSTANCE_TTL_SECONDS));
-
-            Double sumTps = null;
-            long sumIngest = 0;
-            long sumDead = 0;
-            ScanOptions options = ScanOptions.scanOptions().match(INSTANCE_KEY_PREFIX + "*").count(100).build();
-            try (Cursor<String> cursor = redis.scan(options)) {
-                while (cursor.hasNext()) {
-                    Map<Object, Object> h = redis.opsForHash().entries(cursor.next());
-                    if (h.isEmpty()) {
-                        continue; // 扫描与读取之间恰好过期
-                    }
-                    try {
-                        sumIngest += Long.parseLong(String.valueOf(h.getOrDefault("ingestTotal", "0")));
-                        sumDead += Long.parseLong(String.valueOf(h.getOrDefault("deadTotal", "0")));
-                        Object t = h.get("tps");
-                        if (t != null) {
-                            sumTps = (sumTps == null ? 0d : sumTps) + Double.parseDouble(t.toString());
-                        }
-                    } catch (NumberFormatException e) {
-                        log.debug("Skip malformed throughput entry");
-                    }
-                }
-            }
-            String peakText = redis.execute(PEAK_SCRIPT, List.of(PEAK_KEY),
-                    sumTps == null ? "" : Double.toString(sumTps), Long.toString(PEAK_TTL_SECONDS));
-            Double peak = peakText == null || peakText.isEmpty() ? null : Double.parseDouble(peakText);
+            Double sumTps = parseOptional(r.get(0));
+            long sumIngest = Long.parseLong(String.valueOf(r.get(1)));
+            long sumDead = Long.parseLong(String.valueOf(r.get(2)));
+            Double peak = parseOptional(r.get(3));
             cluster = new ThroughputView(round(sumTps), round(peak), sumIngest, sumDead,
                     INTERVAL_SECONDS * (SAMPLES - 1));
-        } catch (DataAccessException | IllegalStateException | NumberFormatException e) {
+        } catch (RuntimeException e) {
             cluster = null;
             warnRedisFailure(e);
         }
+    }
+
+    /** 空串或 null 表示未知（不是 0）。 */
+    private static Double parseOptional(Object v) {
+        String text = v == null ? "" : String.valueOf(v);
+        return text.isEmpty() ? null : Double.parseDouble(text);
     }
 
     /** Redis 故障 WARN 限流：每 10 分钟最多一条。 */

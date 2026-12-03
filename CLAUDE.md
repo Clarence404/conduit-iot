@@ -470,7 +470,7 @@
 
 **平台吞吐**：`/api/v1/platform/overview` 的 `throughput` 字段。
 - `ThroughputSampler` 自带守护线程，每 5 秒采样一次，算 60 秒窗口速率；不启用全局 `@EnableScheduling`。
-- 口径（2026-12-03 起）：**全集群**。各实例把自己的 `{tps, ingestTotal, deadTotal, peakTps, at}` 写入 Redis hash `conduit:throughput:inst:{instanceId}`（TTL 30 秒），读取时 `SCAN` 汇总全部存活实例；实例下线后其累计从合计中消失，合计可能回落。只有一个实例时与原口径相同。
+- 口径（2026-12-03 起）：**全集群**。全部实例的明细放在同一个 hash `conduit:throughput:instances`（字段为 instanceId，值 `at|tps|ingestTotal|deadTotal`），每次采样用一个 Lua 脚本（`throughput-publish.lua`）原子地写本实例字段、续期 hash（30 秒）、汇总全部字段并更新峰值，一次往返；**不扫描键空间**（早先按前缀 `SCAN`，开销随设备数增长，已改掉）。`at` 取 Redis 服务端时钟，超过 30 秒未发布的字段由脚本剔除；正常停止时删除本实例字段。实例下线后其累计从合计中消失，合计可能回落。只有一个实例时速率与累计同原口径，峰值不同（见下条）。
 - 峰值存 `conduit:throughput:peak`（Lua「大于才写」，每次续期 TTL 24 小时）：集群历史峰值，重启不再归零，全集群停机超过 24 小时才清零。
 - Redis 任一步出错时退回本进程口径（峰值也退回本进程），WARN 每 10 分钟最多一条。
 - 采样不足两次时为 `null`（显示「采样中」）；全部实例都未知时合计也为 `null`；真实零流量为 `0`。

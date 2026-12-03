@@ -55,7 +55,7 @@ class MqttProtocolAdapterIT {
 
     @BeforeEach
     void setUp() {
-        bus = new RedisStreamMessageBus(redis, new MessageBusProperties(streamKey, "it:dead", 100_000, 1000));
+        bus = new RedisStreamMessageBus(redis, new MessageBusProperties(streamKey, "it:dead", 100_000, 1000, 0, java.time.Duration.ofSeconds(1)));
         bus.ensureGroup(GROUP);
         batcher = new SharedBatcher(bus, 1, Duration.ofMillis(5), Duration.ofSeconds(1));
         adapter = newAdapter();

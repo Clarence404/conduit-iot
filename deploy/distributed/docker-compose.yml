@@ -158,7 +158,7 @@ services:
 
   # EMQX 三节点静态集群：定义、会话上限、模板与渲染命令全部沿用 ../dev（extends），这里只改集群、节点名与监听地址。
   # host 网络下除下面三个监听器外，集群还监听 Erlang 分布式端口 4370 与集群 RPC 端口 5369（rpc.port_discovery = manual，
-  # 2026-12-03 以本镜像实测；spec 6.1 写的 5370 不对），两者绑定全部网卡，三台之间须互通、对其他主机封闭。
+  # 2026-12-03 以本镜像实测），两者绑定全部网卡，三台之间须互通、对其他主机封闭。
   # 许可：EMQX 5.9 起镜像自带社区许可，启动横幅写明「多节点集群需要商业许可」；技术上不阻止组网（实测两节点可组成集群）
   emqx:
     extends:
@@ -250,8 +250,11 @@ services:
       service: conduit-server
     container_name: conduit-dist-server
     environment:
-      # 驱动按顺序尝试三台，只连当前主库（Patroni 切换后自动找到新主库）
-      SPRING_DATASOURCE_URL: jdbc:postgresql://${NODE1_ADDR:?NODE1_ADDR is required}:${PG_PORT:-15432},${NODE2_ADDR:?NODE2_ADDR is required}:${PG_PORT:-15432},${NODE3_ADDR:?NODE3_ADDR is required}:${PG_PORT:-15432}/${POSTGRES_DB:-conduit}?targetServerType=primary
+      # 驱动按顺序尝试三台，只连当前主库（Patroni 切换后自动找到新主库）。
+      # 整机断电时内核收不到 RST：connectTimeout=3 让连接失联节点 3 秒即放弃、换下一台；
+      # socketTimeout=60 让发给已失联主库的查询 60 秒内报错而不是挂约 15 分钟（应用中没有超过数秒的正常查询，
+      # 最长的是每日清理 90 天前指令记录的单条 DELETE）；tcpKeepAlive 让空闲连接也能被系统发现失联
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${NODE1_ADDR:?NODE1_ADDR is required}:${PG_PORT:-15432},${NODE2_ADDR:?NODE2_ADDR is required}:${PG_PORT:-15432},${NODE3_ADDR:?NODE3_ADDR is required}:${PG_PORT:-15432}/${POSTGRES_DB:-conduit}?targetServerType=primary&connectTimeout=3&socketTimeout=60&tcpKeepAlive=true
       POSTGRES_HOST: ${NODE_ADDR:?NODE_ADDR is required}
       POSTGRES_PORT: ${PG_PORT:-15432}
       # 经哨兵找 Redis 主库；配置了哨兵时 REDIS_HOST / REDIS_PORT 不再使用（仍指向本机，免得误解析成不存在的容器名）
@@ -261,6 +264,10 @@ services:
       REDIS_PORT: ${REDIS_PORT:-16379}
       # 总线写入后等至少 1 个从库确认（WAIT 1）才算成功，主库切换不丢已确认的消息（spec 6.3）
       CONDUIT_BUS_REPLICA_ACKS: "1"
+      # Redis 主库整机失联时，在途请求超过该时长无响应即断开重连（重连时经哨兵找新主库）；缺省不启用时会挂约 15 分钟
+      CONDUIT_REDIS_DEAD_PEER_TIMEOUT: ${REDIS_DEAD_PEER_TIMEOUT:-10s}
+      # 连失联节点上的哨兵或 Redis 时 3 秒即放弃、换下一个（Lettuce 缺省 10 秒）
+      SPRING_DATA_REDIS_CONNECT_TIMEOUT: ${REDIS_CONNECT_TIMEOUT:-3s}
       # InfluxDB 只在节点 1
       INFLUX_URL: http://${NODE1_ADDR}:${INFLUX_PORT:-28181}
       # 演示邮件发往节点 1 的 Mailpit；真实 SMTP 用 SMTP_HOST / SMTP_PORT 覆盖
@@ -292,6 +299,9 @@ services:
       REDIS_PORT: ${REDIS_PORT:-16379}
       # transport 据此只在从库确认后才回 PUBACK
       CONDUIT_BUS_REPLICA_ACKS: "1"
+      # 同 server：主库整机失联时断开死连接、经哨兵重连新主库，避免身份租约长时间续不上
+      CONDUIT_REDIS_DEAD_PEER_TIMEOUT: ${REDIS_DEAD_PEER_TIMEOUT:-10s}
+      SPRING_DATA_REDIS_CONNECT_TIMEOUT: ${REDIS_CONNECT_TIMEOUT:-3s}
       EMQX_HOST: ${NODE_ADDR}
       EMQX_PORT: ${EMQX_NODE_INTERNAL_PORT:-21884}
       # 会话监控走本机 EMQX 的 REST API（集群 API 在任一节点上都能查到本实例持有的会话）

@@ -121,9 +121,11 @@ for s in ["conduit-server", "conduit-transport"]:
     check(e.get("SPRING_DATA_REDIS_SENTINEL_MASTER") == "conduit", f"{s} 哨兵主库名 conduit")
     check(e.get("SPRING_DATA_REDIS_SENTINEL_NODES") == sentinels, f"{s} 哨兵地址")
     check(e.get("CONDUIT_BUS_REPLICA_ACKS") == "1", f"{s} CONDUIT_BUS_REPLICA_ACKS=1")
+    check(e.get("CONDUIT_REDIS_DEAD_PEER_TIMEOUT") == "10s", f"{s} Redis 死连接检测 10s")
+    check(e.get("SPRING_DATA_REDIS_CONNECT_TIMEOUT") == "3s", f"{s} Redis 连接超时 3s")
 e = env("conduit-server")
 check(e.get("SPRING_DATASOURCE_URL") == "jdbc:postgresql://" + ",".join(f"{a}:15432" for a in nodes)
-      + "/conduit?targetServerType=primary", "server JDBC 多主机地址")
+      + "/conduit?targetServerType=primary&connectTimeout=3&socketTimeout=60&tcpKeepAlive=true", "server JDBC 多主机地址与失联超时")
 check(e.get("INFLUX_URL") == "http://192.0.2.11:28181", "server InfluxDB 指向节点 1")
 check(e.get("SPRING_MAIL_HOST") == "192.0.2.11", "server 邮件发往节点 1 的 Mailpit")
 check(ports("conduit-server") == [(addr, "28091", 8080)], f"server 发布到 NODE_ADDR:28091（{ports('conduit-server')}）")
@@ -291,9 +293,11 @@ for n in 1 2 3; do
     docker rm -f "$helper" >/dev/null 2>&1 || true
     for s in "name: node$n" "connect_address: $addr:18008" "connect_address: $addr:15432" \
              "hosts: 192.0.2.11:12379,192.0.2.12:12379,192.0.2.13:12379" "synchronous_mode: true" \
-             "ttl: 20" "loop_wait: 5" "retry_timeout: 5"; do
+             "ttl: 20" "loop_wait: 5" "retry_timeout: 5" "use_pg_rewind: true"              "remove_data_directory_on_rewind_failure: true" "remove_data_directory_on_diverged_timelines: true"; do
       has "node$n patroni" "$TMP/patroni.$n" "$s"
     done
+    # 不得单独配置没有口令的 rewind 用户（pg_rewind 应沿用超级用户）
+    lacks "node$n patroni" "$TMP/patroni.$n" "    rewind:"
   fi
 
   # etcd：按 compose 参数启动 3 秒，参数非法会立即退出

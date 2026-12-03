@@ -88,7 +88,7 @@
 
 ### 6.1 EMQX 集群
 - `cluster.discovery_strategy = static`，种子列表为三个节点名 `emqx@<节点地址>`，节点名由 `.env` 的本机地址拼出（替代现在固定的 `emqx@127.0.0.1`）。
-- 节点间端口 4370（ekka）与 5370（gen_rpc）在三台之间互通；dashboard、API key、鉴权链、zone `transport`、会话上限与现有 dev 模板一致（复用 `base.hocon.tpl` 的渲染方式，只改集群相关项）。
+- 节点间端口 4370（Erlang 分布式，ekka）与 5369（集群 RPC gen_rpc；本镜像 `rpc.port_discovery = manual`、`server_port = 5369`，2026-12-03 实测）在三台之间互通；dashboard、API key、鉴权链、zone `transport`、会话上限与现有 dev 模板一致（复用 `base.hocon.tpl` 的渲染方式，只改集群相关项）。
 - 控制台口令仍以 `.env` 为准。
 - **已知限制**：开源版的内存持久会话不跨节点复制。失效节点上的 transport 会话及其排队消息会丢失。带 `id` 的设备收不到回执会重发，不丢；不带 `id` 的设备会丢这一小段。这与「Broker 崩溃可能丢已确认消息」的既有结论一致，README 与报告都要写明。
 

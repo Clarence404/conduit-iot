@@ -29,7 +29,12 @@ bootstrap:
     synchronous_mode: true
     synchronous_node_count: 1
     postgresql:
+      # 旧主库恢复后自动重新加入（spec 第 11 节「恢复无需人工操作」）：
+      # 先用 pg_rewind 回退到与新主库分叉前的位置；rewind 失败或时间线无法衔接时删除本机数据目录、从新主库重新克隆。
+      # 被删除的只是这台旧主库自己的副本：同步复制下已提交的数据都在新主库上，未同步的那一小段本来就不算已提交
       use_pg_rewind: true
+      remove_data_directory_on_rewind_failure: true
+      remove_data_directory_on_diverged_timelines: true
       use_slots: true
       parameters:
         wal_level: replica
@@ -68,8 +73,8 @@ postgresql:
       username: postgres
     replication:
       username: __REPLICATION_USER__
-    rewind:
-      username: postgres
+    # 不单独配置 rewind 用户：pg_rewind 沿用超级用户（口令来自 PATRONI_SUPERUSER_PASSWORD）。
+    # 若写了 rewind 段而不给口令，pg_rewind 经 TCP + scram 连新主库必然失败，旧主库只能人工重建
 
 # 只是单机工具链里的看门狗：容器内没有 /dev/watchdog，显式关闭以免每轮打印告警
 watchdog:

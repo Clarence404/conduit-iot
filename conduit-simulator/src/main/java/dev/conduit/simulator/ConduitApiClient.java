@@ -215,7 +215,8 @@ public class ConduitApiClient implements AutoCloseable {
                     new PropertyDef.EnumOption(e.get("value").asLong(), e.path("label").asText(""))));
             defs.add(new PropertyDef(p.get("identifier").asText(), p.path("name").asText(""),
                     p.path("dataType").asText(""), textOrNull(p, "unit"), doubleOrNull(p, "minValue"),
-                    doubleOrNull(p, "maxValue"), intOrNull(p, "decimals"), items));
+                    doubleOrNull(p, "maxValue"), intOrNull(p, "decimals"), items,
+                    p.path("writable").asBoolean(false)));
         }
         return defs;
     }

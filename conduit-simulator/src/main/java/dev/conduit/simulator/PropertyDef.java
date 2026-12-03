@@ -10,12 +10,19 @@ import java.util.List;
  * @param maxValue  上限，未设置为 null
  * @param decimals  小数位，未设置为 null
  * @param enumItems 枚举项；非枚举或未设置时为空列表（不为 null）
+ * @param writable  是否可写（可设期望值）；决定设备是否参与「间歇在线」演示
  */
 public record PropertyDef(String identifier, String name, String dataType, String unit, Double minValue,
-                          Double maxValue, Integer decimals, List<EnumOption> enumItems) {
+                          Double maxValue, Integer decimals, List<EnumOption> enumItems, boolean writable) {
 
     public PropertyDef {
         enumItems = enumItems == null ? List.of() : List.copyOf(enumItems);
+    }
+
+    /** 只读属性（writable = false）。 */
+    public PropertyDef(String identifier, String name, String dataType, String unit, Double minValue,
+                       Double maxValue, Integer decimals, List<EnumOption> enumItems) {
+        this(identifier, name, dataType, unit, minValue, maxValue, decimals, enumItems, false);
     }
 
     /**

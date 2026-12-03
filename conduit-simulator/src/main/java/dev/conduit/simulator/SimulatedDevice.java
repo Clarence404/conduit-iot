@@ -9,10 +9,17 @@ import java.util.Map;
  * @param format      上报载荷格式
  * @param readings    每次上报的读数来源（已叠加 {@code overrides}）
  * @param productName 产品名称，决定指令响应与读数覆盖的行为；未知时为空串
- * @param overrides   指令会改变的设备状态，与 {@code readings} 共用同一份
+ * @param overrides   指令与设备影子会改变的设备状态，与 {@code readings} 共用同一份
+ * @param intermittent 是否「间歇在线」：按 {@link IntermittentSchedule} 周期性离线再上线
  */
 public record SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings,
-                              String productName, DeviceOverrides overrides) {
+                              String productName, DeviceOverrides overrides, boolean intermittent) {
+
+    /** 常在线设备。 */
+    public SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings,
+                           String productName, DeviceOverrides overrides) {
+        this(credentials, format, readings, productName, overrides, false);
+    }
 
     /** 不区分产品的设备：产品名为空串，指令只做通用响应，读数不受覆盖。 */
     public SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings) {

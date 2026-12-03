@@ -60,6 +60,11 @@ class PermissionGateFilterTest {
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/reset-secret",false)).isEqualTo("device.secret.rotate");
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1",false)).isEqualTo("device.manage");
     }
+    @Test void shadowPathsMapToReadAndCommandPermissions() {
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/shadow",true)).isEqualTo("device.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/shadow/desired",false)).isEqualTo("device.command");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/shadow/resync",false)).isEqualTo("device.command");
+    }
     /** enforce：没有 device.command 的身份下发指令与其他设备写操作一样得 404；有权限的身份放行到服务层再按范围查设备。 */
     @Test void commandIssueWithoutPermissionIs404InEnforceMode() throws Exception {
         var actor=actor();

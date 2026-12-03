@@ -57,6 +57,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.startsWith("/api/v1/devices/")) {
             // 设备指令：下发需要 device.command，查询指令记录与设备详情同为 device.read
             if(path.endsWith("/commands") || path.contains("/commands/")) return read ? "device.read" : "device.command";
+            // 设备影子：读影子 device.read（上报值另在服务内按 telemetry.latest.read 判断），修改期望值与重新下发 device.command
+            if(path.endsWith("/shadow") || path.contains("/shadow/")) return read ? "device.read" : "device.command";
             if(path.endsWith("/latest")) return "telemetry.latest.read";
             if(path.endsWith("/history")) return "telemetry.history.read";
             if(path.endsWith("/reset-secret")) return "device.secret.rotate";

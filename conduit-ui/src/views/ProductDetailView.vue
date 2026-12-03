@@ -307,6 +307,12 @@ onMounted(() => {
                 <el-table-column label="小数位数" width="100">
                   <template #default="{ row }">{{ row.decimals ?? '—' }}</template>
                 </el-table-column>
+                <el-table-column label="可写" width="80">
+                  <template #default="{ row }">
+                    <el-tag v-if="row.writable" type="success" size="small" disable-transitions>可写</el-tag>
+                    <span v-else class="cd-muted">—</span>
+                  </template>
+                </el-table-column>
                 <el-table-column v-if="canWrite" label="操作" width="140">
                   <template #default="{ row }">
                     <el-button link type="primary" @click="openEdit(row)">编辑</el-button>

@@ -65,6 +65,7 @@ function properties(count: number): PropertyView[] {
     decimals: null,
     enumItems: null,
     description: null,
+    writable: false,
     createdAt: '2026-10-01T00:00:00Z',
     updatedAt: '2026-10-01T00:00:00Z',
   }))
@@ -226,6 +227,19 @@ describe('ProductDetailView', () => {
     wrapper.unmount()
   })
 
+  it('shows a writable column in the property table', async () => {
+    const list = properties(2)
+    list[0].writable = true
+    vi.mocked(thingModelApi.list).mockResolvedValue(list)
+    const { wrapper } = await mountAt('/products/pk1?tab=model')
+
+    expect(wrapper.text()).toContain('可写')
+    const rows = wrapper.findAll('.el-table__body tbody tr')
+    expect(rows[0].find('.el-tag').text()).toBe('可写')
+    expect(rows[1].find('.el-tag').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('pages properties by 10 and moves back to the last page when a delete shrinks the list', async () => {
     // 分页器用空壳替换：Element 自带的越界修正不能替我们的逻辑兜底
     const { wrapper } = await mountAt('/products/pk1?tab=model', { ElPagination: true })
@@ -285,6 +299,7 @@ describe('ProductDetailView', () => {
       identifier: 'setValve',
       name: '阀门控制',
       description: null,
+      writable: false,
       timeoutSeconds: 10,
       createdAt: '2026-11-25T00:00:00Z',
       updatedAt: '2026-11-25T00:00:00Z',

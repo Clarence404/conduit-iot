@@ -39,7 +39,12 @@ describe('toPropertyRequest', () => {
       decimals: 1,
       enumItems: null,
       description: null,
+      writable: false,
     })
+  })
+
+  it('submits the writable switch', () => {
+    expect(toPropertyRequest(form({ writable: true })).writable).toBe(true)
   })
 
   it('drops fields hidden for the type', () => {
@@ -75,6 +80,7 @@ describe('toPropertyRequest', () => {
       decimals: null,
       enumItems: [{ value: 1, label: '运行' }],
       description: '运行状态',
+      writable: true,
       createdAt: '',
       updatedAt: '',
     }

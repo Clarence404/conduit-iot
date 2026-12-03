@@ -14,6 +14,7 @@ function prop(identifier: string, dataType: DataType, name = identifier.toUpperC
     decimals: null,
     enumItems: null,
     description: null,
+    writable: false,
     createdAt: '2026-10-01T00:00:00Z',
     updatedAt: '2026-10-01T00:00:00Z',
   }

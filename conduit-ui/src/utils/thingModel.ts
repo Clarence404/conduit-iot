@@ -68,6 +68,8 @@ export interface PropertyForm extends ConstraintForm {
   identifier: string
   name: string
   description: string
+  /** 可写：开启后可在设备「影子」标签设置期望值 */
+  writable: boolean
 }
 
 /** 新增属性时的空表单，默认类型为浮点数。 */
@@ -82,6 +84,7 @@ export function emptyForm(): PropertyForm {
     decimals: '',
     enumItems: [],
     description: '',
+    writable: false,
   }
 }
 
@@ -94,6 +97,7 @@ export function formFromProperty(p: PropertyView): PropertyForm {
     name: p.name,
     ...constraintForm(p.dataType, p.unit, p.minValue, p.maxValue, p.decimals, p.enumItems),
     description: p.description ?? '',
+    writable: p.writable,
   }
 }
 
@@ -186,6 +190,7 @@ export function toPropertyRequest(f: PropertyForm): PropertyRequest {
     decimals: c.decimals,
     enumItems: c.enumItems,
     description: blankToNull(f.description),
+    writable: f.writable,
   }
 }
 

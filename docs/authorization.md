@@ -1,6 +1,6 @@
 # 项目与站点授权（B2）
 
-已交付五个预置角色、自定义角色、租户/项目/站点绑定、SQL 数据范围、用户页的「资源权限」与「角色管理」、组织页的项目「成员」委派。邀请、会话注册/吊销与持久化审计仍按 B3、B4 推进；`device.command` 已用于设备指令下发（V0.4-A1）；权限目录中预留的审计与租户重放权限不代表对应租户接口已开放。
+已交付五个预置角色、自定义角色、租户/项目/站点绑定、SQL 数据范围、用户页的「资源权限」与「角色管理」、组织页的项目「成员」委派。邀请、会话注册/吊销与持久化审计仍按 B3、B4 推进；`device.command` 已用于设备指令下发（V0.4-A1）；`batch.read` / `batch.manage` 用于批量任务（V0.4-A3）；权限目录中预留的审计与租户重放权限不代表对应租户接口已开放。
 
 ![项目与站点授权链路](images/authorization-flow.svg)
 
@@ -30,6 +30,16 @@ V0.4-A1 起，`POST /api/v1/devices/{deviceKey}/commands` 需要 `device.command
 
 V0.4-A2 起，读影子 `GET /api/v1/devices/{deviceKey}/shadow` 需要 `device.read`，修改期望值 `PATCH …/shadow/desired` 与重新下发 `POST …/shadow/resync` 需要 `device.command`，不新增权限点；属性「可写」标记属于物模型，需要 `product.manage`。影子中的上报值、上报时间与同步状态另需读最新值的权限（与 `GET …/latest` 相同，enforce 下为设备所在范围的 `telemetry.latest.read`），没有时这些字段为 null、界面只显示期望值，避免借影子接口绕过最新值权限。enforce 下范围外设备或缺少权限一律 404；shadow 模式（授权灰度模式，与设备影子无关）下按旧路径矩阵，租户管理员可改、只读用户只能看。界面按 `device.command` 显示「影子」标签的编辑、设置与重新下发按钮。协议见[设备接入指南](device-integration.md#7-设备影子期望属性)。
 
+
+## 批量任务
+
+V0.4-A3 新增两个权限点：`batch.read`（查看任务与明细）与 `batch.manage`（预览、创建、暂停、继续、取消）。内置角色中 TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN 两者都有；OPERATOR 与 VIEWER 只有 `batch.read`（批量操作影响面大，留给管理员）。内置角色权限只在代码的权限目录里，`role_permission` 只存自定义角色，所以迁移不写授予行；自定义角色可以勾选这两项。
+
+- 创建：`batch.manage` 必须覆盖圈选范围（选项目 / 站点 / 资产时在该项目或站点上持有；选「全租户」须在租户级持有），并且只圈调用者有 `device.command` 的设备；范围外或无权一律 404。
+- 任务的范围 = 圈选范围（`scope_project_id` / `scope_site_id`，资产取其所属站点，全租户为空）。列表、详情、控制在 SQL 中按范围过滤：项目授权能看到该项目下项目级与站点级任务，站点授权只能看到该站点的任务，全租户任务须租户级；设备明细另按 `device.read` 过滤。
+- 后台执行以「执行身份」调用单设备逻辑：每轮检查账号、租户、`read-only` 与 `batch.manage`，不满足则任务暂停（`PERMISSION`）；enforce 下对某台设备已无 `device.command` 则该台跳过（`PERMISSION_REVOKED`）。撤权在下一轮生效。
+- `shadow` 模式按旧路径矩阵：租户管理员可管理，只读用户只能看；`read-only` 模式下整个平台只读，任务暂停而不是逐台跳过。
+- `PermissionGateFilter` 把 `/api/v1/batch-jobs` 的 GET 映射到 `batch.read`、其他方法映射到 `batch.manage`，`/batch-jobs/{id}` 加入资源 404 规则。
 ## 兼容迁移
 
 Flyway V8 只扩展表，不删除旧 `app_user.role` 或 JWT role。`authz_managed=false` 的用户继续按数据库当前旧角色获得兼容权限：最早创建且启用的未接管管理员为兼容 OWNER，其他管理员为 TENANT_ADMIN，旧 viewer 为租户级 VIEWER。新建账号同样适用，直到显式保存资源权限。

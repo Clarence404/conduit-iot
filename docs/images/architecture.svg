@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 714" role="img" aria-labelledby="title desc">
   <title id="title">Conduit 当前系统架构</title>
-  <desc id="desc">设备通过 MQTT 接入 EMQX。EMQX 同步调用 server 的鉴权回调。transport 多个实例同时工作，经 Redis 租约分摊身份池中的 16 个 MQTT 身份，以共享订阅分摊 EMQX 的投递，各实例把本实例全部连接的消息合批写入 Redis Streams；server 以多个消费者组成的消费组异步拉取，经解码和物模型校验后写入存储。Vue 前端调用同一 server 进程的 REST 接口。server 访问 PostgreSQL、InfluxDB 3 和 Redis，并通过可替换通知接口向 Mailpit 或正式 SMTP 服务发送邀请。PostgreSQL 保存租户组织、指令记录、设备影子（期望值）、邀请与会话。设备指令下行：REST 接口校验后写指令记录，提交后写 Redis 下行流；transport 以消费组读取，经本实例已连接的身份以 QoS 1 发布给设备；transport 的发送报告与设备回执都沿上行链路回到流水线，由流水线更新指令状态。设备影子下行：期望值提交后、设备上线、设备请求或重发清扫时把完整期望值文档写入同一下行流，transport 发布到设备的 down/shadow 后直接确认、不写发送报告；设备的确认或拒绝沿上行链路回到流水线，更新影子的确认版本。图中存储连线为进程级访问关系。</desc>
+  <desc id="desc">设备通过 MQTT 接入 EMQX。EMQX 同步调用 server 的鉴权回调。transport 多个实例同时工作，经 Redis 租约分摊身份池中的 16 个 MQTT 身份，以共享订阅分摊 EMQX 的投递，各实例把本实例全部连接的消息合批写入 Redis Streams；server 以多个消费者组成的消费组异步拉取，经解码和物模型校验后写入存储。Vue 前端调用同一 server 进程的 REST 接口。server 访问 PostgreSQL、InfluxDB 3 和 Redis，并通过可替换通知接口向 Mailpit 或正式 SMTP 服务发送邀请。PostgreSQL 保存租户组织、指令记录、设备影子（期望值）、邀请与会话。设备指令下行：REST 接口校验后写指令记录，提交后写 Redis 下行流；transport 以消费组读取，经本实例已连接的身份以 QoS 1 发布给设备；transport 的发送报告与设备回执都沿上行链路回到流水线，由流水线更新指令状态。批量任务：server 内的批量任务执行器按租约认领存于 PostgreSQL 的任务，按速率逐台调用单设备的指令或影子逻辑，再轮询指令状态或影子确认版本得出每台设备的结果，不另走消息链路。设备影子下行：期望值提交后、设备上线、设备请求或重发清扫时把完整期望值文档写入同一下行流，transport 发布到设备的 down/shadow 后直接确认、不写发送报告；设备的确认或拒绝沿上行链路回到流水线，更新影子的确认版本。图中存储连线为进程级访问关系。</desc>
   <style>
     :root {
       --fg:#1a1a2e; --muted:#6b7280; --bg:#f8f9fc; --card:#ffffff; --border:#e2e8f0;
@@ -63,14 +63,17 @@
 
   <rect class="group" x="400" y="190" width="640" height="340" rx="12"/>
   <text class="name" x="420" y="220">conduit-server</text>
-  <text class="sub" x="1030" y="220" text-anchor="end">同一进程 · 两类入口</text>
+  <text class="sub" x="1030" y="220" text-anchor="end">同一进程 · 三类工作</text>
   <rect class="box" x="430" y="250" width="250" height="70" rx="10"/>
   <text class="name" x="555" y="278" text-anchor="middle">① 同步鉴权回调</text>
   <text class="sub" x="555" y="301" text-anchor="middle">/internal/mqtt/auth</text>
   <rect class="box" x="750" y="250" width="260" height="70" rx="10"/>
   <text class="name" x="880" y="278" text-anchor="middle">REST 接口</text>
-  <text class="sub" x="880" y="301" text-anchor="middle">鉴权 · 租户 · 业务查询 · 指令与影子</text>
-  <text class="sub" x="720" y="369" text-anchor="middle">同步控制入口与异步数据处理共享业务服务和存储</text>
+  <text class="sub" x="880" y="301" text-anchor="middle">鉴权 · 租户 · 查询 · 指令 · 影子 · 批量</text>
+  <rect class="box" x="430" y="334" width="300" height="46" rx="10"/>
+  <text class="name" x="580" y="354" text-anchor="middle">③ 批量任务执行器</text>
+  <text class="sub" x="580" y="371" text-anchor="middle">租约认领 · 逐台调用指令 / 影子 · 跟踪结果</text>
+  <text class="sub" x="860" y="363" text-anchor="middle">各入口与后台任务共享业务服务和存储</text>
   <rect class="box" x="430" y="430" width="580" height="70" rx="10"/>
   <text class="name" x="720" y="458" text-anchor="middle">② 异步数据流水线</text>
   <text class="sub" x="720" y="481" text-anchor="middle">解码 → 物模型校验 → 写时序 / 最新值 · 指令与影子状态 → 确认消费</text>
@@ -103,7 +106,7 @@
   <text class="label" x="732" y="555">server 进程的数据访问</text>
   <rect class="box" x="40" y="610" width="300" height="80" rx="10"/>
   <text class="name" x="190" y="640" text-anchor="middle">PostgreSQL</text>
-  <text class="sub" x="190" y="665" text-anchor="middle">租户 · 组织 · 设备 · 指令 · 影子 · 邀请 · 会话</text>
+  <text class="sub" x="190" y="665" text-anchor="middle">租户 · 组织 · 设备 · 指令 · 影子 · 批量 · 邀请 · 会话</text>
   <rect class="box" x="390" y="610" width="300" height="80" rx="10"/>
   <text class="name" x="540" y="640" text-anchor="middle">InfluxDB 3</text>
   <text class="sub" x="540" y="665" text-anchor="middle">遥测写入 · 历史查询与聚合</text>

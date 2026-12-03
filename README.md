@@ -2,9 +2,9 @@
 
 Conduit IoT 以建设面向工业、能源、园区与设备运营场景的生产级多租户 IoT SaaS 平台为目标。当前版本已跑通「设备 MQTT 直连 → 接入 → 总线 → 处理 → 时序存储 → Web 展示」主链路，正在按 SaaS Roadmap 补齐安全隔离、设备控制、规则引擎、资产与仪表盘、开放生态、云原生和商业化能力；生产就绪状态以阶段验收与测试报告为准。
 
-功能：产品与设备管理、租户内客户/项目/站点/资产组织模型与管理界面、设备组织归属（V0.3-B1）、MQTT 接入与鉴权、物模型逐测点校验与可插拔解码（V0.2-A）、设备历史曲线（V0.2-B：设备详情「历史」标签页，按时间范围自动聚合，多测点联动缩放）、前端体验优化（首页总览、分组侧栏与面包屑、设备指标卡片与迷你趋势线、暗色模式与侧栏风格切换）、多租户与用户管理（V0.2-C：平台管理员管理租户并可进入租户代为操作，租户管理员管理本租户的产品、设备与用户，只读用户只能查看）、可靠性加固（V0.2-R/R2；transport 身份池多活：多个实例同时工作、在线调大身份池；设备收到平台持久接收回执前保留并重发本地副本；模拟器按物模型模拟各演示租户的设备）、单设备指令（V0.4-A1：物模型「服务」定义，设备详情「控制」标签对在线设备下发，设备回执后显示结果，并区分「未下发」与「结果未知」）、设备影子（V0.4-A2：物模型属性可标为「可写」，设备详情「影子」标签设置期望值，设备离线时保存、上线后自动补发，按版本确认，并与上报值对比显示是否已同步）。
+功能：产品与设备管理、租户内客户/项目/站点/资产组织模型与管理界面、设备组织归属（V0.3-B1）、MQTT 接入与鉴权、物模型逐测点校验与可插拔解码（V0.2-A）、设备历史曲线（V0.2-B：设备详情「历史」标签页，按时间范围自动聚合，多测点联动缩放）、前端体验优化（首页总览、分组侧栏与面包屑、设备指标卡片与迷你趋势线、暗色模式与侧栏风格切换）、多租户与用户管理（V0.2-C：平台管理员管理租户并可进入租户代为操作，租户管理员管理本租户的产品、设备与用户，只读用户只能查看）、可靠性加固（V0.2-R/R2；transport 身份池多活：多个实例同时工作、在线调大身份池；设备收到平台持久接收回执前保留并重发本地副本；模拟器按物模型模拟各演示租户的设备）、单设备指令（V0.4-A1：物模型「服务」定义，设备详情「控制」标签对在线设备下发，设备回执后显示结果，并区分「未下发」与「结果未知」）、设备影子（V0.4-A2：物模型属性可标为「可写」，设备详情「影子」标签设置期望值，设备离线时保存、上线后自动补发，按版本确认，并与上报值对比显示是否已同步）、批量任务（V0.4-A3：按产品加项目 / 站点 / 资产圈选设备，批量设期望值或批量调用服务；速率限制、灰度首批、失败率阈值自动暂停、暂停 / 继续 / 取消，已下发的不撤回；每台设备的结果可追溯，多实例以租约接力执行）。
 
-当前产品路线：[`docs/roadmap-saas.md`](docs/roadmap-saas.md)。历史与专项设计文档：`docs/superpowers/specs/2026-10-14-conduit-v0.1-design.md`（V0.1）、`docs/superpowers/specs/2026-10-15-conduit-v0.2a-thing-model-design.md`（V0.2-A 物模型与编解码）、`docs/superpowers/specs/2026-10-15-conduit-v0.2b-history-design.md`（V0.2-B 历史查询与曲线）、`docs/superpowers/specs/2026-10-15-conduit-ui-refresh-design.md`（前端体验优化）、`docs/superpowers/specs/2026-10-16-conduit-v0.2c-tenants-users-design.md`（V0.2-C 多租户与用户管理）、`docs/superpowers/specs/2026-10-16-conduit-v0.2r-reliability-design.md`（V0.2-R 可靠性加固）、`docs/superpowers/specs/2026-10-20-conduit-reliable-uplink-design.md`（V0.2-R2 端到端可靠上报）、`docs/superpowers/specs/2026-11-25-conduit-v0.4a1-device-commands-design.md`（V0.4-A1 单设备指令）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a2-device-shadow-design.md`（V0.4-A2 设备影子）。
+当前产品路线：[`docs/roadmap-saas.md`](docs/roadmap-saas.md)。历史与专项设计文档：`docs/superpowers/specs/2026-10-14-conduit-v0.1-design.md`（V0.1）、`docs/superpowers/specs/2026-10-15-conduit-v0.2a-thing-model-design.md`（V0.2-A 物模型与编解码）、`docs/superpowers/specs/2026-10-15-conduit-v0.2b-history-design.md`（V0.2-B 历史查询与曲线）、`docs/superpowers/specs/2026-10-15-conduit-ui-refresh-design.md`（前端体验优化）、`docs/superpowers/specs/2026-10-16-conduit-v0.2c-tenants-users-design.md`（V0.2-C 多租户与用户管理）、`docs/superpowers/specs/2026-10-16-conduit-v0.2r-reliability-design.md`（V0.2-R 可靠性加固）、`docs/superpowers/specs/2026-10-20-conduit-reliable-uplink-design.md`（V0.2-R2 端到端可靠上报）、`docs/superpowers/specs/2026-11-25-conduit-v0.4a1-device-commands-design.md`（V0.4-A1 单设备指令）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a2-device-shadow-design.md`（V0.4-A2 设备影子）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a3-batch-jobs-design.md`（V0.4-A3 批量任务）。
 
 设备接入指南（流程、连接参数、上报格式、接收平台指令、示例代码、排错）：[`docs/device-integration.md`](docs/device-integration.md)
 
@@ -36,6 +36,8 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 **下行链路（设备指令，V0.4-A1）**：REST 接口校验权限、在线状态与参数后，在事务内写指令记录（PENDING），提交后写 Redis 下行流 `conduit:stream:down`。各 transport 实例以消费组 `conduit-transport-down` 读取（本实例没有已连接的身份时不读），经自己已连接的身份以 QoS 1 发布到 `conduit/{productKey}/{deviceKey}/down/service`，带 MQTT 5 消息过期间隔；发送结果（已发送 / 无订阅者 / 发送前已过期）作为发送报告写回上行流后才确认下行条目，实例宕机后未确认的条目空闲 30 秒由其他实例认领重发（此时无订阅者或已过期只报结果未知，不判「未下发」），设备按指令 `id` 去重。设备回执发到 `up/reply`，与发送报告一起沿上行链路回到流水线更新指令状态（在同批属性写库之后处理；PostgreSQL 故障时等认领重投，不阻塞遥测入库）。下发用独立线程，不拖慢上行。
 
 **设备影子（期望属性，V0.4-A2）**：期望值存 PostgreSQL `device_shadow`（每台设备一行、整份文档一个版本号）。修改期望值后设备在线即下发；离线只保存，流水线处理到上线事件时补发；设备发 `get` 时总是下发；未确认的由重发清扫每 10 秒按退避（30 秒起翻倍、封顶 10 分钟）重发。下发与指令共用下行流，条目种类为 SHADOW，transport 发布到 `down/shadow` 后直接确认、不写发送报告。设备按版本把确认或拒绝发到 `up/shadow`，沿上行链路回到流水线（同样在同批属性写库之后处理）。「已同步」要求设备已确认该版本且最新上报值等于期望值。升级时先升级 transport，再升级 server。
+
+**批量任务（V0.4-A3）**：任务与每台设备的执行记录存 PostgreSQL，server 内的执行器（每个实例一个守护线程）以租约认领任务，按速率逐台调用单设备指令或影子的服务层，不另建消息链路，下发仍走同一下行流。每个任务可设灰度首批（首批结束后暂停待人工继续）与失败率阈值（超过自动暂停）；取消与到期后已下发的设备不撤回，结果继续跟踪到截止时间后 10 分钟。实例宕机后租约在 30 秒内过期，其他实例接手续跑；A1 / A2 写入事务内的租约栅栏保证同一台设备不会被执行两次。需要 `batch.read` / `batch.manage` 权限。升级时全部 server 实例升级完成前不要创建批量任务；创建过批量任务后不得回滚到 V15 之前的 server。
 
 ### transport 身份池多活、共享订阅与内存持久会话
 
@@ -83,6 +85,7 @@ conduit/
 │   ├── thingmodel/                  物模型：属性增删改查、导入导出、按产品缓存；服务定义增删改查
 │   ├── command/                     设备指令：下发接口、参数校验、状态改写、回执解析、超时清扫
 │   ├── shadow/                      设备影子：期望值接口、同步状态、下发与上线补发、确认 / 请求处理、退避重发清扫
+│   ├── batch/                       批量任务：圈选与创建 / 控制接口、租约认领的执行器、结果跟踪、租约栅栏、保留期清理
 │   ├── telemetry/                   InfluxDB 写入与历史查询（原始 / 自动聚合）、最新值存储与查询
 │   ├── presence/                    设备上下线状态
 │   ├── overview/                    首页总览接口：按租户统计设备、在线与最近 1 小时死信

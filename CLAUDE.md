@@ -67,7 +67,7 @@
 
 **存储与前端**
 - Redis 还存在线状态与设备身份缓存。
-- PostgreSQL 存租户、用户、组织、产品（含物模型属性、可写标记与服务）、设备、设备指令、设备影子、邀请、会话。
+- PostgreSQL 存租户、用户、组织、产品（含物模型属性、可写标记与服务）、设备、设备指令、设备影子、批量任务与设备执行记录、邀请、会话。
 - Vue 前端调用同一 server 的 REST 接口。邀请邮件经 `InvitationNotificationChannel` 发往 SMTP，演示环境由 Mailpit 收取。
 
 ![Conduit 租户内组织模型与设备归属](docs/images/organization-model.svg)
@@ -76,7 +76,7 @@
 |---|---|
 | `conduit-common` | `MessageBus` 接口与 Redis Streams 实现、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子两种条目）与发送报告 `CommandDispatch` |
 | `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批写入总线；消费下行流、经已连接的身份发布设备指令与影子文档；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
-| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫） |
+| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令与影子逻辑，结果跟踪）|
 | `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）与设备影子（按版本应用）；间歇在线设备演示离线补发 |
 | `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts |
 | `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，3 个 transport，11 个场景（故障、扩缩容、调大 K、指令往返）不丢数据、指令不重复执行 |
@@ -96,7 +96,7 @@
 *跨租户访问*
 - 跨租户 Mapper 只能放在 `dev.conduit.server.tenant.system` 包，并标注 `@InterceptorIgnore`。
 - 调用必须经 `TenantContext.callAsSystem(purpose, …)`，每次进入记一行 INFO。
-- 唯一例外：周期性维护任务用 `callAsSystemQuietly`，进入只记 DEBUG，确有改动时由调用方记一行 INFO。目前只有指令超时清扫（每 2 秒一轮）与影子重发清扫（每 10 秒一轮）使用；请求路径与一次性管理操作不得使用。
+- 唯一例外：周期性维护任务用 `callAsSystemQuietly`，进入只记 DEBUG，确有改动时由调用方记一行 INFO。目前只有三处使用：指令超时清扫（每 2 秒一轮，`command-sweep`）、影子重发清扫（每 10 秒一轮，`shadow-sweep`）、批量任务执行器的认领 / 续租 / 保留期清理（每 2 秒与每 10 秒，`batch-claim` / `batch-heartbeat` / `batch-retention`）；请求路径与一次性管理操作不得使用。单个批量任务的执行在该任务租户的上下文中进行，不进入系统模式。
 - 一个事务只服务一个租户；已绑定租户的事务不得切换租户或进入系统模式。
 
 *Redis / InfluxDB 访问*
@@ -522,6 +522,56 @@
 - 模拟器订阅 `down/shadow`，每次连接后发 `get`，按版本应用，回应前随机延迟 200～800 毫秒，已应用版本只在内存；`powerLimit` < 10 回 `code = 3`「低于设备最小限值」；`alarmThreshold` 决定 `overTemp`（绕组温度 `oilTemp` 超过阈值，未设时按 100）。
 - 间歇在线：有可写属性的产品按设备 Key 取最后 `SIM_INTERMITTENT_DEVICES_PER_PRODUCT` 台（缺省 1，0 关闭），每 10 分钟离线 2 分钟（按 Key 错开相位）。
 
+#### 批量任务
+
+**批量任务**（V0.4-A3，`2026-12-03-conduit-v0.4a3-batch-jobs-design.md`，也是后续 OTA、配置灰度、凭据轮换的任务中心；设备侧无新协议，`device-integration.md` 不变）
+
+*任务与圈选*
+- 两种类型：`SET_DESIRED`（批量设期望值，逐台调 A2）与 `INVOKE_SERVICE`（批量调用服务，逐台调 A1）。一个任务只针对一个产品。
+- 圈选：产品 + 至多一个项目 / 站点 / 资产（资产含子资产），都不选 = 本租户该产品全部启用设备；只取调用者有 `device.command` 的设备，上限 1 万台，创建时快照进 `batch_job_item`，之后不变（不做动态组）。
+- 创建即开始。参数：速率 1～100 台 / 秒（默认 10）、同时在途上限 1～1000（默认 100）、灰度首批台数（0 = 不灰度）、失败率阈值（默认 20 %，结束台数 ≥ 10 才判）、截止 1～72 小时（默认 24）。每租户最多 10 个 RUNNING / PAUSED 任务（创建时锁租户行串行化）。
+- 状态 RUNNING / PAUSED（`MANUAL` / `CANARY` / `THRESHOLD` / `PERMISSION`）→ COMPLETED / CANCELLED / EXPIRED。取消、到期后已下发的设备**不撤回**，结果继续跟踪到 `deadline + 10 分钟`（`tracking-grace`），期满仍未定的记 UNKNOWN（`NO_RESULT` / `NOT_ACKED`）。
+- 设备状态 PENDING / RUNNING / SUCCEEDED / FAILED / SKIPPED / UNKNOWN；结果取 A1 指令状态或 A2 确认版本：`INVOKE_SERVICE` 的 NOT_SENT / TIMED_OUT 先记 UNKNOWN，之后被改写为 SUCCEEDED / FAILED 时同步改写；`SET_DESIRED` 以「确认版本 ≥ 写入后的版本」为成功，设备拒绝版本 ≥ v 为 FAILED(`REJECTED`)。
+- `SET_DESIRED` 对离线设备照常写入（`waiting_online`，不占在途名额，灰度不等它们）；`INVOKE_SERVICE` 遇 `DEVICE_OFFLINE` / `TOO_MANY_PENDING` 每 30 秒重试，到截止仍离线 SKIPPED(`OFFLINE_UNTIL_DEADLINE`)。
+- 失败率 = 失败 /（成功 + 失败 + 未知），跳过不计，只统计上次「继续」之后结束的设备（`threshold_base_*` 基线）；「继续」后不再灰度暂停（`resumed_at`）。事后改写不回溯取消已发生的暂停。
+
+*执行器*（`BatchJobRunner` + `BatchJobRound`，SmartLifecycle 守护线程，不用 `@EnableScheduling`；与 `ReplayRunner` 同一租约模式）
+- `conduit.batch.*`：每 `poll` 2 秒以条件 UPDATE 认领租约为空或已过期的任务，活跃（RUNNING / PAUSED，上限 `max-jobs-per-instance` 50）与只需跟踪的终态任务（仍有 PENDING / RUNNING 设备或跟踪期内可改写的 UNKNOWN，上限 `max-tracking-jobs-per-instance` 500）**分别计数**，活跃优先，每类每轮最多 `claim-per-round` 4 个。原因：终态任务最长跟踪约 72 小时，共用名额会挡住新任务。
+- 活跃任务每 `tick` 1 秒一轮，跟踪任务每 `poll` 2 秒一轮；租约 30 秒、独立心跳 10 秒续期，续期失败立即停手不收尾；`heartbeat` 须小于 `lease`，`stale-claim`（60 秒）须大于 `lease`，否则启动失败。租约按应用时钟，多台主机须时钟同步。
+- 一轮：过期 → 取消 / 过期任务收尾 PENDING → 补回 → 结果跟踪（每轮最多 500 台）→ 执行身份检查 → 阈值 / 灰度 → 令牌桶限速开始新设备 → 完成判定。开始新设备前先预检（删除 / 停用 / 无权 / 服务或属性已变），再以条件 UPDATE 把设备记录置为 RUNNING 后才调 A1 / A2。
+- 全租户限速 `max-rate-per-tenant`（50 台 / 秒）**只按本机持有的该租户任务按比例分配**，不跨实例精确限速，分散在多个实例时合计最多 `实例数 × 上限`。
+- 保留：终态任务及设备记录保留 90 天（`retention`），每天清理一次。
+
+*不重复执行*
+- 设备认领是条件 UPDATE；「RUNNING 无 `ref_id`」超过 `stale-claim` 后由新持有者补回：`INVOKE_SERVICE` 按 `device_command.batch_job_id` 找指令，`SET_DESIRED` 按影子条目的 `batchJobId` 找版本，找不到才退回 PENDING 重做。
+- **租约栅栏**（`BatchLeaseFence`）：A1 插入指令、A2 写期望值的事务在锁设备行 / 影子行**之前**先以 `lease_owner = ? and lease_until > now` 锁任务行，0 行回滚、不建指令 / 不写期望值。锁顺序固定为任务行 → 设备行 / 影子行（与执行器其他事务一致，不得反向）。不重复的保证来自栅栏，`stale-claim` 只决定多久之后去查。单设备接口不经栅栏。
+
+*权限*
+- 新权限点 `batch.read`（所有内置角色）与 `batch.manage`（TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN；OPERATOR 没有）。内置角色权限只在代码目录里，V15 不写授予行。
+- 创建要求 `batch.manage` 覆盖圈选范围（全租户须租户级，越界 404）；任务范围 = 圈选范围（`scope_project_id` / `scope_site_id`），列表、详情、控制在 SQL 中按范围过滤，范围外 404；设备明细只列有 `device.read` 的设备。shadow 模式按旧路径矩阵（租户管理员可管理，只读可看），两种模式都测。
+- 后台以「执行身份」（创建人；他人「继续」后改为继续者；代入创建的为该平台管理员）经 `AuthorizationContext` 调 A1 / A2。每轮检查：账号 / 租户停用、`read-only`、enforce 下已无 `batch.manage`、shadow 下已非租户管理员 → PAUSED(`PERMISSION`)；enforce 下对某台设备已无 `device.command` → 该台 SKIPPED(`PERMISSION_REVOKED`)。
+
+*接口*（`/api/v1/batch-jobs`）
+- `POST` 创建（201）、`POST /preview` 预览（匹配台数与前 20 台）、`GET` 列表（状态 / 类型 / 产品筛选）、`GET /{id}`、`GET /{id}/items`、`POST /{id}/pause|resume|cancel`；`target` 可填 `{"fromJobId","states"}` 对失败 / 未知设备新建任务（沿用来源任务范围、产品须一致）。圈选对象可填 id 或编码。
+- 校验顺序：字段 400 → 产品 404 → 载荷 400（`PROPERTY_NOT_WRITABLE`、`TOO_MANY_PROPERTIES`、`SHADOW_TOO_LARGE`、`SERVICE_NOT_FOUND`、`INVALID_PAYLOAD`；不允许清除）→ 圈选对象 400 / 404 → `NO_TARGET_DEVICES` → `TOO_MANY_TARGETS` → `TOO_MANY_ACTIVE_JOBS` 409；状态冲突 409 `JOB_STATE_CONFLICT`。
+- 取消：有存活执行者时只置 CANCELLED、由执行者收尾 PENDING；没有存活执行者时接口直接把 PENDING 记为 SKIPPED(`CANCELLED`)，RUNNING 设备保留给下一个认领者跟踪。
+- 任务视图含 `permissions`（enforce）、`waitingOnline`（仅灰度暂停时计算）与 `thresholdSample {finished, failed}`（自上次继续起，与阈值判断同口径）。
+- 每个任务 / 创建 / 暂停 / 继续 / 取消 / 到期 / 补回各记一行 INFO，不记载荷与期望值。
+
+*界面*
+- 菜单「设备控制 → 批量任务」（`/batch-jobs`、`/batch-jobs/new`、`/batch-jobs/:id`，`requires: 'batchRead'`）；设备列表与产品详情有「新建批量任务」入口，只带产品，范围在向导里选。
+- 向导三步：选设备（范围为「全部 / 项目 / 站点 / 资产」单选 + 下拉，实时预览台数）→ 设内容（可写属性与值，或服务与参数；取值控件 `ParamField`）→ 执行方式。灰度台数不小于设备数视为不灰度。详情每 3 秒轮询至终态；灰度 / 阈值暂停显示说明与「继续」；只读身份隐藏写操作。
+- `ParamField` 与 A1 `CommandPanel` / A2 `ShadowPanel` 的内联取值控件是两份，改一处须同步另一处（后续可抽成共用组件）。
+
+*部署*
+- Flyway V15：`batch_job`、`batch_job_item`、`device_command.batch_job_id`、`created_by_name` 加长到 64，另含演示任务。
+- **升级顺序**：全部 server 实例升级完成之前不要创建批量任务（旧实例不认识任务，且 A1 / A2 行上的新列只有新版会写）。**一旦创建过批量任务，不得回滚到 V15 之前的 server**：影子期望值条目带 `batchJobId`，旧版解析会失败；回滚前须先确认没有批量任务写过 A1 / A2 数据。
+- 运行时：`conduit.batch.executor.enabled=false` 可让某实例不认领、不执行（接口照常）；执行器不涉及 transport，无需改动与重建。
+
+*演示*
+- V15 为演示租户（西北新能源）预置已完成示例任务「光伏逆变器限值 80 %」（`SET_DESIRED`，10 台，9 成功 1 未知）；存在即跳过，不覆盖人工数据。
+- 动态现象由既有模拟器产生：`powerLimit = 80` 在线成功、间歇在线设备上线后成功；`powerLimit = 5` 被模拟器拒绝并触发阈值暂停；水表 `selfTest` 回 `code = 2` 触发阈值暂停；`setValve` 在线成功、离线等待；灰度 10 % 首批后暂停待人工继续。
+
 #### 界面与总览
 
 **首页总览** `GET /api/v1/overview`
@@ -649,7 +699,7 @@
 
 当前路线见 `docs/roadmap-saas.md`：V0.3 SaaS 基座与安全边界 → V0.4 设备生命周期与控制 → V0.5 规则引擎与告警 → V0.6 资产与仪表盘 → V0.7 开放平台 → V0.8 云原生与高可用 → V0.9 商业化 → V1.0 SaaS GA。
 
-V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog-v0.2.md`。
+V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog-v0.2.md`。
 
 ### 1.4 SaaS 升级约束（规划）
 
@@ -750,6 +800,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-03：**分布式部署（三节点 Docker Compose 版）已实现、未演练**：keepalived + HAProxy VIP 入口、EMQX 静态集群、Patroni + etcd 同步复制、Redis 哨兵；总线可选复制确认 `conduit.bus.replica-acks`（确认不足按写失败，重试可能重复 XADD）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`（缺省均不启用）；重放任务存 PostgreSQL（V13，租约 30 秒 / 心跳 10 秒）、平台吞吐改全集群口径、管理员并发初始化容错；InfluxDB 高可用所有者决定不做（节点 1 单点）；EMQX 集群许可项目不处理，由使用者自行购买；Redis 复制积压缓冲缺省 512mb、从库输出缓冲 `1gb 512mb 120`，NOREPLICAS 会停掉全部 Redis 写入；平台吞吐实例汇总存单个 hash、经 Lua 原子发布（`2026-12-03-conduit-distributed-deployment-design.md`、`docs/test-reports/2026-12-03-distributed-deployment.md`）。
 - 2026-12-03 V0.4-A2：设备影子。期望值存 PostgreSQL（每台设备一行、一个版本号、下发完整文档），复用下行流（SHADOW 条目不写发送报告），设备按版本原子应用并确认 / 拒绝；「已同步」须确认版本且上报值等于期望值，不比较时间；整台设备新增 EMPTY；下发分 RESEND / RECONNECT（上线不看退避）/ FORCE，认领比较读到的 `last_sent_at` 防多实例重复；清扫按 `device_id` 游标分页防离线积压挡住在线设备；拒绝后不自动重发、偏离不自动纠正；流水线未分流类型进 `UNSUPPORTED_TYPE`；先升级 transport 再升级 server（`2026-12-03-conduit-v0.4a2-device-shadow-design.md`、`docs/test-reports/2026-12-03-v0.4a2-device-shadow.md`）。
 - 2026-12-03 V0.4-A2 终审修复：重发清扫只发启用设备与 ACTIVE 租户（并在下发前复查）；设备 `get` 按设备节流（同一版本 5 秒内不重发，`conduit.shadow.get-min-interval`），无影子行且产品无可写属性时不发空文档，同批 `get` 确实下发了的设备跳过上线补发（被节流的不算；不反过来丢弃 `get`，因上线补发不发已确认的影子）；按租户合批 `get` 记入 roadmap；拒绝回执 `property` 须为属性标识；期望项全部不可写或已删除时重新下发 409；界面保存带打开编辑区时的版本；未确认部分索引改为 `(device_id)`（spec 4.2、5.2、6.1、6.2，测试报告「终审修复」一节）。
+- 2026-12-03 V0.4-A3：批量任务。server 内租约执行器（任务与设备记录存 PostgreSQL，逐台调用 A1 / A2 服务层，不另建消息链路）；两种类型（批量设期望值、批量调用服务），圈选创建时快照、上限 1 万台，灰度首批、失败率阈值、暂停 / 继续 / 取消，取消与到期后已下发的不撤回、继续跟踪结果；活跃任务与跟踪任务分别计数认领；A1 / A2 写入事务内加租约栅栏（锁序任务行 → 设备行 / 影子行），不重复执行的保证来自栅栏；全租户限速只按本机分配；新权限点 `batch.read` / `batch.manage`；`callAsSystemQuietly` 使用者增至三处；创建过批量任务后不得回滚到 V15 之前的 server（`2026-12-03-conduit-v0.4a3-batch-jobs-design.md`、`docs/test-reports/2026-12-03-v0.4a3-batch-jobs.md`）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

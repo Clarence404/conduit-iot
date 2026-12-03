@@ -178,20 +178,21 @@ public class ShadowService {
     /**
      * 重新下发（POST resync）：期望值内容不变、版本 +1，设备在线则立即下发。各期望项的版本改为新版本（修改时间与人不变），
      * 因而在设备确认前显示「待同步」。用于确认后实际值又偏离期望值、或设备丢失状态时让设备重新应用。
-     * <p>设备范围 404 → 停用 409 DEVICE_DISABLED → 无影子或期望值为空 409 SHADOW_EMPTY。
+     * <p>设备范围 404 → 停用 409 DEVICE_DISABLED → 无影子、期望值为空，或期望项全部已不可写 / 已从物模型删除（下发的文档里
+     * 一个属性都没有）409 SHADOW_EMPTY。
      */
     public ShadowView resync(AuthPrincipal actor, String deviceKey) {
         Device device = devices.require(deviceKey);
         requireEnabled(device);
-        if (store.find(device.getId()).map(s -> s.getDesired() == null || s.getDesired().isEmpty()).orElse(true)) {
-            throw emptyShadow();
-        }
         String productKey = productKey(device);
         Map<String, PropertySpec> model = model(productKey);
+        if (!store.find(device.getId()).map(s -> hasSendable(s, model)).orElse(false)) {
+            throw emptyShadow();
+        }
         Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         DeviceShadow saved = tx.execute(status -> {
             DeviceShadow locked = store.lockOrCreate(device.getTenantId(), device.getId());
-            if (locked.getDesired() == null || locked.getDesired().isEmpty()) {
+            if (!hasSendable(locked, model)) {
                 throw emptyShadow();
             }
             long next = (locked.getVersion() == null ? 0 : locked.getVersion()) + 1;
@@ -311,8 +312,19 @@ public class ShadowService {
         }
     }
 
+    /** 影子中是否至少有一项会进入下发文档：属性仍在物模型中且可写、期望值非空（与 ShadowPublisher 的过滤一致）。 */
+    private static boolean hasSendable(DeviceShadow shadow, Map<String, PropertySpec> model) {
+        if (shadow.getDesired() == null) {
+            return false;
+        }
+        return shadow.getDesired().entrySet().stream().anyMatch(e -> {
+            PropertySpec spec = model.get(e.getKey());
+            return spec != null && spec.writable() && e.getValue().value() != null && !e.getValue().value().isNull();
+        });
+    }
+
     private static ApiException emptyShadow() {
-        return new ApiException(HttpStatus.CONFLICT, "设备没有期望值，无需重新下发", "SHADOW_EMPTY");
+        return new ApiException(HttpStatus.CONFLICT, "设备没有可下发的期望值（无期望值，或期望的属性均已不可写或已删除），无需重新下发", "SHADOW_EMPTY");
     }
 
     /** 同一值：数值按数值比较（库中读回的 IntNode 与新值 LongNode 视为相等），其余按 JSON 相等。 */

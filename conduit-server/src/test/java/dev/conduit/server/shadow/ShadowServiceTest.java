@@ -382,6 +382,21 @@ class ShadowServiceTest {
     }
 
     @Test
+    void resyncWithOnlyNotWritableOrDeletedEntries409() {
+        // temp 已不可写、gone 已从物模型删除：下发的文档里一个属性都没有，重新下发没有意义
+        Map<String, DesiredEntry> desired = new LinkedHashMap<>();
+        desired.put("temp", entry(F.numberNode(25.5), 2));
+        desired.put("gone", entry(F.numberNode(1), 2));
+        row = newRow(3, desired);
+
+        ApiException e = assertThrows(ApiException.class, () -> service.resync(admin, "dk1"));
+
+        assertCode(e, HttpStatus.CONFLICT, "SHADOW_EMPTY");
+        verify(store, never()).saveDesired(anyLong(), any(), anyLong());
+        verify(downlink, never()).publish(any());
+    }
+
+    @Test
     void resyncBumpsVersionKeepsValuesAndPublishes() throws Exception {
         row = newRow(3, Map.of("valve", entry(F.numberNode(1), 2)));
         row.setAckedVersion(3L);

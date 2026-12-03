@@ -112,7 +112,7 @@ conduit/
 
 ![Conduit 分布式部署：三台主机经 VIP 接入，EMQX 集群、Patroni 同步复制与 Redis 哨兵，InfluxDB 为节点 1 单点](docs/images/distributed-deployment.svg)
 
-分布式部署：三台主机运行同一份编排，任一台失效时除 InfluxDB（只在节点 1，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用。应用侧为多实例补了三项：数据重放任务存 PostgreSQL、任意实例可提交查询取消，平台吞吐改为全集群口径，多个 server 同时首次启动不再因唯一约束失败；另有两个缺省不启用的选项：总线复制确认 `conduit.bus.replica-acks`（至少一个 Redis 从库确认后 transport 才回 PUBACK）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`。目前只通过了配置渲染与各组件自带的配置检查，**三机部署、故障演练与 1 节点对 3 节点的吞吐对比尚未执行**；EMQX 5.10.5 社区许可对多节点集群的限制待所有者决定。步骤与通过标准见 `deploy/distributed/README.md`，设计见 [spec](docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md)，测试记录见 [测试报告](docs/test-reports/2026-12-03-distributed-deployment.md)。
+分布式部署：三台主机运行同一份编排，任一台失效时除 InfluxDB（只在节点 1，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用。应用侧为多实例补了三项：数据重放任务存 PostgreSQL、任意实例可提交查询取消，平台吞吐改为全集群口径，多个 server 同时首次启动不再因唯一约束失败；另有两个缺省不启用的选项：总线复制确认 `conduit.bus.replica-acks`（至少一个 Redis 从库确认后 transport 才回 PUBACK）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`。目前只通过了配置渲染与各组件自带的配置检查，**三机部署、故障演练与 1 节点对 3 节点的吞吐对比尚未执行**；EMQX 5.10.5 社区许可要求多节点集群购买商业许可，项目不处理，由使用者自行购买（不需要时可只用单节点）。步骤与通过标准见 `deploy/distributed/README.md`，设计见 [spec](docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md)，测试记录见 [测试报告](docs/test-reports/2026-12-03-distributed-deployment.md)。
 
 ## 部署：开发环境包与独立部署包
 

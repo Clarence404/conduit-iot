@@ -23,6 +23,15 @@ const viewer = user({ role: 'TENANT_VIEWER' })
 const impersonating = user({ impersonatedBy: 'sysadmin' })
 
 describe('accessRedirect', () => {
+  it('keeps users without batch.read out of the batch job pages', () => {
+    const none = user({ authorizationEnforced: true, permissions: ['device.read'], tenantPermissions: [] })
+    expect(accessRedirect({ meta: ROUTE_META['batch-jobs'] }, none)).toEqual({ name: 'home' })
+    expect(accessRedirect({ meta: ROUTE_META['batch-job-detail'] }, none)).toEqual({ name: 'home' })
+    expect(accessRedirect({ meta: ROUTE_META['batch-jobs'] }, user({ authorizationEnforced: true, permissions: ['batch.read'] }))).toBeNull()
+    expect(accessRedirect({ meta: ROUTE_META['batch-jobs'] }, viewer)).toBeNull()
+    expect(accessRedirect({ meta: ROUTE_META['batch-jobs'] }, admin)).toBeNull()
+  })
+
   it('sends the platform admin from tenant pages to the tenant list', () => {
     expect(accessRedirect({ meta: ROUTE_META.products }, platform)).toEqual({ name: 'tenants' })
     expect(accessRedirect({ meta: ROUTE_META['device-detail'] }, platform)).toEqual({ name: 'tenants' })

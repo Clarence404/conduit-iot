@@ -1,0 +1,240 @@
+/**
+ * 批量任务的显示文案与纯函数（V0.4-A3 spec 8）：任务 / 设备状态标签、暂停原因说明、设备原因码与接口错误码的中文、
+ * 灰度比例换算台数、失败率、进度分段、任务内容与范围的摘要。界面只用这里的结果，不在组件里散落文案。
+ */
+import type {
+  BatchCounts,
+  BatchItemState,
+  BatchJobState,
+  BatchJobType,
+  BatchJobView,
+  BatchPauseReason,
+  ServiceView,
+} from '@/api/types'
+import type { TagType } from './commandStatus'
+
+/** 任务类型的中文 */
+export const JOB_TYPE_LABELS: Record<BatchJobType, string> = {
+  SET_DESIRED: '设期望值',
+  INVOKE_SERVICE: '调用服务',
+}
+
+/** 任务状态的中文与标签颜色（CREATED 只是数据库瞬态，按运行中显示） */
+const JOB_STATE: Record<BatchJobState, { label: string; tagType: TagType }> = {
+  CREATED: { label: '运行中', tagType: 'primary' },
+  RUNNING: { label: '运行中', tagType: 'primary' },
+  PAUSED: { label: '已暂停', tagType: 'warning' },
+  COMPLETED: { label: '已完成', tagType: 'success' },
+  CANCELLED: { label: '已取消', tagType: 'info' },
+  EXPIRED: { label: '已到期', tagType: 'info' },
+}
+
+/** 任务状态下拉的选项（不含瞬态 CREATED） */
+export const JOB_STATE_OPTIONS: { value: BatchJobState; label: string }[] = (
+  ['RUNNING', 'PAUSED', 'COMPLETED', 'CANCELLED', 'EXPIRED'] as BatchJobState[]
+).map((value) => ({ value, label: JOB_STATE[value].label }))
+
+/** 暂停原因的短文案，用于列表标签「已暂停（灰度）」 */
+const PAUSE_SHORT: Record<BatchPauseReason, string> = {
+  MANUAL: '手动',
+  CANARY: '灰度',
+  THRESHOLD: '失败率超阈值',
+  PERMISSION: '执行身份无权限',
+}
+
+/** 任务是否已进入终态（不再轮询、不可操作） */
+export function isJobFinal(state: BatchJobState): boolean {
+  return state === 'COMPLETED' || state === 'CANCELLED' || state === 'EXPIRED'
+}
+
+/** 任务状态标签；暂停时带原因，如「已暂停（灰度）」 */
+export function jobStateMeta(state: BatchJobState, pauseReason: BatchPauseReason | null): { label: string; tagType: TagType } {
+  const meta = JOB_STATE[state] ?? { label: state, tagType: 'info' as TagType }
+  if (state === 'PAUSED' && pauseReason) {
+    return { ...meta, label: `${meta.label}（${PAUSE_SHORT[pauseReason] ?? pauseReason}）` }
+  }
+  return { ...meta }
+}
+
+/** 设备状态的中文与标签颜色 */
+const ITEM_STATE: Record<BatchItemState, { label: string; tagType: TagType }> = {
+  PENDING: { label: '待执行', tagType: 'info' },
+  RUNNING: { label: '执行中', tagType: 'primary' },
+  SUCCEEDED: { label: '成功', tagType: 'success' },
+  FAILED: { label: '失败', tagType: 'danger' },
+  SKIPPED: { label: '跳过', tagType: 'info' },
+  UNKNOWN: { label: '结果未知', tagType: 'warning' },
+}
+
+/** 设备状态下拉的选项 */
+export const ITEM_STATE_OPTIONS: { value: BatchItemState; label: string }[] = (
+  Object.keys(ITEM_STATE) as BatchItemState[]
+).map((value) => ({ value, label: ITEM_STATE[value].label }))
+
+/** 设备状态的标签与颜色；未知状态原样显示 */
+export function itemStateMeta(state: BatchItemState): { label: string; tagType: TagType } {
+  return ITEM_STATE[state] ?? { label: state, tagType: 'info' }
+}
+
+/** 设备原因码的中文（本任务新增的原因 + A1 / A2 沿用的原因）；未知代码原样返回 */
+const ITEM_REASONS: Record<string, string> = {
+  CANCELLED: '任务已取消，未执行',
+  DEADLINE: '到截止时间仍未开始',
+  OFFLINE_UNTIL_DEADLINE: '截止前设备一直离线',
+  DEVICE_DELETED: '设备已删除',
+  DEVICE_DISABLED: '设备已停用',
+  PERMISSION_REVOKED: '执行身份已无该设备的下发权限',
+  PROPERTY_NOT_WRITABLE: '属性不存在或已改为只读',
+  SERVICE_NOT_FOUND: '服务已从物模型删除',
+  INVALID_PARAMS: '参数不合格',
+  INVALID_VALUE: '值不合格',
+  DEVICE_FAILED: '设备返回失败',
+  REJECTED: '设备拒绝了期望值',
+  NO_RESULT: '截止时仍未收到结果',
+  NOT_ACKED: '截止时设备仍未确认',
+  DEVICE_OFFLINE: '设备离线，稍后重试',
+  TOO_MANY_PENDING: '设备未结束的指令已满，稍后重试',
+  NO_SUBSCRIBER: '设备未订阅指令',
+  EXPIRED_BEFORE_SEND: '发送前已过期',
+  NO_DISPATCH_REPORT: '未收到发送报告',
+  TAKEOVER_UNKNOWN: '接手后无法确认',
+  SHADOW_TOO_LARGE: '影子文档过大',
+  TOO_MANY_PROPERTIES: '一次设置的属性过多',
+}
+
+/** 设备原因的显示文本；有设备回传的说明时附在后面；两者都没有为「—」 */
+export function itemReasonText(reason: string | null, detail?: string | null): string {
+  if (!reason) return detail ?? '—'
+  const text = ITEM_REASONS[reason] ?? reason
+  return detail ? `${text}（${detail}）` : text
+}
+
+/** 接口错误码的中文；没有映射时调用方退回服务端的 detail */
+const ERROR_MESSAGES: Record<string, string> = {
+  NO_TARGET_DEVICES: '所选范围内没有可执行的启用设备',
+  TOO_MANY_TARGETS: '目标设备超过 1 万台，请缩小范围后分批执行',
+  TOO_MANY_ACTIVE_JOBS: '进行中（含已暂停）的批量任务已达上限，请先完成或取消其他任务',
+  JOB_STATE_CONFLICT: '任务状态已变化，请刷新后再操作',
+  SERVICE_NOT_FOUND: '所选服务不存在或已被删除',
+  PROPERTY_NOT_WRITABLE: '所选属性不存在或不是可写属性',
+  SHADOW_TOO_LARGE: '期望值文档过大，请减少属性数量',
+  TOO_MANY_PROPERTIES: '一次设置的属性过多，请减少属性数量',
+  INVALID_PAYLOAD: '任务内容不合格，请检查参数',
+}
+
+/** 把接口错误码转为中文说明；未映射的码返回 null */
+export function batchErrorText(code: string | null): string | null {
+  return code ? (ERROR_MESSAGES[code] ?? null) : null
+}
+
+/**
+ * 灰度比例换算为台数：向上取整，至少 1 台，不超过总台数；总台数为 0 或比例非正时为 0（不灰度）。
+ */
+export function canarySizeFor(total: number, percent: number): number {
+  if (!(total > 0) || !(percent > 0)) return 0
+  return Math.min(total, Math.max(1, Math.ceil((total * Math.min(percent, 100)) / 100)))
+}
+
+/** 已结束台数（成功 + 失败 + 结果未知）；跳过的设备不计入失败率分母 */
+export function finishedCount(c: BatchCounts): number {
+  return c.succeeded + c.failed + c.unknown
+}
+
+/** 失败率（失败 / 已结束，0～100，保留 1 位）；没有已结束设备时为 null */
+export function failureRate(c: BatchCounts): number | null {
+  const done = finishedCount(c)
+  return done > 0 ? Math.round((c.failed / done) * 1000) / 10 : null
+}
+
+/** 进度条的一段 */
+export interface ProgressSegment {
+  key: 'succeeded' | 'failed' | 'unknown' | 'skipped'
+  label: string
+  count: number
+  /** 占总数的百分比（0～100） */
+  percent: number
+}
+
+/** 进度条分段：成功 / 失败 / 未知 / 跳过，按占总数的比例；总数为 0 时全部为 0 */
+export function progressSegments(c: BatchCounts): ProgressSegment[] {
+  const parts: [ProgressSegment['key'], string, number][] = [
+    ['succeeded', '成功', c.succeeded],
+    ['failed', '失败', c.failed],
+    ['unknown', '结果未知', c.unknown],
+    ['skipped', '跳过', c.skipped],
+  ]
+  return parts.map(([key, label, count]) => ({ key, label, count, percent: c.total > 0 ? (count / c.total) * 100 : 0 }))
+}
+
+/**
+ * 灰度暂停的说明：首批 N 台已完成：成功 x、失败 y，确认后继续剩余 M 台。
+ * @param waitingOffline 首批中离线等待的台数，大于 0 时另注明
+ */
+export function canaryPauseText(job: Pick<BatchJobView, 'canarySize' | 'counts'>, waitingOffline = 0): string {
+  const c = job.counts
+  let text = `首批 ${job.canarySize} 台已完成：成功 ${c.succeeded}、失败 ${c.failed}，确认后继续剩余 ${c.pending} 台`
+  if (waitingOffline > 0) text += `（首批中 ${waitingOffline} 台离线，结果待上线后更新）`
+  return text
+}
+
+/** 阈值暂停的说明：失败率与阈值 */
+export function thresholdPauseText(job: Pick<BatchJobView, 'failureThreshold' | 'counts'>): string {
+  const rate = failureRate(job.counts)
+  return `失败率 ${rate ?? '—'}% 超过阈值 ${job.failureThreshold}%，已自动暂停；可确认后继续，或取消任务`
+}
+
+/** 暂停原因的完整说明；非暂停状态为空串 */
+export function pauseExplain(job: BatchJobView): string {
+  if (job.state !== 'PAUSED' || !job.pauseReason) return ''
+  switch (job.pauseReason) {
+    case 'CANARY':
+      return canaryPauseText(job)
+    case 'THRESHOLD':
+      return thresholdPauseText(job)
+    case 'PERMISSION':
+      return '执行身份已无权限，请由有权限的人继续'
+    default:
+      return '已手动暂停，点击「继续」后恢复执行'
+  }
+}
+
+/** 任务内容摘要：设期望值「属性 = 值」，调用服务「服务（参数）」 */
+export function payloadSummary(job: Pick<BatchJobView, 'type' | 'payload'>): string {
+  const p = job.payload ?? {}
+  if (job.type === 'SET_DESIRED') {
+    const entries = Object.entries(p.desired ?? {})
+    return entries.length ? entries.map(([k, v]) => `${k} = ${String(v)}`).join('，') : '—'
+  }
+  const params = Object.entries(p.params ?? {})
+  const tail = params.length ? `（${params.map(([k, v]) => `${k} = ${String(v)}`).join('，')}）` : ''
+  return `${p.service ?? '—'}${tail}`
+}
+
+/** 圈选范围的中文：全部设备 / 项目 / 站点 / 资产 / 来自某任务 */
+export function targetSummary(target: Record<string, unknown> | null): string {
+  if (!target) return '—'
+  const str = (k: string) => (typeof target[k] === 'string' ? (target[k] as string) : '')
+  switch (target.type) {
+    case 'PROJECT':
+      return `项目：${str('projectName') || str('projectCode')}`
+    case 'SITE':
+      return `站点：${str('siteName') || str('siteCode')}`
+    case 'ASSET':
+      return `资产：${str('assetName') || str('assetCode')}`
+    case 'JOB':
+      return `来自任务「${str('fromJobName') || String(target.fromJobId ?? '')}」的失败与未知设备`
+    default:
+      return '本租户该产品的全部设备'
+  }
+}
+
+/** 默认任务名称：「设期望值：powerLimit = 80（华东站，128 台）」，超过 64 字符时截断 */
+export function defaultJobName(type: BatchJobType, content: string, scope: string, count: number): string {
+  const name = `${JOB_TYPE_LABELS[type]}：${content}（${scope}，${count} 台）`
+  return name.length > 64 ? `${name.slice(0, 63)}…` : name
+}
+
+/** 服务的显示名称：名称（标识） */
+export function serviceLabel(s: Pick<ServiceView, 'name' | 'identifier'>): string {
+  return `${s.name}（${s.identifier}）`
+}

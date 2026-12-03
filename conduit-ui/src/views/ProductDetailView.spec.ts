@@ -116,6 +116,15 @@ describe('ProductDetailView', () => {
   })
 
   describe('tab and query sync', () => {
+    it('opens the batch job wizard with this product from the header button', async () => {
+      const { wrapper, router } = await mountAt('/products/pk1')
+      await wrapper.find('[data-test="batch-create"]').trigger('click')
+      await settle()
+      expect(router.currentRoute.value.name).toBe('batch-job-create')
+      expect(router.currentRoute.value.query.productKey).toBe('pk1')
+      wrapper.unmount()
+    })
+
     it('opens the tab named in ?tab=', async () => {
       const { wrapper } = await mountAt('/products/pk1?tab=model')
 

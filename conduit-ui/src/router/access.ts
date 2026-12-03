@@ -4,7 +4,7 @@
  */
 import type { RouteLocationRaw, RouteMeta } from 'vue-router'
 import type { UserView } from '@/api/types'
-import { permissionsOf } from '@/utils/permissions'
+import { canReadBatch, permissionsOf } from '@/utils/permissions'
 
 /**
  * 计算应当改去的地址。
@@ -21,6 +21,9 @@ export function accessRedirect(to: { meta: RouteMeta }, user: UserView | null): 
     return { name: 'tenants' }
   }
   if (to.meta.requires === 'manageUsers' && !p.canManageUsers) {
+    return { name: 'home' }
+  }
+  if (to.meta.requires === 'batchRead' && !canReadBatch(user)) {
     return { name: 'home' }
   }
   return null

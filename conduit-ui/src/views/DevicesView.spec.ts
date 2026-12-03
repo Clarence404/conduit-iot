@@ -92,6 +92,18 @@ describe('DevicesView', () => {
     wrapper.unmount()
   })
 
+  it('opens the batch job wizard with the applied product filter, and hides the entry from viewers', async () => {
+    const { wrapper, router } = await mountView('/devices?productKey=pk1')
+    await wrapper.find('[data-test="batch-create"]').trigger('click')
+    await settle()
+    expect(router.currentRoute.value.name).toBe('batch-job-create')
+    expect(router.currentRoute.value.query.productKey).toBe('pk1')
+    wrapper.unmount()
+    const viewer = await mountView('/devices', 'TENANT_VIEWER')
+    expect(viewer.wrapper.find('[data-test="batch-create"]').exists()).toBe(false)
+    viewer.wrapper.unmount()
+  })
+
   it('searches with the keyword and resets the filters', async () => {
     const { wrapper } = await mountView()
 

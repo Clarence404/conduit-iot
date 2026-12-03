@@ -1,0 +1,270 @@
+/**
+ * BatchJobCreateView 组件测试：选产品与范围后调用预览并显示台数（预览错误码显示中文）、两种类型的内容表单（设期望值不提供清除、
+ * 调用服务按参数定义生成控件）、灰度比例换算台数、开始前的确认框要点、创建请求体、创建错误码显示中文、
+ * 从失败任务预填（fromJobId）、无创建权限时不显示向导。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import ElementPlus, { ElMessageBox } from 'element-plus'
+import { AxiosError, AxiosHeaders } from 'axios'
+import BatchJobCreateView from './BatchJobCreateView.vue'
+import { batchJobApi } from '@/api/batchJobs'
+import { productApi } from '@/api/products'
+import { thingModelApi } from '@/api/thingModel'
+import { serviceApi } from '@/api/services'
+import { assetApi, projectApi, siteApi } from '@/api/organization'
+import type { PropertyView, Role, ServiceView } from '@/api/types'
+import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { job } from './batchTestData'
+
+vi.mock('@/api/batchJobs', () => ({
+  batchJobApi: { preview: vi.fn(), create: vi.fn(), list: vi.fn(), get: vi.fn(), items: vi.fn(), pause: vi.fn(), resume: vi.fn(), cancel: vi.fn() },
+}))
+vi.mock('@/api/products', () => ({ productApi: { list: vi.fn() } }))
+vi.mock('@/api/thingModel', () => ({ thingModelApi: { list: vi.fn() } }))
+vi.mock('@/api/services', () => ({ serviceApi: { list: vi.fn() } }))
+vi.mock('@/api/organization', () => ({
+  projectApi: { list: vi.fn() },
+  siteApi: { list: vi.fn() },
+  assetApi: { list: vi.fn() },
+}))
+vi.mock('element-plus', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('element-plus')>()
+  return { ...actual, ElMessageBox: { ...actual.ElMessageBox, confirm: vi.fn().mockResolvedValue('confirm') } }
+})
+
+const writable: PropertyView = {
+  identifier: 'powerLimit',
+  name: '有功限值',
+  dataType: 'INT',
+  unit: '%',
+  minValue: 0,
+  maxValue: 100,
+  decimals: null,
+  enumItems: null,
+  description: null,
+  writable: true,
+  createdAt: '2026-12-03T00:00:00Z',
+  updatedAt: '2026-12-03T00:00:00Z',
+}
+const readOnly: PropertyView = { ...writable, identifier: 'power', name: '有功功率', writable: false }
+
+const valve: ServiceView = {
+  identifier: 'setValve',
+  name: '阀门控制',
+  description: null,
+  timeoutSeconds: 10,
+  createdAt: '2026-12-03T00:00:00Z',
+  updatedAt: '2026-12-03T00:00:00Z',
+  inputParams: [{ identifier: 'open', name: '开阀', dataType: 'BOOL', required: true, min: null, max: null, decimals: null, enumItems: null, unit: null }],
+}
+
+interface Vm {
+  step: number
+  scopeKind: string
+  scopeCode: string
+  jobType: string
+  desiredSel: Record<string, boolean>
+  desiredVals: Record<string, unknown>
+  serviceId: string
+  serviceVals: Record<string, unknown>
+  canaryChoice: string
+  jobName: string
+}
+
+function apiError(status: number, code: string, detail: string) {
+  return new AxiosError('x', 'ERR', undefined, undefined, {
+    status,
+    data: { detail, code },
+    statusText: '',
+    headers: {},
+    config: { headers: new AxiosHeaders() },
+  })
+}
+
+async function mountView(url = '/batch-jobs/new?productKey=pk1', role: Role = 'TENANT_ADMIN') {
+  const router = createTestRouter()
+  await router.push(url)
+  await router.isReady()
+  const wrapper = mount(BatchJobCreateView, {
+    global: { plugins: [createTestPinia({ role }), router, ElementPlus] },
+    attachTo: document.body,
+  })
+  await settle()
+  return { wrapper, router, vm: wrapper.vm as unknown as Vm }
+}
+
+describe('BatchJobCreateView', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(productApi.list).mockResolvedValue({
+      items: [{ productKey: 'pk1', name: '光伏逆变器', description: null, codec: 'standard-json', propertyCount: 2, deviceCount: 128, onlineCount: 100, createdAt: '2026-12-01T00:00:00Z' }],
+      total: 1,
+      page: 1,
+      size: 100,
+    })
+    vi.mocked(projectApi.list).mockResolvedValue([
+      { code: 'east', name: '华东示范项目', customerCode: null, status: 'ACTIVE', systemDefault: false, createdAt: '2026-12-01T00:00:00Z' },
+    ])
+    vi.mocked(siteApi.list).mockResolvedValue([])
+    vi.mocked(assetApi.list).mockResolvedValue([])
+    vi.mocked(thingModelApi.list).mockResolvedValue([writable, readOnly])
+    vi.mocked(serviceApi.list).mockResolvedValue([valve])
+    vi.mocked(batchJobApi.preview).mockResolvedValue({
+      count: 128,
+      sample: [{ deviceKey: 'dk1', name: '1号逆变器', online: true }],
+    })
+    vi.mocked(batchJobApi.create).mockResolvedValue(job({ id: 9 }))
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('previews the target for the product and shows the device count and sample', async () => {
+    const { wrapper } = await mountView()
+    expect(batchJobApi.preview).toHaveBeenCalledWith({ productKey: 'pk1', target: {} })
+    expect(wrapper.find('[data-test="preview-count"]').text()).toContain('128 台')
+    expect(wrapper.find('[data-test="preview-sample"]').text()).toContain('1号逆变器')
+  })
+
+  it('re-previews with the chosen project scope', async () => {
+    const { vm } = await mountView()
+    vm.scopeKind = 'project'
+    vm.scopeCode = 'east'
+    await settle()
+    expect(batchJobApi.preview).toHaveBeenLastCalledWith({ productKey: 'pk1', target: { projectCode: 'east' } })
+  })
+
+  it('shows preview error codes in Chinese and blocks the next step', async () => {
+    vi.mocked(batchJobApi.preview).mockRejectedValue(apiError(400, 'TOO_MANY_TARGETS', 'x'))
+    const { wrapper } = await mountView()
+    expect(wrapper.find('[data-test="preview-error"]').text()).toContain('超过 1 万台')
+    expect(wrapper.find('[data-test="next"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('lists only writable properties for desired values and offers no clearing', async () => {
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    expect(vm.step).toBe(1)
+    expect(wrapper.find('[data-test="prop-powerLimit"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="prop-power"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('清除')
+  })
+
+  it('builds the service form from the parameter definitions', async () => {
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    vm.jobType = 'INVOKE_SERVICE'
+    await settle()
+    expect(vm.serviceId).toBe('setValve')
+    expect(wrapper.find('[data-test="param-open"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="param-open"]').text()).toContain('开阀')
+  })
+
+  it('converts the canary percentage into a device count', async () => {
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    vm.desiredSel = { powerLimit: true }
+    vm.desiredVals = { powerLimit: 80 }
+    await settle()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    vm.canaryChoice = '10'
+    await settle()
+    expect(vm.step).toBe(2)
+    expect(wrapper.find('[data-test="canary-size"]').text()).toContain('13 台')
+  })
+
+  it('asks for confirmation with the key points and creates the job', async () => {
+    const { wrapper, router, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    vm.desiredSel = { powerLimit: true }
+    vm.desiredVals = { powerLimit: 80 }
+    await settle()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    vm.canaryChoice = '10'
+    await settle()
+    expect(vm.jobName).toContain('设期望值')
+    expect(vm.jobName).toContain('128 台')
+    await wrapper.find('[data-test="submit"]').trigger('click')
+    await settle()
+    const message = String(vi.mocked(ElMessageBox.confirm).mock.calls[0][0])
+    expect(message).toContain('128 台')
+    expect(message).toContain('首批 13 台')
+    expect(message).toContain('失败率超过 20%')
+    expect(batchJobApi.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'SET_DESIRED',
+        productKey: 'pk1',
+        target: {},
+        payload: { desired: { powerLimit: 80 } },
+        rate: 10,
+        canarySize: 13,
+        failureThreshold: 20,
+        deadlineHours: 24,
+      }),
+    )
+    expect(router.currentRoute.value.name).toBe('batch-job-detail')
+    expect(router.currentRoute.value.params.id).toBe('9')
+  })
+
+  it('creates a service job with only the filled parameters', async () => {
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    vm.jobType = 'INVOKE_SERVICE'
+    await settle()
+    vm.serviceVals = { open: true }
+    await settle()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    await wrapper.find('[data-test="submit"]').trigger('click')
+    await settle()
+    expect(batchJobApi.create).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'INVOKE_SERVICE', payload: { service: 'setValve', params: { open: true } }, canarySize: 0 }),
+    )
+  })
+
+  it('shows create error codes in Chinese', async () => {
+    vi.mocked(batchJobApi.create).mockRejectedValue(apiError(409, 'TOO_MANY_ACTIVE_JOBS', 'x'))
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    vm.desiredSel = { powerLimit: true }
+    vm.desiredVals = { powerLimit: 80 }
+    await settle()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    await wrapper.find('[data-test="submit"]').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-test="submit-error"]').text()).toContain('已达上限')
+  })
+
+  it('does not create when the confirmation is dismissed', async () => {
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    vm.desiredSel = { powerLimit: true }
+    vm.desiredVals = { powerLimit: 80 }
+    await settle()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    await wrapper.find('[data-test="submit"]').trigger('click')
+    await settle()
+    expect(batchJobApi.create).not.toHaveBeenCalled()
+  })
+
+  it('prefills from a previous job targeting its failed and unknown devices', async () => {
+    vi.mocked(batchJobApi.get).mockResolvedValue(job({ id: 7, type: 'INVOKE_SERVICE', payload: { service: 'setValve', params: { open: true } }, rate: 5, canarySize: 0, failureThreshold: 30 }))
+    const { wrapper, vm } = await mountView('/batch-jobs/new?fromJobId=7')
+    expect(batchJobApi.get).toHaveBeenCalledWith(7)
+    expect(batchJobApi.preview).toHaveBeenCalledWith({ productKey: 'pk1', target: { fromJobId: 7, states: ['FAILED', 'UNKNOWN'] } })
+    expect(wrapper.find('[data-test="from-job"]').exists()).toBe(true)
+    expect(vm.jobType).toBe('INVOKE_SERVICE')
+    expect(vm.serviceVals).toEqual({ open: true })
+  })
+
+  it('shows no wizard to users without manage permission', async () => {
+    const { wrapper } = await mountView('/batch-jobs/new', 'TENANT_VIEWER')
+    expect(wrapper.find('[data-test="no-permission"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="next"]').exists()).toBe(false)
+  })
+})

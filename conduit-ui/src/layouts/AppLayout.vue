@@ -14,7 +14,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { useCurrentPage } from '@/composables/useBreadcrumb'
 import { useMediaQuery } from '@/composables/useMediaQuery'
-import { displayNameOf, permissionsOf, roleLabel } from '@/utils/permissions'
+import { canReadBatch, displayNameOf, permissionsOf, roleLabel } from '@/utils/permissions'
 import { accessRedirect } from '@/router/access'
 import ConduitLogo from '@/components/ConduitLogo.vue'
 import AppearancePanel from '@/components/AppearancePanel.vue'
@@ -37,7 +37,7 @@ const collapsed = computed(() => narrow.value || ui.sidebarCollapsed)
 /** 高亮的菜单：列表页与详情页通过 meta.menu 归到同一项 */
 const activeMenu = computed(() => route.meta.menu ?? '')
 /** 当前身份可见的菜单分组 */
-const menuGroups = computed(() => menuGroupsFor(permissionsOf(auth.user)))
+const menuGroups = computed(() => menuGroupsFor(permissionsOf(auth.user), canReadBatch(auth.user)))
 /** 用户菜单与头像显示的名称：显示名称，未设置时用用户名 */
 const userName = computed(() => displayNameOf(auth.user))
 /** 当前角色的中文名称 */

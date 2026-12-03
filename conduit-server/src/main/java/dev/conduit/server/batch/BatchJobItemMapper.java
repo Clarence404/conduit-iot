@@ -3,14 +3,18 @@ package dev.conduit.server.batch;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
- * 设备执行记录的 MyBatis-Plus Mapper，受租户拦截器过滤。调用方须先经可见性检查拿到任务 id。
+ * 设备执行记录的 MyBatis-Plus Mapper，受租户拦截器过滤。接口调用方须先经可见性检查拿到任务 id；
+ * 执行器在任务的租户上下文中调用，改写语句一律带源状态条件，并且须在同一事务中先经
+ * {@link BatchJobMapper#guard} 锁定任务行（锁顺序：任务行先于设备记录）。
  */
 @Mapper
 public interface BatchJobItemMapper extends BaseMapper<BatchJobItem> {
@@ -41,4 +45,115 @@ public interface BatchJobItemMapper extends BaseMapper<BatchJobItem> {
              where job_id = #{jobId} and state = 'PENDING'
             """)
     int skipPending(@Param("jobId") long jobId, @Param("reason") String reason, @Param("now") OffsetDateTime now);
+
+    /** 按序号取到期可开始的待执行设备：PENDING 且 next_attempt_at 为空或已到。 */
+    @Select("""
+            select * from batch_job_item
+             where job_id = #{jobId} and state = 'PENDING' and (next_attempt_at is null or next_attempt_at <= #{now})
+             order by seq
+             limit #{limit}
+            """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+    List<BatchJobItem> selectDue(@Param("jobId") long jobId, @Param("now") OffsetDateTime now, @Param("limit") int limit);
+
+    /** 在途设备数：已下发、设备在线、等结果（RUNNING 且不是「等上线」，含尚未回写 ref_id 的）。 */
+    @Select("select count(*) from batch_job_item where job_id = #{jobId} and state = 'RUNNING' and not waiting_online")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+    int countInFlight(@Param("jobId") long jobId);
+
+    /**
+     * 需要推进结果的设备（按 id 游标分页，到头回绕）：RUNNING 且已有 ref_id；{@code rewritable} 为 true 时另含
+     * 可被改写的 UNKNOWN（带 ref_id、不是跟踪期收口产生的 NO_RESULT）。
+     */
+    @Select("""
+            select * from batch_job_item
+             where job_id = #{jobId} and id > #{afterId} and ref_id is not null
+               and (state = 'RUNNING' or (#{rewritable} = true and state = 'UNKNOWN' and reason is distinct from 'NO_RESULT'))
+             order by id
+             limit #{limit}
+            """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+    List<BatchJobItem> selectTracked(@Param("jobId") long jobId, @Param("afterId") long afterId,
+                                     @Param("rewritable") boolean rewritable, @Param("limit") int limit);
+
+    /** 可被改写的 UNKNOWN 设备数（INVOKE_SERVICE 跟踪期内决定是否继续持有任务）。 */
+    @Select("""
+            select count(*) from batch_job_item
+             where job_id = #{jobId} and state = 'UNKNOWN' and ref_id is not null and reason is distinct from 'NO_RESULT'
+            """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+    int countRewritable(@Param("jobId") long jobId);
+
+    /** 认领后、回写 ref_id 前疑似宕机的设备：RUNNING、无 ref_id、started_at 早于 before（spec 5.3）。 */
+    @Select("""
+            select * from batch_job_item
+             where job_id = #{jobId} and state = 'RUNNING' and ref_id is null and started_at < #{before}
+             order by seq
+             limit #{limit}
+            """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+    List<BatchJobItem> selectStale(@Param("jobId") long jobId, @Param("before") OffsetDateTime before,
+                                   @Param("limit") int limit);
+
+    /**
+     * 认领一台设备：PENDING → RUNNING（条件 UPDATE，同一设备只会被一个执行者认领）。清空 ref_id 与上次重试原因，尝试次数 +1。
+     *
+     * @return 1 认领成功；0 表示已不是 PENDING
+     */
+    @Update("""
+            update batch_job_item
+               set state = 'RUNNING', started_at = #{now}, attempts = attempts + 1, reason = null, detail = null,
+                   ref_id = null, waiting_online = false, next_attempt_at = null
+             where id = #{id} and state = 'PENDING'
+            """)
+    int claim(@Param("id") long id, @Param("now") OffsetDateTime now);
+
+    /** 回写 ref_id（指令 id 或影子版本）与是否「等上线」；仅 RUNNING 且尚无 ref_id 时生效。 */
+    @Update("""
+            update batch_job_item set ref_id = #{refId}, waiting_online = #{waitingOnline}
+             where id = #{id} and state = 'RUNNING' and ref_id is null
+            """)
+    int setRef(@Param("id") long id, @Param("refId") String refId, @Param("waitingOnline") boolean waitingOnline);
+
+    /**
+     * RUNNING → PENDING：稍后再试（不在线、未结束指令已满）或宕机恢复判为未下发。reason 记最近一次重试原因
+     * （DEVICE_OFFLINE 的设备到期时记为 OFFLINE_UNTIL_DEADLINE），nextAttemptAt 为 null 表示立即可再试。
+     */
+    @Update("""
+            update batch_job_item
+               set state = 'PENDING', reason = #{reason,jdbcType=VARCHAR}, started_at = null,
+                   next_attempt_at = #{nextAttemptAt,jdbcType=TIMESTAMP_WITH_TIMEZONE}, waiting_online = false
+             where id = #{id} and state = 'RUNNING' and ref_id is null
+            """)
+    int backToPending(@Param("id") long id, @Param("reason") String reason,
+                      @Param("nextAttemptAt") OffsetDateTime nextAttemptAt);
+
+    /**
+     * 改写一台设备的状态：from → to，写原因、说明与结束时刻。条件为源状态（UNKNOWN 改写时另要求不是收口产生的 NO_RESULT）。
+     *
+     * @return 1 改写成功；0 表示状态已变化
+     */
+    @Update("""
+            update batch_job_item
+               set state = #{to}, reason = #{reason,jdbcType=VARCHAR}, detail = #{detail,jdbcType=VARCHAR},
+                   finished_at = #{now}
+             where id = #{id} and state = #{from}
+               and (#{from} <> 'UNKNOWN' or reason is distinct from 'NO_RESULT')
+            """)
+    int transition(@Param("id") long id, @Param("from") String from, @Param("to") String to,
+                   @Param("reason") String reason, @Param("detail") String detail, @Param("now") OffsetDateTime now);
+
+    /** 跟踪期满收口：仍为 RUNNING 的设备一律记 UNKNOWN(reason)。返回改动行数。 */
+    @Update("""
+            update batch_job_item set state = 'UNKNOWN', reason = #{reason}, finished_at = #{now}
+             where job_id = #{jobId} and state = 'RUNNING'
+            """)
+    int closeRunning(@Param("jobId") long jobId, @Param("reason") String reason, @Param("now") OffsetDateTime now);
+
+    /** 到期时：最近一次因不在线而等待的待执行设备记为 SKIPPED(OFFLINE_UNTIL_DEADLINE)。返回改动行数。 */
+    @Update("""
+            update batch_job_item set state = 'SKIPPED', reason = 'OFFLINE_UNTIL_DEADLINE', finished_at = #{now}
+             where job_id = #{jobId} and state = 'PENDING' and reason = 'DEVICE_OFFLINE'
+            """)
+    int skipPendingOffline(@Param("jobId") long jobId, @Param("now") OffsetDateTime now);
 }

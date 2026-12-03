@@ -103,6 +103,33 @@ conduit:
     backoff-max: 10m
     # 设备 get 的节流：同一版本 5 秒内已下发给该设备时不再下发
     get-min-interval: 5s
+  # 批量任务（V0.4-A3 spec 5）：任务存 PostgreSQL，各实例以租约认领执行；任一项非法（非正数、心跳不小于租约）时启动失败。
+  batch:
+    # 单个任务的目标设备上限、每租户进行中（含暂停）任务上限
+    max-targets: 10000
+    max-active-per-tenant: 10
+    executor:
+      # 关闭后本实例不认领、不执行任务（接口照常可用）
+      enabled: true
+    # 每个实例尝试认领任务的间隔；每次最多认领 claim-per-round 个，同时持有不超过 max-jobs-per-instance 个
+    poll: 2s
+    claim-per-round: 4
+    max-jobs-per-instance: 50
+    # 租约与心跳：执行者宕机后最多 lease 这么久由其他实例接手；heartbeat 必须小于 lease。租约按应用时钟，多台主机须时钟同步
+    lease: 30s
+    heartbeat: 10s
+    # 每个持有的任务执行一轮的间隔；每轮最多推进 result-batch 台设备的结果
+    tick: 1s
+    result-batch: 500
+    # INVOKE_SERVICE 设备不在线或未结束指令已满时，多久后再试
+    retry-offline: 30s
+    # 「已认领、未回写指令 id / 影子版本」超过这么久视为执行者宕机，按 spec 5.3 补回或重做
+    stale-claim: 60s
+    # 本机同租户全部任务合计的每秒台数上限（只按本机按比例分配，不跨实例精确限速）
+    max-rate-per-tenant: 50
+    # 结果跟踪期 = 截止时间 + tracking-grace；终态任务保留期（按结束时间每天清理）
+    tracking-grace: 10m
+    retention: 90d
 
 management:
   endpoint:

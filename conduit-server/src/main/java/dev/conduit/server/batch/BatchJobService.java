@@ -35,7 +35,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -63,8 +62,6 @@ public class BatchJobService {
 
     /** 预览返回的设备数。 */
     static final int PREVIEW_SAMPLE = 20;
-    /** 结果跟踪期 = 截止时间 + 10 分钟（指令最长超时 60 秒 + 清扫宽限 30 秒，留足余量；spec 4.1）。 */
-    static final Duration TRACKING_GRACE = Duration.ofMinutes(10);
     /** 失败率阈值的最少样本数（spec 4.1）。 */
     static final int MIN_SAMPLES_FOR_THRESHOLD = 10;
     /** 名称最大字符数（按 Unicode 字符计，与数据库 char_length 一致）。 */
@@ -219,7 +216,8 @@ public class BatchJobService {
         job.setFailureThreshold(p.failureThreshold());
         job.setMinSamplesForThreshold(MIN_SAMPLES_FOR_THRESHOLD);
         job.setDeadline(now.plusHours(p.deadlineHours()));
-        job.setTrackingUntil(job.getDeadline().plus(TRACKING_GRACE));
+        // 结果跟踪期 = 截止时间 + conduit.batch.tracking-grace（默认 10 分钟：指令最长超时 60 秒 + 清扫宽限 30 秒，留足余量；spec 4.1）
+        job.setTrackingUntil(job.getDeadline().plus(props.trackingGrace()));
         job.setState(BatchJobState.RUNNING);
         job.setTotal(targets.size());
         job.setPendingCount(targets.size());

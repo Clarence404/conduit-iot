@@ -76,7 +76,7 @@ public class ReplayRunner implements SmartLifecycle {
      * 本进程的执行者标识 {@code <主机名>-<pid>-<随机 8 位>}：同一主机上的多个进程、同一进程重启前后都不相同，
      * 因此重启后的实例不会误以为自己仍持有旧租约。
      */
-    static String defaultOwner() {
+    public static String defaultOwner() {
         String host = System.getenv("HOSTNAME");
         if (host == null || host.isBlank()) {
             host = System.getenv("COMPUTERNAME");

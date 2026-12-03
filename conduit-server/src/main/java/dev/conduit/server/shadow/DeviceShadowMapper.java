@@ -87,7 +87,7 @@ public interface DeviceShadowMapper extends BaseMapper<DeviceShadow> {
              where device_id = #{deviceId} and tenant_id = #{tenantId}
                and #{version} > acked_version and version >= #{version}
                and (rejected_version is null or #{version} >= rejected_version)
-               and not (rejected_version = #{version} and reject_code = #{code}
+               and not (rejected_version is not distinct from #{version} and reject_code is not distinct from #{code}
                         and reject_message is not distinct from #{message,jdbcType=VARCHAR}
                         and reject_property is not distinct from #{property,jdbcType=VARCHAR})
             """)

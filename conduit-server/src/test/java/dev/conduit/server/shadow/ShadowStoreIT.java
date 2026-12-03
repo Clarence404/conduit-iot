@@ -165,6 +165,23 @@ class ShadowStoreIT extends IntegrationTestBase {
     }
 
     @Test
+    void bareRejectWithoutMessageOrPropertyIsStoredOnceIdempotently() {
+        TestDevice d = createDevice(defaultTenantId(), "ENABLED");
+        long id = shadowRow(d, 7, 0);
+        Instant t = Instant.parse("2026-12-03T00:00:00Z");
+
+        assertThat(TenantContext.callAs(d.tenantId(), () -> store.applyReject(d.tenantId(), id, 6, 3, null, null, t)))
+                .isTrue();
+        assertThat(TenantContext.callAs(d.tenantId(), () -> store.applyReject(d.tenantId(), id, 6, 3, null, null, t)))
+                .isFalse();
+        DeviceShadow s = load(d);
+        assertThat(s.getRejectedVersion()).isEqualTo(6);
+        assertThat(s.getRejectCode()).isEqualTo(3);
+        assertThat(s.getRejectMessage()).isNull();
+        assertThat(s.getRejectProperty()).isNull();
+    }
+
+    @Test
     void markSentIsClaimedOncePerRound() throws Exception {
         TestDevice d = createDevice(defaultTenantId(), "ENABLED");
         long id = shadowRow(d, 2, 0);

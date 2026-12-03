@@ -155,7 +155,7 @@ EMQX 已关闭磁盘持久会话、改用内存持久会话（见「transport �
 
 应用镜像的产物有两种来源，由 `deploy/standalone/.env` 的 `BUILD_FROM` 选择：
 
-- `prebuilt`（默认，宿主机无外网时用）：在开发机上执行 `deploy/package.sh`（需 JDK 21 上的 Maven 与 Node.js 22）。脚本从当前提交的干净检出编译 jar 与前端（未提交的修改与 `application-local.yml` 等本地配置不会进入包），生成 `target/conduit-standalone-<短提交>.tar.gz`，内含 `deploy/`（含产物、不含 `.env`）、根 `.dockerignore` 与 `conduit-ui/nginx.conf`。复制到宿主机后：
+- `prebuilt`（默认，宿主机无外网时用）：在开发机上执行 `deploy/package.sh`（需 JDK 21 上的 Maven 与 Node.js 22）。脚本从当前提交的干净检出编译 jar 与前端（未提交的修改与 `application-local.yml` 等本地配置不会进入包），生成 `target/conduit-standalone-<短提交>.tar.gz`，内含 `deploy/`（含产物、不含 `.env`）、根 `.dockerignore` 与 `conduit-ui/nginx.conf.template`。复制到宿主机后：
 
   ```bash
   mkdir -p conduit && tar -xzf conduit-standalone-<短提交>.tar.gz -C conduit

@@ -458,7 +458,9 @@ class BatchJobExecutionIT extends BatchExecutionSupport {
         List<String> keys = rotDevices(3, "r", true);
         sim.rotSilent.addAll(keys);
         long id = createJob(admin, "ROTATE_SECRET", "{}", "\"rate\":100");
-        waitUntil("rotations issued", Duration.ofSeconds(60), () -> count(id, "running_count") == 3);
+        // 等轮换记录本身落库：设备记录先置 RUNNING 再发起轮换，只看 running_count 会在第三条轮换提交前就往下走
+        waitUntil("rotations issued", Duration.ofSeconds(60),
+                () -> count(id, "running_count") == 3 && rotationsOf(id).size() == 3);
 
         // 确认超时：把轮换的创建时间拨到 1 小时前，由清扫记为 EXPIRED(NO_ACK)
         jdbc.update("update device_credential_rotation set created_at = now() - interval '1 hour' where batch_job_id = ?", id);

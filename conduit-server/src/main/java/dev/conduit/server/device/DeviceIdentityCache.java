@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -21,10 +22,13 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 设备身份的 Redis 缓存（conduit:auth:{deviceKey}，TTL 5 分钟）。MQTT 鉴权与流水线按 deviceKey 高频查询身份，用它减轻 PostgreSQL 压力。
+ * 设备身份的 Redis 缓存（conduit:auth:v2:{deviceKey}，TTL 5 分钟）。MQTT 鉴权与流水线按 deviceKey 高频查询身份，用它减轻 PostgreSQL 压力。
  * 设备状态变更、重置密钥、删除时由 DeviceService 主动 evict；读取失败时降级由 DeviceIdentityLookup 处理。
- * <p>V0.4-B 起条目只含密钥校验值（见 {@link DeviceIdentity}）。升级前的旧条目（含哈希、没有 secretVerifier）
- * 读到时记 DEBUG、删除并按未命中处理，由调用方回源后改写为新格式。
+ * <p>V0.4-B 起条目只含密钥校验值（见 {@link DeviceIdentity}），并换用新键名 {@code conduit:auth:v2:}：
+ * 滚动升级期间旧版 server 仍读写旧键 {@code conduit:auth:{deviceKey}}（含哈希的旧格式），新旧两种格式不落在同一个键上，
+ * 旧实例不会读到没有哈希的新条目而鉴权出错，新旧实例也不会互相删改对方的条目。新版清缓存时两个键一并删除，
+ * 使旧实例同样立即回源；但旧实例清缓存只删旧键，混跑窗口内新实例的缓存最长可能过时一个 TTL。
+ * 新键里若出现没有 secretVerifier 的旧格式内容，记 DEBUG、删除并按未命中处理。
  */
 @Component
 public class DeviceIdentityCache {
@@ -42,9 +46,17 @@ public class DeviceIdentityCache {
     }
 
     /**
-     * 身份缓存的 Redis 键。
+     * 身份缓存的 Redis 键（V0.4-B 起的新格式）。所有读写都经此方法构造。
      */
     public static String key(String deviceKey) {
+        return "conduit:auth:v2:" + deviceKey;
+    }
+
+    /**
+     * V0.4-B 之前的旧键（含哈希的旧格式，滚动升级期间旧版 server 仍在使用）。新版只在清缓存时一并删除，从不读写。
+     * deviceKey 不含冒号，旧键与新键不会重名。
+     */
+    public static String legacyKey(String deviceKey) {
         return "conduit:auth:" + deviceKey;
     }
 
@@ -147,10 +159,10 @@ public class DeviceIdentityCache {
     }
 
     /**
-     * 删除缓存项，使下次查询重新读库。
+     * 删除缓存项（新键与旧键一并删除），使下次查询重新读库，滚动升级期间的旧版实例也随之回源。
      */
     public void evict(String deviceKey) {
-        redis.delete(key(deviceKey));
+        redis.delete(List.of(key(deviceKey), legacyKey(deviceKey)));
     }
 
     /**
@@ -161,6 +173,11 @@ public class DeviceIdentityCache {
         if (deviceKeys.isEmpty()) {
             return;
         }
-        redis.delete(deviceKeys.stream().map(DeviceIdentityCache::key).toList());
+        List<String> keys = new ArrayList<>(deviceKeys.size() * 2);
+        for (String deviceKey : deviceKeys) {
+            keys.add(key(deviceKey));
+            keys.add(legacyKey(deviceKey));
+        }
+        redis.delete(keys);
     }
 }

@@ -63,7 +63,8 @@ public class CredentialPromotion {
      *
      * @param cached   鉴权读到的身份（可能过时），提供可信的 tenantId、deviceKey 与轮换 id
      * @param password 连接口令（只用于比较，不记日志）
-     * @return 提升结论；PROMOTED / ALREADY_CURRENT / REJECTED 在事务提交后都已清身份缓存
+     * @return 提升结论；PROMOTED / ALREADY_CURRENT / REJECTED 在事务提交后都已清身份缓存；数据库异常或任何意外
+     *         运行时异常一律 UNAVAILABLE（记 WARN，不抛出）
      */
     public Result promote(DeviceIdentity cached, String password) {
         Result result;
@@ -73,6 +74,12 @@ public class CredentialPromotion {
         } catch (DataAccessException | TransactionException e) {
             log.warn("Credential promotion unavailable for device {} (rotation {}): {}", cached.deviceKey(),
                     cached.pendingRotationId(), NestedExceptionUtils.getMostSpecificCause(e).toString());
+            return Result.UNAVAILABLE;
+        } catch (RuntimeException e) {
+            // 意外错误（含锁内复核的不变量被破坏）：事务已回滚，按无法确认拒绝，绝不让鉴权回调变成 500。
+            // 只记异常类名，不记消息与堆栈，避免任何口令材料进入日志
+            log.warn("Unexpected failure promoting credential for device {} (rotation {}), denying: {}",
+                    cached.deviceKey(), cached.pendingRotationId(), e.getClass().getName());
             return Result.UNAVAILABLE;
         }
         try {

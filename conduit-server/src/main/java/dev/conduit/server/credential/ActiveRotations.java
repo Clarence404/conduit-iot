@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.OffsetDateTime;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -43,6 +44,12 @@ public class ActiveRotations {
             throw new IllegalStateException("结束轮换必须在事务内并先锁设备行");
         }
         String id = rotations.findActiveId(deviceId);
+        String pending = rotations.findPendingRotationId(deviceId);
+        if (!Objects.equals(id, pending)) {
+            // 数据不一致：进行中的轮换与设备行上的待生效密钥不属于同一次轮换，仍照常清空（保持不变量），留痕排查
+            log.warn("Device {} pending secret belongs to rotation {} but active rotation is {}, clearing anyway",
+                    deviceId, pending, id);
+        }
         rotations.clearPending(deviceId);
         if (id == null) {
             return Optional.empty();

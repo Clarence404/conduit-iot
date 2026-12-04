@@ -5,7 +5,7 @@ import dev.conduit.server.tenant.Tenant;
 import org.apache.ibatis.annotations.AutomapConstructor;
 
 /**
- * 鉴权与流水线需要的设备身份（含所属租户的状态），跨租户查询，缓存在 conduit:auth:{deviceKey}（5 分钟）。
+ * 鉴权与流水线需要的设备身份（含所属租户的状态），跨租户查询，缓存在 conduit:auth:v2:{deviceKey}（5 分钟）。
  * <p>V0.4-B 起<b>只存密钥的校验值</b> {@code hex(SHA-256(哈希))}，从不存哈希本身：轮换下发的新密钥用「当前哈希」派生的对称密钥加密，
  * 只拿到 Redis 的人不能由校验值反推哈希。待生效密钥（在线轮换中）同理只存校验值，另带盐与轮换 id。
  * 升级前写入的旧条目含 {@code secretHash}、没有 {@code secretVerifier}，反序列化后校验值为 null，由

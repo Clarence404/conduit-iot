@@ -3,6 +3,9 @@ package dev.conduit.server.credential;
 import dev.conduit.server.support.IntegrationTestBase;
 import dev.conduit.server.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -14,7 +17,8 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** {@link ActiveRotations#end} 的集成测试：结束进行中的轮换并清空设备的待生效列，受租户过滤。 */
+/** {@link ActiveRotations#end} 的集成测试：结束进行中的轮换并清空设备的待生效列，受租户过滤；归属不一致时记 WARN。 */
+@ExtendWith(OutputCaptureExtension.class)
 class ActiveRotationsIT extends IntegrationTestBase {
 
     @Autowired
@@ -56,6 +60,20 @@ class ActiveRotationsIT extends IntegrationTestBase {
                 "select state, reason, completed_at from device_credential_rotation where id = ?", id);
         assertThat(row).containsEntry("state", "CANCELLED").containsEntry("reason", "RESET");
         assertThat(((java.sql.Timestamp) row.get("completed_at")).toInstant()).isEqualTo(at.toInstant());
+        assertThat(jdbc.queryForObject("select pending_rotation_id from device where id = ?", String.class,
+                deviceId(device))).isNull();
+    }
+
+    @Test
+    void mismatchedPendingRotationIsLoggedAndCleared(CapturedOutput output) {
+        TestDevice device = createDevice(defaultTenantId(), "ENABLED");
+        String id = rotate(device, "PENDING");
+        jdbc.update("update device set pending_rotation_id = 'r-other' where id = ?", deviceId(device));
+
+        assertThat(end(device, CredentialRotation.CANCELLED, CredentialRotation.REASON_RESET, OffsetDateTime.now()))
+                .contains(id);
+
+        assertThat(output).contains("WARN").contains("r-other").contains(id);
         assertThat(jdbc.queryForObject("select pending_rotation_id from device where id = ?", String.class,
                 deviceId(device))).isNull();
     }

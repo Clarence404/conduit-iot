@@ -76,12 +76,16 @@ class DeviceIdentityLookupIT extends IntegrationTestBase {
 
     @Test
     void legacyCacheEntryIsTreatedAsMiss() {
-        // V0.4-B 之前写入的缓存条目：存的是哈希、没有校验值。必须按未命中回源，并改写为新格式
+        // V0.4-B 之前格式的条目（存哈希、没有校验值）：旧键里的从不被读取；即使出现在新键里也按未命中回源并改写为新格式
         TestDevice device = createDevice(defaultTenantId(), "ENABLED");
         String key = DeviceIdentityCache.key(device.deviceKey());
         String legacy = ("{\"deviceKey\":\"%s\",\"tenantId\":7,\"status\":\"ENABLED\",\"secretHash\":\"h\","
                 + "\"secretSalt\":\"s\",\"productKey\":\"pk\",\"tenantStatus\":\"ACTIVE\"}")
                 .formatted(device.deviceKey());
+        redis.opsForValue().set(DeviceIdentityCache.legacyKey(device.deviceKey()), legacy);
+        assertThat(cache.get(device.deviceKey())).isEmpty();
+        // 旧键是滚动升级期间旧版实例的条目，新版只读新键、不改动它
+        assertThat(redis.opsForValue().get(DeviceIdentityCache.legacyKey(device.deviceKey()))).isEqualTo(legacy);
         redis.opsForValue().set(key, legacy);
 
         DeviceIdentity identity = lookup.findForMqtt(device.deviceKey()).orElseThrow();
@@ -98,6 +102,27 @@ class DeviceIdentityLookupIT extends IntegrationTestBase {
         assertThat(cache.getAll(List.of(other))).isEmpty();
         assertThat(redis.hasKey(DeviceIdentityCache.key(other))).isFalse();
         assertThat(cache.get(device.deviceKey())).contains(identity);
+    }
+
+    @Test
+    void evictRemovesBothNewAndLegacyKeys() {
+        String a = unique("dk");
+        String b = unique("dk");
+        for (String dk : List.of(a, b)) {
+            cache.put(new DeviceIdentity(dk, 1, "ENABLED", "v", "s", "pk", "ACTIVE"));
+            redis.opsForValue().set(DeviceIdentityCache.legacyKey(dk), "{\"deviceKey\":\"" + dk + "\"}");
+        }
+        assertThat(DeviceIdentityCache.key(a)).startsWith("conduit:auth:")
+                .isNotEqualTo(DeviceIdentityCache.legacyKey(a));
+
+        cache.evict(a);
+        assertThat(redis.hasKey(DeviceIdentityCache.key(a))).isFalse();
+        assertThat(redis.hasKey(DeviceIdentityCache.legacyKey(a))).isFalse();
+        assertThat(redis.hasKey(DeviceIdentityCache.key(b))).isTrue();
+
+        cache.evictAll(List.of(b));
+        assertThat(redis.hasKey(DeviceIdentityCache.key(b))).isFalse();
+        assertThat(redis.hasKey(DeviceIdentityCache.legacyKey(b))).isFalse();
     }
 
     @Test

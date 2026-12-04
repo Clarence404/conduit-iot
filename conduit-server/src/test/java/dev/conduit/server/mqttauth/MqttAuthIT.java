@@ -1,5 +1,6 @@
 package dev.conduit.server.mqttauth;
 
+import dev.conduit.server.device.DeviceIdentityCache;
 import dev.conduit.server.support.IntegrationTestBase;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -30,6 +31,24 @@ class MqttAuthIT extends IntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("allow"))
                 .andExpect(jsonPath("$.is_superuser").value(false));
+    }
+
+    @Test
+    void legacyFormatCacheValueNeverAuthenticates() throws Exception {
+        // 旧格式条目（含哈希）里的哈希对应的口令与库中密钥不同：无论它在旧键还是新键里，都不能凭它通过鉴权
+        TestDevice d = createDevice(defaultTenantId(), "ENABLED");
+        String salt = secretHasher.newSalt();
+        String legacy = ("{\"deviceKey\":\"%s\",\"tenantId\":%d,\"status\":\"ENABLED\",\"secretHash\":\"%s\","
+                + "\"secretSalt\":\"%s\",\"productKey\":\"%s\",\"tenantStatus\":\"ACTIVE\"}")
+                .formatted(d.deviceKey(), d.tenantId(), secretHasher.hash("forged", salt), salt, d.productKey());
+        redis.opsForValue().set(DeviceIdentityCache.legacyKey(d.deviceKey()), legacy);
+        redis.opsForValue().set(DeviceIdentityCache.key(d.deviceKey()), legacy);
+
+        auth("test-internal-token", d.deviceKey(), d.deviceKey(), "forged")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("deny"));
+        auth("test-internal-token", d.deviceKey(), d.deviceKey(), d.secret())
+                .andExpect(jsonPath("$.result").value("allow"));
     }
 
     @Test

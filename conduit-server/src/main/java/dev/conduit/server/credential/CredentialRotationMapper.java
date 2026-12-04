@@ -19,6 +19,10 @@ public interface CredentialRotationMapper extends BaseMapper<CredentialRotation>
     @Select("select id from device_credential_rotation where device_id = #{deviceId} and state in ('PENDING', 'ACKED')")
     String findActiveId(@Param("deviceId") long deviceId);
 
+    /** 设备行上的 pending_rotation_id（受租户过滤）；没有待生效密钥或设备不可见时为 null。 */
+    @Select("select pending_rotation_id from device where id = #{deviceId}")
+    String findPendingRotationId(@Param("deviceId") long deviceId);
+
     /**
      * 把一条进行中的轮换改为终态 toState，写原因与 completed_at。带源状态条件，已结束的记录不改。
      *

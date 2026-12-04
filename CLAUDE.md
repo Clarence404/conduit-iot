@@ -652,7 +652,7 @@
 - Flyway V16 只含表结构（`device` 新列、`device_credential_rotation`、`device_key_tombstone`、`ck_batch_job_type`）；V17 为演示数据。
 - **先升级 transport，再升级 server**：滚动期间旧 transport 对不认识的条目种类记 ERROR 后 ack 跳过，旧 server 把 `up/credential` 按 `MALFORMED_ENVELOPE` 进死信，只影响升级窗口内发起的轮换（确认超时后过期，重新发起即可）。全部 server 升级完成**并再等约 5 分钟**（身份缓存 TTL）后才发起轮换或创建批量轮换任务：旧 server 的鉴权不认识待生效密钥；且旧格式缓存键含密钥哈希（下发密文的派生输入），最后一个旧 server 停止后最长再存活 5 分钟，其间发起的轮换可被只拿到 Redis 的人解开。
 - 新旧 server 混跑窗口：旧实例清缓存只删旧键，新实例的缓存最长过时一个 TTL（5 分钟，例如在旧实例上停用设备后新实例仍按缓存放行）；升级时尽快完成全部 server。
-- 回滚：回滚到 V16 之前的 server 时，**先处理进行中的轮换**：回滚前在新版取消全部进行中的轮换；若已无法在新版操作，则在回滚后、重新升级前执行清理：`update device_credential_rotation set state = 'CANCELLED', reason = 'ROLLBACK' where state in ('PENDING', 'ACKED');` 与 `update device set pending_secret_hash = null, pending_secret_salt = null, pending_rotation_id = null where pending_rotation_id is not null;`。原因：旧版「重置密钥」不清待生效列，重新升级后泄露的旧密钥持有者可解出待生效密钥并抢先提升。回滚窗口内不要在旧版上启用、重置或删除已退役设备：旧版不认识 `RETIRED`，可被改回 `ENABLED` 并重置出可匹配的哈希（退役设备复活），旧版删除退役设备也不写保留表，Key 之后可被复用。已完成的轮换不受影响。
+- 回滚：回滚到 V16 之前的 server 时，**先处理进行中的轮换**：回滚前在新版取消全部进行中的轮换；若已无法在新版操作，则在回滚后、重新升级前由运维对 PostgreSQL 主库执行清理（两条语句放在同一事务）：`update device_credential_rotation set state = 'CANCELLED', reason = 'ROLLBACK', completed_at = now() where state in ('PENDING', 'ACKED');` 与 `update device set pending_secret_hash = null, pending_secret_salt = null, pending_rotation_id = null where pending_rotation_id is not null;`。原因：旧版「重置密钥」不清待生效列，重新升级后泄露的旧密钥持有者可解出待生效密钥并抢先提升。回滚窗口内不要在旧版上启用、重置或删除已退役设备：旧版不认识 `RETIRED`，可被改回 `ENABLED` 并重置出可匹配的哈希（退役设备复活），旧版删除退役设备也不写保留表，Key 之后可被复用。已完成的轮换不受影响。
 
 *已知限制*
 - 在线轮换不能用于已泄露的密钥（持有旧密钥的人也能解出新密钥并抢先提升），只能重置密钥（立即吊销、线下交付）。

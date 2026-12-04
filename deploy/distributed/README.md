@@ -199,7 +199,7 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 - 设备 keepalive 必须小于 10 分钟：HAProxy MQTT 空闲上限 15 分钟。
 
 **OTA 固件升级（V0.4-C）**
-- **`CONDUIT_OTA_DOWNLOAD_BASE_URL`** 是写进升级通知的下载地址前缀，必须是**设备能访问到的 web 入口**（如 `http://<主机>:8090`），下载地址为它 + `/api/v1/ota/download/<升级 id>`。分布式部署缺省取 VIP 上的 web 入口（`http://<VIP>:<DIST_WEB_PORT>`），任一台 server 都能从 PostgreSQL 读出固件。显式设为空则发起升级返回 503 `OTA_NOT_CONFIGURED`（批量任务里逐台记为失败）。演示模拟器在容器内经 `http://conduit-web` 下载，不受此值影响。
+- **`CONDUIT_OTA_DOWNLOAD_BASE_URL`** 是写进升级通知的下载地址前缀，必须是**设备能访问到的 web 入口**（如 `http://<主机>:8090`），下载地址为它 + `/api/v1/ota/download/<升级 id>`。分布式部署应设为 VIP 上的 web 入口（`http://<VIP>:<DIST_WEB_PORT>`），任一台 server 都能从 PostgreSQL 读出固件。**部署包不兜底**：未设置时发起升级返回 503 `OTA_NOT_CONFIGURED`，批量升级在创建与预览时同样返回 503（不建任务）；若任务创建后去掉了该配置，之后开始的设备记 FAILED(`OTA_NOT_CONFIGURED`)。演示模拟器在容器内经 `http://conduit-web` 下载，但发起升级同样需要设置此值。
 - 固件包上传经 web 镜像的 nginx（该路径 `client_max_body_size 70m`、关闭请求缓冲），server 侧上限 64 MiB；固件文件存 PostgreSQL，备份体积随之增大。
 - **先升级 transport，再升级 server**：滚动期间旧 transport 对不认识的 OTA 下行条目记 ERROR 后 ack 跳过，旧 server 把 `up/ota` 按 `MALFORMED_ENVELOPE` 进死信，只影响升级窗口内发起的升级（2 分钟后记为结果未知，重新发起即可）。全部 server 升级完成之前不要发起升级或创建批量升级任务。
 - 回滚到 V18 之前的 server：先取消全部进行中的升级；一旦创建过批量升级任务（`UPGRADE_FIRMWARE`）不得回滚（旧版不认识该类型）。

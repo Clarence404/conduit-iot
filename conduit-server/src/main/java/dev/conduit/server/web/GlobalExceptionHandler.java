@@ -2,11 +2,14 @@ package dev.conduit.server.web;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
@@ -47,9 +50,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     /**
      * 上传超过 Spring multipart 上限（2 MB，大于业务上限 1 MiB）：400 FILE_TOO_LARGE。
      * 比业务上限大一档，保证超限时由 server 返回中文错误，而不是容器层的 413。
+     * 基类已把该异常纳入标准处理（默认 413），这里覆盖它的处理方法而不是再注册一个处理器（会与基类的映射冲突）。
      */
-    @ExceptionHandler(MaxUploadSizeExceededException.class)
-    ResponseEntity<ProblemDetail> handleUploadTooLarge(MaxUploadSizeExceededException e) {
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(MaxUploadSizeExceededException ex,
+                                                                          HttpHeaders headers, HttpStatusCode status,
+                                                                          WebRequest request) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "上传文件过大，CSV 不能超过 1 MiB");
         problem.setProperty("code", "FILE_TOO_LARGE");
         return ResponseEntity.badRequest().body(problem);

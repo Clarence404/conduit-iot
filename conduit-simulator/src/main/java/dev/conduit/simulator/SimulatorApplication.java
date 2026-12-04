@@ -64,7 +64,7 @@ public final class SimulatorApplication {
 
             new DeviceSimulator(config.mqttHost(), config.mqttPort(), config.interval(), config.messagesPerDevice(),
                     DeviceSimulator.DEFAULT_COMPLETION_TIMEOUT, format, true, config.ackTimeout(),
-                    config.maxPending()).runDevices(devices);
+                    config.maxPending()).withOta(config.firmwareVersion(), config.otaUrlBase()).runDevices(devices);
         }
     }
 

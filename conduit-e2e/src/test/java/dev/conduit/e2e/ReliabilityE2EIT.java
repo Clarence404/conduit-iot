@@ -36,7 +36,8 @@ import static org.awaitility.Awaitility.await;
  * ①强制结束 server 数秒后重启；②强制结束任一 transport；③3 个 transport 都结束、设备继续上报约 20 秒后重启；
  * ④重启 EMQX 容器（带 id 的可靠设备，靠设备重发不丢）；⑤可靠上报期间强杀 EMQX 后原地启动；
  * ⑥从 1 个实例扩到 3 个（每台 200 条，使负载覆盖整个迁移）；⑦从 3 个缩到 1 个（正常停止）；⑧同时强制结束 2 个；
- * ⑨把 K 从 16 调到 32（K 只增不减，排在其后）；场景 10 指令往返、场景 12 在线轮换密钥（轮换期间强杀 transport）。
+ * ⑨把 K 从 16 调到 32（K 只增不减，排在其后）；场景 10 指令往返、场景 12 在线轮换密钥（轮换期间强杀 transport）、
+ * 场景 13 OTA 固件升级（收到通知后强杀 transport）。
  * 另有场景 0：设备凭据连只供 transport 使用的内部监听器必须被拒（验证 EMQX 回调确实带上 X-Conduit-Listener）。
  * 每个场景断言：InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 conduit-server 没有待确认消息；
  * 最后等到全部身份都有运行中的实例持有、各实例持有数相差不超过 1。结束时删除所建产品与设备。
@@ -404,6 +405,112 @@ class ReliabilityE2EIT {
                         .untilAsserted(() -> assertThat(env.influxCount(productKey))
                                 .as("points of scenario 12 in InfluxDB").isEqualTo(total));
                 assertThat(env.deadLetters()).as("dead letters of scenario 12").doesNotContain(productKey);
+                await().atMost(E2eEnvironment.CLAIM_MIN_IDLE.plusSeconds(60)).pollInterval(Duration.ofSeconds(3))
+                        .untilAsserted(() -> assertThat(env.pendingCount())
+                                .as("pending entries in group conduit-server").isZero());
+                assertThat(env.influxCount(productKey)).as("no extra points after the backlog drained")
+                        .isEqualTo(total);
+
+                env.startTransport(0);
+                env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
+            } finally {
+                if (sender != null) {
+                    sender.interrupt();
+                }
+                if (device != null) {
+                    device.close();
+                }
+                cleanUp(api, productKey);
+            }
+        }
+    }
+
+    /**
+     * 场景 13：OTA 固件升级（V0.4-C）。上传随机 3 MiB 固件包，一台会处理升级协议的可靠上报设备（带 id，持续上报 120 条）在线，
+     * 对它发起升级，设备收到通知后立即强杀 transport-0（设备此后的进度、重启后的 inform 都要经剩下的实例入库；
+     * 下载走 server 的 HTTP 接口，不经 transport）。断言：升级 SUCCEEDED（重连后 inform 的版本等于目标）；设备下载内容的
+     * SHA-256 等于包的值（也等于本地随机内容的哈希）；只收到这一个升级；期间上报计数守恒（InfluxDB 恰好 120 点、无死信、
+     * 无待确认）。结束时恢复被杀的 transport。
+     */
+    @Test
+    @Order(12)
+    void scenario13OtaUpgradeSurvivesTransportKill() throws Exception {
+        int total = 120;
+        try (ConduitApiClient api = env.api()) {
+            String productKey = api.findOrCreateProduct("e2e 场景 13 电表 "
+                    + Long.toString(System.currentTimeMillis() % 1_000_000, 36), "standard-json");
+            OtaE2eDevice device = null;
+            Thread sender = null;
+            try {
+                byte[] firmware = new byte[3 * 1024 * 1024];
+                new java.util.Random().nextBytes(firmware);
+                String sha256 = dev.conduit.simulator.FirmwareDownloader.sha256Hex(firmware);
+                com.fasterxml.jackson.databind.JsonNode pkg = api.uploadFirmware(productKey, "2.0.0",
+                        "e2e-firmware-2.0.0.bin", firmware);
+                assertThat(pkg.path("sha256").asText()).as("sha256 computed by the platform").isEqualTo(sha256);
+                assertThat(pkg.path("size").asLong()).isEqualTo(firmware.length);
+
+                DeviceCredentials creds = api.createDevice(productKey, "e2e 场景13 电表01");
+                OtaE2eDevice d = new OtaE2eDevice(env.mqttHost(), env.mqttPort(), creds, "1.0.0");
+                device = d;
+                java.util.concurrent.atomic.AtomicInteger acknowledged = new java.util.concurrent.atomic.AtomicInteger();
+                CompletableFuture<Void> sending = new CompletableFuture<>();
+                sender = Thread.ofPlatform().name("e2e-scenario13-sender").daemon().start(() -> {
+                    try {
+                        String topic = "conduit/%s/%s/up/property".formatted(d.productKey(), d.deviceKey());
+                        long lastTs = 0;
+                        long next = System.currentTimeMillis();
+                        for (int seq = 1; seq <= total; seq++) {
+                            long ts = Math.max(System.currentTimeMillis(), lastTs + 1);
+                            lastTs = ts;
+                            String id = d.deviceKey() + "-" + seq;
+                            Map<String, Object> params = new java.util.LinkedHashMap<>();
+                            params.put("Ua", 220 + seq / 100.0);
+                            d.publishUntilPlatformAcked(topic, id,
+                                    dev.conduit.simulator.PayloadFormat.STANDARD.encode(id, ts, params), () -> false);
+                            acknowledged.incrementAndGet();
+                            next += INTERVAL.toMillis();
+                            long wait = next - System.currentTimeMillis();
+                            if (wait > 0) {
+                                Thread.sleep(wait);
+                            }
+                        }
+                        sending.complete(null);
+                    } catch (Throwable t) {
+                        sending.completeExceptionally(t);
+                    }
+                });
+                // 上报进行中、设备在线（升级只发给在线设备），且 server 已记下设备上报的初始版本
+                await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofMillis(500))
+                        .until(() -> acknowledged.get() >= 20);
+                await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1))
+                        .untilAsserted(() -> assertThat(api.isDeviceOnline(creds.deviceKey())).isTrue());
+
+                String upgradeId = api.upgradeFirmware(creds.deviceKey(), pkg.path("id").asLong());
+                await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofMillis(100))
+                        .until(() -> d.notificationsReceived() > 0);
+                log.info("Scenario 13: upgrade {} notified after {} acknowledged reports, killing transport 0",
+                        upgradeId, acknowledged.get());
+                env.killTransport(0);
+
+                sending.get(5, TimeUnit.MINUTES);
+                await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(2)).untilAsserted(() ->
+                        assertThat(api.otaUpgrades(creds.deviceKey()).path("items").get(0).path("state").asText())
+                                .as("state of upgrade %s", upgradeId).isEqualTo("SUCCEEDED"));
+                com.fasterxml.jackson.databind.JsonNode upgrade = api.otaUpgrades(creds.deviceKey()).path("items")
+                        .get(0);
+                assertThat(upgrade.path("id").asText()).isEqualTo(upgradeId);
+                assertThat(upgrade.path("targetVersion").asText()).isEqualTo("2.0.0");
+                assertThat(d.upgradeIds()).as("distinct upgrades the device was notified of")
+                        .containsExactly(upgradeId);
+                assertThat(d.downloadedSha256()).as("SHA-256 of the firmware the device downloaded")
+                        .isEqualTo(sha256);
+                assertThat(d.currentVersion()).isEqualTo("2.0.0");
+
+                await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(3))
+                        .untilAsserted(() -> assertThat(env.influxCount(productKey))
+                                .as("points of scenario 13 in InfluxDB").isEqualTo(total));
+                assertThat(env.deadLetters()).as("dead letters of scenario 13").doesNotContain(productKey);
                 await().atMost(E2eEnvironment.CLAIM_MIN_IDLE.plusSeconds(60)).pollInterval(Duration.ofSeconds(3))
                         .untilAsserted(() -> assertThat(env.pendingCount())
                                 .as("pending entries in group conduit-server").isZero());

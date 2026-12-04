@@ -177,6 +177,8 @@ final class E2eEnvironment implements AutoCloseable {
         serverEnv.put("TRANSPORT_MQTT_USERNAME", "conduit-transport");
         serverEnv.put("TRANSPORT_MQTT_PASSWORD", transportPassword);
         serverEnv.put("PIPELINE_CLAIM_MIN_IDLE", CLAIM_MIN_IDLE.toSeconds() + "s");
+        // 场景 13：设备（测试进程内）经本机端口直接从 server 下载固件，不经 web 入口
+        serverEnv.put("CONDUIT_OTA_DOWNLOAD_BASE_URL", "http://localhost:" + serverPort);
         serverEnv.put("CONDUIT_LOG_DIR", logDir.resolve("server/logs").toString());
         server = new AppProcess("server", serverJar, serverEnv, serverPort, logDir.resolve("server"));
         startServer();

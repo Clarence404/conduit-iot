@@ -55,13 +55,15 @@ public final class SimulationPlanner {
             Set<String> intermittent = intermittentKeys(product.devices(), product.properties(),
                     config.intermittentDevicesPerProduct());
             Set<String> rejecting = rejectingKeys(product.productName(), product.devices());
+            Set<String> failingInstall = failingInstallKeys(product.productName(), product.devices());
             for (DeviceCredentials credentials : product.devices()) {
                 DeviceOverrides overrides = new DeviceOverrides(pacMax(product.properties()));
                 ReadingSource base = new ThingModelReadingSource(product.properties(), credentials.deviceKey(), zone);
                 devices.add(new SimulatedDevice(credentials, product.format(),
                         overrides.wrap(base, product.productName()), product.productName(), overrides,
                         intermittent.contains(credentials.deviceKey()),
-                        rejecting.contains(credentials.deviceKey())));
+                        rejecting.contains(credentials.deviceKey()),
+                        failingInstall.contains(credentials.deviceKey())));
             }
             if (!intermittent.isEmpty()) {
                 log.info("Intermittent (8 min online / 2 min offline) devices of product '{}': {}",
@@ -98,6 +100,18 @@ public final class SimulationPlanner {
             return Set.of();
         }
         return devices.stream().map(DeviceCredentials::deviceKey).min(String::compareTo)
+                .map(Set::of).orElse(Set.of());
+    }
+
+    /**
+     * 挑选 OTA 安装恒失败的设备（V0.4-C 演示「存储空间不足」）：产品为「光伏逆变器」时取设备 Key 排序第二台
+     * （第一台已用于演示拒绝轮换；与 V19 演示批量升级任务里失败的那台一致），不足两台或其他产品为空。
+     */
+    static Set<String> failingInstallKeys(String productName, List<DeviceCredentials> devices) {
+        if (!ROTATION_REJECTING_PRODUCT.equals(productName)) {
+            return Set.of();
+        }
+        return devices.stream().map(DeviceCredentials::deviceKey).sorted().skip(1).findFirst()
                 .map(Set::of).orElse(Set.of());
     }
 

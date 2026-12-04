@@ -288,6 +288,47 @@ public class ConduitApiClient implements AutoCloseable {
         return send("GET", "/api/v1/devices/" + encode(deviceKey) + "/credential-rotations?page=1&size=20", null, 200);
     }
 
+    /**
+     * 上传固件包（multipart，服务端返回 201），返回包视图（含 id、version、size、sha256）。
+     *
+     * @param fileName 上传的文件名
+     */
+    public JsonNode uploadFirmware(String productKey, String version, String fileName, byte[] content) {
+        String boundary = "conduit-" + java.util.UUID.randomUUID();
+        java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream(content.length + 512);
+        byte[] head = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"version\"\r\n\r\n" + version
+                + "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + fileName
+                + "\"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+        body.writeBytes(head);
+        body.writeBytes(content);
+        body.writeBytes(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        HttpRequest.Builder request = HttpRequest.newBuilder(
+                        baseUrl.resolve("/api/v1/products/" + encode(productKey) + "/firmware"))
+                .timeout(Duration.ofMinutes(2))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return execute("POST", "/api/v1/products/" + productKey + "/firmware", request, 201);
+    }
+
+    /** 产品的固件包分页视图（按上传时间倒序，items[].id / version / size / sha256 等）。 */
+    public JsonNode firmwarePackages(String productKey) {
+        return send("GET", "/api/v1/products/" + encode(productKey) + "/firmware?page=1&size=100", null, 200);
+    }
+
+    /** 对设备发起单台固件升级（服务端返回 201，有效期取服务端默认 60 分钟），返回升级 id；接口不返回下载令牌。 */
+    public String upgradeFirmware(String deviceKey, long packageId) {
+        return send("POST", "/api/v1/devices/" + encode(deviceKey) + "/ota-upgrades", Map.of("packageId", packageId),
+                201).get("id").asText();
+    }
+
+    /** 设备的升级记录分页视图（按时间倒序，含 items[].id / state / step / percent / reason / deviceCode 等）。 */
+    public JsonNode otaUpgrades(String deviceKey) {
+        return send("GET", "/api/v1/devices/" + encode(deviceKey) + "/ota-upgrades?page=1&size=20", null, 200);
+    }
+
     private JsonNode parse(String json) {
         try {
             return mapper.readTree(json);
@@ -321,17 +362,25 @@ public class ConduitApiClient implements AutoCloseable {
      * 204 之类空响应体由调用方忽略返回值。
      */
     private JsonNode send(String method, String path, Object body, int expectedStatus) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(baseUrl.resolve(path))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json");
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
         try {
-            HttpRequest.Builder request = HttpRequest.newBuilder(baseUrl.resolve(path))
-                    .timeout(Duration.ofSeconds(10))
-                    .header("Content-Type", "application/json");
-            if (token != null) {
-                request.header("Authorization", "Bearer " + token);
-            }
             request.method(method, body == null
                     ? HttpRequest.BodyPublishers.noBody()
                     : HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body)));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return execute(method, path, request, expectedStatus);
+    }
 
+    /** 发送已构造的请求并解析响应体；状态码与 expectedStatus 不符时抛 IllegalStateException（含响应体）。 */
+    private JsonNode execute(String method, String path, HttpRequest.Builder request, int expectedStatus) {
+        try {
             HttpResponse<byte[]> response = http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
             log.debug("REST {} {} -> {}", method, path, response.statusCode());
             if (response.statusCode() != expectedStatus) {

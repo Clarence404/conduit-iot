@@ -13,10 +13,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -55,40 +51,49 @@ class CredentialSimulatorIT {
                     .waitingFor(Wait.forLogMessage(".*is running now.*", 1))
                     .withStartupTimeout(Duration.ofMinutes(2));
 
-    private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static String token;
 
-    // ---- EMQX REST ----
+    // ---- EMQX REST（经 curl 在容器内调用本机 18083，不依赖测试机到容器的网络可达） ----
+
+    /** 在容器内调用 EMQX 管理接口，返回 {状态码, 响应体}。 */
+    private static String[] curl(String method, String path, String bearer, Object body) throws Exception {
+        List<String> command = new java.util.ArrayList<>(List.of("curl", "-s", "-S", "-X", method,
+                "-H", "Content-Type: application/json", "-w", "\n%{http_code}"));
+        if (bearer != null) {
+            command.addAll(List.of("-H", "Authorization: Bearer " + bearer));
+        }
+        if (body != null) {
+            command.addAll(List.of("-d", JSON.writeValueAsString(body)));
+        }
+        command.add("http://127.0.0.1:18083" + path);
+        org.testcontainers.containers.Container.ExecResult result = EMQX.execInContainer(command.toArray(String[]::new));
+        String out = result.getStdout();
+        int split = out.lastIndexOf('\n');
+        if (split < 0) {
+            throw new IllegalStateException("curl produced no status: " + out + result.getStderr());
+        }
+        return new String[]{out.substring(split + 1).trim(), out.substring(0, split)};
+    }
 
     private static JsonNode api(String method, String path, Object body) throws Exception {
         if (token == null) {
-            HttpRequest login = HttpRequest.newBuilder(apiUri("/api/v5/login"))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(
-                            Map.of("username", "admin", "password", DASHBOARD_PASSWORD)))).build();
             // 容器日志出现 running 时 dashboard 的 HTTP 监听可能还没就绪：重试登录直到成功
-            String[] loginBody = new String[1];
-            await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1)).ignoreExceptions().untilAsserted(() -> {
-                HttpResponse<String> response = HTTP.send(login, HttpResponse.BodyHandlers.ofString());
-                assertThat(response.statusCode()).as("dashboard login: %s", response.body()).isEqualTo(200);
-                loginBody[0] = response.body();
-            });
-            token = JSON.readTree(loginBody[0]).get("token").asText();
+            String[] last = new String[1];
+            await().atMost(Duration.ofSeconds(90)).pollInterval(Duration.ofSeconds(2)).ignoreExceptions()
+                    .untilAsserted(() -> {
+                        String[] r = curl("POST", "/api/v5/login", null,
+                                Map.of("username", "admin", "password", DASHBOARD_PASSWORD));
+                        last[0] = r[0] + " " + r[1];
+                        assertThat(r[0]).as("dashboard login: %s", r[1]).isEqualTo("200");
+                        token = JSON.readTree(r[1]).get("token").asText();
+                    });
         }
-        HttpRequest.Builder request = HttpRequest.newBuilder(apiUri(path))
-                .header("Authorization", "Bearer " + token).header("Content-Type", "application/json");
-        request.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
-                : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
-        HttpResponse<String> response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() == 404) {
+        String[] r = curl(method, path, token, body);
+        if ("404".equals(r[0])) {
             return null;
         }
-        assertThat(response.statusCode()).as("%s %s: %s", method, path, response.body()).isBetween(200, 299);
-        return response.body().isBlank() ? JSON.createObjectNode() : JSON.readTree(response.body());
-    }
-
-    private static URI apiUri(String path) {
-        return URI.create("http://" + EMQX.getHost() + ":" + EMQX.getMappedPort(18083) + path);
+        assertThat(r[0]).as("%s %s: %s", method, path, r[1]).startsWith("2");
+        return r[1].isBlank() ? JSON.createObjectNode() : JSON.readTree(r[1]);
     }
 
     private static final String USERS = "/api/v5/authentication/password_based:built_in_database/users";

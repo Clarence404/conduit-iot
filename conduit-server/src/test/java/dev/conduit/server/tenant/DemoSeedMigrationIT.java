@@ -69,7 +69,8 @@ class DemoSeedMigrationIT extends IntegrationTestBase {
                     + "where name='三相电表（演示）'", Integer.class)).isOne();
             assertThat(jdbc.queryForObject("select count(*) from " + schema + ".device d join " + schema
                     + ".product p on p.id=d.product_id where p.name='三相电表（演示）'", Integer.class))
-                    .isEqualTo(100);
+                    // 100 台 V4 种子设备 + V17 的 1 台已退役演示设备（挂在该租户 id 最小的产品下）
+                    .isEqualTo(101);
             assertThat(jdbc.queryForObject("select count(*) from " + schema + ".device "
                     + "where name='1号楼配电室 电表01'", Integer.class)).isOne();
         } finally {

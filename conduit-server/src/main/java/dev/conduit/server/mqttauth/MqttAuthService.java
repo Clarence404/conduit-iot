@@ -37,8 +37,13 @@ public class MqttAuthService {
     /** 鉴权结论的原因，即计数器的 reason 标签；取值有限，不含 clientId 等高基数内容。 */
     enum Outcome {
         TRANSPORT(true), DEVICE(true),
+        /** 以待生效密钥放行（V0.4-B 在线轮换：本次完成提升，或别的连接刚提升）。 */
+        DEVICE_PENDING_SECRET(true),
         MISSING_CREDENTIALS(false), TRANSPORT_REJECTED(false), CLIENT_ID_MISMATCH(false),
-        UNKNOWN_DEVICE(false), DEVICE_DISABLED(false), TENANT_DISABLED(false), WRONG_SECRET(false),
+        UNKNOWN_DEVICE(false),
+        /** 设备已退役（不可逆），先于停用判断。 */
+        DEVICE_RETIRED(false),
+        DEVICE_DISABLED(false), TENANT_DISABLED(false), WRONG_SECRET(false),
         /** 设备连到了只供 transport 使用的内部监听器（EMQX 的 tcp:internal，所属 zone 信箱与队列更宽松）。 */
         DEVICE_ON_INTERNAL_LISTENER(false);
 
@@ -55,14 +60,16 @@ public class MqttAuthService {
     private final MqttAuthProperties props;
     private final DeviceIdentityLookup lookup;
     private final SecretHasher hasher;
+    private final CredentialPromotion promotion;
     private final Map<Outcome, Counter> counters = new EnumMap<>(Outcome.class);
 
     /** 启动即注册全部原因的计数器，从未发生的原因在 Prometheus 里是 0 而不是没有序列。 */
     public MqttAuthService(MqttAuthProperties props, DeviceIdentityLookup lookup, SecretHasher hasher,
-                           MeterRegistry meters) {
+                           CredentialPromotion promotion, MeterRegistry meters) {
         this.props = props;
         this.lookup = lookup;
         this.hasher = hasher;
+        this.promotion = promotion;
         for (Outcome o : Outcome.values()) {
             counters.put(o, Counter.builder("conduit.mqtt.auth")
                     .description("MQTT 连接鉴权结论，按原因")
@@ -76,7 +83,8 @@ public class MqttAuthService {
      * 判定一次连接。参数任一为 null 即拒绝。
      * <ul>
      *   <li>用户名等于配置的 transport 用户名：须密码一致且 clientId 以 {@code conduit-} 开头，通过则为超级用户；</li>
-     *   <li>否则按设备处理：clientId 必须等于用户名（即 deviceKey），设备须存在、启用、所属租户启用且密钥哈希匹配。</li>
+     *   <li>否则按设备处理：clientId 必须等于用户名（即 deviceKey），依次判断不存在 → 已退役 → 停用 → 租户停用 →
+     *   当前密钥 → 待生效密钥。待生效密钥匹配时经 {@link CredentialPromotion} 锁库复核后提升，从不仅凭缓存放行。</li>
      * </ul>
      * 拒绝原因只记 debug 日志与计数器，不返回给调用方。
      */
@@ -119,18 +127,40 @@ public class MqttAuthService {
             return deny(Outcome.UNKNOWN_DEVICE, clientId);
         }
         DeviceIdentity d = identity.get();
+        if (d.retired()) {
+            return deny(Outcome.DEVICE_RETIRED, clientId);
+        }
         if (!d.enabled()) {
             return deny(Outcome.DEVICE_DISABLED, clientId);
         }
         if (!d.tenantActive()) {
             return deny(Outcome.TENANT_DISABLED, clientId);
         }
-        if (!hasher.matches(password, d.secretSalt(), d.secretHash())) {
-            return deny(Outcome.WRONG_SECRET, clientId);
+        if (hasher.matchesVerifier(password, d.secretSalt(), d.secretVerifier())) {
+            log.debug("MQTT auth allowed for {} as device (productKey={})", clientId, d.productKey());
+            counters.get(Outcome.DEVICE).increment();
+            return new Decision(true, false);
         }
-        log.debug("MQTT auth allowed for {} as device (productKey={})", clientId, d.productKey());
-        counters.get(Outcome.DEVICE).increment();
-        return new Decision(true, false);
+        if (d.hasPending() && hasher.matchesVerifier(password, d.pendingSalt(), d.pendingVerifier())) {
+            return authenticatePending(d, password, clientId);
+        }
+        return deny(Outcome.WRONG_SECRET, clientId);
+    }
+
+    /**
+     * 缓存显示口令匹配待生效密钥：交给 {@link CredentialPromotion} 锁库复核。提升成功或库中当前密钥已是该口令时放行
+     * （device_pending_secret）；库中不匹配或数据库不可用时拒绝（wrong_secret），设备按协议回退旧密钥。
+     */
+    private Decision authenticatePending(DeviceIdentity d, String password, String clientId) {
+        CredentialPromotion.Result result = promotion.promote(d, password);
+        return switch (result) {
+            case PROMOTED, ALREADY_CURRENT -> {
+                log.debug("MQTT auth allowed for {} with pending secret ({})", clientId, result);
+                counters.get(Outcome.DEVICE_PENDING_SECRET).increment();
+                yield new Decision(true, false);
+            }
+            case REJECTED, UNAVAILABLE -> deny(Outcome.WRONG_SECRET, clientId);
+        };
     }
 
     /** 常量时间字符串比较，防止通过响应耗时推测 token / 密码。 */

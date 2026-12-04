@@ -23,6 +23,8 @@ import java.util.Optional;
 /**
  * 设备身份的 Redis 缓存（conduit:auth:{deviceKey}，TTL 5 分钟）。MQTT 鉴权与流水线按 deviceKey 高频查询身份，用它减轻 PostgreSQL 压力。
  * 设备状态变更、重置密钥、删除时由 DeviceService 主动 evict；读取失败时降级由 DeviceIdentityLookup 处理。
+ * <p>V0.4-B 起条目只含密钥校验值（见 {@link DeviceIdentity}）。升级前的旧条目（含哈希、没有 secretVerifier）
+ * 读到时记 DEBUG、删除并按未命中处理，由调用方回源后改写为新格式。
  */
 @Component
 public class DeviceIdentityCache {
@@ -47,25 +49,40 @@ public class DeviceIdentityCache {
     }
 
     /**
-     * 读缓存；未命中返回 empty。缓存内容损坏时记录告警、删除该条并按未命中处理。Redis 异常（DataAccessException）原样抛出。
+     * 读缓存；未命中返回 empty。缓存内容损坏时记录告警、删除该条并按未命中处理；没有校验值的旧格式条目记 DEBUG、
+     * 删除并按未命中处理。Redis 异常（DataAccessException）原样抛出。
      */
     public Optional<DeviceIdentity> get(String deviceKey) {
         String json = redis.opsForValue().get(key(deviceKey));
         if (json == null) {
             return Optional.empty();
         }
+        return Optional.ofNullable(parse(deviceKey, json));
+    }
+
+    /**
+     * 解析一条缓存；损坏或旧格式（没有 secretVerifier）的条目删除并返回 null。日志只记 deviceKey，不记条目内容。
+     */
+    private DeviceIdentity parse(String deviceKey, String json) {
+        DeviceIdentity identity;
         try {
-            return Optional.of(objectMapper.readValue(json, DeviceIdentity.class));
+            identity = objectMapper.readValue(json, DeviceIdentity.class);
         } catch (JsonProcessingException e) {
             log.warn("Corrupt identity cache entry for {}, evicting: {}", deviceKey, e.getOriginalMessage());
             evict(deviceKey);
-            return Optional.empty();
+            return null;
         }
+        if (identity.secretVerifier() == null) {
+            log.debug("Legacy identity cache entry without verifier for {}, evicting", deviceKey);
+            evict(deviceKey);
+            return null;
+        }
+        return identity;
     }
 
     /**
      * 批量读取设备身份缓存，一次 MGET（流水线按批查身份，避免每条消息一次往返）。入参去重；入参为空不访问 Redis。
-     * 只返回命中的部分，未命中的 deviceKey 不出现在结果中；内容损坏的条目与 {@link #get} 一样记录告警、删除并按未命中处理。
+     * 只返回命中的部分，未命中的 deviceKey 不出现在结果中；内容损坏或旧格式的条目与 {@link #get} 一样删除并按未命中处理。
      * Redis 异常（DataAccessException）原样抛出。
      */
     public Map<String, DeviceIdentity> getAll(Collection<String> deviceKeys) {
@@ -83,11 +100,9 @@ public class DeviceIdentityCache {
             if (json == null) {
                 continue;
             }
-            try {
-                result.put(unique.get(i), objectMapper.readValue(json, DeviceIdentity.class));
-            } catch (JsonProcessingException e) {
-                log.warn("Corrupt identity cache entry for {}, evicting: {}", unique.get(i), e.getOriginalMessage());
-                evict(unique.get(i));
+            DeviceIdentity identity = parse(unique.get(i), json);
+            if (identity != null) {
+                result.put(unique.get(i), identity);
             }
         }
         return result;

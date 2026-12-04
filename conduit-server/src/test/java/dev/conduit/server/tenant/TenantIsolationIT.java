@@ -66,7 +66,9 @@ class TenantIsolationIT extends IntegrationTestBase {
         DeviceIdentity identity = TenantContext.callAsSystem("pipeline-identity",
                 () -> identities.findIdentity(dk));
 
-        assertThat(identity).isEqualTo(new DeviceIdentity(dk, tenant, "ENABLED", "h", "s", pk, "ACTIVE"));
+        Long deviceId = jdbc.queryForObject("select id from device where device_key = ?", Long.class, dk);
+        assertThat(identity).isEqualTo(new DeviceIdentity(deviceId, dk, tenant, "ENABLED",
+                secretHasher.verifier("h"), "s", pk, "ACTIVE", null, null, null));
         assertThat(identity.enabled()).isTrue();
         assertThat(TenantContext.callAsSystem("pipeline-identity",
                 () -> identities.findIdentity("missing"))).isNull();

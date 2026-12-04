@@ -1,0 +1,54 @@
+package dev.conduit.server.credential;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.time.OffsetDateTime;
+import java.util.Optional;
+
+/**
+ * 结束设备进行中的密钥轮换：重置密钥、停用、退役、取代、取消、确认拒绝、过期共用（V0.4-B Task 3、4、5）。
+ * 在当前租户上下文中执行（Mapper 受租户过滤）。
+ */
+@Component
+public class ActiveRotations {
+
+    private static final Logger log = LoggerFactory.getLogger(ActiveRotations.class);
+
+    private final CredentialRotationMapper rotations;
+
+    public ActiveRotations(CredentialRotationMapper rotations) {
+        this.rotations = rotations;
+    }
+
+    /**
+     * 把该设备 PENDING / ACKED 的轮换改为 toState（写原因与 completed_at），并清空设备的三列待生效密钥。
+     * 没有进行中的轮换时仍清空待生效列（保持「没有进行中轮换就没有待生效密钥」），返回 empty。
+     * <p><b>前置条件</b>：在事务内，且调用方已 {@code select … for update} 锁住设备行（锁顺序设备行 → 轮换行）。
+     * 提交后清身份缓存由调用方负责。
+     *
+     * @param toState 终态之一：REJECTED、EXPIRED、CANCELLED、SUPERSEDED（COMPLETED 只由鉴权提升写入）
+     * @param reason  原因码（REASON_*），可为 null
+     * @return 被结束的轮换 id
+     * @throws IllegalArgumentException toState 不是可由此结束的终态
+     * @throws IllegalStateException    不在事务内
+     */
+    public Optional<String> end(long deviceId, String toState, String reason, OffsetDateTime at) {
+        if (!CredentialRotation.TERMINAL_STATES.contains(toState) || CredentialRotation.COMPLETED.equals(toState)) {
+            throw new IllegalArgumentException("不能以此状态结束轮换: " + toState);
+        }
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("结束轮换必须在事务内并先锁设备行");
+        }
+        String id = rotations.findActiveId(deviceId);
+        rotations.clearPending(deviceId);
+        if (id == null) {
+            return Optional.empty();
+        }
+        rotations.finish(id, toState, reason, at);
+        log.debug("Rotation {} of device {} ended as {}", id, deviceId, toState);
+        return Optional.of(id);
+    }
+}

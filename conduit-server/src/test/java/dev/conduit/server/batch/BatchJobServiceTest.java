@@ -11,6 +11,7 @@ import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.organization.Asset;
 import dev.conduit.server.ota.OtaPackage;
 import dev.conduit.server.ota.OtaPackageService;
+import dev.conduit.server.ota.OtaProperties;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.product.ProductMapper;
 import dev.conduit.server.product.ProductService;
@@ -25,6 +26,7 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -75,8 +77,14 @@ class BatchJobServiceTest {
         packages = mock(OtaPackageService.class);
         service = new BatchJobService(jobs, items, mock(BatchTargetResolver.class), productService,
                 mock(ProductMapper.class), mock(DeviceMapper.class), shadows, commands, mock(PresenceStore.class),
-                packages, mock(TenantMapper.class), tx, JSON, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
+                packages, CONFIGURED_OTA, mock(TenantMapper.class), tx, JSON, Clock.fixed(NOW, ZoneOffset.UTC),
+                BatchProperties.defaults());
     }
+
+    /** 已配置下载地址的 OTA 配置。 */
+    private static final OtaProperties CONFIGURED_OTA = new OtaProperties("http://localhost:8090",
+            Duration.ofMinutes(2), Duration.ofSeconds(10), 500, Duration.ofDays(90),
+            OtaProperties.DEFAULT_MAX_PACKAGE_BYTES);
 
     @AfterEach
     void clear() {
@@ -130,7 +138,8 @@ class BatchJobServiceTest {
         when(resolver.count(any(), any(), anyString())).thenReturn(0);
         BatchJobService svc = new BatchJobService(jobs, items, resolver, productService, mock(ProductMapper.class),
                 mock(DeviceMapper.class), shadows, commands, mock(PresenceStore.class), mock(OtaPackageService.class),
-                mock(TenantMapper.class), mock(TransactionTemplate.class), JSON, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
+                CONFIGURED_OTA, mock(TenantMapper.class), mock(TransactionTemplate.class), JSON,
+                Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
 
         svc.preview(new BatchJobDtos.PreviewRequest("pk1", null, null));
         verify(resolver).count(any(), any(), eq("device.command"));
@@ -198,6 +207,39 @@ class BatchJobServiceTest {
                     .isInstanceOfSatisfying(ApiException.class,
                             e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
         }
+    }
+
+    /** 未配置下载地址：批量升级的创建与预览都 503 OTA_NOT_CONFIGURED，不建任务、不圈选。 */
+    @Test
+    void upgradeRequiresDownloadUrlOnCreateAndPreview() {
+        BatchTargetResolver resolver = mock(BatchTargetResolver.class);
+        dev.conduit.server.product.Product product = new dev.conduit.server.product.Product();
+        product.setId(5L);
+        product.setProductKey("pk1");
+        when(productService.require("pk1")).thenReturn(product);
+        BatchJobService svc = new BatchJobService(jobs, items, resolver, productService, mock(ProductMapper.class),
+                mock(DeviceMapper.class), shadows, commands, mock(PresenceStore.class), packages,
+                OtaProperties.defaults(), mock(TenantMapper.class), mock(TransactionTemplate.class), JSON,
+                Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
+        packageOfPk1();
+
+        CreateBatchJobRequest create = new CreateBatchJobRequest("批量升级", "UPGRADE_FIRMWARE", "pk1", null,
+                JSON.createObjectNode().put("packageId", 11), null, null, null, null, null);
+        assertThatThrownBy(() -> svc.create(admin, create))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                    assertThat(e.code()).isEqualTo("OTA_NOT_CONFIGURED");
+                });
+        assertThatThrownBy(() -> svc.preview(new BatchJobDtos.PreviewRequest("pk1", null, "UPGRADE_FIRMWARE")))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                    assertThat(e.code()).isEqualTo("OTA_NOT_CONFIGURED");
+                });
+        verify(resolver, never()).count(any(), any(), anyString());
+        verify(jobs, never()).insert(any(BatchJob.class));
+        // 其他类型不受影响
+        svc.preview(new BatchJobDtos.PreviewRequest("pk1", null, "SET_DESIRED"));
+        verify(resolver).count(any(), any(), eq("device.command"));
     }
 
     @Test
@@ -388,6 +430,22 @@ class BatchJobServiceTest {
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("JOB_STATE_CONFLICT"));
         assertThatThrownBy(() -> service.get(6L))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    /** 因固件包删除而暂停的任务不能继续：409 PACKAGE_DELETED（其他原因的暂停照常继续）。 */
+    @Test
+    void resumePackageDeletedIsConflictWithOwnCode() {
+        BatchJob paused = job(BatchJobState.PAUSED);
+        paused.setPauseReason(PauseReason.PACKAGE_DELETED);
+        when(jobs.selectById(5L)).thenReturn(paused);
+        when(jobs.resume(eq(5L), anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean(), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.resume(admin, 5L))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.code()).isEqualTo("PACKAGE_DELETED");
+                    assertThat(e.getMessage()).contains("取消后用新包重建");
+                });
     }
 
     @Test

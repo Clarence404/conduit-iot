@@ -459,11 +459,11 @@ public class PipelineProcessor {
                 log.warn("Command / shadow / credential / OTA update failed for {} message(s), left unacked for redelivery: {}",
                         deferred, String.valueOf(lastRecoverable));
             } else {
-                log.debug("Command / shadow update still failing, {} message(s) left unacked: {}", deferred,
+                log.debug("Command / shadow / credential / OTA update still failing, {} message(s) left unacked: {}", deferred,
                         String.valueOf(lastRecoverable));
             }
         } else if (!acks.isEmpty() && commandsFailing.compareAndSet(true, false)) {
-            log.info("Command / shadow updates recovered");
+            log.info("Command / shadow / credential / OTA updates recovered");
         }
     }
 

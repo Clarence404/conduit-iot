@@ -91,8 +91,9 @@ public interface OtaUpgradeMapper extends BaseMapper<OtaUpgrade> {
     int updateFirmwareVersions(@Param("items") List<InformItem> items, @Param("at") OffsetDateTime at);
 
     /**
-     * 一条语句把本批 inform 设备中「目标版本等于上报版本」的升级改为 SUCCEEDED：NOTIFIED / IN_PROGRESS，以及尚未被改写过的
-     * TIMED_OUT（{@code late_result} 置 true）。受租户拦截器过滤（追加 {@code u.tenant_id}）；items 要求同
+     * 一条语句把本批 inform 设备中「目标版本等于上报版本」的升级改为 SUCCEEDED：NOTIFIED / IN_PROGRESS，以及尚未被改写过、
+     * 且是该设备最新一次升级的 TIMED_OUT（{@code late_result} 置 true）。之后又发起过升级的旧 TIMED_OUT 不改写：上报的
+     * 版本可能来自后一次升级，不能证明旧的那次成功。受租户拦截器过滤（追加 {@code u.tenant_id}）；items 要求同
      * {@link #updateFirmwareVersions}。用 select 执行 {@code update … returning} 取回被改写的行。
      *
      * @return 被改为 SUCCEEDED 的升级；{@code lateResult} 为 true 即改写前为 TIMED_OUT
@@ -105,7 +106,10 @@ public interface OtaUpgradeMapper extends BaseMapper<OtaUpgrade> {
                     <foreach collection="items" item="i" separator=",">(cast(#{i.deviceId} as bigint), cast(#{i.version} as varchar))</foreach>
                    ) as v(device_id, version)
              where u.device_id = v.device_id and u.target_version = v.version
-               and (u.state in ('NOTIFIED', 'IN_PROGRESS') or (u.state = 'TIMED_OUT' and not u.late_result))
+               and (u.state in ('NOTIFIED', 'IN_PROGRESS')
+                    or (u.state = 'TIMED_OUT' and not u.late_result
+                        and not exists (select 1 from device_ota_upgrade n
+                                         where n.device_id = u.device_id and n.created_at > u.created_at)))
             returning u.id, u.device_id as deviceId, u.late_result as lateResult
             </script>
             """)

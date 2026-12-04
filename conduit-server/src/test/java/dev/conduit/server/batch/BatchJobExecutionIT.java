@@ -25,6 +25,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -653,7 +654,7 @@ class BatchJobExecutionIT extends BatchExecutionSupport {
     }
 
     @Test
-    void resumeAfterPackageDeletedPausesAgain() throws Exception {
+    void resumeAfterPackageDeletedIsRejected() throws Exception {
         List<String> keys = devices(2, "u", false); // 离线：留在待执行
         sim.ota.addAll(keys);
         long pkg = otaPackage("1.2.0");
@@ -669,11 +670,14 @@ class BatchJobExecutionIT extends BatchExecutionSupport {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat((Object) JsonPath.read(body, "$.targetVersion")).isNull();
 
-        // 继续：包仍不存在，立即再暂停；设备上线也不会被发起
+        // 继续：409 PACKAGE_DELETED，任务保持暂停；设备上线也不会被发起
         keys.forEach(this::online);
-        control(admin, id, "resume");
-        waitUntil("paused again", Duration.ofSeconds(30),
-                () -> "PAUSED".equals(state(id)) && job(id).get("resumed_at") != null);
+        mvc.perform(post("/api/v1/batch-jobs/{id}/resume", id).header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PACKAGE_DELETED"));
+        Thread.sleep(3000);
+        assertThat(state(id)).isEqualTo("PAUSED");
+        assertThat(job(id).get("resumed_at")).isNull();
         assertThat(job(id).get("pause_reason")).isEqualTo("PACKAGE_DELETED");
         assertThat(upgradesOf(id)).isEmpty();
         assertThat(count(id, "pending_count")).isEqualTo(2);

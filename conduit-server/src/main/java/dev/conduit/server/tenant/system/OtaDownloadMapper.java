@@ -23,21 +23,24 @@ public interface OtaDownloadMapper {
      * @param state        升级状态
      * @param expiresAt    升级有效期截止
      * @param deviceStatus 设备状态
+     * @param tenantStatus 租户状态（停用租户的设备不得下载）
      * @param packageId    固件包 id；包已删除为 null
      * @param size         包大小（字节）；包已删除为 0
      * @param sha256       包的 SHA-256；包已删除为 null
      */
     record DownloadTarget(long tenantId, String tokenHash, String state, OffsetDateTime expiresAt,
-                          String deviceStatus, Long packageId, long size, String sha256) {
+                          String deviceStatus, String tenantStatus, Long packageId, long size, String sha256) {
     }
 
     /** 按升级 id 跨租户查下载目标；不存在返回 null。 */
     @InterceptorIgnore(tenantLine = "true", dataPermission = "true")
     @Select("""
             select u.tenant_id as tenantId, u.token_hash as tokenHash, u.state, u.expires_at as expiresAt,
-                   d.status as deviceStatus, p.id as packageId, coalesce(p.size_bytes, 0) as size, p.sha256
+                   d.status as deviceStatus, t.status as tenantStatus, p.id as packageId,
+                   coalesce(p.size_bytes, 0) as size, p.sha256
               from device_ota_upgrade u
               join device d on d.tenant_id = u.tenant_id and d.id = u.device_id
+              join tenant t on t.id = u.tenant_id
               left join ota_package p on p.tenant_id = u.tenant_id and p.id = u.package_id
              where u.id = #{id}
             """)

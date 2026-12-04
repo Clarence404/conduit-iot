@@ -35,13 +35,14 @@ public class ActiveUpgrades {
     }
 
     /**
-     * 把该设备 NOTIFIED / IN_PROGRESS 的升级改为 toState，写原因与 finished_at。没有进行中的升级时返回 empty。
+     * 把该设备 NOTIFIED / IN_PROGRESS 的升级改为 toState，写原因与 finished_at。没有进行中的升级、或条件 UPDATE 没有改到
+     * 行（该升级恰好已被别处结束）时返回 empty。
      * <p><b>前置条件</b>：在事务内，且调用方已 {@code select … for update} 锁住设备行（锁顺序设备行 → 升级行；
      * 部分唯一索引保证每台设备至多一个进行中的升级）。
      *
      * @param toState CANCELLED、FAILED 或 TIMED_OUT
      * @param reason  原因码（REASON_*），可为 null
-     * @return 被结束的升级 id
+     * @return 本次确实结束的升级 id
      * @throws IllegalArgumentException toState 不是可由此结束的终态
      * @throws IllegalStateException    不在事务内
      */
@@ -56,7 +57,9 @@ public class ActiveUpgrades {
         if (id == null) {
             return Optional.empty();
         }
-        upgrades.finishActive(id, toState, reason, at);
+        if (upgrades.finishActive(id, toState, reason, at) == 0) {
+            return Optional.empty();
+        }
         log.debug("OTA upgrade {} of device {} ended as {} ({})", id, deviceId, toState, reason);
         return Optional.of(id);
     }

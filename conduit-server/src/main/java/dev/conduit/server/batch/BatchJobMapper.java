@@ -27,8 +27,8 @@ public interface BatchJobMapper extends BaseMapper<BatchJob> {
     int pause(@Param("id") long id, @Param("now") OffsetDateTime now);
 
     /**
-     * 继续：仅 PAUSED → RUNNING。清暂停原因，执行身份改为继续者，记继续人与时刻，
-     * 并把失败率基线设为当前计数（此后失败率只统计新结束的设备，spec 6.3）。
+     * 继续：仅 PAUSED → RUNNING，且暂停原因不是 PACKAGE_DELETED（固件包已删除的任务无法继续，V0.4-C 终审修复）。
+     * 清暂停原因，执行身份改为继续者，记继续人与时刻，并把失败率基线设为当前计数（此后失败率只统计新结束的设备，spec 6.3）。
      */
     @Update("""
             update batch_job
@@ -39,7 +39,7 @@ public interface BatchJobMapper extends BaseMapper<BatchJob> {
                    threshold_base_failed = failed_count,
                    threshold_base_unknown = unknown_count,
                    updated_at = #{now}
-             where id = #{id} and state = 'PAUSED'
+             where id = #{id} and state = 'PAUSED' and pause_reason is distinct from 'PACKAGE_DELETED'
             """)
     int resume(@Param("id") long id, @Param("userId") long userId, @Param("username") String username,
                @Param("impersonated") boolean impersonated, @Param("now") OffsetDateTime now);

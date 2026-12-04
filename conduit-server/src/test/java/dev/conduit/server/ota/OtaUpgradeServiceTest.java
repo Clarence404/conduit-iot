@@ -156,9 +156,13 @@ class OtaUpgradeServiceTest {
         assertThatThrownBy(() -> service().issue(admin, "nope", ok))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
 
-        // 未配置下载地址：在范围检查之后、退役之前
+        // 缺包 id：字段校验先于一切状态检查（未配置、退役、离线都排在它之后）
         device.setStatus(Device.RETIRED);
         when(presence.get("dk1")).thenReturn(Optional.empty());
+        assertCode(catchIssue(service(""), new IssueRequest(null, 60)), HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
+        assertCode(catchIssue(service(), null), HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
+
+        // 未配置下载地址：在范围与字段检查之后、退役之前
         assertCode(catchIssue(service(""), ok), HttpStatus.SERVICE_UNAVAILABLE, "OTA_NOT_CONFIGURED");
 
         assertCode(catchIssue(service(), ok), HttpStatus.CONFLICT, "DEVICE_RETIRED");
@@ -170,7 +174,6 @@ class OtaUpgradeServiceTest {
         when(presence.get("dk1")).thenReturn(Optional.of(new Presence(true, 1L, "")));
         when(packageService.findForProduct(21L, 99L)).thenReturn(Optional.empty());
         assertCode(catchIssue(service(), new IssueRequest(99L, 3)), HttpStatus.NOT_FOUND, "PACKAGE_NOT_FOUND");
-        assertCode(catchIssue(service(), new IssueRequest(null, 60)), HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
 
         device.setFirmwareVersion("1.2.0");
         assertCode(catchIssue(service(), new IssueRequest(31L, 3)), HttpStatus.CONFLICT, "ALREADY_AT_VERSION");

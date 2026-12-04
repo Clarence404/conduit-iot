@@ -36,7 +36,7 @@ public class OtaUpgrade {
     public static final String REASON_RETIRED = "RETIRED";
     /** 设备停用时取消。 */
     public static final String REASON_DISABLED = "DISABLED";
-    /** 下行流写入失败，通知未能下发（平台不保存令牌明文，无法重发）。 */
+    /** 下行流写入失败，通知未能下发（数据库只存令牌哈希，平台不能重发同一通知）。 */
     public static final String REASON_DISPATCH_FAILED = "DISPATCH_FAILED";
     /** 确认超时：NOTIFIED 期间设备没有任何进度。 */
     public static final String REASON_NO_ACK = "NO_ACK";

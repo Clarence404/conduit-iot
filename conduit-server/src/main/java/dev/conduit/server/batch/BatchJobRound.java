@@ -54,7 +54,7 @@ import java.util.stream.Collectors;
  *   <li>失败率：只统计上次「继续」之后结束的设备，样本 ≥ min_samples 且超过阈值 → PAUSED(THRESHOLD)；</li>
  *   <li>灰度：未人工继续过（{@code resumed_at} 为空）且已开始数达到首批台数、首批全部结束或「等上线」→ PAUSED(CANARY)；</li>
  *   <li>任务级前置（{@link #taskTarget}）：UPGRADE_FIRMWARE 的固件包已删除 → PAUSED(PACKAGE_DELETED)，本轮不开始新设备
- *       （「继续」后下一轮同样检查，仍不存在立即再暂停）；</li>
+ *       （该原因的暂停不能「继续」，接口返回 409 PACKAGE_DELETED；每轮照常检查作为兜底）；</li>
  *   <li>开始新设备：数量 = min(令牌, max_in_flight − 在途, 灰度剩余)；按「从未尝试的在前、重试的按到期先后、再按 seq」取到期设备，
  *       逐台预检 →（需在线检查的类型：INVOKE_SERVICE、ROTATE_SECRET、UPGRADE_FIRMWARE）批量读在线状态，离线的只推后、不认领 →
  *       条件认领 → 调用 A1 / A2 / 轮换发起 / 升级发起 → 回写 ref_id；</li>

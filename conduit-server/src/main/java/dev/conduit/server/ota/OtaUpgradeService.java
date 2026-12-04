@@ -47,15 +47,18 @@ import java.util.Optional;
 /**
  * 单台固件升级的发起、取消与查询（V0.4-C spec 4.3）。
  * <p>设备一律经 {@link DeviceService#require} 取得（租户与项目 / 站点范围过滤，范围外 404），再按 device_id 读写升级。
- * <p><b>发起</b>：范围 404 → 未配置下载地址 503 OTA_NOT_CONFIGURED → 已退役 409 DEVICE_RETIRED → 停用 409 DEVICE_DISABLED →
+ * <p><b>发起</b>：范围 404 → 缺包 id 400 INVALID_REQUEST → 未配置下载地址 503 OTA_NOT_CONFIGURED → 已退役 409 DEVICE_RETIRED →
+ * 停用 409 DEVICE_DISABLED →
  * 不在线 409 DEVICE_OFFLINE → 包不存在或不属于设备的产品 404 PACKAGE_NOT_FOUND → 已上报版本等于目标 409 ALREADY_AT_VERSION
  * （未上报过版本的照常发起）→ 有效期不在 5～1440 分钟 400 → 事务内（批量时先经租约栅栏锁任务行）锁设备行并复核、
  * 以共享锁锁包行（与删除包互斥）、把原有进行中的升级记为 CANCELLED(SUPERSEDED)、插入 NOTIFIED → 提交后写下行流（条目种类 OTA）。
- * 平台不保存令牌明文、无法重发：写流失败时在新事务里把该升级作废（CANCELLED / DISPATCH_FAILED），单台接口返回 503
- * OTA_DISPATCH_FAILED。
+ * 数据库只存令牌哈希、平台不能重新生成同一通知：写流失败时在新事务里把该升级作废（CANCELLED / DISPATCH_FAILED），单台接口
+ * 返回 503 OTA_DISPATCH_FAILED。
  * <p>锁顺序：任务行 → 设备行 → 包行（共享）→ 升级行。
  * <p>令牌：32 字节随机数的 Base64URL（无填充），只出现在下行通知里；库中只存其 UTF-8 字节的 SHA-256 小写十六进制
- * （{@link #tokenHash}，下载时按同一算法常量时间比较）。
+ * （{@link #tokenHash}，下载时按同一算法常量时间比较）。注意通知报文（含明文令牌）作为 Redis 下行流
+ * {@code conduit:stream:down} 的条目保存到被 MAXLEN 修剪为止：能读 Redis 的人可在升级有效期内下载该固件（spec 第 14 节
+ * 已知限制）。
  * <p>日志：发起、取消各一行 INFO（升级 id、设备、目标版本、操作人）；绝不记录令牌、令牌哈希或下发报文。
  */
 @Service
@@ -169,6 +172,10 @@ public class OtaUpgradeService {
     private Attempt attempt(String operatorName, BatchContext batch, String deviceKey, Long packageId,
                             Integer timeout, Instant trackingUntil) {
         Device device = devices.require(deviceKey);
+        // 字段校验先于状态：缺包 id 不论设备状态都是 400
+        if (packageId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "请选择固件包", "INVALID_REQUEST");
+        }
         if (!props.downloadConfigured()) {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
                     "平台未配置固件下载地址（conduit.ota.download-base-url），不能发起升级", "OTA_NOT_CONFIGURED");
@@ -176,9 +183,6 @@ public class OtaUpgradeService {
         requireUpgradable(device);
         if (!presence.get(device.getDeviceKey()).map(Presence::online).orElse(false)) {
             return new Attempt(new UpgradeOutcome(UpgradeOutcome.Kind.OFFLINE, null), null);
-        }
-        if (packageId == null) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "请选择固件包", "INVALID_REQUEST");
         }
         OtaPackage pkg = packageService.findForProduct(device.getProductId(), packageId)
                 .orElseThrow(OtaPackageService::packageNotFound);

@@ -302,6 +302,30 @@ class OtaUplinkIT extends IntegrationTestBase {
     }
 
     @Test
+    void olderTimedOutNotRewrittenWhenNewerUpgradeExists() {
+        String old = upgrade(device, "TIMED_OUT", "1.2.0");
+        jdbc.update("update device_ota_upgrade set created_at = now() - interval '10 minutes' where id = ?", old);
+        // 之后对同一目标又发起过一次升级并已成功
+        String newer = upgrade(device, "SUCCEEDED", "1.2.0");
+
+        inform(device, "1.2.0");
+        process();
+
+        assertThat(row(old)).containsEntry("state", "TIMED_OUT").containsEntry("late_result", false);
+        assertThat(row(newer)).containsEntry("state", "SUCCEEDED");
+
+        // 新的一次仍在进行中：新的改为成功，旧的 TIMED_OUT 依然不动
+        TestDevice other = createDevice(defaultTenantId(), "ENABLED");
+        String old2 = upgrade(other, "TIMED_OUT", "1.2.0");
+        jdbc.update("update device_ota_upgrade set created_at = now() - interval '10 minutes' where id = ?", old2);
+        String active = upgrade(other, "IN_PROGRESS", "1.2.0");
+        inform(other, "1.2.0");
+        process();
+        assertThat(row(old2)).containsEntry("state", "TIMED_OUT").containsEntry("late_result", false);
+        assertThat(row(active)).containsEntry("state", "SUCCEEDED").containsEntry("late_result", false);
+    }
+
+    @Test
     void informWithOtherVersionOnlyUpdatesDevice() {
         setFirmware(device, "1.0.0", null);
         String u = upgrade(device, "NOTIFIED", "1.2.0");

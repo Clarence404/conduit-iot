@@ -389,7 +389,7 @@ class ReliabilityE2EIT {
                 assertThat(newSecret).as("the device is now connecting with the rotated secret")
                         .isNotEqualTo(oldSecret);
 
-                // 旧密钥作废：用旧密钥连被拒；新密钥可连（用不同 clientId，不踢掉设备自己的会话）
+                // 旧密钥作废：用旧密钥连被拒；新密钥可连（上报已全部确认，连上顶掉设备自己的会话无妨）
                 assertThatThrownBy(() -> probe(creds.deviceKey(), oldSecret).connect())
                         .isInstanceOfSatisfying(Mqtt5ConnAckException.class, e -> assertThat(
                                 e.getMqttMessage().getReasonCode()).isIn(Mqtt5ConnAckReasonCode.NOT_AUTHORIZED,
@@ -422,9 +422,9 @@ class ReliabilityE2EIT {
         }
     }
 
-    /** 用给定密钥与随机 clientId 建一个连设备端口的探测客户端（同一用户名、不同 clientId，不影响设备自己的会话）。 */
+    /** 用给定密钥建一个连设备端口的探测客户端（clientId = 用户名 = deviceKey，鉴权要求两者一致；连上会顶掉同 clientId 的旧会话）。 */
     private Mqtt5BlockingClient probe(String deviceKey, String secret) {
-        return MqttClient.builder().useMqttVersion5().identifier("probe-" + Long.toString(System.nanoTime(), 36))
+        return MqttClient.builder().useMqttVersion5().identifier(deviceKey)
                 .serverHost(env.mqttHost()).serverPort(env.mqttPort())
                 .simpleAuth().username(deviceKey).password(secret.getBytes(StandardCharsets.UTF_8))
                 .applySimpleAuth().buildBlocking();

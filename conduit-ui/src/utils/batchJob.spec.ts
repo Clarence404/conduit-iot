@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { UserView } from '@/api/types'
 import { counts } from '@/views/batchTestData'
-import { batchErrorText, canarySizeFor, failureRate, itemReasonText, JOB_TYPE_LABELS, jobStateMeta, payloadSummary, progressSegments } from './batchJob'
+import { batchErrorText, canarySizeFor, deviceTabForJob, failureRate, itemReasonText, JOB_TYPE_LABELS, jobStateMeta, payloadSummary, progressSegments, refColumnLabel } from './batchJob'
 import { canManageBatch, canReadBatch } from './permissions'
 
 function user(patch: Partial<UserView> = {}): UserView {
@@ -67,6 +67,13 @@ describe('batchJob helpers', () => {
     expect(itemReasonText('RESET', 'CANCELLED', 'ROTATE_SECRET')).toBe('轮换因重置密钥取消')
     // 其他类型的 REJECTED 文案不变
     expect(itemReasonText('REJECTED', null, 'SET_DESIRED')).toBe('设备拒绝了期望值')
+  })
+
+  it('links each job type to its device tab and names its reference column (V0.4-B)', () => {
+    expect(deviceTabForJob('ROTATE_SECRET')).toBe('credential')
+    expect(deviceTabForJob('SET_DESIRED')).toBe('shadow')
+    expect(deviceTabForJob('INVOKE_SERVICE')).toBe('control')
+    expect(refColumnLabel('ROTATE_SECRET')).toBe('轮换 id')
   })
 
   it('maps known error codes and leaves others to the server message', () => {

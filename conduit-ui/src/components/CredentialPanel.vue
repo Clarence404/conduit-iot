@@ -32,7 +32,7 @@ const OFFLINE_HINT_MS = 10_000
 const ROTATE_CONFIRM =
   '新旧密钥并存，设备用新密钥连上后旧密钥失效；设备需支持在线轮换协议，不支持的设备会在 2 分钟后记为已过期。' +
   '在线轮换不能用于已泄露的密钥（持有旧密钥的人也能解出新密钥），怀疑泄露请改用「重置密钥」。确定发起？'
-const RESET_CONFIRM = '旧密钥立即失效，新密钥须线下写入设备；进行中的在线轮换会被取消。确定重置？'
+const RESET_CONFIRM = '旧密钥立即失效，新密钥须线下写入设备；怀疑密钥泄露时应使用此方式。进行中的在线轮换会被取消。确定重置？'
 
 const active = ref<ActiveRotationView | null>(props.device.activeRotation ?? null)
 const secretUpdatedAt = ref<string | null>(props.device.secretUpdatedAt ?? null)
@@ -263,7 +263,8 @@ onBeforeUnmount(() => {
       />
     </template>
 
-    <SecretDialog v-model="secretVisible" :device-key="device.deviceKey" :secret="secret" />
+    <!-- 关闭动画结束后丢弃明文，不让新密钥留在组件状态里 -->
+    <SecretDialog v-model="secretVisible" :device-key="device.deviceKey" :secret="secret" @closed="secret = ''" />
   </div>
 </template>
 

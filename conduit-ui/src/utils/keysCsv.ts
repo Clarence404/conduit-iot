@@ -5,7 +5,7 @@
  */
 import type { CreatedDevice } from '@/api/types'
 
-const BOM = '﻿'
+const BOM = '\uFEFF'
 const CRLF = '\r\n'
 /** 表格软件会当作公式开头的字符 */
 const FORMULA_START = /^[=+\-@\t\r]/

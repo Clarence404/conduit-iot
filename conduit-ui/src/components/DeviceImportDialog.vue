@@ -41,18 +41,26 @@ const canSubmit = computed(
   () => preview.value !== null && errors.value.length === 0 && !requestError.value && preview.value.valid > 0 && !previewing.value,
 )
 
-/** 每次打开时回到初始状态，产品默认取父组件给的产品或第一个产品 */
+/** 丢弃文件、预览与导入结果（含明文密钥） */
+function clearState() {
+  file.value = null
+  preview.value = null
+  errors.value = []
+  requestError.value = ''
+  result.value = null
+  if (fileInput.value) fileInput.value.value = ''
+}
+
+/**
+ * 打开时回到初始状态，产品默认取父组件给的产品或第一个产品；关闭动画结束（el-dialog 的 closed）时再清一次，
+ * 明文密钥不在对话框关闭后继续留在组件状态里（不在关闭瞬间清，避免关闭动画中界面跳回导入表单）。
+ */
 watch(
   visible,
   (open) => {
     if (!open) return
     productKey.value = props.defaultProductKey || props.products[0]?.productKey || ''
-    file.value = null
-    preview.value = null
-    errors.value = []
-    requestError.value = ''
-    result.value = null
-    if (fileInput.value) fileInput.value.value = ''
+    clearState()
   },
   { immediate: true },
 )
@@ -147,6 +155,7 @@ function beforeClose() {
     width="min(760px, 94vw)"
     :close-on-click-modal="false"
     :before-close="beforeClose"
+    @closed="clearState"
   >
     <template v-if="!result">
       <el-form label-width="80px" @submit.prevent>

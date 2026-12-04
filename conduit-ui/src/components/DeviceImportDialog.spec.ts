@@ -1,6 +1,7 @@
 /**
  * DeviceImportDialog 组件测试（V0.4-B spec 3）：选文件后自动预览、错误表格的行号与列、有错时「导入」禁用、
- * 提交成功后自动下载一次密钥 CSV 并可「再次下载」、关闭前提示密钥只显示这一次、模板含表头与两行中文示例、请求级错误显示中文。
+ * 提交成功后自动下载一次密钥 CSV 并可「再次下载」、关闭前提示密钥只显示这一次、模板含表头与两行中文示例、请求级错误显示中文、
+ * 提交时 409 DEVICE_KEY_CONFLICT 提示重新预览且不显示结果。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
@@ -158,6 +159,26 @@ describe('DeviceImportDialog', () => {
     expect(wrapper.find('[data-test="import-errors"]').text()).toContain('设备 Key 已被占用')
     expect(downloadText).not.toHaveBeenCalled()
     expect(wrapper.emitted('imported')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('shows the conflict prompt on DEVICE_KEY_CONFLICT and stays open without showing secrets', async () => {
+    vi.mocked(deviceImportApi.commit).mockRejectedValue(
+      apiError(409, { code: 'DEVICE_KEY_CONFLICT', detail: '设备 Key 已被占用，整批未创建' }),
+    )
+    const wrapper = await mountDialog()
+    await chooseFile(wrapper)
+    await importButton(wrapper).trigger('click')
+    await settle()
+
+    const error = wrapper.find('[data-test="import-error"]').text()
+    expect(error).toContain('设备 Key 已被占用，整批未创建')
+    expect(error).toContain('请重新选择文件预览')
+    expect(wrapper.find('[data-test="import-result"]').exists()).toBe(false)
+    expect(importButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(downloadText).not.toHaveBeenCalled()
+    expect(wrapper.emitted('imported')).toBeUndefined()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
     wrapper.unmount()
   })
 

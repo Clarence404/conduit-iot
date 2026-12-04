@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.conduit.server.command.DeviceCommand;
 import dev.conduit.server.command.DeviceCommandMapper;
+import dev.conduit.server.credential.CredentialRotation;
+import dev.conduit.server.credential.CredentialRotationMapper;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.shadow.DesiredEntry;
@@ -30,7 +32,9 @@ import java.util.OptionalLong;
  * <ul>
  *   <li>INVOKE_SERVICE：查该设备在 started_at 之后、由本任务发起的指令（{@code device_command.batch_job_id}），
  *       找到即补回 ref_id（之后按指令状态推进），找不到判为未下发、置回 PENDING；</li>
- *   <li>SET_DESIRED：查影子中本任务涉及的属性是否带本任务的 {@code batchJobId}，是则以这些条目的最大版本补回，否则置回 PENDING。</li>
+ *   <li>SET_DESIRED：查影子中本任务涉及的属性是否带本任务的 {@code batchJobId}，是则以这些条目的最大版本补回，否则置回 PENDING；</li>
+ *   <li>ROTATE_SECRET：按 {@code device_credential_rotation.batch_job_id} + device_id + {@code created_at ≥ started_at} 取最近一条的轮换 id 补回，
+ *       找不到置回 PENDING。</li>
  * </ul>
  * <p><b>不重复的保证来自租约栅栏，而不是经过的时间</b>：执行器调用 A1 / A2 时在 {@link BatchContext} 中带上自己的租约 owner，
  * A1 插入指令、A2 写期望值的事务先经 {@link BatchLeaseFence} 以「本 owner 且租约未过期」锁任务行，失败即回滚。
@@ -49,16 +53,18 @@ public class BatchRecovery {
     private final BatchJobMapper jobs;
     private final BatchJobItemMapper items;
     private final DeviceCommandMapper commands;
+    private final CredentialRotationMapper rotations;
     private final ShadowStore shadows;
     private final PresenceStore presence;
     private final TransactionTemplate tx;
     private final BatchProperties props;
 
-    public BatchRecovery(BatchJobMapper jobs, BatchJobItemMapper items, DeviceCommandMapper commands, ShadowStore shadows,
-                         PresenceStore presence, TransactionTemplate tx, BatchProperties props) {
+    public BatchRecovery(BatchJobMapper jobs, BatchJobItemMapper items, DeviceCommandMapper commands,
+                         CredentialRotationMapper rotations, ShadowStore shadows, PresenceStore presence, TransactionTemplate tx, BatchProperties props) {
         this.jobs = jobs;
         this.items = items;
         this.commands = commands;
+        this.rotations = rotations;
         this.shadows = shadows;
         this.presence = presence;
         this.tx = tx;
@@ -77,7 +83,11 @@ public class BatchRecovery {
         int recovered = 0;
         int redo = 0;
         for (BatchJobItem item : stale) {
-            Optional<Ref> ref = job.getType() == BatchJobType.INVOKE_SERVICE ? findCommand(job, item) : findShadow(job, item);
+            Optional<Ref> ref = switch (job.getType()) {
+                case INVOKE_SERVICE -> findCommand(job, item);
+                case SET_DESIRED -> findShadow(job, item);
+                case ROTATE_SECRET -> findRotation(job, item);
+            };
             Boolean done = tx.execute(status -> {
                 if (jobs.guard(job.getId(), owner, at) != 1) {
                     throw new BatchLeaseLostException(job.getId());
@@ -118,6 +128,20 @@ public class BatchRecovery {
                 .eq(DeviceCommand::getDeviceId, item.getDeviceId())
                 .ge(DeviceCommand::getCreatedAt, item.getStartedAt())
                 .orderByDesc(DeviceCommand::getCreatedAt)
+                .last("limit 1"));
+        return found.isEmpty() ? Optional.empty() : Optional.of(new Ref(found.getFirst().getId(), false));
+    }
+
+    /** ROTATE_SECRET：本任务在 started_at 之后为该设备建的最近一条轮换。 */
+    private Optional<Ref> findRotation(BatchJob job, BatchJobItem item) {
+        if (item.getDeviceId() == null || item.getStartedAt() == null) {
+            return Optional.empty();
+        }
+        List<CredentialRotation> found = rotations.selectList(new LambdaQueryWrapper<CredentialRotation>()
+                .eq(CredentialRotation::getBatchJobId, job.getId())
+                .eq(CredentialRotation::getDeviceId, item.getDeviceId())
+                .ge(CredentialRotation::getCreatedAt, item.getStartedAt())
+                .orderByDesc(CredentialRotation::getCreatedAt)
                 .last("limit 1"));
         return found.isEmpty() ? Optional.empty() : Optional.of(new Ref(found.getFirst().getId(), false));
     }

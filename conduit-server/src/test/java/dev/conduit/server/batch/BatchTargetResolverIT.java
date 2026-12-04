@@ -110,8 +110,8 @@ class BatchTargetResolverIT extends IntegrationTestBase {
     }
 
     private List<String> labels(TargetScope scope) {
-        List<Device> list = resolver.devices(productX(), scope);
-        assertThat(resolver.count(productX(), scope)).isEqualTo(list.size());
+        List<Device> list = resolver.devices(productX(), scope, "device.command");
+        assertThat(resolver.count(productX(), scope, "device.command")).isEqualTo(list.size());
         return list.stream().map(d -> d.getDeviceKey().substring(d.getDeviceKey().indexOf('-') + 1)).toList();
     }
 
@@ -158,7 +158,7 @@ class BatchTargetResolverIT extends IntegrationTestBase {
         TargetScope tenantWide = resolver.resolve(productX(), null);
         assertThat(tenantWide.scopeProjectId()).isNull();
         assertThat(labels(tenantWide)).containsExactly("d1", "d2", "d3", "d4", "d6");
-        assertThat(resolver.sample(productX(), tenantWide, 2)).extracting(Device::getDeviceKey)
+        assertThat(resolver.sample(productX(), tenantWide, 2, "device.command")).extracting(Device::getDeviceKey)
                 .containsExactly(key("d1"), key("d2"));
     }
 
@@ -214,6 +214,31 @@ class BatchTargetResolverIT extends IntegrationTestBase {
         assertThatThrownBy(() -> resolver.resolve(productX(), project(project)))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
         assertThat(labels(resolver.resolve(productX(), site(s1)))).containsExactly("d1", "d2", "d3");
+    }
+
+    @Test
+    void rotateTargetsFilteredBySecretRotate() {
+        // 项目上能管理批量任务；S1 只有 device.command，S2 只有 device.secret.rotate
+        var manager = new AuthorizedScope.Grant("CUSTOM_BATCH", "PROJECT", project, null,
+                Set.of("batch.read", "batch.manage", "project.read", "site.read", "asset.read"));
+        var commandOnly = new AuthorizedScope.Grant("CUSTOM_CMD", "SITE", project, s1, Set.of("device.command"));
+        var rotateOnly = new AuthorizedScope.Grant("CUSTOM_ROT", "SITE", project, s2, Set.of("device.secret.rotate"));
+        AuthorizationContext.set(new AuthorizedScope(tenant, List.of(manager, commandOnly, rotateOnly), true),
+                BatchAccess.MANAGE);
+        TargetScope scope = resolver.resolve(productX(), project(project));
+        String rotate = BatchJobType.ROTATE_SECRET.targetPermission();
+
+        assertThat(resolver.count(productX(), scope, rotate)).isEqualTo(1);
+        assertThat(resolver.devices(productX(), scope, rotate)).extracting(Device::getDeviceKey)
+                .containsExactly(key("d4"));
+        assertThat(resolver.sample(productX(), scope, 5, rotate)).extracting(Device::getDeviceKey)
+                .containsExactly(key("d4"));
+        assertThat(resolver.count(productX(), scope, "device.command")).isEqualTo(3);
+        // 已退役设备不在圈选内
+        jdbc.update("update device set status = 'RETIRED' where device_key = ?", key("d4"));
+        assertThat(resolver.count(productX(), scope, rotate)).isZero();
+        // 授权上下文恢复为 batch.manage
+        assertThat(AuthorizationContext.current().permission()).isEqualTo(BatchAccess.MANAGE);
     }
 
     private long sourceJob(long product) {

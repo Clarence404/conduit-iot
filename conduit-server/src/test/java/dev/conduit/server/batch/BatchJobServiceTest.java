@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -111,6 +112,62 @@ class BatchJobServiceTest {
                     .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
         }
         assertThatThrownBy(() -> BatchJobService.validate(null)).isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void previewTypeDefaultsToSetDesired() {
+        BatchTargetResolver resolver = mock(BatchTargetResolver.class);
+        ProductService productService = mock(ProductService.class);
+        dev.conduit.server.product.Product product = new dev.conduit.server.product.Product();
+        product.setId(5L);
+        when(productService.require("pk1")).thenReturn(product);
+        when(resolver.count(any(), any(), anyString())).thenReturn(0);
+        BatchJobService svc = new BatchJobService(jobs, items, resolver, productService, mock(ProductMapper.class),
+                mock(DeviceMapper.class), shadows, commands, mock(PresenceStore.class), mock(TenantMapper.class),
+                mock(TransactionTemplate.class), JSON, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
+
+        svc.preview(new BatchJobDtos.PreviewRequest("pk1", null, null));
+        verify(resolver).count(any(), any(), eq("device.command"));
+
+        svc.preview(new BatchJobDtos.PreviewRequest("pk1", null, "ROTATE_SECRET"));
+        verify(resolver).count(any(), any(), eq("device.secret.rotate"));
+    }
+
+    @Test
+    void previewRejectsUnknownType() {
+        assertThatThrownBy(() -> service.preview(new BatchJobDtos.PreviewRequest("pk1", null, "REBOOT")))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void rotatePayloadMustBeEmpty() {
+        assertThat(service.normalizePayload(BatchJobType.ROTATE_SECRET, "pk1", null)).isEqualTo(JSON.createObjectNode());
+        assertThat(service.normalizePayload(BatchJobType.ROTATE_SECRET, "pk1", JSON.createObjectNode()))
+                .isEqualTo(JSON.createObjectNode());
+        assertThatThrownBy(() -> service.normalizePayload(BatchJobType.ROTATE_SECRET, "pk1",
+                JSON.createObjectNode().put("x", 1)))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.code()).isEqualTo("INVALID_PAYLOAD");
+                });
+        assertThatThrownBy(() -> service.normalizePayload(BatchJobType.ROTATE_SECRET, "pk1", JSON.createArrayNode()))
+                .isInstanceOf(ApiException.class);
+        // 创建请求的字段校验：ROTATE_SECRET 允许不带载荷
+        assertThat(BatchJobService.validate(new CreateBatchJobRequest("x", "ROTATE_SECRET", "pk1", null, null, null,
+                null, null, null, null)).type()).isEqualTo(BatchJobType.ROTATE_SECRET);
+    }
+
+    @Test
+    void everyTypeHasTargetPermission() {
+        for (BatchJobType type : BatchJobType.values()) {
+            assertThat(type.targetPermission()).as(type.name()).isNotBlank();
+        }
+        assertThat(BatchJobType.SET_DESIRED.targetPermission()).isEqualTo("device.command");
+        assertThat(BatchJobType.INVOKE_SERVICE.targetPermission()).isEqualTo("device.command");
+        assertThat(BatchJobType.ROTATE_SECRET.targetPermission()).isEqualTo("device.secret.rotate");
+        assertThat(BatchJobType.SET_DESIRED.needsOnlineCheck()).isFalse();
+        assertThat(BatchJobType.INVOKE_SERVICE.needsOnlineCheck()).isTrue();
+        assertThat(BatchJobType.ROTATE_SECRET.needsOnlineCheck()).isTrue();
     }
 
     @Test

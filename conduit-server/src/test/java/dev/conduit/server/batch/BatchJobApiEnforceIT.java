@@ -247,6 +247,62 @@ class BatchJobApiEnforceIT extends IntegrationTestBase {
         read(user, "/api/v1/batch-jobs").andExpect(status().isForbidden());
     }
 
+    private ResultActions createRotate(String token, String target) throws Exception {
+        return mvc.perform(post("/api/v1/batch-jobs").header(HttpHeaders.AUTHORIZATION, token)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name":"轮换密钥","type":"ROTATE_SECRET","productKey":"%s","target":%s,"payload":{}}
+                        """.formatted(productKey, target)));
+    }
+
+    @Test
+    void operatorCannotCreateRotateJob() throws Exception {
+        // OPERATOR 有 device.secret.rotate 但没有 batch.manage：创建与预览都 403
+        String operator = projectRole("OPERATOR", pa);
+        createRotate(operator, "{\"projectId\":%d}".formatted(paId)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/batch-jobs/preview").header(HttpHeaders.AUTHORIZATION, operator)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"productKey\":\"%s\",\"target\":{\"projectId\":%d},\"type\":\"ROTATE_SECRET\"}"
+                                .formatted(productKey, paId)))
+                .andExpect(status().isForbidden());
+        // 管理员可以创建
+        createRotate(admin, "{\"projectId\":%d}".formatted(paId)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.type").value("ROTATE_SECRET"));
+    }
+
+    @Test
+    void rotatePreviewCountsOnlyDevicesWithSecretRotate() throws Exception {
+        for (String role : List.of("CUSTOM_CMD_ONLY", "CUSTOM_ROTATE_ONLY")) {
+            String permission = role.equals("CUSTOM_CMD_ONLY") ? "device.command" : "device.secret.rotate";
+            mvc.perform(post("/api/v1/roles").header(HttpHeaders.AUTHORIZATION, admin).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"roleKey\":\"%s\",\"name\":\"%s\",\"scopeMask\":\"PROJECT,SITE\",\"permissions\":[\"%s\"]}"
+                            .formatted(role, role, permission))).andExpect(status().is2xxSuccessful());
+        }
+        mvc.perform(post("/api/v1/roles").header(HttpHeaders.AUTHORIZATION, admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"roleKey\":\"CUSTOM_BATCH_MGR2\",\"name\":\"批量任务管理\",\"scopeMask\":\"PROJECT,SITE\","
+                        + "\"permissions\":[\"batch.read\",\"batch.manage\"]}")).andExpect(status().is2xxSuccessful());
+        // PA 上能管理批量任务；A1 只能下发指令，A2 只能轮换密钥
+        String user = member("""
+                [{"roleKey":"CUSTOM_BATCH_MGR2","scopeType":"PROJECT","projectCode":"%s"},
+                 {"roleKey":"CUSTOM_CMD_ONLY","scopeType":"SITE","projectCode":"%s","siteCode":"%s"},
+                 {"roleKey":"CUSTOM_ROTATE_ONLY","scopeType":"SITE","projectCode":"%s","siteCode":"%s"}]
+                """.formatted(pa, pa, a1, pa, a2));
+        String target = "{\"projectId\":%d}".formatted(paId);
+
+        // 缺省类型按 device.command 统计
+        preview(user, target).andExpect(status().isOk()).andExpect(jsonPath("$.count").value(1))
+                .andExpect(jsonPath("$.sample[0].deviceKey").value(key("a1")));
+        mvc.perform(post("/api/v1/batch-jobs/preview").header(HttpHeaders.AUTHORIZATION, user)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"productKey\":\"%s\",\"target\":%s,\"type\":\"ROTATE_SECRET\"}"
+                                .formatted(productKey, target)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.count").value(1))
+                .andExpect(jsonPath("$.sample[0].deviceKey").value(key("a2")));
+        long id = ((Number) JsonPath.read(createRotate(user, target).andExpect(status().isCreated()).andReturn()
+                .getResponse().getContentAsString(StandardCharsets.UTF_8), "$.id")).longValue();
+        assertThat(jdbc.queryForList("select device_key from batch_job_item where job_id = ?", String.class, id))
+                .containsExactly(key("a2"));
+    }
+
     @Test
     void targetsAreFilteredByDeviceCommand() throws Exception {
         mvc.perform(post("/api/v1/roles").header(HttpHeaders.AUTHORIZATION, admin).contentType(MediaType.APPLICATION_JSON)

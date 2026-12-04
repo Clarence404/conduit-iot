@@ -2,10 +2,15 @@ package dev.conduit.server.batch;
 
 import com.jayway.jsonpath.JsonPath;
 import dev.conduit.server.auth.Roles;
+import dev.conduit.server.credential.CredentialRotationService;
+import dev.conduit.server.credential.CredentialRotationSweeper;
+import dev.conduit.server.device.DeviceIdentityCache;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.annotation.DirtiesContext;
 
 import java.nio.charset.StandardCharsets;
@@ -14,6 +19,9 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -33,6 +41,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "conduit.batch.retry-offline=1s"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class BatchJobExecutionIT extends BatchExecutionSupport {
+
+    @Autowired
+    CredentialRotationService rotationService;
+
+    @Autowired
+    CredentialRotationSweeper sweeper;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -360,6 +374,131 @@ class BatchJobExecutionIT extends BatchExecutionSupport {
                 .containsExactly(userId(PLATFORM_ADMIN));
         assertThat(jdbc.queryForList("select distinct impersonated from device_command where batch_job_id = ?",
                 Boolean.class, id)).containsExactly(true);
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void rotateSecretHappyPath() throws Exception {
+        List<String> keys = rotDevices(5, "r", true);
+        Map<String, String> before = Map.copyOf(sim.secrets);
+        long id = createJob(admin, "ROTATE_SECRET", "{}", "\"rate\":100");
+
+        // 设备按协议解出新密钥、经总线确认、再以新密钥鉴权，提升后轮换完成
+        waitUntil("job completed", Duration.ofSeconds(60), () -> "COMPLETED".equals(state(id)));
+        assertThat(count(id, "succeeded_count")).isEqualTo(5);
+        assertThat(rotationsOf(id)).hasSize(5).allSatisfy(r -> {
+            assertThat(r.get("state")).isEqualTo("COMPLETED");
+            assertThat((String) r.get("created_by_name")).isEqualTo(adminName + "（批量 #" + id + "）");
+        });
+        for (String k : keys) {
+            Map<String, Object> it = item(id, k);
+            assertThat(it.get("state")).isEqualTo("SUCCEEDED");
+            assertThat((String) it.get("ref_id")).startsWith("r-");
+            // 旧密钥已失效，新密钥可用
+            assertThat(mqttAuth.authenticate(k, k, before.get(k)).allow()).isFalse();
+            assertThat(mqttAuth.authenticate(k, k, sim.secrets.get(k)).allow()).isTrue();
+            assertThat(sim.secrets.get(k)).isNotEqualTo(before.get(k));
+        }
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void rotateOfflineDeferredWithoutToken() throws Exception {
+        List<String> keys = rotDevices(3, "r", true);
+        String late = keys.get(1);
+        offline(late);
+        long id = createJob(admin, "ROTATE_SECRET", "{}", "\"rate\":100");
+
+        waitUntil("online devices done", Duration.ofSeconds(60), () -> items(id, "SUCCEEDED") == 2);
+        Map<String, Object> waiting = item(id, late);
+        assertThat(waiting.get("state")).isEqualTo("PENDING");
+        assertThat(waiting.get("reason")).isEqualTo("DEVICE_OFFLINE");
+        assertThat(rotationsOf(id)).noneMatch(r -> late.equals(r.get("device_key")));
+        assertThat(state(id)).isEqualTo("RUNNING");
+        assertCountsConsistent(id);
+
+        online(late);
+        waitUntil("job completed", Duration.ofSeconds(60), () -> "COMPLETED".equals(state(id)));
+        assertThat(item(id, late).get("state")).isEqualTo("SUCCEEDED");
+        // 离线检查不认领：只有上线后那一次真正的发起计入尝试次数
+        assertThat(((Number) item(id, late).get("attempts")).intValue()).isEqualTo(1);
+        assertThat(rotationsOf(id)).hasSize(3);
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void rotateRejectCountsAsFailureAndPauses() throws Exception {
+        List<String> keys = rotDevices(30, "r", true);
+        keys.forEach(k -> sim.rotReject.put(k, 1));
+        long id = createJob(admin, "ROTATE_SECRET", "{}", "\"rate\":5,\"maxInFlight\":5");
+
+        waitUntil("threshold pause", Duration.ofSeconds(60), () -> "PAUSED".equals(state(id)));
+        assertThat(job(id).get("pause_reason")).isEqualTo("THRESHOLD");
+        assertThat(count(id, "failed_count")).isGreaterThanOrEqualTo(10);
+        assertThat(count(id, "pending_count")).isPositive();
+        waitUntil("in-flight drained", Duration.ofSeconds(30), () -> count(id, "running_count") == 0);
+        assertThat(jdbc.queryForList("select distinct reason from batch_job_item where job_id = ? and state = 'FAILED'",
+                String.class, id)).containsExactly("REJECTED");
+        assertThat(jdbc.queryForList("select distinct detail from batch_job_item where job_id = ? and state = 'FAILED'",
+                String.class, id)).containsExactly("code=1: 设备拒绝");
+        // 被拒绝的设备仍用旧密钥，待生效列已清空
+        assertThat(jdbc.queryForObject("select count(*) from device where tenant_id = ? and pending_rotation_id is not null",
+                Integer.class, tenant)).isZero();
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void rotateNoAckCountsAsFailure() throws Exception {
+        List<String> keys = rotDevices(3, "r", true);
+        sim.rotSilent.addAll(keys);
+        long id = createJob(admin, "ROTATE_SECRET", "{}", "\"rate\":100");
+        waitUntil("rotations issued", Duration.ofSeconds(60), () -> count(id, "running_count") == 3);
+
+        // 确认超时：把轮换的创建时间拨到 1 小时前，由清扫记为 EXPIRED(NO_ACK)
+        jdbc.update("update device_credential_rotation set created_at = now() - interval '1 hour' where batch_job_id = ?", id);
+        ReflectionTestUtils.invokeMethod(sweeper, "runOnce");
+
+        waitUntil("job completed", Duration.ofSeconds(60), () -> "COMPLETED".equals(state(id)));
+        assertThat(count(id, "failed_count")).isEqualTo(3);
+        assertThat(jdbc.queryForList("select distinct reason from batch_job_item where job_id = ?", String.class, id))
+                .containsExactly("NO_ACK");
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void rotationExpiryCappedByTracking() throws Exception {
+        List<String> keys = rotDevices(1, "r", true);
+        sim.rotSilent.addAll(keys);
+        long id = createJob(admin, "ROTATE_SECRET", "{}", "\"deadlineHours\":1");
+        waitUntil("rotation issued", Duration.ofSeconds(60), () -> rotationsOf(id).size() == 1);
+
+        // 轮换有效期（缺省 24 小时）被任务跟踪截止（截止 1 小时 + 宽限 10 分钟）截短
+        long expires = ((java.sql.Timestamp) rotationsOf(id).getFirst().get("expires_at")).getTime();
+        long tracking = ((java.sql.Timestamp) job(id).get("tracking_until")).getTime();
+        assertThat(Math.abs(expires - tracking)).isLessThan(2000);
+    }
+
+    @Test
+    void dispatchFailureIsFailed() throws Exception {
+        rotDevices(1, "r", true);
+        // 清身份缓存失败视同下发失败：轮换随即作废
+        DeviceIdentityCache broken = mock(DeviceIdentityCache.class);
+        doThrow(new IllegalStateException("redis down")).doNothing().when(broken).evict(anyString());
+        Object original = ReflectionTestUtils.getField(rotationService, "identityCache");
+        ReflectionTestUtils.setField(rotationService, "identityCache", broken);
+        long id;
+        try {
+            id = createJob(admin, "ROTATE_SECRET", "{}", null);
+            waitUntil("job completed", Duration.ofSeconds(60), () -> "COMPLETED".equals(state(id)));
+        } finally {
+            ReflectionTestUtils.setField(rotationService, "identityCache", original);
+        }
+        assertThat(count(id, "failed_count")).isEqualTo(1);
+        assertThat(jdbc.queryForList("select distinct reason from batch_job_item where job_id = ?", String.class, id))
+                .containsExactly("DISPATCH_FAILED");
+        Map<String, Object> rotation = rotationsOf(id).getFirst();
+        assertThat(rotation.get("state")).isEqualTo("CANCELLED");
+        assertThat(rotation.get("reason")).isEqualTo("DISPATCH_FAILED");
         assertCountsConsistent(id);
     }
 }

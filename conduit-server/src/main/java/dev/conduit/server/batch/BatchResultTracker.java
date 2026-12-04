@@ -2,6 +2,8 @@ package dev.conduit.server.batch;
 
 import dev.conduit.server.command.DeviceCommand;
 import dev.conduit.server.command.DeviceCommandMapper;
+import dev.conduit.server.credential.CredentialRotation;
+import dev.conduit.server.credential.CredentialRotationMapper;
 import dev.conduit.server.shadow.DeviceShadow;
 import dev.conduit.server.shadow.DeviceShadowMapper;
 import org.slf4j.Logger;
@@ -34,6 +36,9 @@ import java.util.stream.Collectors;
  * <p><b>SET_DESIRED</b>（ref_id = 写入后的影子版本 v）：{@code acked_version ≥ v} → SUCCEEDED；
  * 拒绝版本 ≥ v → FAILED(REJECTED，说明为设备的 code / message)；设备已删除 → SKIPPED(DEVICE_DELETED)；
  * 其余不变，跟踪期满由 {@link #closeTracking} 记 UNKNOWN(NOT_ACKED)。
+ * <p><b>ROTATE_SECRET</b>（ref_id = 轮换 id，不可改写）：COMPLETED → SUCCEEDED；REJECTED → FAILED(REJECTED，说明为设备的 code / message)；
+ * EXPIRED 且原因 NO_ACK → FAILED(NO_ACK)，其他 EXPIRED → UNKNOWN(EXPIRED)；CANCELLED / SUPERSEDED → UNKNOWN（原因取轮换原因，没有时取状态）；
+ * PENDING / ACKED 不变；轮换查不到（设备删除时级联删除）→ SKIPPED(DEVICE_DELETED)；跟踪期满仍未定的收口为 UNKNOWN(NO_RESULT)。
  * <p>每批改写在一个事务中完成：先经 {@link BatchJobMapper#guard} 锁定任务行（失去租约则整批回滚），再逐条带源状态条件改写设备记录，
  * 最后按实际改动行数一次性调整计数。
  */
@@ -48,6 +53,10 @@ public class BatchResultTracker {
     public static final String REASON_REJECTED = "REJECTED";
     /** 原因码：INVOKE_SERVICE 跟踪期满仍无结果。 */
     public static final String REASON_NO_RESULT = "NO_RESULT";
+    /** 原因码：ROTATE_SECRET 轮换过期（设备已确认但新密钥未用于重连，或其他过期原因）。 */
+    public static final String REASON_EXPIRED = "EXPIRED";
+    /** 原因码：ROTATE_SECRET 设备始终没有确认新密钥。 */
+    public static final String REASON_NO_ACK = "NO_ACK";
     /** 原因码：SET_DESIRED 跟踪期满仍未确认。 */
     public static final String REASON_NOT_ACKED = "NOT_ACKED";
     /** detail 列长度上限。 */
@@ -59,17 +68,20 @@ public class BatchResultTracker {
     private final BatchJobItemMapper items;
     private final DeviceCommandMapper commands;
     private final DeviceShadowMapper shadows;
+    private final CredentialRotationMapper rotations;
     private final TransactionTemplate tx;
     private final BatchProperties props;
     /** 每个任务的结果游标（记录 id），只是本进程内的分页位置，丢失无害（从头再扫一遍）。 */
     private final Map<Long, Long> cursors = new ConcurrentHashMap<>();
 
     public BatchResultTracker(BatchJobMapper jobs, BatchJobItemMapper items, DeviceCommandMapper commands,
-                              DeviceShadowMapper shadows, TransactionTemplate tx, BatchProperties props) {
+                              DeviceShadowMapper shadows, CredentialRotationMapper rotations, TransactionTemplate tx,
+                              BatchProperties props) {
         this.jobs = jobs;
         this.items = items;
         this.commands = commands;
         this.shadows = shadows;
+        this.rotations = rotations;
         this.tx = tx;
         this.props = props;
     }
@@ -157,6 +169,45 @@ public class BatchResultTracker {
     }
 
     /**
+     * ROTATE_SECRET 一台设备的结果映射（纯函数）。轮换结果不可事后改写，只处理 RUNNING 记录。
+     *
+     * @param item     RUNNING 记录，ref_id 为轮换 id
+     * @param rotation 该记录 ref_id 对应的轮换；查不到为 null
+     * @return 需要的改写；轮换仍在进行中（PENDING / ACKED）或记录不是 RUNNING 为 empty
+     */
+    public static Optional<Transition> mapRotation(BatchJobItem item, CredentialRotation rotation) {
+        if (item.getState() != BatchItemState.RUNNING) {
+            return Optional.empty();
+        }
+        BatchItemState from = BatchItemState.RUNNING;
+        if (rotation == null) {
+            return Optional.of(new Transition(item.getId(), from, BatchItemState.SKIPPED,
+                    BatchJobItem.REASON_DEVICE_DELETED, null));
+        }
+        String state = rotation.getState();
+        if (CredentialRotation.COMPLETED.equals(state)) {
+            return Optional.of(new Transition(item.getId(), from, BatchItemState.SUCCEEDED, null, null));
+        }
+        if (CredentialRotation.REJECTED.equals(state)) {
+            return Optional.of(new Transition(item.getId(), from, BatchItemState.FAILED, REASON_REJECTED,
+                    replyDetail(rotation.getDeviceCode(), rotation.getDeviceMessage())));
+        }
+        if (CredentialRotation.EXPIRED.equals(state)) {
+            if (CredentialRotation.REASON_NO_ACK.equals(rotation.getReason())) {
+                return Optional.of(new Transition(item.getId(), from, BatchItemState.FAILED, REASON_NO_ACK, null));
+            }
+            return Optional.of(new Transition(item.getId(), from, BatchItemState.UNKNOWN, REASON_EXPIRED,
+                    rotation.getReason()));
+        }
+        if (CredentialRotation.CANCELLED.equals(state) || CredentialRotation.SUPERSEDED.equals(state)) {
+            String reason = rotation.getReason() == null ? state : rotation.getReason();
+            return Optional.of(new Transition(item.getId(), from, BatchItemState.UNKNOWN, truncate(reason, MAX_REASON),
+                    state));
+        }
+        return Optional.empty();
+    }
+
+    /**
      * 推进一个任务的一批结果。
      *
      * @param job   任务（当前租户上下文中读到的）
@@ -174,17 +225,23 @@ public class BatchResultTracker {
         if (tracked.isEmpty()) {
             return 0;
         }
-        List<Transition> changes = job.getType() == BatchJobType.INVOKE_SERVICE ? mapCommands(tracked)
-                : mapShadows(tracked);
+        List<Transition> changes = switch (job.getType()) {
+            case INVOKE_SERVICE -> mapCommands(tracked);
+            case SET_DESIRED -> mapShadows(tracked);
+            case ROTATE_SECRET -> mapRotations(tracked);
+        };
         if (changes.isEmpty()) {
             return 0;
         }
         return apply(job.getId(), owner, now, changes);
     }
 
-    /** 跟踪期满收口：仍为 RUNNING 的设备一律记 UNKNOWN（INVOKE_SERVICE 为 NO_RESULT，SET_DESIRED 为 NOT_ACKED）。 */
+    /** 跟踪期满收口：仍为 RUNNING 的设备一律记 UNKNOWN（INVOKE_SERVICE、ROTATE_SECRET 为 NO_RESULT，SET_DESIRED 为 NOT_ACKED）。 */
     public int closeTracking(BatchJob job, String owner, Instant now) {
-        String reason = job.getType() == BatchJobType.INVOKE_SERVICE ? REASON_NO_RESULT : REASON_NOT_ACKED;
+        String reason = switch (job.getType()) {
+            case INVOKE_SERVICE, ROTATE_SECRET -> REASON_NO_RESULT;
+            case SET_DESIRED -> REASON_NOT_ACKED;
+        };
         OffsetDateTime at = odt(now);
         Integer n = tx.execute(status -> {
             requireLease(job.getId(), owner, at);
@@ -241,6 +298,18 @@ public class BatchResultTracker {
         List<Transition> out = new ArrayList<>();
         for (BatchJobItem item : tracked) {
             mapCommand(item, byId.get(item.getRefId())).ifPresent(out::add);
+        }
+        return out;
+    }
+
+    private List<Transition> mapRotations(List<BatchJobItem> tracked) {
+        List<String> ids = tracked.stream().map(BatchJobItem::getRefId).filter(Objects::nonNull).distinct().toList();
+        Map<String, CredentialRotation> byId = ids.isEmpty() ? Map.of()
+                : rotations.selectBatchIds(ids).stream().collect(Collectors.toMap(CredentialRotation::getId,
+                Function.identity(), (a, b) -> a));
+        List<Transition> out = new ArrayList<>();
+        for (BatchJobItem item : tracked) {
+            mapRotation(item, byId.get(item.getRefId())).ifPresent(out::add);
         }
         return out;
     }

@@ -2,6 +2,8 @@ package dev.conduit.server.batch;
 
 import dev.conduit.server.batch.BatchResultTracker.Transition;
 import dev.conduit.server.command.DeviceCommand;
+import dev.conduit.server.credential.CredentialRotation;
+import dev.conduit.server.credential.CredentialRotationMapper;
 import dev.conduit.server.command.DeviceCommandMapper;
 import dev.conduit.server.shadow.DeviceShadow;
 import dev.conduit.server.shadow.DeviceShadowMapper;
@@ -42,6 +44,7 @@ class BatchResultTrackerTest {
     private BatchJobItemMapper items;
     private DeviceCommandMapper commands;
     private DeviceShadowMapper shadows;
+    private CredentialRotationMapper rotations;
     private BatchResultTracker tracker;
 
     @BeforeEach
@@ -51,9 +54,10 @@ class BatchResultTrackerTest {
         items = mock(BatchJobItemMapper.class);
         commands = mock(DeviceCommandMapper.class);
         shadows = mock(DeviceShadowMapper.class);
+        rotations = mock(CredentialRotationMapper.class);
         TransactionTemplate tx = mock(TransactionTemplate.class);
         when(tx.execute(any())).thenAnswer(inv -> ((TransactionCallback<Object>) inv.getArgument(0)).doInTransaction(null));
-        tracker = new BatchResultTracker(jobs, items, commands, shadows, tx, BatchProperties.defaults());
+        tracker = new BatchResultTracker(jobs, items, commands, shadows, rotations, tx, BatchProperties.defaults());
         when(jobs.guard(anyLong(), anyString(), any())).thenReturn(1);
         when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
     }
@@ -125,6 +129,57 @@ class BatchResultTrackerTest {
         // 其他终态不参与
         assertThat(BatchResultTracker.mapCommand(item(3, BatchItemState.SUCCEEDED, "c-3", 5L), command("c-3", "FAILED")))
                 .isEmpty();
+    }
+
+    private static CredentialRotation rotation(String state, String reason) {
+        CredentialRotation r = new CredentialRotation();
+        r.setId("r-1");
+        r.setState(state);
+        r.setReason(reason);
+        return r;
+    }
+
+    @Test
+    void rotationStatesMapToItemStates() {
+        BatchJobItem running = item(1, BatchItemState.RUNNING, "r-1", 5L);
+
+        assertThat(BatchResultTracker.mapRotation(running, rotation("COMPLETED", null)))
+                .contains(new Transition(1, BatchItemState.RUNNING, BatchItemState.SUCCEEDED, null, null));
+        CredentialRotation rejected = rotation("REJECTED", null);
+        rejected.setDeviceCode(5);
+        rejected.setDeviceMessage("flash full");
+        assertThat(BatchResultTracker.mapRotation(running, rejected))
+                .contains(new Transition(1, BatchItemState.RUNNING, BatchItemState.FAILED, "REJECTED",
+                        "code=5: flash full"));
+        assertThat(BatchResultTracker.mapRotation(running, rotation("EXPIRED", "NO_ACK")))
+                .contains(new Transition(1, BatchItemState.RUNNING, BatchItemState.FAILED, "NO_ACK", null));
+        assertThat(BatchResultTracker.mapRotation(running, rotation("EXPIRED", "NO_RECONNECT")).orElseThrow())
+                .satisfies(t -> {
+                    assertThat(t.to()).isEqualTo(BatchItemState.UNKNOWN);
+                    assertThat(t.reason()).isEqualTo("EXPIRED");
+                });
+        assertThat(BatchResultTracker.mapRotation(running, rotation("CANCELLED", "RETIRED")).orElseThrow())
+                .satisfies(t -> {
+                    assertThat(t.to()).isEqualTo(BatchItemState.UNKNOWN);
+                    assertThat(t.reason()).isEqualTo("RETIRED");
+                });
+        // 手动取消没有原因：取状态
+        assertThat(BatchResultTracker.mapRotation(running, rotation("CANCELLED", null)).orElseThrow().reason())
+                .isEqualTo("CANCELLED");
+        assertThat(BatchResultTracker.mapRotation(running, rotation("SUPERSEDED", null)).orElseThrow())
+                .satisfies(t -> {
+                    assertThat(t.to()).isEqualTo(BatchItemState.UNKNOWN);
+                    assertThat(t.reason()).isEqualTo("SUPERSEDED");
+                });
+        // 进行中不变
+        assertThat(BatchResultTracker.mapRotation(running, rotation("PENDING", null))).isEmpty();
+        assertThat(BatchResultTracker.mapRotation(running, rotation("ACKED", null))).isEmpty();
+        // 查不到（设备删除级联）
+        assertThat(BatchResultTracker.mapRotation(running, null))
+                .contains(new Transition(1, BatchItemState.RUNNING, BatchItemState.SKIPPED, "DEVICE_DELETED", null));
+        // 不可改写：已是 UNKNOWN 的记录不再变
+        assertThat(BatchResultTracker.mapRotation(item(2, BatchItemState.UNKNOWN, "r-1", 5L),
+                rotation("COMPLETED", null))).isEmpty();
     }
 
     @Test

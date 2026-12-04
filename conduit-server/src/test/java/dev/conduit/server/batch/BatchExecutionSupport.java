@@ -2,7 +2,18 @@ package dev.conduit.server.batch;
 
 import dev.conduit.server.tenant.TenantContext;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
+import dev.conduit.common.bus.MessageBus;
+import dev.conduit.common.command.DownlinkBusProperties;
+import dev.conduit.common.command.DownlinkCodec;
+import dev.conduit.common.command.DownlinkCommand;
+import dev.conduit.common.message.MessageType;
+import dev.conduit.common.message.RawMessage;
+import dev.conduit.server.mqttauth.MqttAuthService;
+import dev.conduit.server.pipeline.PipelineRunner;
+import org.springframework.data.domain.Range;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.command.CommandReplyParser.Reply;
 import dev.conduit.server.command.CommandStatusUpdater;
@@ -18,7 +29,14 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -41,6 +59,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 在线状态直接写 Redis、经接口创建与控制任务，以及「模拟设备」{@link DeviceSim}：
  * 在后台线程里按真实 A1 / A2 的状态改写路径回执指令（{@link CommandStatusUpdater#applyReply}）与确认 / 拒绝期望值
  * （{@link ShadowStore#applyAck} / {@link ShadowStore#applyReject}），只对在线设备确认期望值。
+ * <p>{@link DeviceSim} 也模拟「轮换密钥」的设备侧：{@link #rotDevices} 建带真实密钥的设备后，轮换发起时它按协议用旧密钥解出新密钥、
+ * 经上行总线确认（或拒绝 / 静默），确认后再用新密钥鉴权完成提升。
  * <p>{@link #assertCountsConsistent} 在一条 SQL 中同时读任务计数与设备记录的状态分布（同一快照），断言两者一致且合计等于 total。
  */
 abstract class BatchExecutionSupport extends IntegrationTestBase {
@@ -55,6 +75,18 @@ abstract class BatchExecutionSupport extends IntegrationTestBase {
 
     @Autowired
     protected ShadowStore shadowStore;
+
+    @Autowired
+    protected MessageBus bus;
+
+    @Autowired
+    protected PipelineRunner pipelineRunner;
+
+    @Autowired
+    protected MqttAuthService mqttAuth;
+
+    @Autowired
+    protected DownlinkBusProperties downProps;
 
     protected long tenant;
     protected String adminName;
@@ -118,6 +150,38 @@ abstract class BatchExecutionSupport extends IntegrationTestBase {
             keys.add(k);
         }
         return keys;
+    }
+
+    /**
+     * 建 n 台带真实密钥的启用设备（轮换密钥用，标签 prefix-000…），明文密钥登记给模拟设备；online 为 true 时置为在线。
+     */
+    protected List<String> rotDevices(int n, String prefix, boolean online) {
+        return rotDevices(site, n, prefix, online);
+    }
+
+    /** 同 {@link #rotDevices(int, String, boolean)}，设备建在给定站点。 */
+    protected List<String> rotDevices(long siteId, int n, String prefix, boolean online) {
+        List<String> keys = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            String k = key("%s-%03d".formatted(prefix, i));
+            String secret = "old-" + unique("s");
+            String salt = secretHasher.newSalt();
+            jdbc.update("insert into device (tenant_id, product_id, site_id, device_key, name, secret_hash, secret_salt, status) "
+                            + "select ?, id, ?, ?, ?, ?, ?, 'ENABLED' from product where product_key = ?",
+                    tenant, siteId, k, "设备 " + prefix + i, secretHasher.hash(secret, salt), salt, productKey);
+            sim.secrets.put(k, secret);
+            if (online) {
+                online(k);
+            }
+            keys.add(k);
+        }
+        return keys;
+    }
+
+    /** 本任务为设备建的轮换记录（按创建先后）的某一列。 */
+    protected List<Map<String, Object>> rotationsOf(long jobId) {
+        return jdbc.queryForList("select r.*, d.device_key from device_credential_rotation r "
+                + "join device d on d.id = r.device_id where r.batch_job_id = ? order by r.created_at", jobId);
     }
 
     protected void online(String deviceKey) {
@@ -269,6 +333,16 @@ abstract class BatchExecutionSupport extends IntegrationTestBase {
         final Map<String, Integer> rejectCode = new ConcurrentHashMap<>();
         /** 不响应期望值的设备。 */
         final Set<String> silent = ConcurrentHashMap.newKeySet();
+        /** 轮换用设备 → 当前明文密钥（提升后更新为新密钥）。 */
+        final Map<String, String> secrets = new ConcurrentHashMap<>();
+        /** 设备 → 拒绝新密钥的确认码（非 0）；没有的确认保存成功（0）。 */
+        final Map<String, Integer> rotReject = new ConcurrentHashMap<>();
+        /** 收到新密钥后不确认的设备。 */
+        final Set<String> rotSilent = ConcurrentHashMap.newKeySet();
+        /** 确认后不用新密钥重连的设备。 */
+        final Set<String> noReconnect = ConcurrentHashMap.newKeySet();
+        private final Set<String> acked = ConcurrentHashMap.newKeySet();
+        private final Map<String, String> newSecrets = new ConcurrentHashMap<>();
         private ScheduledExecutorService timer;
 
         DeviceSim(long tenantId) {
@@ -306,7 +380,73 @@ abstract class BatchExecutionSupport extends IntegrationTestBase {
             }
         }
 
+        /** 设备侧的轮换：PENDING 的按协议解出新密钥后确认 / 拒绝，ACKED 的用新密钥重连；最后处理上行总线。 */
+        private void rotationTick() {
+            if (secrets.isEmpty()) {
+                return;
+            }
+            for (Map<String, Object> r : jdbc.queryForList("select r.id, r.state, d.device_key from device_credential_rotation r "
+                    + "join device d on d.id = r.device_id where r.tenant_id = ? and r.state in ('PENDING', 'ACKED')", tenantId)) {
+                String k = (String) r.get("device_key");
+                String id = (String) r.get("id");
+                String old = secrets.get(k);
+                if (old == null) {
+                    continue;
+                }
+                if ("PENDING".equals(r.get("state"))) {
+                    if (rotSilent.contains(k) || !acked.add(id)) {
+                        continue;
+                    }
+                    int code = rotReject.getOrDefault(k, 0);
+                    String json = "{\"id\":\"" + id + "\",\"code\":" + code + (code == 0 ? "" : ",\"message\":\"设备拒绝\"") + "}";
+                    bus.publish(new RawMessage(productKey, k, MessageType.CREDENTIAL_ACK,
+                            json.getBytes(StandardCharsets.UTF_8), System.currentTimeMillis(), Map.of()));
+                } else if (!noReconnect.contains(k)) {
+                    String fresh = newSecrets.computeIfAbsent(id, i -> decryptNewSecret(old, k, i));
+                    if (fresh != null && mqttAuth.authenticate(k, k, fresh).allow()) {
+                        secrets.put(k, fresh);
+                    }
+                }
+            }
+            while (pipelineRunner.pollOnce() > 0) {
+                // 处理本轮发布的确认
+            }
+        }
+
+        /** 按 spec 4.3 只用旧明文密钥与下行条目解出新密钥（不借助平台代码）；条目还没有写入返回 null。 */
+        private String decryptNewSecret(String oldSecret, String deviceKey, String rotationId) {
+            try {
+                if (!Boolean.TRUE.equals(redis.hasKey(downProps.streamKey()))) {
+                    return null;
+                }
+                for (var rec : redis.opsForStream().range(downProps.streamKey(), Range.unbounded())) {
+                    Map<String, String> fields = new LinkedHashMap<>();
+                    rec.getValue().forEach((f, v) -> fields.put(String.valueOf(f), String.valueOf(v)));
+                    DownlinkCommand c = DownlinkCodec.fromFields(fields);
+                    if (c.kind() != DownlinkCommand.Kind.CREDENTIAL || !rotationId.equals(c.commandId())) {
+                        continue;
+                    }
+                    JsonNode body = new ObjectMapper().readTree(c.payload());
+                    String h = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                            .digest((body.get("salt").asText() + oldSecret).getBytes(StandardCharsets.UTF_8)));
+                    byte[] key = MessageDigest.getInstance("SHA-256")
+                            .digest(("conduit-credential-v1:" + h).getBytes(StandardCharsets.UTF_8));
+                    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                    cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"),
+                            new GCMParameterSpec(128, Base64.getDecoder().decode(body.get("nonce").asText())));
+                    cipher.updateAAD((deviceKey + "|" + body.get("id").asText()).getBytes(StandardCharsets.UTF_8));
+                    return new String(cipher.doFinal(Base64.getDecoder().decode(body.get("ciphertext").asText())),
+                            StandardCharsets.UTF_8);
+                }
+                return null;
+            } catch (Exception e) {
+                log.debug("device sim cannot decrypt rotation {}: {}", rotationId, e.toString());
+                return null;
+            }
+        }
+
         private void tick() {
+            rotationTick();
             for (Map<String, Object> c : jdbc.queryForList("select id, device_key from device_command "
                     + "where tenant_id = ? and status in ('PENDING', 'SENT')", tenantId)) {
                 String k = (String) c.get("device_key");

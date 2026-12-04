@@ -66,6 +66,9 @@ class BatchJobRunnerIT extends BatchExecutionSupport {
     ShadowService shadowService;
 
     @Autowired
+    dev.conduit.server.credential.CredentialRotationService rotationService;
+
+    @Autowired
     Clock clock;
 
     @Autowired
@@ -107,8 +110,8 @@ class BatchJobRunnerIT extends BatchExecutionSupport {
 
     /** 与 Spring 中的轮次相同，只是 A1 / A2 换成给定实例（用于让某个执行者的调用停住）。 */
     private BatchJobRound roundWith(CommandService commands, ShadowService shadows) {
-        return new BatchJobRound(jobMapper, itemMapper, deviceMapper, commands, shadows, presence, identity, tracker,
-                recovery, tx, clock, props);
+        return new BatchJobRound(jobMapper, itemMapper, deviceMapper, commands, shadows, rotationService, presence,
+                identity, tracker, recovery, tx, clock, props);
     }
 
     /** 反复认领直到持有给定任务（共享库里可能有更早的任务排在前面）。 */
@@ -288,6 +291,81 @@ class BatchJobRunnerIT extends BatchExecutionSupport {
         assertThat(jdbc.queryForObject("select version from device_shadow where device_id = ?", Long.class, deviceId(dk)))
                 .isEqualTo(version);
         assertCountsConsistent(desired);
+
+        // ROTATE_SECRET：轮换已建（带本任务 batch_job_id），设备记录还没有 ref_id
+        long rotSite = newSite("轮换补回站");
+        String rk = rotDevices(rotSite, 1, "rot", true).getFirst();
+        long rotate = ((Number) com.jayway.jsonpath.JsonPath.read(createAt(admin, rotSite, "ROTATE_SECRET", "{}", null)
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isCreated())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8), "$.id")).longValue();
+        strandItem(rotate, 1);
+        sim.rotSilent.add(rk); // 先不确认，确保补回的是发起时的轮换
+        var issuedRotation = TenantContext.callAs(tenant, () -> rotationService.issueForBatch(
+                new BatchContext(rotate, adminPrincipal()), rk,
+                java.time.Instant.now().plus(java.time.Duration.ofHours(1))));
+        assertThat(issuedRotation.kind()).isEqualTo(dev.conduit.server.credential.RotationOutcome.Kind.ISSUED);
+
+        drive(r, "rotation ref recovered", () -> item(rotate, rk).get("ref_id") != null);
+        assertThat(item(rotate, rk).get("ref_id")).isEqualTo(issuedRotation.rotationId());
+        sim.rotSilent.remove(rk);
+        drive(r, "rotate completed", () -> "COMPLETED".equals(state(rotate)) && count(rotate, "running_count") == 0);
+        assertThat(item(rotate, rk).get("state")).isEqualTo("SUCCEEDED");
+        // 没有第二次发起
+        assertThat(rotationsOf(rotate)).hasSize(1);
+        assertCountsConsistent(rotate);
+    }
+
+    @Test
+    void twoRunnersRotateEachDeviceOnce() throws Exception {
+        List<String> keys = rotDevices(20, "r", true);
+        long id = createJob(admin, "ROTATE_SECRET", "{}", "\"rate\":100");
+        BatchJobRunner a = runner("a");
+        BatchJobRunner b = runner("b");
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            AtomicBoolean expired = new AtomicBoolean();
+            // 执行到一半时让租约过期一次：持有者在下一次写入时发现失去租约，另一个执行者接手
+            Runnable expireHalfway = () -> {
+                if (count(id, "pending_count") < 12 && expired.compareAndSet(false, true)) {
+                    expireLease(id);
+                }
+            };
+            List<CompletableFuture<Void>> loops = List.of(a, b).stream().map(r -> CompletableFuture.runAsync(() -> {
+                try {
+                    start.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(40);
+                while (System.nanoTime() < deadline && !"COMPLETED".equals(state(id))) {
+                    r.pollOnce();
+                    r.heartbeatOnce();
+                    r.roundOnce();
+                    expireHalfway.run();
+                    try {
+                        Thread.sleep(20);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }, pool)).toList();
+            start.countDown();
+            CompletableFuture.allOf(loops.toArray(CompletableFuture[]::new)).get(60, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(state(id)).isEqualTo("COMPLETED");
+        assertThat(count(id, "succeeded_count")).isEqualTo(20);
+        // 每台设备恰好一次发起
+        for (String k : keys) {
+            assertThat(rotationsOf(id).stream().filter(x -> k.equals(x.get("device_key"))).count()).as(k).isEqualTo(1);
+        }
+        assertCountsConsistent(id);
     }
 
     @Test

@@ -10,7 +10,7 @@ import java.time.OffsetDateTime;
 /**
  * 设备执行记录（表 batch_job_item，带 tenant_id）：任务的每台目标设备一行（V0.4-A3 spec 4.2）。
  * 设备被删除时记录保留：外键只置空 {@code deviceId}，{@code deviceKey} 留作展示。
- * {@code refId} 为指令 id（INVOKE_SERVICE）或影子版本（SET_DESIRED）。
+ * {@code refId} 为指令 id（INVOKE_SERVICE）、影子版本（SET_DESIRED）或轮换 id（ROTATE_SECRET）。
  */
 @Data
 @TableName("batch_job_item")
@@ -26,6 +26,10 @@ public class BatchJobItem {
     public static final String REASON_DEVICE_DELETED = "DEVICE_DELETED";
     /** 原因码：执行身份对该设备已无 device.command。 */
     public static final String REASON_PERMISSION_REVOKED = "PERMISSION_REVOKED";
+    /** 原因码：设备已退役（V0.4-B）。 */
+    public static final String REASON_DEVICE_RETIRED = "DEVICE_RETIRED";
+    /** 原因码：ROTATE_SECRET 发起后清缓存或写下行流失败，本次轮换已作废。 */
+    public static final String REASON_DISPATCH_FAILED = "DISPATCH_FAILED";
     /** 原因码：设备已停用。 */
     public static final String REASON_DEVICE_DISABLED = "DEVICE_DISABLED";
 

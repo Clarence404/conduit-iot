@@ -538,8 +538,11 @@ class DownlinkDispatcherTest {
             if (failReads) {
                 throw new IllegalStateException("redis down");
             }
-            List<DownlinkDelivery> out = new ArrayList<>(toRead);
-            toRead.clear();
+            // 逐条取出：先复制再 clear 会丢掉两步之间测试线程新加入的条目
+            List<DownlinkDelivery> out = new ArrayList<>();
+            while (!toRead.isEmpty()) {
+                out.add(toRead.remove(0));
+            }
             return out;
         }
 
@@ -548,8 +551,11 @@ class DownlinkDispatcherTest {
             claims++;
             lastClaimIdle = minIdle;
             events.add("claim");
-            List<DownlinkDelivery> out = new ArrayList<>(toClaim);
-            toClaim.clear();
+            // 逐条取出：先复制再 clear 会丢掉两步之间测试线程新加入的条目
+            List<DownlinkDelivery> out = new ArrayList<>();
+            while (!toClaim.isEmpty()) {
+                out.add(toClaim.remove(0));
+            }
             return out;
         }
 

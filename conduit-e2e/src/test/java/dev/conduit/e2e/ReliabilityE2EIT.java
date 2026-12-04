@@ -384,7 +384,9 @@ class ReliabilityE2EIT {
                 await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(2)).untilAsserted(() ->
                         assertThat(api.credentialRotations(creds.deviceKey()).path("items").get(0).path("state")
                                 .asText()).as("state of rotation %s", rotationId).isEqualTo("COMPLETED"));
-                assertThat(d.rotationsAcked()).as("rotations the device answered").isEqualTo(1);
+                // transport 被杀后下行条目可能重投，设备按 id 重发确认：只断言恰好一个不同的轮换 id
+                assertThat(d.ackedRotationIds()).as("distinct rotations the device answered")
+                        .containsExactly(rotationId);
                 String newSecret = d.connectedSecret();
                 assertThat(newSecret).as("the device is now connecting with the rotated secret")
                         .isNotEqualTo(oldSecret);

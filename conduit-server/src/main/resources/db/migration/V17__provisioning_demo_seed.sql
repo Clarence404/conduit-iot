@@ -2,11 +2,13 @@
 -- 只在 4 个演示租户（default / huadong-power / huanan-water / xibei-energy）、存在即跳过、不覆盖人工数据。
 -- 占位哈希与 V4 的种子设备一致（全零，任何口令都不会匹配），所以已退役设备永远连不上。
 
--- 1. 每个演示租户 1 台「已退役演示设备」：产品取该租户 id 最小的产品，站点取默认站点，
+-- 1. 每个演示租户 1 台「已退役演示设备」：产品取该租户 id 最小的 V4 演示产品（按 V4 的产品 Key 识别，绝不挂到人工建的产品下），站点取默认站点，
 --    带一条 CANCELLED(RETIRED) 轮换记录，用于展示退役状态与历史。设备已存在（含人工改过）则整体跳过。
 with source as (
     select t.id as tenant_id, left('demo-retired-' || t.code, 32) as device_key,
-           (select min(p.id) from product p where p.tenant_id = t.id) as product_id,
+           (select min(p.id) from product p where p.tenant_id = t.id
+              and p.product_key in ('dejtincij1l0yqa4', 'w2fd1snbpqtlbzhr', '9jgfofkz0juzitzu', 'z60fbocjqk1cffaf',
+                                    'qd68hs6nyyvjzdlp', 'krt4olr7kdxcmn3i', 'a84uiv3uvcdrlci5', 'yl6159y2bl3xnt5y')) as product_id,
            (select s.id from site s where s.tenant_id = t.id and s.is_default) as site_id
     from tenant t
     where t.code in ('default', 'huadong-power', 'huanan-water', 'xibei-energy')

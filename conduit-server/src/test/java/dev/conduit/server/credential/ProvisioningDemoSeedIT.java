@@ -26,6 +26,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class ProvisioningDemoSeedIT extends IntegrationTestBase {
 
+    /** V4 种子产品的 Key（与 V17 识别演示产品的方式一致）。 */
+    private static final String DEMO_PRODUCT_KEYS = "'dejtincij1l0yqa4','w2fd1snbpqtlbzhr','9jgfofkz0juzitzu',"
+            + "'z60fbocjqk1cffaf','qd68hs6nyyvjzdlp','krt4olr7kdxcmn3i','a84uiv3uvcdrlci5','yl6159y2bl3xnt5y'";
     private static final String JOB_NAME = "逆变器季度轮换密钥";
     private static final List<String> DEMO_TENANTS = List.of("default", "huadong-power", "huanan-water", "xibei-energy");
 
@@ -45,8 +48,8 @@ class ProvisioningDemoSeedIT extends IntegrationTestBase {
             assertThat(device.get("secret_salt")).isEqualTo("0".repeat(32));
             assertThat(jdbc.queryForObject("select s.is_default from site s where s.id = ?", Boolean.class,
                     device.get("site_id"))).isTrue();
-            long minProduct = jdbc.queryForObject("select min(id) from product where tenant_id = ?", Long.class,
-                    device.get("tenant_id"));
+            long minProduct = jdbc.queryForObject("select min(id) from product where tenant_id = ? and product_key in ("
+                    + DEMO_PRODUCT_KEYS + ")", Long.class, device.get("tenant_id"));
             assertThat(((Number) device.get("product_id")).longValue()).isEqualTo(minProduct);
 
             List<Map<String, Object>> rotations = jdbc.queryForList(
@@ -81,7 +84,8 @@ class ProvisioningDemoSeedIT extends IntegrationTestBase {
                 "select device_key, seq, state, reason, ref_id from batch_job_item where job_id = ? order by seq", id);
         List<String> firstFive = jdbc.queryForList("""
                 select d.device_key from device d join product p on p.id = d.product_id join tenant t on t.id = d.tenant_id
-                where t.code = 'xibei-energy' and p.name = '光伏逆变器' order by d.device_key limit 5
+                where t.code = 'xibei-energy' and p.name = '光伏逆变器' and d.status <> 'RETIRED'
+                order by d.device_key limit 5
                 """, String.class);
         assertThat(items).extracting(r -> r.get("device_key")).containsExactlyElementsOf(firstFive);
         assertThat(items).extracting(r -> r.get("state")).filteredOn("SUCCEEDED"::equals).hasSize(4);
@@ -141,5 +145,15 @@ class ProvisioningDemoSeedIT extends IntegrationTestBase {
         List<String> columns = JsonPath.read(body, "$.errors[*].column");
         assertThat(rows).containsExactly(8);
         assertThat(columns).containsExactly("assetCode");
+    }
+
+    @Test
+    void retiredDeviceNeverAttachesToManuallyCreatedProducts() {
+        for (String code : DEMO_TENANTS) {
+            assertThat(jdbc.queryForObject("""
+                    select p.product_key in (%s) from device d join product p on p.id = d.product_id
+                    where d.device_key = ?
+                    """.formatted(DEMO_PRODUCT_KEYS), Boolean.class, "demo-retired-" + code)).isTrue();
+        }
     }
 }

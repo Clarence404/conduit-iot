@@ -46,8 +46,8 @@ final class CredentialE2eDevice implements AutoCloseable {
     private volatile String lastUsed;
     /** 最近一次成功连接使用的口令。 */
     private volatile String connectedSecret;
-    /** 已发出确认（code = 0）的轮换次数。 */
-    private volatile int rotationsAcked;
+    /** 已发出确认的不同轮换 id（transport 重投时同一 id 会被重复确认，只算一次）。 */
+    private final java.util.Set<String> ackedRotationIds = ConcurrentHashMap.newKeySet();
 
     CredentialE2eDevice(String host, int port, DeviceCredentials credentials) {
         this.host = host;
@@ -72,9 +72,9 @@ final class CredentialE2eDevice implements AutoCloseable {
         return connectedSecret;
     }
 
-    /** 已发出确认的轮换次数。 */
-    int rotationsAcked() {
-        return rotationsAcked;
+    /** 已发出确认的不同轮换 id（重发同一 id 的确认不重复计）。 */
+    java.util.Set<String> ackedRotationIds() {
+        return java.util.Set.copyOf(ackedRotationIds);
     }
 
     /** 当前是否连着。 */
@@ -162,6 +162,7 @@ final class CredentialE2eDevice implements AutoCloseable {
 
     /** 收到轮换报文：解密保存、回确认；确认发出后断开，由上报循环按新口令重连。 */
     private void onCredential(Mqtt5AsyncClient connection, byte[] payload) {
+        String rotationId = rotationIdOf(payload);
         responder.handle(payload, System.currentTimeMillis()).ifPresent(ack -> {
             log.info("Device {} answers a credential rotation", deviceKey());
             connection.publishWith()
@@ -171,12 +172,24 @@ final class CredentialE2eDevice implements AutoCloseable {
                             log.warn("Device {} credential ack failed: {}", deviceKey(), error.toString());
                             return;
                         }
-                        rotationsAcked++;
+                        if (rotationId != null) {
+                            ackedRotationIds.add(rotationId);
+                        }
                         if (responder.shouldSwitch(lastUsed, System.currentTimeMillis())) {
                             connection.disconnect();
                         }
                     });
         });
+    }
+
+    /** 报文里的轮换 id；解析不了为 null。 */
+    private static String rotationIdOf(byte[] payload) {
+        try {
+            String id = new com.fasterxml.jackson.databind.ObjectMapper().readTree(payload).path("id").asText("");
+            return id.isEmpty() ? null : id;
+        } catch (java.io.IOException | RuntimeException e) {
+            return null;
+        }
     }
 
     private void dropConnection() {

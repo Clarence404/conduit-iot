@@ -58,6 +58,22 @@ class PermissionGateFilterTest {
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/retire",false)).isEqualTo("device.manage");
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/reset-secret",false)).isEqualTo("device.secret.rotate");
     }
+    @Test void deviceKeyEqualToRouteWordIsStillTheDeviceResource() {
+        for(String key:List.of("latest","history","shadow","commands","reset-secret","retire","assignment")) {
+            String path="/api/v1/devices/"+key;
+            assertThat(PermissionGateFilter.permission(path,true)).as("GET "+key).isEqualTo("device.read");
+            assertThat(PermissionGateFilter.permission(path,false)).as("PUT/DELETE "+key).isEqualTo("device.manage");
+            // 真实子资源路径照旧
+            assertThat(PermissionGateFilter.permission(path+"/latest",true)).isEqualTo("telemetry.latest.read");
+            assertThat(PermissionGateFilter.permission(path+"/history",true)).isEqualTo("telemetry.history.read");
+            assertThat(PermissionGateFilter.permission(path+"/reset-secret",false)).isEqualTo("device.secret.rotate");
+            assertThat(PermissionGateFilter.permission(path+"/retire",false)).isEqualTo("device.manage");
+            assertThat(PermissionGateFilter.permission(path+"/commands",false)).isEqualTo("device.command");
+            assertThat(PermissionGateFilter.permission(path+"/commands/c-1",true)).isEqualTo("device.read");
+            assertThat(PermissionGateFilter.permission(path+"/shadow/desired",false)).isEqualTo("device.command");
+            assertThat(PermissionGateFilter.permission(path+"/assignment",false)).isEqualTo("device.manage");
+        }
+    }
     @Test void commandPathsMapToCommandAndReadPermissions() {
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/commands",false)).isEqualTo("device.command");
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/commands",true)).isEqualTo("device.read");

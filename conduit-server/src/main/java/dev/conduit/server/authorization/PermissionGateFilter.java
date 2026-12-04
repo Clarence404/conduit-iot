@@ -56,15 +56,22 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.matches("/api/v1/projects/[^/]+/members(?:/.*)?")) return "project.member.manage";
         if(path.startsWith("/api/v1/users")) return path.endsWith("/bindings") ? "role.manage" : read ? "member.read" : "member.manage";
         if(path.startsWith("/api/v1/devices/")) {
-            // 设备指令：下发需要 device.command，查询指令记录与设备详情同为 device.read
-            if(path.endsWith("/commands") || path.contains("/commands/")) return read ? "device.read" : "device.command";
-            // 设备影子：读影子 device.read（上报值另在服务内按 telemetry.latest.read 判断），修改期望值与重新下发 device.command
-            if(path.endsWith("/shadow") || path.contains("/shadow/")) return read ? "device.read" : "device.command";
-            if(path.endsWith("/latest")) return "telemetry.latest.read";
-            if(path.endsWith("/history")) return "telemetry.history.read";
-            if(path.endsWith("/reset-secret")) return "device.secret.rotate";
-            // 退役（不可逆）按设备管理权限
-            if(path.endsWith("/retire")) return "device.manage";
+            // 按路径段判定子资源：/api/v1/devices/{key}/{sub}...，key 是第 5 段，子资源名只认第 6 段。
+            // 不能用 endsWith：自定义设备 Key 可以恰好等于路由词（如 latest），否则对设备本身的 PUT/DELETE 会被当成读子资源放行。
+            String[] seg=path.split("/");
+            if(seg.length>=6) {
+                switch(seg[5]) {
+                    // 设备指令：下发需要 device.command，查询指令记录与设备详情同为 device.read（含 /commands/{id}）
+                    case "commands", "shadow" -> { return read ? "device.read" : "device.command"; }
+                    // 设备影子：读 device.read（上报值另在服务内按 telemetry.latest.read 判断），修改期望值与重新下发 device.command
+                    case "latest" -> { if(seg.length==6) return "telemetry.latest.read"; }
+                    case "history" -> { if(seg.length==6) return "telemetry.history.read"; }
+                    case "reset-secret" -> { if(seg.length==6) return "device.secret.rotate"; }
+                    // 退役（不可逆）按设备管理权限
+                    case "retire" -> { if(seg.length==6) return "device.manage"; }
+                    default -> { }
+                }
+            }
         }
         // 设备 CSV 批量导入：device.manage，目标站点范围在服务内逐行判断
         if(path.equals("/api/v1/device-imports")) return "device.manage";

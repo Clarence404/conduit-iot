@@ -95,7 +95,7 @@ public final class DeviceCsvParser {
                     .onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT)
                     .decode(ByteBuffer.wrap(content)).toString();
-            return text.startsWith("﻿") ? text.substring(1) : text;
+            return !text.isEmpty() && text.charAt(0) == '\uFEFF' ? text.substring(1) : text;
         } catch (CharacterCodingException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "文件不是合法的 UTF-8 编码，请另存为 UTF-8 的 CSV", "INVALID_CSV");
         }

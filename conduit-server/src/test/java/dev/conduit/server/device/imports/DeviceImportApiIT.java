@@ -187,6 +187,21 @@ class DeviceImportApiIT extends IntegrationTestBase {
     }
 
     @Test
+    void controlCharactersInNameAreRowErrors() throws Exception {
+        upload("name
+\"坏" + (char) 0 + "名\"
+正常
+", true).andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(1))
+                .andExpect(jsonPath("$.errors[0].row").value(2))
+                .andExpect(jsonPath("$.errors[0].column").value("name"));
+        upload("name
+\"坏" + (char) 0 + "名\"
+", false).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("IMPORT_INVALID"));
+    }
+
+    @Test
     void commitWithErrorCreatesNothing() throws Exception {
         String csv = "name,siteCode\n合格设备,\n站点不存在,no-such-site\n";
 

@@ -210,6 +210,9 @@ public class DeviceImportService {
                 errors.add(new RowError(r.line(), "name", "名称不能为空"));
             } else if (name.length() > MAX_NAME) {
                 errors.add(new RowError(r.line(), "name", "名称不能超过 " + MAX_NAME + " 个字符"));
+            } else if (name.chars().anyMatch(Character::isISOControl)) {
+                // NUL 等控制字符 PostgreSQL 拒绝存储（22021），提交时会变成没有行号的 409，所以在校验阶段就报行错误
+                errors.add(new RowError(r.line(), "name", "名称不能包含控制字符"));
             }
             Site site = siteCode.isEmpty() ? defaultSite : siteByCode.get(siteCode);
             if (site == null) {

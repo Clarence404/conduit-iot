@@ -137,7 +137,7 @@ class AuthorizationIT extends IntegrationTestBase {
         mappings.getHandlerMethods().keySet().stream().flatMap(m->m.getPatternValues().stream())
                 .filter(p->p.startsWith("/api/v1/"))
                 .filter(p->!p.startsWith("/api/v1/auth/") && !p.equals("/api/v1/me") && !p.startsWith("/api/v1/me/") && !p.startsWith("/api/v1/platform/")
-                        && !p.startsWith("/api/v1/ota/download/"))
+                        && !p.equals("/api/v1/ota/download/{id}"))
                 .forEach(p->{assertThat(PermissionGateFilter.permission(p,true)).as(p).isIn(PermissionCatalog.ALL);
                     assertThat(PermissionGateFilter.permission(p,false)).as(p).isIn(PermissionCatalog.ALL);});
     }

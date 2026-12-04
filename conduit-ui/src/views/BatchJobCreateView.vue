@@ -4,7 +4,7 @@
  * 1. 选设备：产品 → 范围（全部 / 项目 / 站点 / 资产），实时调用预览显示「将对 N 台设备执行」与前 20 台；预览失败按错误码显示中文并阻止下一步。
  * 2. 设内容：类型四选一。设期望值：勾选可写属性并填值（批量不提供清除）；调用服务：选服务并按参数定义填写；取值控件复用 ParamField。
  *    批量轮换密钥（V0.4-B）：没有内容表单，只显示协议要求提示。批量升级固件（V0.4-C）：选本产品的固件包（版本、大小、上传时间）
- *    与单台有效期，载荷 {packageId, timeoutMinutes}。类型决定圈选用哪个权限点，所以预览请求带上类型，换类型时重新预览。
+ *    与单台有效期，载荷 {packageId, timeoutMinutes}；固件包只在选了该类型时加载，失败显示错误与「重试」，不影响其他类型。类型决定圈选用哪个权限点，所以预览请求带上类型，换类型时重新预览。
  * 3. 执行方式：速率、灰度首批（不灰度 / 5 % / 10 % / 自定义台数，按比例换算为台数后提交）、失败率阈值、截止时间、任务名称；
  *    「开始执行」前弹确认框列出要点，创建成功后进入任务详情，失败按错误码显示中文。
  * 带 ?fromJobId= 进入时以该任务的失败与结果未知设备为目标，并复制其类型、载荷与参数预填；带 ?productKey= 预选产品
@@ -150,8 +150,13 @@ const serviceId = ref('')
 const serviceVals = ref<Record<string, unknown>>({})
 const modelLoading = ref(false)
 const modelSeq = createRequestSeq()
-/** 批量升级固件：本产品的固件包、所选包与单台有效期（分钟） */
+/** 批量升级固件：本产品的固件包、所选包与单台有效期（分钟）。固件包只在选了该类型时单独加载，失败不影响其他三种类型 */
 const packages = ref<FirmwarePackageView[]>([])
+const packagesLoading = ref(false)
+/** 固件包已为当前产品加载成功（换产品后重置），避免切换类型时重复请求 */
+const packagesLoadedFor = ref('')
+const packagesError = ref('')
+const packageSeq = createRequestSeq()
 const packageId = ref<number | null>(null)
 const upgradeTimeout = ref(UPGRADE_TIMEOUT_DEFAULT)
 /** 向导里列出的固件包数（接口单页上限） */
@@ -212,28 +217,21 @@ const contentText = computed(() => {
 })
 
 /**
- * 加载产品的可写属性、服务与固件包，换产品时重置内容；迟到的旧产品响应被丢弃。
- * 默认选中第一个服务；来源任务带来的服务与参数已写入时保留；来源任务的固件包已不存在时清空所选包。
+ * 加载产品的可写属性与服务，换产品时重置内容；迟到的旧产品响应被丢弃。
+ * 默认选中第一个服务；来源任务带来的服务与参数已写入时保留。
  */
 async function loadModel() {
   const key = productKey.value
   properties.value = []
   services.value = []
-  packages.value = []
   if (!key) return
   const id = modelSeq.next()
   modelLoading.value = true
   try {
-    const [props, svcs, pkgs] = await Promise.all([
-      thingModelApi.list(key),
-      serviceApi.list(key),
-      firmwareApi.list(key, 1, PACKAGE_PAGE),
-    ])
+    const [props, svcs] = await Promise.all([thingModelApi.list(key), serviceApi.list(key)])
     if (!modelSeq.isLatest(id)) return
     properties.value = props.filter((p) => p.writable)
     services.value = svcs
-    packages.value = pkgs.items
-    if (!pkgs.items.some((p) => p.id === packageId.value)) packageId.value = null
     pruneDropped()
     if (!svcs.some((s) => s.identifier === serviceId.value)) {
       serviceId.value = svcs[0]?.identifier ?? ''
@@ -244,6 +242,40 @@ async function loadModel() {
   } finally {
     if (modelSeq.isLatest(id)) modelLoading.value = false
   }
+}
+
+/**
+ * 加载本产品的固件包（只在类型为「批量升级固件」时调用，同一产品成功后不再重复请求；retry 为 true 时强制重新加载）。
+ * 失败时在内容区显示错误与「重试」，不影响其他类型；迟到的旧响应被丢弃；来源任务的固件包已不存在时清空所选包。
+ */
+async function loadPackages(retry = false) {
+  const key = productKey.value
+  if (!key || jobType.value !== 'UPGRADE_FIRMWARE') return
+  if (!retry && (packagesLoadedFor.value === key || packagesError.value || packagesLoading.value)) return
+  const id = packageSeq.next()
+  packagesLoading.value = true
+  packagesError.value = ''
+  try {
+    const page = await firmwareApi.list(key, 1, PACKAGE_PAGE)
+    if (!packageSeq.isLatest(id)) return
+    packages.value = page.items
+    packagesLoadedFor.value = key
+    if (!page.items.some((p) => p.id === packageId.value)) packageId.value = null
+  } catch (e) {
+    if (packageSeq.isLatest(id)) packagesError.value = problemMessage(e)
+  } finally {
+    if (packageSeq.isLatest(id)) packagesLoading.value = false
+  }
+}
+
+/** 换产品时清空固件包（作废在途请求），当前为升级类型则重新加载 */
+function resetPackages() {
+  packageSeq.next()
+  packages.value = []
+  packagesLoadedFor.value = ''
+  packagesError.value = ''
+  packagesLoading.value = false
+  void loadPackages()
 }
 
 /**
@@ -394,7 +426,11 @@ function applyFromJob(source: BatchJobView) {
 }
 
 watch([productKey, jobType, () => JSON.stringify(target.value)], () => void runPreview())
-watch(productKey, () => void loadModel())
+watch(productKey, () => {
+  void loadModel()
+  resetPackages()
+})
+watch(jobType, () => void loadPackages())
 
 onMounted(async () => {
   if (!allowed.value) return
@@ -566,7 +602,19 @@ defineExpose({
                 <p class="rotate-line">平台向每台设备下发升级通知，设备经 HTTP 下载、校验后安装，重启后上报新版本即为成功。</p>
                 <p class="rotate-line">已是目标版本的设备跳过；2 分钟内没有响应的设备计为失败；离线设备等上线后再升级，到截止仍离线的跳过。</p>
               </el-alert>
-              <el-empty v-if="!modelLoading && packages.length === 0" description="该产品还没有固件包，请先在产品详情「固件」标签上传" :image-size="64" />
+              <el-alert
+                v-if="packagesError"
+                data-test="packages-error"
+                type="error"
+                show-icon
+                :closable="false"
+                :title="`固件包加载失败：${packagesError}`"
+                class="alert"
+              >
+                <el-button data-test="packages-retry" size="small" @click="loadPackages(true)">重试</el-button>
+              </el-alert>
+              <el-skeleton v-else-if="packagesLoading && packages.length === 0" :rows="2" animated />
+              <el-empty v-else-if="packages.length === 0" description="该产品还没有固件包，请先在产品详情「固件」标签上传" :image-size="64" />
               <template v-else>
                 <el-form-item label="固件包" required>
                   <el-radio-group v-model="packageId" class="package-list">

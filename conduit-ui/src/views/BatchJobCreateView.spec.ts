@@ -364,6 +364,38 @@ describe('BatchJobCreateView', () => {
     )
   })
 
+  it('loads firmware packages only for the firmware type, so a package-list failure leaves the other types usable (V0.4-C)', async () => {
+    vi.mocked(firmwareApi.list).mockRejectedValue(apiError(503, 'SERVICE_UNAVAILABLE', 'x'))
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    expect(firmwareApi.list).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-test="prop-powerLimit"]').exists()).toBe(true)
+    vm.jobType = 'INVOKE_SERVICE'
+    await settle()
+    expect(vm.serviceId).toBe('setValve')
+    expect(wrapper.find('[data-test="param-open"]').exists()).toBe(true)
+
+    await wrapper.find('[data-test="type-upgrade"]').trigger('click')
+    await settle()
+    expect(firmwareApi.list).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-test="packages-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="next"]').attributes('disabled')).toBeDefined()
+
+    vm.jobType = 'SET_DESIRED'
+    await settle()
+    expect(wrapper.find('[data-test="prop-powerLimit"]').exists()).toBe(true)
+
+    vi.mocked(firmwareApi.list).mockResolvedValue({ items: [{ id: 2, version: '1.1.0', fileName: 'inv-1.1.0.bin', size: 262144, sha256: 'a'.repeat(64), sign: null, signAlg: null, description: null, createdByName: 'admin', createdAt: '2026-12-04T08:00:00Z' }], total: 1, page: 1, size: 100 })
+    vm.jobType = 'UPGRADE_FIRMWARE'
+    await settle()
+    expect(wrapper.find('[data-test="packages-error"]').exists()).toBe(true)
+    await wrapper.find('[data-test="packages-retry"]').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-test="packages-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="package-2"]').exists()).toBe(true)
+  })
+
   it('shows no wizard to users without manage permission', async () => {
     const { wrapper } = await mountView('/batch-jobs/new', 'TENANT_VIEWER')
     expect(wrapper.find('[data-test="no-permission"]').exists()).toBe(true)

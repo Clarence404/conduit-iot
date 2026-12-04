@@ -606,7 +606,7 @@
 - CSV（自写解析器）：UTF-8 可带 BOM，RFC 4180，空行跳过；表头不区分大小写，列 `name`（必填，≤ 128）/ `siteCode`（空 = 默认站点）/ `assetCode`（须属于该站点）/ `deviceKey`（空 = 平台生成）。未知列 400 `UNKNOWN_COLUMN`（拼错的列会被静默丢掉）、缺 `name` 400 `MISSING_COLUMN`、数据行 1～1000（`TOO_MANY_ROWS` / `EMPTY_FILE`）、非法 UTF-8 或结构错误 `INVALID_CSV`（带行号）、超限 `FILE_TOO_LARGE`；名称含控制字符是行错误。
 - 全部行校验完才返回 `{total, valid, errors:[{row, column, message}], preview}`（行号按文件行，表头为第 1 行，预览前 20 行）。提交时有任一行错误整批不建（400 `IMPORT_INVALID`，带同样的行错误）；否则一个事务创建，201 带每台的明文密钥，只出现这一次。提交时撞唯一约束整批回滚，409 `DEVICE_KEY_CONFLICT`。
 - 跨租户占用在校验阶段查（预览与提交都做，提交时在事务外）：`tenant.system.DeviceKeyLookupMapper` 经 `callAsSystem("device-import-key-check")`，只报「设备 Key 已被占用」、不透露租户；提交事务已绑定租户、不能进系统模式，事务内只复查保留表与本租户，其余靠唯一约束。
-- 上传上限：Spring multipart 2 MB、web 镜像 nginx 对该路径 `client_max_body_size 2m`，比业务上限大一档，超限由 server 返回中文 400 而不是网关 413。一次导入记一行 INFO（产品、条数、操作人），不记密钥与行内容。
+- 上传上限：业务上限 1 MiB；Spring multipart 全局 65MB / 66MB（V0.4-C 为固件上传放大，见「OTA 固件升级」）；web 镜像 nginx 对该路径 `client_max_body_size 2m`，比业务上限大一档，1 MiB～2 MB 由 server 返回中文 400 `FILE_TOO_LARGE` 而不是网关 413。一次导入记一行 INFO（产品、条数、操作人），不记密钥与行内容。
 - 界面：设备列表「批量导入」（`device.manage`）→ 选产品、下载模板（表头 + 两行中文示例）、选文件自动预览 →「导入 N 台」；成功后浏览器自动下载 `设备密钥-<产品名>-<yyyyMMddHHmmss>.csv`（`utils/keysCsv`：BOM、CRLF、RFC 4180，以 `=` `+` `-` `@` 制表符、回车开头的单元格前加单引号防公式注入），可「再次下载」，关闭前确认「密钥只显示这一次，关闭后无法再查看」。CSV 只在浏览器内生成。
 
 *deviceKey 规则*
@@ -813,7 +813,7 @@
 *`deploy/standalone`*
 - 以 `extends` 引用 dev 的服务；其 `.env` 含 dev 的全部必填变量，`CONDUIT_AUTH_URL=http://conduit-server:8080`。
 - 应用服务：conduit-server、两个同时工作的 transport（服务名 `conduit-transport` / `conduit-transport-2`，YAML 锚点复用，共享身份池 `TRANSPORT_POOL_SIZE`）、conduit-web、模拟器、Mailpit。
-- OTA（V0.4-C）：`.env` 的 `CONDUIT_OTA_DOWNLOAD_BASE_URL` 为设备能访问的 web 入口（编排中未单独设置时取 `CONDUIT_PUBLIC_URL`，分布式部署取 VIP 上的 web 端口；显式设为空则发起升级 503 `OTA_NOT_CONFIGURED`）；模拟器 `SIM_OTA_URL_BASE=http://conduit-web` 在容器网络内下载、`SIM_FIRMWARE_VERSION` 为初始版本。
+- OTA（V0.4-C）：`.env` 的 `CONDUIT_OTA_DOWNLOAD_BASE_URL` 为设备能访问的 web 入口（编排中未单独设置时取 `CONDUIT_PUBLIC_URL`；显式设为空则发起升级 503 `OTA_NOT_CONFIGURED`）；模拟器 `SIM_OTA_URL_BASE=http://conduit-web` 在容器网络内下载、`SIM_FIRMWARE_VERSION` 为初始版本。
 - Java 服务设容器内存上限：server 1500m、transport 512m、simulator 384m；InfluxDB 4g（`INFLUX_MEM_LIMIT`，dev 编排缺省仍为 2g）。InfluxDB 写缓冲超过内存上限一半即强制快照、期间写入超时，2g 时 2.5 万台断网补传积压 60～90 万条并丢数（2026-12-02 实测）。
 
 *镜像*
@@ -838,6 +838,7 @@
 - EMQX：静态发现三节点，节点名 `emqx@<节点地址>`；集群端口 4370（Erlang 分布式）与 5369（RPC）固定，只能对三台开放。**EMQX 5.10.5 的社区许可写明多节点集群需要商业许可**（技术上能组网）；项目不处理，由使用者自行购买，不需要时可只用单节点（2026-12-03 所有者决定）。
 - PostgreSQL：Patroni 4.1.5 + etcd 3.5，同步复制（非 strict）；pg_rewind 沿用超级用户，`remove_data_directory_on_rewind_failure` / `_on_diverged_timelines` 开启，旧主库恢复后自动 rewind 或重新克隆加入。应用用 JDBC 多主机地址 `targetServerType=primary`，并带 `connectTimeout=3&socketTimeout=60&tcpKeepAlive=true`（`socketTimeout` 也作用于启动时的 Flyway，大迁移前需临时调大）。
 - Redis：一主两从、三哨兵 quorum 2，`min-replicas-to-write 1`（无可用从库时拒绝一切写入）、`appendfsync always`、复制积压 512mb、从库输出缓冲 `1gb 512mb 120`；应用经哨兵连接，`CONDUIT_BUS_REPLICA_ACKS=1`、`CONDUIT_REDIS_DEAD_PEER_TIMEOUT=10s`、连接超时 3s。Redis、哨兵、etcd 无口令无 TLS，安全依赖主机防火墙（放行清单见包 README）。
+- OTA（V0.4-C）：`CONDUIT_OTA_DOWNLOAD_BASE_URL` 未单独设置时取 VIP 上的 web 端口（`http://<VIP>:<DIST_WEB_PORT>`），任一台 server 都能从 PostgreSQL 读出固件。
 - 状态脚本 `check.py`（只读）、静态校验 `tests/render-configs.sh`。
 
 *容器名（`container_name`）*

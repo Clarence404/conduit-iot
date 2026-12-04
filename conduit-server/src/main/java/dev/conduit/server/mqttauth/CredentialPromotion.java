@@ -22,7 +22,7 @@ import java.time.OffsetDateTime;
 /**
  * 待生效密钥提升（V0.4-B 在线轮换的完成点）：设备第一次用待生效密钥通过鉴权时，把它写为当前密钥、轮换记为 COMPLETED。
  * <p>身份缓存只是「可能匹配」的提示，<b>从不仅凭缓存放行</b>：在 {@code callAsSystem("credential-promote")} 的事务中
- * 按可信 tenant_id + deviceKey 锁设备行，复核轮换 id 与库中待生效哈希；缓存过时（轮换已取消 / 取代 / 过期，或别的连接
+ * 按可信 tenant_id + deviceKey 锁设备行，复核轮换 id、库中待生效哈希与轮换未过期（{@code expires_at > now}，过期未清扫的待生效密钥等同错误口令）；缓存过时（轮换已取消 / 取代 / 过期，或别的连接
  * 刚提升）时按库中当前密钥重新判断。锁顺序设备行 → 轮换行。提交后清身份缓存，使下一次鉴权按新状态判断。
  * 数据库不可用时拒绝本次连接（设备按协议回退旧密钥，稍后再试），不在无法确认的情况下放行。
  */
@@ -110,8 +110,8 @@ public class CredentialPromotion {
                 log.info("设备密钥轮换完成: rotation={}, device={}", rotationId, cached.deviceKey());
                 return Result.PROMOTED;
             }
-            // 轮换记录已不在进行中而设备行仍有待生效列（数据不一致）：不提升，按当前密钥判断
-            log.warn("Rotation {} of device {} is not active although its pending secret is set, not promoting",
+            // 轮换已不在进行中或已过期（清扫尚未处理）而设备行仍有待生效列：不提升，按当前密钥判断
+            log.warn("Rotation {} of device {} is not active or expired although its pending secret is set, not promoting",
                     rotationId, cached.deviceKey());
         }
         if (hasher.matches(password, row.secretSalt(), row.secretHash())) {

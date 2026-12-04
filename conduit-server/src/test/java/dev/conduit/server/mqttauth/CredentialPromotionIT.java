@@ -184,6 +184,25 @@ class CredentialPromotionIT extends IntegrationTestBase {
     }
 
     @Test
+    void expiredPendingSecretNotPromotedBeforeSweep() {
+        TestDevice device = createDevice(defaultTenantId(), "ENABLED");
+        Rotation r = startRotation(device, "ACKED");
+        // 轮换已过期但清扫尚未处理：待生效密钥仍在设备行上
+        jdbc.update("update device_credential_rotation set expires_at = now() - interval '1 second' where id = ?",
+                r.id());
+        double wrongBefore = count("deny", "wrong_secret");
+
+        assertThat(connect(device, r.secret())).isFalse();
+
+        assertThat(count("deny", "wrong_secret") - wrongBefore).isEqualTo(1);
+        assertThat(rotationRow(r.id())).containsEntry("state", "ACKED");
+        assertThat(deviceRow(device).get("pending_rotation_id")).isEqualTo(r.id());
+        assertThat(deviceRow(device).get("secret_hash")).isNotEqualTo(secretHasher.hash(r.secret(), r.salt()));
+        // 当前密钥照常可用
+        assertThat(connect(device, device.secret())).isTrue();
+    }
+
+    @Test
     void neverAllowsOnCacheAlone() {
         // 情形一：库里根本没有待生效密钥，缓存却声称有
         TestDevice device = createDevice(defaultTenantId(), "ENABLED");

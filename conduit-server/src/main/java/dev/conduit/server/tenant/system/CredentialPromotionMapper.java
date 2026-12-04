@@ -38,16 +38,17 @@ public interface CredentialPromotionMapper {
     LockedDevice lockDevice(@Param("tenantId") long tenantId, @Param("deviceKey") String deviceKey);
 
     /**
-     * 把进行中（PENDING / ACKED）的轮换记为 COMPLETED。
+     * 把进行中（PENDING / ACKED）且未过期（{@code expires_at > at}）的轮换记为 COMPLETED；
+     * 过期但尚未被清扫的轮换不能完成，待生效密钥按错误口令处理。
      *
-     * @return 更新行数；0 表示该轮换已不在进行中
+     * @return 更新行数；0 表示该轮换已不在进行中或已过期
      */
     @InterceptorIgnore(tenantLine = "true")
     @Update("""
             update device_credential_rotation
                set state = 'COMPLETED', completed_at = #{at}
              where id = #{rotationId} and tenant_id = #{tenantId} and device_id = #{deviceId}
-               and state in ('PENDING', 'ACKED')
+               and state in ('PENDING', 'ACKED') and expires_at > #{at}
             """)
     int completeRotation(@Param("tenantId") long tenantId, @Param("deviceId") long deviceId,
                          @Param("rotationId") String rotationId, @Param("at") OffsetDateTime at);

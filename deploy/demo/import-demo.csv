@@ -1,0 +1,11 @@
+name,siteCode,assetCode,deviceKey
+东区1号阵列 逆变器01,demo-site-1,demo-site-1-main,xb-imp-001
+东区1号阵列 逆变器02,demo-site-1,demo-site-1-main,xb-imp-002
+东区2号阵列 逆变器01,demo-site-1,demo-site-1-main,xb-imp-003
+西区1号阵列 逆变器01,demo-site-2,demo-site-2-main,xb-imp-004
+西区1号阵列 逆变器02,demo-site-2,demo-site-2-main,xb-imp-005
+西区2号阵列 逆变器01,demo-site-2,demo-site-2-main,xb-imp-006
+戈壁一区 逆变器01（资产编码故意填错）,demo-site-3,demo-site-1-main,xb-imp-007
+戈壁一区 逆变器02,demo-site-3,demo-site-3-main,xb-imp-008
+戈壁二区 逆变器01,demo-site-4,demo-site-4-main,xb-imp-009
+戈壁二区 逆变器02,demo-site-4,,xb-imp-010

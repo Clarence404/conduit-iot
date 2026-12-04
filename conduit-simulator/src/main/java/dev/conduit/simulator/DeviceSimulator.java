@@ -2,7 +2,12 @@ package dev.conduit.simulator;
 
 import com.hivemq.client.mqtt.MqttClient;
 import com.hivemq.client.mqtt.datatypes.MqttQos;
+import com.hivemq.client.mqtt.lifecycle.MqttDisconnectSource;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
+import com.hivemq.client.mqtt.mqtt5.exceptions.Mqtt5ConnAckException;
+import com.hivemq.client.mqtt.mqtt5.lifecycle.Mqtt5ClientDisconnectedContext;
+import com.hivemq.client.mqtt.mqtt5.lifecycle.Mqtt5ClientReconnector;
+import com.hivemq.client.mqtt.mqtt5.message.connect.connack.Mqtt5ConnAck;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5PublishResult;
 import com.hivemq.client.mqtt.mqtt5.message.publish.puback.Mqtt5PubAck;
 import com.hivemq.client.mqtt.mqtt5.message.subscribe.suback.Mqtt5SubAck;
@@ -52,6 +57,9 @@ public class DeviceSimulator {
     /** 间歇在线设备此刻是否应在线；测试可替换为更短的作息。 */
     private java.util.function.BiPredicate<String, Long> onlinePolicy = IntermittentSchedule::online;
     private long intermittentCheckMillis = 5_000;
+    /** 新密钥被拒后再次尝试的间隔（协议规定 60 秒），与对账新旧密钥的检查间隔；测试可缩短。 */
+    private long credentialRetryMillis = CredentialResponder.DEFAULT_RETRY_MILLIS;
+    private long credentialCheckMillis = 5_000;
 
     public DeviceSimulator(String host, int port, Duration interval, int messagesPerDevice) {
         this(host, port, interval, messagesPerDevice, DEFAULT_COMPLETION_TIMEOUT, PayloadFormat.STANDARD, false);
@@ -108,6 +116,13 @@ public class DeviceSimulator {
         return this;
     }
 
+    /** 替换新密钥被拒后的重试间隔与检查间隔（测试用）。 */
+    DeviceSimulator withCredentialRetry(long retryMillis, long checkMillis) {
+        this.credentialRetryMillis = retryMillis;
+        this.credentialCheckMillis = checkMillis;
+        return this;
+    }
+
     /** 替换连接重试策略（测试用较短的间隔与次数）。 */
     DeviceSimulator withConnectRetry(ConnectRetry retry) {
         this.connectRetry = retry;
@@ -144,6 +159,7 @@ public class DeviceSimulator {
         try {
             List<Mqtt5AsyncClient> clients = new ArrayList<>();
             List<PendingReportQueue> queues = new ArrayList<>();
+            List<CredentialHandler> credentialHandlers = new ArrayList<>();
             // 「间歇在线」设备离线期间为 true：不产生新数据、不重发
             List<AtomicBoolean> offline = new ArrayList<>();
             for (SimulatedDevice device : devices) {
@@ -153,7 +169,12 @@ public class DeviceSimulator {
                 queues.add(queue);
                 CommandResponder responder = new CommandResponder(java.time.Clock.systemUTC(), new java.util.Random());
                 ShadowResponder shadow = new ShadowResponder(new java.util.Random());
-                clients.add(connect(device.credentials(), connected, scheduler, device, responder, shadow, id -> {
+                CredentialHandler credential = new CredentialHandler(scheduler, device,
+                        new CredentialResponder(device.credentials().deviceKey(), device.credentials().secret(),
+                                device.rejectsRotation(), new java.util.Random(), credentialRetryMillis));
+                credentialHandlers.add(credential);
+                clients.add(connect(device.credentials(), connected, scheduler, device, responder, shadow, credential,
+                        id -> {
                     if (queue.acknowledge(id)) {
                         int totalDone = doneMessages.incrementAndGet();
                         log.debug("Platform ack received: deviceKey={} id={} pending={} totalDone={}",
@@ -225,8 +246,12 @@ public class DeviceSimulator {
                     }
                 }, retryScanMs, retryScanMs, TimeUnit.MILLISECONDS);
 
+                CredentialHandler credential = credentialHandlers.get(i);
+                scheduler.scheduleWithFixedDelay(() -> credential.cycleIfNeeded(client, deviceOffline),
+                        credentialCheckMillis, credentialCheckMillis, TimeUnit.MILLISECONDS);
+
                 if (device.intermittent()) {
-                    scheduleIntermittent(scheduler, client, d, deviceOffline);
+                    scheduleIntermittent(scheduler, client, d, deviceOffline, credential);
                 }
             }
 
@@ -260,17 +285,18 @@ public class DeviceSimulator {
      */
     private Mqtt5AsyncClient connect(DeviceCredentials d, List<Mqtt5AsyncClient> connected,
                                      ScheduledExecutorService scheduler, SimulatedDevice device,
-                                     CommandResponder responder, ShadowResponder shadow, Consumer<String> onAck)
+                                     CommandResponder responder, ShadowResponder shadow, CredentialHandler credential,
+                                     Consumer<String> onAck)
             throws InterruptedException {
         return connectRetry.call("device " + d.deviceKey() + " to " + host + ":" + port, () -> {
             CompletableFuture<Void> firstSubscription = new CompletableFuture<>();
             AtomicReference<Mqtt5AsyncClient> reference = new AtomicReference<>();
             Mqtt5AsyncClient client = buildClient(d, reference, firstSubscription, onAck,
-                    new CommandHandler(scheduler, device, responder), new ShadowHandler(scheduler, device, shadow));
+                    new CommandHandler(scheduler, device, responder), new ShadowHandler(scheduler, device, shadow),
+                    credential);
             reference.set(client);
             try {
-                client.connectWith().cleanStart(false).sessionExpiryInterval(SESSION_EXPIRY_SECONDS).send()
-                        .get(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                credential.connect(client).get(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
                 firstSubscription.get(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             } catch (Exception e) {
                 disconnectQuietly(client);
@@ -285,7 +311,8 @@ public class DeviceSimulator {
     /** 构造一台设备的 MQTT5 客户端；每次连接都安装回执订阅，避免会话丢失后停止接收回执。 */
     private Mqtt5AsyncClient buildClient(DeviceCredentials d, AtomicReference<Mqtt5AsyncClient> reference,
                                          CompletableFuture<Void> firstSubscription, Consumer<String> onAck,
-                                         CommandHandler commands, ShadowHandler shadow) {
+                                         CommandHandler commands, ShadowHandler shadow,
+                                         CredentialHandler credentials) {
         String ackTopic = "conduit/%s/%s/down/ack".formatted(d.productKey(), d.deviceKey());
         return MqttClient.builder().useMqttVersion5()
                 .identifier(d.deviceKey())
@@ -298,8 +325,10 @@ public class DeviceSimulator {
                                 new IllegalStateException("MQTT client unavailable while subscribing"));
                         return;
                     }
+                    credentials.onConnected();
                     subscribeForCommands(client, d, commands);
                     subscribeForShadow(client, d, shadow);
+                    subscribeForCredentials(client, d, credentials);
                     subscribeForAcks(client, ackTopic, d.deviceKey(), onAck).whenComplete((ignored, error) -> {
                         if (error == null) {
                             firstSubscription.complete(null);
@@ -310,6 +339,15 @@ public class DeviceSimulator {
                                     error.getMessage());
                         }
                     });
+                })
+                // 非客户端主动的断线（含连接被拒）：记下被拒的口令，并为自动重连选择下一次使用的口令
+                .addDisconnectedListener(context -> {
+                    if (context.getCause() instanceof Mqtt5ConnAckException) {
+                        credentials.onConnectionRefused();
+                    }
+                    if (context.getSource() != MqttDisconnectSource.CLIENT) {
+                        credentials.applyToReconnect(((Mqtt5ClientDisconnectedContext) context).getReconnector());
+                    }
                 })
                 .simpleAuth().username(d.deviceKey()).password(d.secret().getBytes(StandardCharsets.UTF_8))
                 .applySimpleAuth()
@@ -358,12 +396,27 @@ public class DeviceSimulator {
                 });
     }
 
+    /** 每次连接（含重连）都订阅在线轮换下行 topic（QoS 1）；订阅失败只记 WARN，不影响上报。 */
+    private void subscribeForCredentials(Mqtt5AsyncClient client, DeviceCredentials d, CredentialHandler credentials) {
+        String topic = "conduit/%s/%s/down/credential".formatted(d.productKey(), d.deviceKey());
+        client.subscribeWith().topicFilter(topic).qos(MqttQos.AT_LEAST_ONCE)
+                .callback(publish -> credentials.onCredential(client, publish.getPayloadAsBytes()))
+                .send().whenComplete((ack, error) -> {
+                    if (error != null) {
+                        log.warn("Device {} could not subscribe to credential rotation: {}", d.deviceKey(),
+                                error.getMessage());
+                    } else if (ack.getReasonCodes().stream().anyMatch(Mqtt5SubAckReasonCode::isError)) {
+                        log.warn("Device {} credential subscription rejected: {}", d.deviceKey(), ack.getReasonCodes());
+                    }
+                });
+    }
+
     /**
      * 「间歇在线」设备的上下线：每 5 秒按 {@link IntermittentSchedule} 对账一次，应离线而在线则干净断开
      * （并停止上报），应在线而离线则重新连接（连接监听器会重订阅并发 get）。
      */
     private void scheduleIntermittent(ScheduledExecutorService scheduler, Mqtt5AsyncClient client,
-                                      DeviceCredentials d, AtomicBoolean offline) {
+                                      DeviceCredentials d, AtomicBoolean offline, CredentialHandler credential) {
         AtomicBoolean busy = new AtomicBoolean();
         scheduler.scheduleWithFixedDelay(() -> {
             try {
@@ -373,7 +426,7 @@ public class DeviceSimulator {
                 }
                 if (wantOnline) {
                     log.info("Intermittent device {} going online", d.deviceKey());
-                    client.connectWith().cleanStart(false).sessionExpiryInterval(SESSION_EXPIRY_SECONDS).send()
+                    credential.connect(client)
                             .whenComplete((ack, error) -> {
                                 if (error == null) {
                                     offline.set(false);
@@ -437,6 +490,136 @@ public class DeviceSimulator {
         /** 上线后请求平台补发当前期望文档。 */
         void requestCurrent(Mqtt5AsyncClient client) {
             publish(client, device.credentials().deviceKey(), topic(), ShadowResponder.getRequest());
+        }
+    }
+
+    /**
+     * 一台设备的在线轮换处理（V0.4-B）：收到下发后延迟 200～800 ms 交给 {@link CredentialResponder}，确认以 QoS 1
+     * 发到 up/credential，PUBACK 后断开并改用新密钥重连；新密钥被拒则回退当前密钥，之后按重试间隔再试。
+     * 同时负责选择每次连接使用的口令（初次连接、间歇上线、自动重连、主动换密钥重连都经此）。
+     */
+    private final class CredentialHandler {
+        private final ScheduledExecutorService scheduler;
+        private final SimulatedDevice device;
+        private final CredentialResponder responder;
+        /** 最近一次连接尝试使用的口令，用于判断「用新密钥连上 / 被拒」。 */
+        private final AtomicReference<String> lastUsed = new AtomicReference<>();
+        /** 主动换密钥重连进行中。 */
+        private final AtomicBoolean cycling = new AtomicBoolean();
+
+        CredentialHandler(ScheduledExecutorService scheduler, SimulatedDevice device, CredentialResponder responder) {
+            this.scheduler = scheduler;
+            this.device = device;
+            this.responder = responder;
+            this.lastUsed.set(device.credentials().secret());
+        }
+
+        private String choosePassword() {
+            String password = responder.nextPassword(System.currentTimeMillis());
+            lastUsed.set(password);
+            return password;
+        }
+
+        /** 以本次应使用的口令发起连接（保留持久会话）。 */
+        CompletableFuture<Mqtt5ConnAck> connect(Mqtt5AsyncClient client) {
+            return client.connectWith().cleanStart(false).sessionExpiryInterval(SESSION_EXPIRY_SECONDS)
+                    .simpleAuth().username(device.credentials().deviceKey())
+                    .password(choosePassword().getBytes(StandardCharsets.UTF_8)).applySimpleAuth().send();
+        }
+
+        /** 连上了：若用的是新密钥，设备把它变为当前密钥并删除旧密钥。 */
+        void onConnected() {
+            responder.connected(lastUsed.get());
+        }
+
+        /** 连接被平台拒绝（CONNACK 非成功）：若用的是新密钥则记下，回退当前密钥。 */
+        void onConnectionRefused() {
+            responder.rejected(lastUsed.get(), System.currentTimeMillis());
+        }
+
+        /** 自动重连前为重连选择口令。 */
+        void applyToReconnect(Mqtt5ClientReconnector reconnector) {
+            reconnector.connectWith().cleanStart(false).sessionExpiryInterval(SESSION_EXPIRY_SECONDS)
+                    .simpleAuth().username(device.credentials().deviceKey())
+                    .password(choosePassword().getBytes(StandardCharsets.UTF_8)).applySimpleAuth().applyConnect();
+        }
+
+        /** 收到一条下发；调度器已关闭（模拟结束）时忽略。 */
+        void onCredential(Mqtt5AsyncClient client, byte[] payload) {
+            DeviceCredentials d = device.credentials();
+            String topic = "conduit/%s/%s/up/credential".formatted(d.productKey(), d.deviceKey());
+            try {
+                scheduler.schedule(() -> {
+                    try {
+                        responder.handle(payload, System.currentTimeMillis()).ifPresent(ack -> {
+                            log.debug("Replying to credential rotation: deviceKey={} bytes={}", d.deviceKey(),
+                                    ack.length);
+                            client.publishWith().topic(topic).qos(MqttQos.AT_LEAST_ONCE).payload(ack).send()
+                                    .whenComplete((result, error) -> {
+                                        String problem = error != null ? String.valueOf(error.getMessage())
+                                                : problemOf(result);
+                                        if (problem != null) {
+                                            log.warn("Credential ack failed for {}: {}", d.deviceKey(), problem);
+                                        }
+                                        cycleIfNeeded(client, new AtomicBoolean());
+                                    });
+                        });
+                    } catch (RuntimeException e) {
+                        log.warn("Credential handling failed for {}", d.deviceKey(), e);
+                    }
+                }, responder.replyDelayMillis(), TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                log.debug("Scheduler closed, dropping credential message for {}", d.deviceKey());
+            }
+        }
+
+        /**
+         * 有未生效的新密钥、本次连接没有用它、且已到重试时间时，断开并用新密钥重连；
+         * 设备此刻按作息离线（offline）或已有换密钥重连在进行则什么也不做。
+         */
+        void cycleIfNeeded(Mqtt5AsyncClient client, AtomicBoolean offline) {
+            try {
+                if (offline.get() || !responder.shouldSwitch(lastUsed.get(), System.currentTimeMillis())
+                        || !cycling.compareAndSet(false, true)) {
+                    return;
+                }
+                log.info("Device {} reconnecting with the rotated secret", device.credentials().deviceKey());
+                client.disconnect().whenComplete((ignored, error) -> reconnect(client));
+            } catch (RuntimeException e) {
+                cycling.set(false);
+                log.warn("Credential reconnect failed for {}", device.credentials().deviceKey(), e);
+            }
+        }
+
+        /** 断开之后重新连接：失败（含新密钥被拒）时若自动重连已接手则交给它，否则 1 秒后用回退的口令再连。 */
+        private void reconnect(Mqtt5AsyncClient client) {
+            try {
+                if (client.getState().isConnectedOrReconnect()) {
+                    cycling.set(false);
+                    return;
+                }
+                connect(client).whenComplete((ack, error) -> {
+                    if (error == null) {
+                        cycling.set(false);
+                        return;
+                    }
+                    if (error instanceof Mqtt5ConnAckException || error.getCause() instanceof Mqtt5ConnAckException) {
+                        onConnectionRefused();
+                    }
+                    if (client.getState().isConnectedOrReconnect()) {
+                        cycling.set(false);
+                        return;
+                    }
+                    try {
+                        scheduler.schedule(() -> reconnect(client), 1, TimeUnit.SECONDS);
+                    } catch (java.util.concurrent.RejectedExecutionException e) {
+                        cycling.set(false);
+                    }
+                });
+            } catch (RuntimeException e) {
+                cycling.set(false);
+                log.warn("Credential reconnect failed for {}", device.credentials().deviceKey(), e);
+            }
         }
     }
 

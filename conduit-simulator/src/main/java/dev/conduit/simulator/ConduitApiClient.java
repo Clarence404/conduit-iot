@@ -277,6 +277,17 @@ public class ConduitApiClient implements AutoCloseable {
         return send("GET", "/api/v1/devices/" + encode(deviceKey) + "/commands/" + encode(id), null, 200);
     }
 
+    /** 对设备发起在线轮换密钥（服务端返回 201），返回轮换 id；新密钥只经 MQTT 加密下发，接口不返回任何密钥材料。 */
+    public String rotateCredential(String deviceKey) {
+        return send("POST", "/api/v1/devices/" + encode(deviceKey) + "/credential-rotations", null, 201)
+                .get("id").asText();
+    }
+
+    /** 设备的轮换记录分页视图（按时间倒序，含 items[].id / state / reason / deviceCode 等）。 */
+    public JsonNode credentialRotations(String deviceKey) {
+        return send("GET", "/api/v1/devices/" + encode(deviceKey) + "/credential-rotations?page=1&size=20", null, 200);
+    }
+
     private JsonNode parse(String json) {
         try {
             return mapper.readTree(json);

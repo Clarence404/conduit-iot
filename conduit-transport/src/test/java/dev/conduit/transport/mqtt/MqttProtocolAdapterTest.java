@@ -199,6 +199,22 @@ class MqttProtocolAdapterTest {
     }
 
     @Test
+    void upOtaForwardedWithoutBusinessAck() {
+        AckCapturingAdapter reliable = new AckCapturingAdapter(batcher);
+        when(publish.getTopic()).thenReturn(MqttTopic.of("conduit/pk1/dk1/up/ota"));
+        when(publish.getPayloadAsBytes())
+                .thenReturn("{\"id\":\"o-1\",\"status\":\"DOWNLOADING\"}".getBytes(StandardCharsets.UTF_8));
+
+        reliable.onPublish(reliable.openSession(), publish);
+
+        verify(publish, timeout(2000)).acknowledge();
+        assertThat(reliable.ackTopic).isNull();
+        assertThat(bus.calls().getFirst()).singleElement()
+                .satisfies(m -> assertThat(m.type()).isEqualTo(MessageType.OTA));
+        reliable.stop();
+    }
+
+    @Test
     void publishDownlinkFailsWhenNotConnected() {
         assertThat(adapter.publishDownlink("conduit/pk1/dk1/down/service", new byte[]{1}, 5))
                 .isCompletedExceptionally();

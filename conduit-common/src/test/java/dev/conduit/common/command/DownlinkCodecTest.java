@@ -43,6 +43,15 @@ class DownlinkCodecTest {
     }
 
     @Test
+    void otaKindRoundTrips() {
+        DownlinkCommand ota = new DownlinkCommand("o-1", "pk1", "dev-1", "down/ota", "{}", 5L,
+                DownlinkCommand.Kind.OTA);
+        Map<String, String> fields = DownlinkCodec.toFields(ota);
+        assertThat(fields.get("kind")).isEqualTo("OTA");
+        assertThat(DownlinkCodec.fromFields(fields)).isEqualTo(ota);
+    }
+
+    @Test
     void unknownKindStillRejected() {
         Map<String, String> fields = new HashMap<>(DownlinkCodec.toFields(CMD));
         fields.put("kind", "CREDENTIALS");

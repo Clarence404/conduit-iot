@@ -214,6 +214,61 @@ class DownlinkDispatcherTest {
         assertThat(bus.acked).containsExactlyInAnyOrder("1-0", "2-0");
     }
 
+    private static DownlinkDelivery otaDelivery(String id, long expiresAt, long deliveryCount) {
+        return new DownlinkDelivery(id, new DownlinkCommand("o-" + id, "pk1", "dk1", "down/ota",
+                "{\"url\":\"x\"}", expiresAt, DownlinkCommand.Kind.OTA), deliveryCount);
+    }
+
+    @Test
+    void otaEntryPublishesWithoutDispatchReport() {
+        FakeAdapter a = adapter(DispatchOutcome.SENT);
+        bus.toRead.add(otaDelivery("1-0", NOW + 10_000, 1));
+
+        dispatcher.pollOnce();
+
+        assertThat(a.calls).singleElement()
+                .satisfies(c -> assertThat(c.topic()).isEqualTo("conduit/pk1/dk1/down/ota"));
+        assertThat(up.published).isEmpty();
+        assertThat(bus.acked).containsExactly("1-0");
+    }
+
+    @Test
+    void otaWithoutSubscriberIsAckedWithoutReport() {
+        adapter(DispatchOutcome.NO_SUBSCRIBER);
+        bus.toRead.add(otaDelivery("1-0", NOW + 10_000, 1));
+        bus.toClaim.add(otaDelivery("2-0", NOW + 10_000, 2));
+
+        dispatcher.pollOnce();
+
+        assertThat(up.published).isEmpty();
+        assertThat(bus.acked).containsExactlyInAnyOrder("1-0", "2-0");
+    }
+
+    @Test
+    void expiredOtaIsAckedWithoutReport() {
+        FakeAdapter a = adapter(DispatchOutcome.SENT);
+        bus.toRead.add(otaDelivery("1-0", NOW, 1));
+        bus.toClaim.add(otaDelivery("2-0", NOW, 2));
+
+        dispatcher.pollOnce();
+
+        assertThat(a.calls).isEmpty();
+        assertThat(up.published).isEmpty();
+        assertThat(bus.acked).containsExactlyInAnyOrder("1-0", "2-0");
+    }
+
+    @Test
+    void otaPublishFailureIsLeftPending() {
+        FakeAdapter a = adapter(DispatchOutcome.SENT);
+        a.result = call -> new CompletableFuture<>();
+        bus.toRead.add(otaDelivery("1-0", NOW + 10_000, 1));
+
+        dispatcher.pollOnce();
+
+        assertThat(up.published).isEmpty();
+        assertThat(bus.acked).isEmpty();
+    }
+
     @Test
     void credentialPublishFailureIsLeftPending() {
         FakeAdapter a = adapter(DispatchOutcome.SENT);

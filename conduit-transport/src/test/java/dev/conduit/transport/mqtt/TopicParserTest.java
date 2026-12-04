@@ -46,6 +46,12 @@ class TopicParserTest {
     }
 
     @Test
+    void upOtaIsOta() {
+        assertThat(TopicParser.parse("conduit/pk1/dk1/up/ota"))
+                .contains(new ParsedTopic("pk1", "dk1", MessageType.OTA));
+    }
+
+    @Test
     void upShadowIsShadowType() {
         assertThat(TopicParser.parse("conduit/pk1/dk1/up/shadow"))
                 .contains(new ParsedTopic("pk1", "dk1", MessageType.SHADOW));

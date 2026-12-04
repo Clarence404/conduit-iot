@@ -225,7 +225,7 @@ public class DeviceService {
     /**
      * 修改名称与启用状态。只更新这两列（以及更新时间），不会覆盖并发重置的密钥。事务内锁设备行：
      * 设备已退役一律 409 DEVICE_RETIRED（退役不可逆）；改为 DISABLED 时同一事务结束进行中的密钥轮换（CANCELLED / DISABLED）
-     * 并清待生效密钥。提交后，状态确有变化或结束了轮换时清除身份缓存，使禁用 / 启用立即对鉴权生效。
+     * 并清待生效密钥。提交后，状态确有变化或结束了轮换时清除身份缓存（尽力而为，失败只记 WARN），使禁用 / 启用立即对鉴权生效。
      */
     public DeviceView update(String deviceKey, UpdateDeviceRequest request) {
         Device d = require(deviceKey);
@@ -246,7 +246,7 @@ public class DeviceService {
             return statusChanged || disabling;
         }));
         if (evict) {
-            identityCache.evict(deviceKey);
+            bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         }
         return toViews(List.of(require(deviceKey))).getFirst();
     }
@@ -306,7 +306,8 @@ public class DeviceService {
     /**
      * 重置设备密钥：生成新密钥与盐。设备已退役 409 DEVICE_RETIRED（否则会写回可匹配的哈希）。
      * 事务内锁设备行、结束进行中的轮换（CANCELLED / RESET，待生效密钥一并清空）、写新哈希与 secret_updated_at；
-     * 提交后清除身份缓存，旧密钥随之失效。返回新的明文密钥（仅此一次）。
+     * 提交后清除身份缓存（尽力而为：Redis 故障只记 WARN，不抛 500，避免新密钥已提交却丢失；旧密钥最长在一个缓存 TTL 内仍可能被接受）。
+     * 返回新的明文密钥（仅此一次）。
      */
     public SecretView resetSecret(String deviceKey) {
         Device d = require(deviceKey);
@@ -326,7 +327,7 @@ public class DeviceService {
                     .set(Device::getSecretUpdatedAt, now)
                     .set(Device::getUpdatedAt, now));
         });
-        identityCache.evict(deviceKey);
+        bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         return new SecretView(deviceKey, secret);
     }
 
@@ -385,7 +386,7 @@ public class DeviceService {
         try {
             cleanup.run();
         } catch (DataAccessException e) {
-            log.warn("Redis cleanup failed after device delete: deviceKey={}, key={}", deviceKey, keyName, e);
+            log.warn("Redis cleanup failed after device change: deviceKey={}, key={}", deviceKey, keyName, e);
         }
     }
 

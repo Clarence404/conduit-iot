@@ -20,11 +20,11 @@ public class BatchJobItem {
     public static final String REASON_CANCELLED = "CANCELLED";
     /** 原因码：任务到期时尚未开始。 */
     public static final String REASON_DEADLINE = "DEADLINE";
-    /** 原因码：INVOKE_SERVICE 直到截止时间设备仍不在线。 */
+    /** 原因码：需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET）直到截止时间设备仍不在线。 */
     public static final String REASON_OFFLINE_UNTIL_DEADLINE = "OFFLINE_UNTIL_DEADLINE";
     /** 原因码：设备已被删除。 */
     public static final String REASON_DEVICE_DELETED = "DEVICE_DELETED";
-    /** 原因码：执行身份对该设备已无 device.command。 */
+    /** 原因码：执行身份对该设备已无该任务类型的目标权限点。 */
     public static final String REASON_PERMISSION_REVOKED = "PERMISSION_REVOKED";
     /** 原因码：设备已退役（V0.4-B）。 */
     public static final String REASON_DEVICE_RETIRED = "DEVICE_RETIRED";

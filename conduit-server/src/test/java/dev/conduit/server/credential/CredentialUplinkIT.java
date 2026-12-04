@@ -8,6 +8,7 @@ import dev.conduit.server.pipeline.PipelineProcessor;
 import dev.conduit.server.pipeline.PipelineProperties;
 import dev.conduit.server.pipeline.PipelineRunner;
 import dev.conduit.server.support.IntegrationTestBase;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -60,6 +61,12 @@ class CredentialUplinkIT extends IntegrationTestBase {
         sweeper.stop();
         device = createDevice(defaultTenantId(), "ENABLED");
         drain();
+    }
+
+    /** 恢复 setUp 里停掉的清扫线程，避免影响同一 Spring 上下文里的后续测试。 */
+    @AfterEach
+    void restartSweeper() {
+        sweeper.start();
     }
 
     private void drain() {

@@ -597,7 +597,7 @@
 - `POST /api/v1/device-imports`（multipart：`productKey`、`file` ≤ 1 MiB、`dryRun` 缺省 `true`）。不放在 `/devices/` 下，避免与 `/devices/{deviceKey}` 路由和权限网关路径规则冲突。权限 `device.manage`（网关登记，无权 403）；enforce 下逐行检查目标站点，站点不存在与无权报同一句「站点不存在或无权限」。
 - CSV（自写解析器）：UTF-8 可带 BOM，RFC 4180，空行跳过；表头不区分大小写，列 `name`（必填，≤ 128）/ `siteCode`（空 = 默认站点）/ `assetCode`（须属于该站点）/ `deviceKey`（空 = 平台生成）。未知列 400 `UNKNOWN_COLUMN`（拼错的列会被静默丢掉）、缺 `name` 400 `MISSING_COLUMN`、数据行 1～1000（`TOO_MANY_ROWS` / `EMPTY_FILE`）、非法 UTF-8 或结构错误 `INVALID_CSV`（带行号）、超限 `FILE_TOO_LARGE`；名称含控制字符是行错误。
 - 全部行校验完才返回 `{total, valid, errors:[{row, column, message}], preview}`（行号按文件行，表头为第 1 行，预览前 20 行）。提交时有任一行错误整批不建（400 `IMPORT_INVALID`，带同样的行错误）；否则一个事务创建，201 带每台的明文密钥，只出现这一次。提交时撞唯一约束整批回滚，409 `DEVICE_KEY_CONFLICT`。
-- 跨租户占用只在预览阶段查：`tenant.system.DeviceKeyLookupMapper` 经 `callAsSystem("device-import-key-check")`，只报「设备 Key 已被占用」、不透露租户；提交事务已绑定租户、不能进系统模式，只复查保留表与本租户，其余靠唯一约束。
+- 跨租户占用在校验阶段查（预览与提交都做，提交时在事务外）：`tenant.system.DeviceKeyLookupMapper` 经 `callAsSystem("device-import-key-check")`，只报「设备 Key 已被占用」、不透露租户；提交事务已绑定租户、不能进系统模式，事务内只复查保留表与本租户，其余靠唯一约束。
 - 上传上限：Spring multipart 2 MB、web 镜像 nginx 对该路径 `client_max_body_size 2m`，比业务上限大一档，超限由 server 返回中文 400 而不是网关 413。一次导入记一行 INFO（产品、条数、操作人），不记密钥与行内容。
 - 界面：设备列表「批量导入」（`device.manage`）→ 选产品、下载模板（表头 + 两行中文示例）、选文件自动预览 →「导入 N 台」；成功后浏览器自动下载 `设备密钥-<产品名>-<yyyyMMddHHmmss>.csv`（`utils/keysCsv`：BOM、CRLF、RFC 4180，以 `=` `+` `-` `@` 制表符、回车开头的单元格前加单引号防公式注入），可「再次下载」，关闭前确认「密钥只显示这一次，关闭后无法再查看」。CSV 只在浏览器内生成。
 
@@ -650,9 +650,9 @@
 
 *部署*
 - Flyway V16 只含表结构（`device` 新列、`device_credential_rotation`、`device_key_tombstone`、`ck_batch_job_type`）；V17 为演示数据。
-- **先升级 transport，再升级 server**：滚动期间旧 transport 对不认识的条目种类记 ERROR 后 ack 跳过，旧 server 把 `up/credential` 按 `MALFORMED_ENVELOPE` 进死信，只影响升级窗口内发起的轮换（确认超时后过期，重新发起即可）。全部 server 升级完成前不要发起轮换或创建批量轮换任务（旧 server 的鉴权不认识待生效密钥）。
+- **先升级 transport，再升级 server**：滚动期间旧 transport 对不认识的条目种类记 ERROR 后 ack 跳过，旧 server 把 `up/credential` 按 `MALFORMED_ENVELOPE` 进死信，只影响升级窗口内发起的轮换（确认超时后过期，重新发起即可）。全部 server 升级完成**并再等约 5 分钟**（身份缓存 TTL）后才发起轮换或创建批量轮换任务：旧 server 的鉴权不认识待生效密钥；且旧格式缓存键含密钥哈希（下发密文的派生输入），最后一个旧 server 停止后最长再存活 5 分钟，其间发起的轮换可被只拿到 Redis 的人解开。
 - 新旧 server 混跑窗口：旧实例清缓存只删旧键，新实例的缓存最长过时一个 TTL（5 分钟，例如在旧实例上停用设备后新实例仍按缓存放行）；升级时尽快完成全部 server。
-- 回滚：发起过轮换后回滚到 V16 之前，待生效密钥被忽略、进行中的轮换失效（设备回退旧密钥），已完成的不受影响；旧版把 `RETIRED` 视为非 ENABLED、鉴权拒绝，可接受。
+- 回滚：回滚到 V16 之前的 server 时，**先处理进行中的轮换**：回滚前在新版取消全部进行中的轮换；若已无法在新版操作，则在回滚后、重新升级前执行清理：`update device_credential_rotation set state = 'CANCELLED', reason = 'ROLLBACK' where state in ('PENDING', 'ACKED');` 与 `update device set pending_secret_hash = null, pending_secret_salt = null, pending_rotation_id = null where pending_rotation_id is not null;`。原因：旧版「重置密钥」不清待生效列，重新升级后泄露的旧密钥持有者可解出待生效密钥并抢先提升。回滚窗口内不要在旧版上启用、重置或删除已退役设备：旧版不认识 `RETIRED`，可被改回 `ENABLED` 并重置出可匹配的哈希（退役设备复活），旧版删除退役设备也不写保留表，Key 之后可被复用。已完成的轮换不受影响。
 
 *已知限制*
 - 在线轮换不能用于已泄露的密钥（持有旧密钥的人也能解出新密钥并抢先提升），只能重置密钥（立即吊销、线下交付）。

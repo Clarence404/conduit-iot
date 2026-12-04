@@ -455,7 +455,7 @@ client.loop_forever()
 2. 新密钥鉴权失败（CONNACK 未授权）时改用旧密钥重连；用新密钥成功连上之后才删除旧密钥。
 3. 按 `id` 去重：重复收到同一 `id` 只重发上次的确认，不再解密、不再切换密钥。
 4. 已过 `expiresAt` 的报文不处理（平台届时已作废）。
-5. 用新密钥被拒、回退旧密钥后，每 60 秒最多再试一次新密钥，直到 `expiresAt`；之后丢弃新密钥。
+5. 用新密钥被拒、回退旧密钥后，每 60 秒最多再试一次新密钥，直到 `expiresAt`；之后丢弃新密钥；若旧密钥也被拒（例如平台已提升新密钥而放行应答丢失），则继续用新密钥重试，不受 `expiresAt` 限制。
 6. 新旧密钥都按 deviceKey 存到非易失存储；不得把密钥写进日志。
 
 平台侧的时限：下发后 2 分钟内（`conduit.credential.ack-timeout`）没有收到确认，轮换记为已过期（原因「设备未确认」），新密钥作废；确认后到 `expiresAt`（单台默认 24 小时，批量时不晚于任务跟踪截止）仍没用新密钥连上，同样过期（原因「设备未用新密钥重连」）。过期后设备继续用旧密钥即可。
@@ -500,7 +500,7 @@ def on_credential(client, msg: dict):
         return
     reply = {"id": msg["id"], "code": 0, "message": "ok"}
     try:
-        new_secret = try_decrypt(msg)              # 先试保存着的待生效新密钥，再试旧密钥
+        new_secret = try_decrypt(msg)              # 先用当前连接所用的密钥解密；失败时再试另一把保存着的密钥
         store.save(pending_secret=new_secret, pending_until=msg["expiresAt"])  # 先持久化，旧密钥保留
     except Exception:
         reply = {"id": msg["id"], "code": 1, "message": "解密失败"}
@@ -510,7 +510,7 @@ def on_credential(client, msg: dict):
         reconnect_with(store.pending_secret)       # CONNACK 未授权则回退旧密钥，60 秒后再试新密钥
 ```
 
-仓库模拟器 `conduit-simulator` 的 `CredentialDecryptor` 与 `CredentialResponder` 是同样逻辑的 Java 参考实现（只用 JCA；新旧密钥只存在内存）。
+仓库模拟器 `conduit-simulator` 的 `CredentialDecryptor` 与 `CredentialResponder` 是同样逻辑的 Java 参考实现（只用 JCA；新旧密钥只存在内存；解密时先试待生效密钥再试当前密钥，与本节推荐顺序不同但功能等价；过了 `expiresAt` 即丢弃新密钥，未实现规则 5 末尾的「旧密钥也被拒则继续重试」例外）。
 
 ### 8.6 演示
 

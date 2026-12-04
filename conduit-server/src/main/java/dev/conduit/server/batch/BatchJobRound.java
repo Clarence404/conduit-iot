@@ -49,7 +49,7 @@ import java.util.stream.Collectors;
  *   <li>失败率：只统计上次「继续」之后结束的设备，样本 ≥ min_samples 且超过阈值 → PAUSED(THRESHOLD)；</li>
  *   <li>灰度：未人工继续过（{@code resumed_at} 为空）且已开始数达到首批台数、首批全部结束或「等上线」→ PAUSED(CANARY)；</li>
  *   <li>开始新设备：数量 = min(令牌, max_in_flight − 在途, 灰度剩余)；按「从未尝试的在前、重试的按到期先后、再按 seq」取到期设备，
- *       逐台预检 →（INVOKE_SERVICE）批量读在线状态，离线的只推后、不认领 → 条件认领 → 调用 A1 / A2 / 轮换发起 → 回写 ref_id；</li>
+ *       逐台预检 →（需在线检查的类型：INVOKE_SERVICE、ROTATE_SECRET）批量读在线状态，离线的只推后、不认领 → 条件认领 → 调用 A1 / A2 / 轮换发起 → 回写 ref_id；</li>
  *   <li>没有待执行设备且没有在途设备 → COMPLETED（之后在跟踪期内继续推进「等上线」设备）。</li>
  * </ol>
  * <p><b>预检</b>（spec 4.3，执行器自己判断原因，不靠 A1 / A2 的返回码区分；三种任务类型共用）：设备不存在 → SKIPPED(DEVICE_DELETED)；
@@ -57,7 +57,7 @@ import java.util.stream.Collectors;
  * （{@link BatchJobType#targetPermission()}）→ SKIPPED(PERMISSION_REVOKED)；
  * 服务已删除 → FAILED(SERVICE_NOT_FOUND)；属性已不可写 → FAILED(PROPERTY_NOT_WRITABLE)；ROTATE_SECRET 没有任务级载荷检查。
  * <p><b>令牌</b>（spec 5.4）：令牌只由真正调用了 A1 / A2 的设备消耗。预检结论（跳过 / 失败）、离线推后、A1 返回离线或
- * 未结束指令已满、调用被拒（校验错误）、认领落空都不消耗（取到后退回）。INVOKE_SERVICE 每轮在令牌数之外最多多看
+ * 未结束指令已满、调用被拒（校验错误）、认领落空都不消耗（取到后退回）。需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET）每轮在令牌数之外最多多看
  * {@link #OFFLINE_SCAN_PER_ROUND} 台做离线检查（只读 Redis、不建指令记录），离线重试再多也不会占掉令牌，
  * 也不会挡住从未尝试过的设备。
  * <p><b>授权上下文</b>：enforce / read-only 下预检权限与调用 A1 / A2 / 轮换发起期间设置
@@ -72,10 +72,10 @@ public class BatchJobRound {
 
     private static final Logger log = LoggerFactory.getLogger(BatchJobRound.class);
 
-    /** 原因码：INVOKE_SERVICE 设备不在线，稍后再试（到期时转 OFFLINE_UNTIL_DEADLINE）。 */
+    /** 原因码：需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET）设备不在线，稍后再试（到期时转 OFFLINE_UNTIL_DEADLINE）。 */
     static final String REASON_DEVICE_OFFLINE = "DEVICE_OFFLINE";
     /**
-     * INVOKE_SERVICE 每轮在令牌数之外最多多取的到期设备数，用于离线检查（只读 Redis 在线状态，离线的推后重试，不消耗令牌）。
+     * 需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET）每轮在令牌数之外最多多取的到期设备数，用于离线检查（只读 Redis 在线状态，离线的推后重试，不消耗令牌）。
      * 每轮取 min(result-batch, 令牌 + 本值) 台：大量离线设备每轮最多被检查这么多台，在线设备不会被它们挡住。
      */
     static final int OFFLINE_SCAN_PER_ROUND = 100;
@@ -394,18 +394,18 @@ public class BatchJobRound {
     }
 
     /**
-     * 第 8 步：按配额取到期的待执行设备，逐台预检、（INVOKE_SERVICE）检查在线、认领、调用。
+     * 第 8 步：按配额取到期的待执行设备，逐台预检、（需在线检查的类型）检查在线、认领、调用。
      * <ol>
      *   <li>先取 min(配额, 可用令牌) 个令牌；取不到就不开始任何设备（离线检查也不做）；</li>
      *   <li>取到期设备 min(result-batch, 令牌 + {@link #OFFLINE_SCAN_PER_ROUND}) 台（SET_DESIRED 只取令牌数），顺序见
      *       {@link BatchJobItemMapper#selectDue}；</li>
-     *   <li>按顺序处理：预检未通过的直接结束；INVOKE_SERVICE 中按 Redis 不在线的收集起来，最后在一个事务里推后 retry-offline
+     *   <li>按顺序处理：预检未通过的直接结束；需在线检查的类型中按 Redis 不在线的收集起来，最后在一个事务里推后 retry-offline
      *       （仍为 PENDING，计数不变，不建指令）；其余认领并调用；</li>
      *   <li>本轮「开始」名额 = 取到的令牌数：预检结束与认领各占一个（灰度首批台数与每轮上限因此不变），离线推后不占；名额用完后
      *       剩下的设备留在 PENDING，下一轮再取（离线的照样推后）；</li>
      *   <li>令牌只由真正调用了 A1 / A2 的设备消耗（{@link #execute} 返回 true），其余全部退回。</li>
      * </ol>
-     * 在线状态读失败时本轮不开始 INVOKE_SERVICE 设备（令牌全部退回），WARN 每分钟最多一条。
+     * 在线状态读失败时本轮不开始需在线检查类型的设备（令牌全部退回），WARN 每分钟最多一条。
      */
     private void startDevices(BatchJob job, BatchRunIdentity.Result who, String owner, Instant now, int inFlight,
                               BatchRateLimiter limiter) {

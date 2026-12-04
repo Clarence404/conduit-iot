@@ -82,7 +82,7 @@ public final class BatchAccess {
     /**
      * 以另一个权限码临时替换当前线程的授权上下文执行（SQL 范围拦截器按该权限过滤设备 / 组织表），结束后恢复原上下文。
      * 未设置授权上下文（shadow 模式或后台线程）时直接执行。
-     * <p>用途：批量接口的请求以 batch.* 进入，圈选设备要按 {@code device.command}、列设备明细要按 {@code device.read} 过滤。
+     * <p>用途：批量接口的请求以 batch.* 进入，圈选设备要按任务类型的目标权限点（{@code device.command} 或 {@code device.secret.rotate}）、列设备明细要按 {@code device.read} 过滤。
      */
     public static <T> T withPermission(String permission, Supplier<T> action) {
         AuthorizationContext.State state = AuthorizationContext.current();

@@ -1,6 +1,6 @@
 # 设备接入指南
 
-本文说明一台设备从开通、连接、可靠数据上报到接收平台指令的完整流程，以及对接时需要遵守的约定。上报部分对应 V0.2-R2，指令部分对应 V0.4-A1，设备影子部分对应 V0.4-A2 的实际实现。
+本文说明一台设备从开通、连接、可靠数据上报到接收平台指令的完整流程，以及对接时需要遵守的约定。上报部分对应 V0.2-R2，指令部分对应 V0.4-A1，设备影子部分对应 V0.4-A2，批量导入、在线轮换密钥与退役对应 V0.4-B 的实际实现。
 
 管理 API 已增加项目/站点授权：创建或移动设备时，操作者必须具备目标站点内的 device.manage；建议显式传 `siteCode`（可选 `assetCode`）。未传站点时只在操作者有默认站点权限的兼容路径下成功。设备最新值、历史、密钥重置和指令下发 / 查询均先在 PostgreSQL 校验设备范围，无权返回404；MQTT 鉴权和设备上报仍按可信设备身份处理，不使用登录用户的数据范围，详见[授权说明](authorization.md)。
 
@@ -30,7 +30,7 @@ sequenceDiagram
 
 设备上下线不需要设备自己上报：EMQX 的连接、断开事件经 transport 进入同一条总线，由 server 更新在线状态。
 
-平台指令走反方向：server 写 Redis 下行流，transport 经自己的 MQTT 连接发给设备，设备的执行回执再沿上行链路回到 server，见第 6 节。设备影子（期望属性）也走这条下行链路，设备离线时平台保存期望值、上线后补发，见第 7 节。
+平台指令走反方向：server 写 Redis 下行流，transport 经自己的 MQTT 连接发给设备，设备的执行回执再沿上行链路回到 server，见第 6 节。设备影子（期望属性）也走这条下行链路，设备离线时平台保存期望值、上线后补发，见第 7 节。在线轮换密钥同样经下行链路把加密的新密钥发给设备，见第 8 节。
 
 ## 2. 准备：产品和设备
 
@@ -51,7 +51,18 @@ curl -s -X POST "$API/api/v1/devices" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"productKey":"<productKey>","name":"1 号表"}'
 ```
 
-> deviceSecret 只在新建或重置密钥时返回一次，平台只保存它的哈希。丢失后只能在「设备」页点「重置密钥」，重置后旧密钥立即失效。
+> deviceSecret 只在新建、导入或重置密钥时返回一次，平台只保存它的哈希。丢失后只能在设备详情「凭据」标签点「重置密钥」，重置后旧密钥立即失效；不派人到现场换密钥用在线轮换（第 8 节）。
+
+**批量导入**：「设备」页「批量导入」上传 CSV（UTF-8，可带 BOM；≤ 1 MiB、1～1000 行），先校验预览、再整批创建（有任一行错误则一台都不建），成功后浏览器自动下载 `设备密钥-<产品名>-<时间>.csv`（明文密钥只出现这一次）。也可直接调用接口：
+
+```bash
+# 预览（dryRun 缺省 true，不创建）；提交时加 -F dryRun=false，响应 201 带每台设备的 deviceSecret
+curl -s -X POST "$API/api/v1/device-imports" -H "Authorization: Bearer $TOKEN"   -F productKey=<productKey> -F file=@devices.csv
+```
+
+CSV 第一行为表头（不区分大小写）：`name`（必填，≤ 128 字符）、`siteCode`（空 = 默认站点）、`assetCode`（可空，须属于该站点）、`deviceKey`（空 = 平台生成）。出现未声明的列整个文件被拒（`UNKNOWN_COLUMN`），行错误带文件行号（表头为第 1 行）与列名。示例见 `deploy/demo/import-demo.csv`。
+
+**自定义 deviceKey**（例如用出厂序列号）：4～32 位，字母或数字开头，只含字母、数字与 `_` `.` `-`，不能以 `conduit` 开头（不区分大小写，为平台内部连接保留），全平台唯一，且不能是已删除的退役设备用过的 Key（退役设备的 Key 永不复用）。
 
 ## 3. 连接参数
 
@@ -386,7 +397,126 @@ client.loop_forever()
 
 演示租户已预置可写属性与期望值（Flyway V14）：智能水表 `valve`（关闭 / 开启）、光伏逆变器 `powerLimit`「有功限值」（0～100 %，小于 10 时模拟器拒绝）、变压器温控器 `alarmThreshold`「超温阈值」（60～120 ℃，模拟器据此上报 `overTemp`）。每个产品设备 Key 最后的一台是「间歇在线」设备，每 10 分钟离线 2 分钟，用于演示离线设置、上线补发。演示步骤与实测结果见 [`docs/test-reports/2026-12-03-v0.4a2-device-shadow.md`](test-reports/2026-12-03-v0.4a2-device-shadow.md)。
 
-## 8. 对接示例
+## 8. 在线轮换密钥
+
+不派人到现场就能换掉设备密钥（V0.4-B）：平台生成新密钥，用**当前密钥**派生的对称密钥加密后经 MQTT 下发；设备保存新密钥、回确认、再用新密钥重连。平台在鉴权时第一次看到新密钥匹配，就把它提升为当前密钥，旧密钥随之失效。期间新旧密钥并存，设备用新密钥连不上时回退旧密钥，不会把自己锁在外面。
+
+单台在设备详情「凭据」标签点「在线轮换」，或调用 `POST /api/v1/devices/{deviceKey}/credential-rotations`（需要 `device.secret.rotate`，只对在线设备）；一批设备用批量任务的「批量轮换密钥」类型，可灰度、限速。
+
+> **在线轮换不能用于已泄露的密钥**：拿到旧密钥的人同样能解出新密钥，并抢先用它连上、把真设备锁在外面。怀疑泄露时只能用「重置密钥」：旧密钥立即失效，新密钥线下写入设备。不支持本协议的设备也只能用重置密钥。
+
+### 8.1 订阅与下发格式
+
+设备每次（重）连接后订阅 `conduit/{productKey}/{deviceKey}/down/credential`，QoS 1。下发的 MQTT 消息带 60 秒过期间隔：
+
+```json
+{"id":"r-01JEXAMPLE0000000000000000","alg":"A256GCM-SHA256-v1","salt":"<当前密钥的盐>","nonce":"<Base64>","ciphertext":"<Base64>","ts":1764800000000,"expiresAt":1764886400000}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `id` | 轮换 id（`r-` + ULID），设备按它去重，确认时原样带回 |
+| `alg` | 算法标识，目前只有 `A256GCM-SHA256-v1`；不认识时拒绝（回非 0 确认） |
+| `salt` | 平台为**当前密钥**保存的盐（十六进制字符串），按原样参与派生 |
+| `nonce` | 12 字节随机数，标准 Base64（带填充），每条不同 |
+| `ciphertext` | 新密钥的密文，标准 Base64，末尾含 16 字节 GCM 认证标签 |
+| `ts` | 平台下发时间（毫秒） |
+| `expiresAt` | 本次轮换的截止时间（毫秒）；过了它新密钥作废 |
+
+解密步骤（全部按 UTF-8 编码字符串）：
+
+1. `h = hex(SHA-256(salt + 当前密钥))`：小写十六进制，`salt` 与当前密钥按字符串直接拼接。这正是平台存储的密钥哈希。
+2. `key = SHA-256("conduit-credential-v1:" + h)`，得到 32 字节。
+3. AES-256-GCM 解密：nonce 为 Base64 解码后的 12 字节，附加认证数据 `aad = deviceKey + "|" + id`，`ciphertext` Base64 解码后最后 16 字节为认证标签。解出的明文就是新密钥（32 位字符串）。
+
+认证标签不符说明用错了密钥或报文不是给本设备的，按解密失败回拒绝确认。设备若还保存着上一次轮换尚未生效的新密钥，应先用它、再用旧密钥依次尝试解密（上一次轮换被新的轮换取代时，平台按当前密钥加密，因此通常是旧密钥解开）。
+
+### 8.2 确认
+
+发布到 `conduit/{productKey}/{deviceKey}/up/credential`，QoS 1：
+
+```json
+{"id":"r-01JEXAMPLE0000000000000000","code":0,"message":"ok"}
+{"id":"r-01JEXAMPLE0000000000000000","code":1,"message":"解密失败"}
+```
+
+| 字段 | 规则 |
+|---|---|
+| `id` | 必填，1～64 字符的字符串，原样带回下发报文的 `id` |
+| `code` | 必填整数：0 表示新密钥已持久保存；非 0 表示拒绝，值由设备定义（如解密失败 1、存储失败 2） |
+| `message` | 可选字符串，最长 256 字符，显示在平台的轮换记录里 |
+
+- 字符串不得含 NUL 字符。不合法的确认（不是 JSON 对象、缺 `id`、`code` 不是整数、超长）进死信 `INVALID_CREDENTIAL_ACK`；按租户、设备与 `id` 找不到轮换进 `UNKNOWN_ROTATION`。
+- 平台只处理「等待确认」的轮换：0 → 已保存待重连，非 0 → 设备拒绝（新密钥作废）。对已确认或已结束轮换的重复、迟到确认不改任何状态。平台对 `up/credential` 不发 `down/ack` 业务回执。
+
+### 8.3 设备侧要求
+
+1. 收到后解密，**先持久保存新密钥（不删旧密钥）**，再回确认，然后断开并用新密钥重连（clientId、用户名仍为 deviceKey，密码为新密钥）。
+2. 新密钥鉴权失败（CONNACK 未授权）时改用旧密钥重连；用新密钥成功连上之后才删除旧密钥。
+3. 按 `id` 去重：重复收到同一 `id` 只重发上次的确认，不再解密、不再切换密钥。
+4. 已过 `expiresAt` 的报文不处理（平台届时已作废）。
+5. 用新密钥被拒、回退旧密钥后，每 60 秒最多再试一次新密钥，直到 `expiresAt`；之后丢弃新密钥。
+6. 新旧密钥都按 deviceKey 存到非易失存储；不得把密钥写进日志。
+
+平台侧的时限：下发后 2 分钟内（`conduit.credential.ack-timeout`）没有收到确认，轮换记为已过期（原因「设备未确认」），新密钥作废；确认后到 `expiresAt`（单台默认 24 小时，批量时不晚于任务跟踪截止）仍没用新密钥连上，同样过期（原因「设备未用新密钥重连」）。过期后设备继续用旧密钥即可。
+
+### 8.4 平台侧状态
+
+设备详情的「凭据」标签显示当前密钥生效时间、进行中的轮换与轮换记录：
+
+| 状态 | 含义 |
+|---|---|
+| 等待确认 | 已下发，等设备确认 |
+| 已保存待重连 | 设备已确认，等它用新密钥连上 |
+| 已完成 | 设备用新密钥连上，旧密钥已失效 |
+| 设备拒绝 | 设备回了非 0 确认，新密钥作废，旧密钥继续有效 |
+| 已过期 | 确认超时或有效期内没用新密钥连上，旧密钥继续有效 |
+| 已取消 | 人工取消，或因重置密钥、退役、停用而结束 |
+| 已被取代 | 又发起了新的轮换 |
+
+每台设备同时最多一个进行中的轮换；发起新的会取代旧的（旧的新密钥立即作废）。平台不保存新密钥明文，所以不会自动重发：下发失败时接口返回 503 `CREDENTIAL_DISPATCH_FAILED`、本次轮换作废，重新发起即可。
+
+### 8.5 示例（Python，`cryptography` 库）
+
+```python
+import base64, hashlib, json
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+def decrypt_new_secret(msg: dict, device_key: str, current_secret: str) -> str:
+    if msg["alg"] != "A256GCM-SHA256-v1":
+        raise ValueError("unsupported alg")
+    h = hashlib.sha256((msg["salt"] + current_secret).encode("utf-8")).hexdigest()
+    key = hashlib.sha256(("conduit-credential-v1:" + h).encode("utf-8")).digest()
+    aad = f"{device_key}|{msg['id']}".encode("utf-8")
+    plain = AESGCM(key).decrypt(base64.b64decode(msg["nonce"]), base64.b64decode(msg["ciphertext"]), aad)
+    return plain.decode("utf-8")
+
+def on_credential(client, msg: dict):
+    if msg["id"] in replied:                       # 同一 id 只重发上次的确认
+        client.publish(ACK_TOPIC, json.dumps(replied[msg["id"]]), qos=1)
+        return
+    if now_millis() > msg["expiresAt"]:            # 已作废，不处理
+        return
+    reply = {"id": msg["id"], "code": 0, "message": "ok"}
+    try:
+        new_secret = try_decrypt(msg)              # 先试保存着的待生效新密钥，再试旧密钥
+        store.save(pending_secret=new_secret, pending_until=msg["expiresAt"])  # 先持久化，旧密钥保留
+    except Exception:
+        reply = {"id": msg["id"], "code": 1, "message": "解密失败"}
+    replied[msg["id"]] = reply
+    client.publish(ACK_TOPIC, json.dumps(reply), qos=1)
+    if reply["code"] == 0:
+        reconnect_with(store.pending_secret)       # CONNACK 未授权则回退旧密钥，60 秒后再试新密钥
+```
+
+仓库模拟器 `conduit-simulator` 的 `CredentialDecryptor` 与 `CredentialResponder` 是同样逻辑的 Java 参考实现（只用 JCA；新旧密钥只存在内存）。
+
+### 8.6 演示
+
+模拟器订阅 `down/credential`，按本节解密、确认（随机延迟 200～800 毫秒）、用新密钥重连，失败回退旧密钥；光伏逆变器产品按设备 Key 排序的第一台始终回 `code = 1`「设备不支持在线轮换」，用于演示设备拒绝。演示租户西北新能源预置了已完成的批量任务「逆变器季度轮换密钥」（Flyway V17）。步骤与实测见 [`docs/test-reports/2026-12-04-v0.4b-device-provisioning.md`](test-reports/2026-12-04-v0.4b-device-provisioning.md)。
+
+## 9. 对接示例
 
 **命令行（mosquitto_pub）**
 
@@ -439,18 +569,19 @@ while True:
 
 仓库里的设备模拟器 `conduit-simulator` 是 Java 参考实现，使用 HiveMQ MQTT Client，支持业务回执、断线重连、超时重发与待确认队列背压。其待确认队列仅在内存中，不能直接照搬为生产设备的持久化方案。
 
-## 9. 核对结果
+## 10. 核对结果
 
 - **Web**：「设备」页能看到设备「在线」，「最后上报」时间在更新；进入设备详情，最新值表格每 5 秒刷新一次。
 - **API**：`GET /api/v1/devices/{deviceKey}/latest` 返回 `{deviceKey, values}`，`values` 每项为一个测点：`identifier`（测点标识）、`name`（物模型中的名称）、`value`、`ts`（采样时间）、`unit`、`decimals`、`enumLabel`（枚举值对应的名称）；测点在物模型中未定义时 `name`、`unit`、`decimals`、`enumLabel` 为 null。V0.1 中测点标识放在 `name` 字段，V0.2-A 起改为 `identifier`。
 
-## 10. 常见问题
+## 11. 常见问题
 
 **连接被拒绝（CONNACK 返回未授权）**
 
 - clientId 和用户名不一致，或者都不是 deviceKey。
 - 密钥错误，或者已经重置过。
-- 设备在平台上被禁用。
+- 设备在平台上被禁用或已退役（退役不可逆，鉴权原因 `device_retired`）。
+- 在线轮换后用新密钥连接被拒：轮换已被取消、取代或过期，设备应回退旧密钥（第 8.3 节）。
 - 平台侧配置问题：`CONDUIT_INTERNAL_TOKEN` 在 EMQX 和 server 之间不一致。
 
 **能连上，但页面上看不到数据**
@@ -469,13 +600,15 @@ docker compose exec redis \
 | `INVALID_PARAMS` | `params` 为空（扁平 JSON 为没有测点）、值类型不支持、测点名非法、数值溢出（无物模型时） |
 | `TS_OUT_OF_RANGE` | 用了秒级时间戳、`ts` 不是整数，或设备时钟偏差过大 |
 | `PRODUCT_MISMATCH` | topic 里的 productKey 和设备所属产品不一致 |
-| `UNKNOWN_DEVICE` / `DEVICE_DISABLED` | 设备已删除或已禁用（禁用不会断开已有连接） |
+| `UNKNOWN_DEVICE` / `DEVICE_DISABLED` | 设备已删除、已禁用或已退役（禁用与退役都不会断开已有连接） |
 | `FIELD_TYPE_CONFLICT` | 同一测点前后报了不同类型 |
 | `FIELD_REJECTED` | 测点不符合物模型（部分剔除时原消息的合格测点已入库，见记录中的 `rejected`） |
 | `UNKNOWN_CODEC` | 产品配置的解码器不存在（例如部署回退后），整条消息未处理 |
 | `UNSUPPORTED_TYPE` | 发到了 `up/event`，暂不支持事件 |
 | `INVALID_REPLY` | 指令回执不合法：不是 JSON 对象、缺 `id`、`code` 不是整数、超长或含 NUL 字符，见 6.2 |
 | `UNKNOWN_COMMAND` | 指令回执的 `id` 找不到属于本设备的指令 |
+| `INVALID_CREDENTIAL_ACK` | `up/credential` 确认不合法：不是 JSON 对象、缺 `id`、`code` 不是整数、超长或含 NUL，见 8.2 |
+| `UNKNOWN_ROTATION` | 轮换确认的 `id` 找不到属于本设备的轮换 |
 | `INVALID_SHADOW` | `up/shadow` 报文不合法：不是 JSON 对象、`method` 未知、`version` / `code` 缺失或类型不对、超长、含 NUL，或确认的 `version` 大于平台当前版本，见 7.2 |
 | `MALFORMED_ENVELOPE` | 总线上的消息缺少必要字段（平台内部问题，与设备 payload 无关） |
 | `PROCESSING_ERROR` | 平台内部处理异常，只影响这一条消息 |
@@ -487,11 +620,13 @@ docker compose exec redis \
 
 PUBACK 不能证明消息已持久进入平台。设备继续保留本地副本，并在自己的回执超时后原样重发。Redis 或 transport 暂时不可用时也采用同一处理；收到业务回执后才可删除副本。
 
-## 11. 当前限制
+## 12. 当前限制
 
-- 上行只支持属性上报（`up/property`）、指令回执（`up/reply`）与影子确认 / 请求（`up/shadow`），事件上报尚未支持。
+- 上行只支持属性上报（`up/property`）、指令回执（`up/reply`）、影子确认 / 请求（`up/shadow`）与轮换确认（`up/credential`），事件上报尚未支持。
 - 指令只对在线设备下发，不排队、不能取消；需要离线下发的设置请用设备影子（第 7 节）。批量下发见 V0.4-A3（[roadmap](roadmap-saas.md)）。
 - 设备影子整台设备一个版本号，不支持按属性分别计版本或多人编辑合并（并发修改以版本冲突拒绝）；期望值修改只记日志，没有修改历史页面。
 - 未启用 TLS，凭证在网络中明文传输，只适合内网和演示环境。
-- 禁用设备不会立即断开它已有的 MQTT 连接，之后上报的数据会进入死信。
+- 禁用或退役设备不会立即断开它已有的 MQTT 连接，之后上报的数据会进入死信，下一次连接被拒。
+- 在线轮换不能用于已泄露的密钥（第 8 节），只能「重置密钥」。重置或轮换完成后，旧密钥在极少数并发情况下（另一个请求恰好在清缓存的同一时刻回填身份缓存）最长约 5 分钟仍可连接；吊销泄露密钥时请知悉这一窗口。
+- 批量导入只支持 CSV（不支持 Excel），每次最多 1000 行、整批全有或全无，不能在导入时预置期望值；不支持动态注册、出厂身份认领与 X.509 证书认证。
 - 只支持 MQTT 直连；HTTP、Modbus TCP 等协议计划在 V1.1 提供。

@@ -25,7 +25,8 @@ import java.io.IOException;
  *   <li>/api/v1/platform/**：平台管理员（代入令牌的有效角色是 TENANT_ADMIN，因此被拒）；</li>
  *   <li>/api/v1/users/**：租户管理员（含代入的平台管理员）；</li>
  *   <li>其余 /api/v1/** 的 GET：租户管理员、只读用户；其他方法：租户管理员。批量任务 /api/v1/batch-jobs/**（V0.4-A3）
- *       沿用这条：shadow 授权模式下租户管理员可预览、创建与控制，只读用户只能查看（含预览在内的 POST 一律 403）。</li>
+ *       沿用这条：shadow 授权模式下租户管理员可预览、创建与控制，只读用户只能查看（含预览在内的 POST 一律 403）。
+ *       设备批量导入 /api/v1/device-imports 与设备退役 /api/v1/devices/{key}/retire（V0.4-B）同为 POST，同样只有租户管理员可调用。</li>
  * </ul>
  * 未认证 401、无权限 403，均为 problem+json。过滤器顺序：JwtAuthFilter → PasswordChangeGateFilter → ImpersonationLogFilter → 权限判断。
  */

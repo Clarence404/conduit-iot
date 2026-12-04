@@ -53,6 +53,11 @@ class PermissionGateFilterTest {
         assertThat(PermissionGateFilter.permission("/api/v1/products/pk/services",false)).isEqualTo("product.manage");
         assertThat(PermissionGateFilter.permission("/api/v1/products/pk/services/reboot",false)).isEqualTo("product.manage");
     }
+    @Test void deviceImportAndRetirePathsRequireDeviceManage() {
+        assertThat(PermissionGateFilter.permission("/api/v1/device-imports",false)).isEqualTo("device.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/retire",false)).isEqualTo("device.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/reset-secret",false)).isEqualTo("device.secret.rotate");
+    }
     @Test void commandPathsMapToCommandAndReadPermissions() {
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/commands",false)).isEqualTo("device.command");
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/commands",true)).isEqualTo("device.read");

@@ -14,6 +14,9 @@ import dev.conduit.server.web.ApiException;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import dev.conduit.server.credential.ActiveRotations;
 
 import java.time.Clock;
 import java.util.List;
@@ -31,6 +34,11 @@ import static org.mockito.Mockito.when;
 
 class DeviceServiceTest {
 
+    /** 不连数据库的事务模板：回调直接执行（测试里的 Mapper 都是 mock）。 */
+    private static TransactionTemplate tx() {
+        return new TransactionTemplate(mock(PlatformTransactionManager.class));
+    }
+
     @Test
     void deleteSucceedsAndStillCleansOtherKeysWhenRedisFails() {
         DeviceMapper devices = mock(DeviceMapper.class);
@@ -39,12 +47,15 @@ class DeviceServiceTest {
         PresenceStore presence = mock(PresenceStore.class);
         DeviceService service = new DeviceService(devices, mock(ProductMapper.class), mock(ProductService.class),
                 mock(KeyGenerator.class), mock(SecretHasher.class), identityCache, latest, presence, Clock.systemUTC(),
-                mock(SiteMapper.class), mock(OrganizationService.class));
+                mock(SiteMapper.class), mock(OrganizationService.class),
+                mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class), mock(ActiveRotations.class), tx());
 
         Device d = new Device();
         d.setId(7L);
         d.setDeviceKey("dk1");
         when(devices.selectOne(any())).thenReturn(d);
+        when(devices.lockById(7L)).thenReturn(7L);
+        when(devices.selectById(7L)).thenReturn(d);
         doThrow(new RedisConnectionFailureException("down")).when(latest).delete("dk1");
 
         assertThatCode(() -> service.delete("dk1")).doesNotThrowAnyException();
@@ -65,7 +76,8 @@ class DeviceServiceTest {
         DeviceService service = new DeviceService(devices, mock(ProductMapper.class), mock(ProductService.class),
                 mock(KeyGenerator.class), mock(SecretHasher.class), mock(DeviceIdentityCache.class),
                 mock(LatestValueStore.class), presence, Clock.systemUTC(), mock(SiteMapper.class),
-                mock(OrganizationService.class));
+                mock(OrganizationService.class), mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class),
+                mock(ActiveRotations.class), tx());
         Device d = new Device();
         d.setId(1L);
         d.setDeviceKey("dk1");
@@ -87,7 +99,8 @@ class DeviceServiceTest {
         DeviceService service = new DeviceService(devices, mock(ProductMapper.class), mock(ProductService.class),
                 mock(KeyGenerator.class), mock(SecretHasher.class), mock(DeviceIdentityCache.class),
                 latest, mock(PresenceStore.class), Clock.systemUTC(), mock(SiteMapper.class),
-                mock(OrganizationService.class));
+                mock(OrganizationService.class), mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class),
+                mock(ActiveRotations.class), tx());
         Device d = new Device();
         d.setId(1L);
         d.setDeviceKey("dk1");

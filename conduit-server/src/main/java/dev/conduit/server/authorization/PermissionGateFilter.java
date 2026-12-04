@@ -63,7 +63,11 @@ public class PermissionGateFilter extends OncePerRequestFilter {
             if(path.endsWith("/latest")) return "telemetry.latest.read";
             if(path.endsWith("/history")) return "telemetry.history.read";
             if(path.endsWith("/reset-secret")) return "device.secret.rotate";
+            // 退役（不可逆）按设备管理权限
+            if(path.endsWith("/retire")) return "device.manage";
         }
+        // 设备 CSV 批量导入：device.manage，目标站点范围在服务内逐行判断
+        if(path.equals("/api/v1/device-imports")) return "device.manage";
         for(String name:List.of("device","product","customer","project","site","asset"))
             if(path.equals("/api/v1/"+name+"s") || path.startsWith("/api/v1/"+name+"s/")) return name+(read ? ".read" : ".manage");
         // 批量任务：查看 batch.read；预览、创建、暂停、继续、取消 batch.manage（任务范围在服务内显式判断）

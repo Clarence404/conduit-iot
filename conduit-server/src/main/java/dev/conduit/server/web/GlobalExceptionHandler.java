@@ -7,6 +7,7 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -31,6 +32,26 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     ResponseEntity<ProblemDetail> handleItemErrors(ItemErrorsException e) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
         problem.setProperty("errors", e.errors());
+        return ResponseEntity.badRequest().body(problem);
+    }
+
+    /** 设备批量导入的 CSV 有行错误：400 IMPORT_INVALID，ProblemDetail 带 errors:[{row, column, message}]。 */
+    @ExceptionHandler(dev.conduit.server.device.imports.ImportInvalidException.class)
+    ResponseEntity<ProblemDetail> handleImportInvalid(dev.conduit.server.device.imports.ImportInvalidException e) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+        problem.setProperty("code", "IMPORT_INVALID");
+        problem.setProperty("errors", e.errors());
+        return ResponseEntity.badRequest().body(problem);
+    }
+
+    /**
+     * 上传超过 Spring multipart 上限（2 MB，大于业务上限 1 MiB）：400 FILE_TOO_LARGE。
+     * 比业务上限大一档，保证超限时由 server 返回中文错误，而不是容器层的 413。
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<ProblemDetail> handleUploadTooLarge(MaxUploadSizeExceededException e) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "上传文件过大，CSV 不能超过 1 MiB");
+        problem.setProperty("code", "FILE_TOO_LARGE");
         return ResponseEntity.badRequest().body(problem);
     }
 

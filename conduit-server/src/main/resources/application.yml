@@ -30,6 +30,12 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  servlet:
+    multipart:
+      # 设备批量导入的 CSV 业务上限 1 MiB；这里放宽到 2 MB，超过业务上限的文件由服务返回中文的 FILE_TOO_LARGE，
+      # 超过 2 MB 才由 multipart 层拒绝（同样映射为 FILE_TOO_LARGE）。
+      max-file-size: 2MB
+      max-request-size: 2MB
   mail:
     properties:
       mail:

@@ -281,6 +281,8 @@ class DeviceFilterIT extends IntegrationTestBase {
     void badParametersAreBadRequest() throws Exception {
         list("online", "maybe").andExpect(status().isBadRequest());
         list("status", "BROKEN").andExpect(status().isBadRequest());
+        list("status", "RETIRED").andExpect(status().isOk());
+        list("status", "retired").andExpect(status().isOk());
         list("reported", "SOMETIMES").andExpect(status().isBadRequest());
         list("createdFrom", "abc").andExpect(status().isBadRequest());
         list("createdFrom", "2000", "createdTo", "2000").andExpect(status().isBadRequest())

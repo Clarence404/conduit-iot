@@ -94,7 +94,7 @@ public class CommandService {
 
     /**
      * 向一台设备下发指令。
-     * <p>顺序：取设备（范围外 404）→ 停用 409 DEVICE_DISABLED → 不在线（无在线记录或 online=false）409 DEVICE_OFFLINE
+     * <p>顺序：取设备（范围外 404）→ 已退役 409 DEVICE_RETIRED → 停用 409 DEVICE_DISABLED → 不在线（无在线记录或 online=false）409 DEVICE_OFFLINE
      * → 服务不存在 404 SERVICE_NOT_FOUND → 参数不合格 400 → 事务内锁设备行、数未结束（PENDING / SENT）指令，
      * 达到上限 409 TOO_MANY_PENDING，否则插入 PENDING 记录 → 提交后写下行流。前面任一步失败都不建记录。
      * <p>写下行流抛异常时无法确定是否已写入（如客户端超时但 Redis 已执行）：记录保持 PENDING（由超时清扫处理），
@@ -162,6 +162,9 @@ public class CommandService {
         Device device = devices.require(deviceKey);
         if (request == null || request.service() == null || request.service().isBlank()) {
             throw ApiException.badRequest("服务标识不能为空");
+        }
+        if (Device.RETIRED.equals(device.getStatus())) {
+            throw new ApiException(HttpStatus.CONFLICT, "设备已退役，不能下发指令", "DEVICE_RETIRED");
         }
         if (!Device.ENABLED.equals(device.getStatus())) {
             throw new ApiException(HttpStatus.CONFLICT, "设备已停用，不能下发指令", "DEVICE_DISABLED");

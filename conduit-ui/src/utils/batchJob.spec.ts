@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { UserView } from '@/api/types'
 import { counts } from '@/views/batchTestData'
-import { batchErrorText, canarySizeFor, deviceTabForJob, failureRate, itemReasonText, JOB_TYPE_LABELS, jobStateMeta, pauseExplain, payloadSummary, progressSegments, refColumnLabel } from './batchJob'
+import { batchErrorText, canResume, canarySizeFor, deviceTabForJob, failureRate, itemReasonText, JOB_TYPE_LABELS, jobStateMeta, pauseExplain, payloadSummary, progressSegments, refColumnLabel } from './batchJob'
 import { job } from '@/views/batchTestData'
 import { canManageBatch, canReadBatch } from './permissions'
 
@@ -98,6 +98,12 @@ describe('batchJob helpers', () => {
     expect(refColumnLabel('UPGRADE_FIRMWARE')).toBe('升级 id')
     expect(batchErrorText('PACKAGE_NOT_FOUND')).toContain('固件包')
     expect(batchErrorText('OTA_NOT_CONFIGURED')).toContain('未配置固件下载地址')
+    // 固件包已删除的暂停不能继续：隐藏「继续」，说明与 409 文案都写明取消后用新包重建
+    expect(canResume({ state: 'PAUSED', pauseReason: 'PACKAGE_DELETED' })).toBe(false)
+    expect(canResume({ state: 'PAUSED', pauseReason: 'THRESHOLD' })).toBe(true)
+    expect(canResume({ state: 'RUNNING', pauseReason: null })).toBe(false)
+    expect(pauseExplain(job({ type: 'UPGRADE_FIRMWARE', state: 'PAUSED', pauseReason: 'PACKAGE_DELETED' }))).toContain('取消后用新包重建')
+    expect(batchErrorText('PACKAGE_DELETED')).toBe('固件包已删除，任务无法继续，请取消后用新包重建')
   })
 
   it('maps known error codes and leaves others to the server message', () => {

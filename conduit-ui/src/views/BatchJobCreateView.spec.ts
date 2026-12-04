@@ -364,6 +364,21 @@ describe('BatchJobCreateView', () => {
     )
   })
 
+  it('blocks a firmware job when the platform has no download URL (503 OTA_NOT_CONFIGURED on preview)', async () => {
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    vi.mocked(batchJobApi.preview).mockRejectedValue(apiError(503, 'OTA_NOT_CONFIGURED', 'x'))
+    await wrapper.find('[data-test="type-upgrade"]').trigger('click')
+    await settle()
+
+    expect(vm.jobType).toBe('UPGRADE_FIRMWARE')
+    expect(wrapper.find('[data-test="upgrade-preview-error"]').text()).toContain('未配置固件下载地址')
+    await wrapper.find('[data-test="package-2"] input').setValue(true)
+    await settle()
+    expect(wrapper.find('[data-test="next"]').attributes('disabled')).toBeDefined()
+  })
+
   it('loads firmware packages only for the firmware type, so a package-list failure leaves the other types usable (V0.4-C)', async () => {
     vi.mocked(firmwareApi.list).mockRejectedValue(apiError(503, 'SERVICE_UNAVAILABLE', 'x'))
     const { wrapper, vm } = await mountView()

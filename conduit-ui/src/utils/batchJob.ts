@@ -192,6 +192,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   INVALID_PAYLOAD: '任务内容不合格，请检查参数',
   PACKAGE_NOT_FOUND: '所选固件包不存在、已被删除或不属于该产品',
   OTA_NOT_CONFIGURED: '平台未配置固件下载地址，暂时不能升级固件，请联系运维设置 CONDUIT_OTA_DOWNLOAD_BASE_URL',
+  PACKAGE_DELETED: '固件包已删除，任务无法继续，请取消后用新包重建',
 }
 
 /** 把接口错误码转为中文说明；未映射的码返回 null */
@@ -275,10 +276,18 @@ export function pauseExplain(job: BatchJobView): string {
     case 'PERMISSION':
       return '执行身份已无权限，请由有权限的人继续'
     case 'PACKAGE_DELETED':
-      return '固件包已删除，无法继续升级剩余设备；可取消任务后用新的固件包另建任务，已下发的设备结果继续跟踪'
+      return '固件包已删除，任务无法继续，请取消后用新包重建；已下发的设备结果继续跟踪'
     default:
       return '已手动暂停，点击「继续」后恢复执行'
   }
+}
+
+/**
+ * 是否显示「继续」：只有已暂停的任务；因固件包已删除而暂停的不能继续（服务端返回 409 PACKAGE_DELETED），隐藏按钮，
+ * 由暂停说明提示取消后重建。
+ */
+export function canResume(job: Pick<BatchJobView, 'state' | 'pauseReason'>): boolean {
+  return job.state === 'PAUSED' && job.pauseReason !== 'PACKAGE_DELETED'
 }
 
 /**

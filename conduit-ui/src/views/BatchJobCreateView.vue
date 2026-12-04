@@ -197,10 +197,13 @@ const payload = computed<Record<string, unknown>>(() => {
   return { service: serviceId.value, params }
 })
 
-/** 第 2 步是否填写完整：设期望值至少一项；调用服务选了服务且必填参数都填了；轮换密钥没有内容；升级固件选了包 */
+/**
+ * 第 2 步是否填写完整：设期望值至少一项；调用服务选了服务且必填参数都填了；轮换密钥没有内容；升级固件选了包，且按该类型
+ * 重新预览没有出错（如平台未配置下载地址时 503 OTA_NOT_CONFIGURED，创建也会被拒绝）
+ */
 const contentValid = computed(() => {
   if (jobType.value === 'ROTATE_SECRET') return true
-  if (jobType.value === 'UPGRADE_FIRMWARE') return currentPackage.value !== null
+  if (jobType.value === 'UPGRADE_FIRMWARE') return currentPackage.value !== null && !previewError.value
   if (jobType.value === 'SET_DESIRED') return desiredEntries.value.length > 0
   const s = currentService.value
   return s !== null && s.inputParams.every((p) => !p.required || filled(serviceVals.value[p.identifier]))
@@ -602,6 +605,15 @@ defineExpose({
                 <p class="rotate-line">平台向每台设备下发升级通知，设备经 HTTP 下载、校验后安装，重启后上报新版本即为成功。</p>
                 <p class="rotate-line">已是目标版本的设备跳过；2 分钟内没有响应的设备计为失败；离线设备等上线后再升级，到截止仍离线的跳过。</p>
               </el-alert>
+              <el-alert
+                v-if="previewError"
+                data-test="upgrade-preview-error"
+                type="error"
+                show-icon
+                :closable="false"
+                :title="previewError"
+                class="alert"
+              />
               <el-alert
                 v-if="packagesError"
                 data-test="packages-error"

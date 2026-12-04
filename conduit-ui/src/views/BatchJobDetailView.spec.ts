@@ -198,6 +198,10 @@ describe('BatchJobDetailView', () => {
     const { wrapper } = await mountView()
     expect(wrapper.find('[data-test="target-version"]').text()).toContain('固件包已删除')
     expect(wrapper.text()).toContain('已暂停（固件包已删除）')
+    expect(wrapper.text()).toContain('取消后用新包重建')
+    // 不能继续：隐藏「继续」，「取消任务」照常
+    expect(wrapper.find('[data-test="resume"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="cancel"]').exists()).toBe(true)
   })
 
   it('creates a follow-up job for failed devices through the wizard query', async () => {

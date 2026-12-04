@@ -6,7 +6,8 @@
  * 批量升级固件显示目标版本（固件包已删除时注明），原因按升级记录译成中文，「设备未响应升级」说明之后的结果见设备固件记录，V0.4-C）。
  * - 运行中每 3 秒刷新任务与当前明细页（setTimeout 链，上一轮结束后再等 3 秒，不重叠）；任务进入终态后再刷新一次即停，
  *   卸载或切换任务时停止，已在途的响应按代数丢弃。
- * - 灰度暂停说明首批结果与剩余台数，阈值暂停说明失败率，固件包已删除的暂停说明不能继续升级；只读身份隐藏全部写操作。
+ * - 灰度暂停说明首批结果与剩余台数，阈值暂停说明失败率，固件包已删除的暂停说明须取消后用新包重建并隐藏「继续」；
+ *   只读身份隐藏全部写操作。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -23,6 +24,7 @@ import {
   JOB_TYPE_LABELS,
   jobStateMeta,
   pauseExplain,
+  canResume,
   sampleRate,
   payloadSummary,
   refColumnLabel,
@@ -201,7 +203,7 @@ defineExpose({ stateFilter, search })
           <el-button :icon="Refresh" @click="refresh">刷新</el-button>
           <template v-if="manageable">
             <el-button v-if="job.state === 'RUNNING'" data-test="pause" :loading="busy" @click="control(pause)">暂停</el-button>
-            <el-button v-if="job.state === 'PAUSED'" data-test="resume" type="primary" :loading="busy" @click="control(resume)">继续</el-button>
+            <el-button v-if="canResume(job)" data-test="resume" type="primary" :loading="busy" @click="control(resume)">继续</el-button>
             <el-button v-if="job.state === 'RUNNING' || job.state === 'PAUSED'" data-test="cancel" type="danger" plain :loading="busy" @click="control(cancel)">取消任务</el-button>
           </template>
           <el-button v-if="canRetry" data-test="retry-failed" @click="retryFailed">对失败设备新建任务</el-button>

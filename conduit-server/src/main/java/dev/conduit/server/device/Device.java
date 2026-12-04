@@ -42,6 +42,10 @@ public class Device {
     private OffsetDateTime secretUpdatedAt;
     private OffsetDateTime retiredAt;
     private String retiredByName;
+    /** 设备最近一次 inform 上报的固件版本，未上报为 null（V0.4-C）。 */
+    private String firmwareVersion;
+    /** 固件版本最近一次变化的时刻；同版本的重复 inform 不写。 */
+    private OffsetDateTime firmwareChangedAt;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

@@ -53,6 +53,12 @@ class PermissionGateFilterTest {
         assertThat(PermissionGateFilter.permission("/api/v1/products/pk/services",false)).isEqualTo("product.manage");
         assertThat(PermissionGateFilter.permission("/api/v1/products/pk/services/reboot",false)).isEqualTo("product.manage");
     }
+    @Test void firmwarePackagePathsMapToProductPermissions() {
+        assertThat(PermissionGateFilter.permission("/api/v1/products/pk/firmware",true)).isEqualTo("product.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/products/pk/firmware",false)).isEqualTo("product.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/products/pk/firmware/12",false)).isEqualTo("product.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/products/pk/firmware/12",true)).isEqualTo("product.read");
+    }
     @Test void deviceImportAndRetirePathsRequireDeviceManage() {
         assertThat(PermissionGateFilter.permission("/api/v1/device-imports",false)).isEqualTo("device.manage");
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/retire",false)).isEqualTo("device.manage");

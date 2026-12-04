@@ -75,6 +75,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                 }
             }
         }
+        // 固件包：查看 product.read，上传与删除 product.manage（产品子资源，写操作按 tenantOnly 规则要求租户级权限）
+        if(path.matches("/api/v1/products/[^/]+/firmware(?:/.*)?")) return read ? "product.read" : "product.manage";
         // 设备 CSV 批量导入：device.manage，目标站点范围在服务内逐行判断
         if(path.equals("/api/v1/device-imports")) return "device.manage";
         for(String name:List.of("device","product","customer","project","site","asset"))

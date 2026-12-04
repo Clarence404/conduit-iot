@@ -117,6 +117,15 @@ class DeviceImportApiIT extends IntegrationTestBase {
     }
 
     @Test
+    void oneMiBLimitStillAppliesAfterMultipartLimitRaised() throws Exception {
+        // multipart 上限为固件上传放宽到 65 MB 后，导入的 1 MiB 业务上限仍由接口自己判断
+        byte[] big = ("name\n" + "x".repeat(3 * 1024 * 1024)).getBytes(StandardCharsets.UTF_8);
+
+        upload(auth, productKey, big, "false").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("FILE_TOO_LARGE"));
+    }
+
+    @Test
     void invalidUtf8AndBadDryRunAndUnknownProduct() throws Exception {
         upload(auth, productKey, new byte[]{'n', 'a', 'm', 'e', '\n', (byte) 0xC3, (byte) 0x28}, "true")
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_CSV"));

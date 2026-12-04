@@ -31,5 +31,9 @@ public enum DeadReason {
      * 设备影子上行报文（up/shadow）不合法（不是 JSON、method 未知、version 不是非负整数、超长等），
      * 或确认的版本高于平台当前版本（设备伪造或数据回滚）；不改变影子状态。
      */
-    INVALID_SHADOW
+    INVALID_SHADOW,
+    /** 设备凭据轮换确认（up/credential）不合法（不是 JSON、缺 id、code 不是整数、message 超长或含 NUL）；不改变轮换状态。 */
+    INVALID_CREDENTIAL_ACK,
+    /** 凭据轮换确认按租户 + 设备 + id 找不到对应轮换（id 不存在、属于别的设备，或轮换随设备删除）；不改变任何记录。 */
+    UNKNOWN_ROTATION
 }

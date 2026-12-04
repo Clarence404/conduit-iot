@@ -156,7 +156,8 @@ export interface CommandView {
   lateReply: boolean
 }
 
-export type DeviceStatus = 'ENABLED' | 'DISABLED'
+/** 设备状态；RETIRED 为已退役（V0.4-B，不可逆，只能查看与删除） */
+export type DeviceStatus = 'ENABLED' | 'DISABLED' | 'RETIRED'
 
 export interface DeviceView {
   permissions?: string[] | null
@@ -167,6 +168,79 @@ export interface DeviceView {
   online: boolean
   lastReportAt: number | null
   createdAt: string
+  /** 当前密钥生效时刻（创建、导入、重置、轮换完成时写；V0.4-B） */
+  secretUpdatedAt?: string | null
+  /** 进行中的在线轮换（PENDING / ACKED），没有为 null（V0.4-B） */
+  activeRotation?: ActiveRotationView | null
+}
+
+/* ---------- 设备开通与凭据（V0.4-B，与服务端 DeviceImportDtos / CredentialDtos 一致） ---------- */
+
+/** 在线轮换状态：等待确认 / 已保存待重连 / 已完成 / 设备拒绝 / 已过期 / 已取消 / 已被取代 */
+export type RotationState = 'PENDING' | 'ACKED' | 'COMPLETED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'SUPERSEDED'
+
+/** 设备视图里「进行中的轮换」摘要 */
+export interface ActiveRotationView {
+  id: string
+  state: 'PENDING' | 'ACKED'
+  expiresAt: string
+}
+
+/** 一次轮换的记录；不含任何密钥材料。reason：DISPATCH_FAILED / RESET / RETIRED / DISABLED / NO_ACK / NO_RECONNECT */
+export interface RotationView {
+  id: string
+  state: RotationState
+  reason: string | null
+  /** 设备确认里的 code，未确认为 null */
+  deviceCode: number | null
+  deviceMessage: string | null
+  /** 发起人快照；批量为「用户名（批量 #id）」 */
+  createdByName: string | null
+  batchJobId: number | null
+  createdAt: string
+  ackedAt: string | null
+  completedAt: string | null
+  expiresAt: string | null
+}
+
+/** 导入的行错误：row 为文件行号（表头为第 1 行），column 为列名 */
+export interface ImportRowError {
+  row: number
+  column: string
+  message: string
+}
+
+/** 导入预览的一行解析结果；deviceKey 为 null 表示由平台生成 */
+export interface ImportPreviewRow {
+  row: number
+  name: string
+  siteCode: string | null
+  assetCode: string | null
+  deviceKey: string | null
+}
+
+/** 导入预览（dryRun）结果 */
+export interface ImportPreview {
+  total: number
+  valid: number
+  errors: ImportRowError[]
+  /** 前 20 行解析结果 */
+  preview: ImportPreviewRow[]
+}
+
+/** 导入创建的一台设备；deviceSecret 为明文密钥，只在提交响应中出现这一次 */
+export interface CreatedDevice {
+  deviceKey: string
+  name: string
+  siteCode: string | null
+  assetCode: string | null
+  deviceSecret: string
+}
+
+/** 导入提交结果（201） */
+export interface ImportResult {
+  created: number
+  devices: CreatedDevice[]
 }
 
 export interface DeviceCreated {
@@ -492,8 +566,8 @@ export interface PatchDesiredRequest {
 
 /* ---------- 批量任务（V0.4-A3，与服务端 BatchJobDtos 一致） ---------- */
 
-/** 批量任务类型：设期望值（A2 影子）/ 调用服务（A1 指令） */
-export type BatchJobType = 'SET_DESIRED' | 'INVOKE_SERVICE'
+/** 批量任务类型：设期望值（A2 影子）/ 调用服务（A1 指令）/ 轮换密钥（V0.4-B 在线轮换） */
+export type BatchJobType = 'SET_DESIRED' | 'INVOKE_SERVICE' | 'ROTATE_SECRET'
 /** 任务状态；CREATED 只是数据库瞬态，界面不会遇到 */
 export type BatchJobState = 'CREATED' | 'RUNNING' | 'PAUSED' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED'
 /** 暂停原因：手动 / 灰度首批结束 / 失败率超阈值 / 执行身份已无权限 */
@@ -510,9 +584,11 @@ export interface BatchTargetRequest {
   states?: BatchItemState[] | null
 }
 
+/** 圈选预览请求；type 决定圈选用哪个权限点（ROTATE_SECRET 为 device.secret.rotate，其余为 device.command），缺省按 SET_DESIRED */
 export interface BatchPreviewRequest {
   productKey: string
   target: BatchTargetRequest
+  type?: BatchJobType
 }
 
 /** 圈选预览中的一台设备；online 为 null 表示在线状态读取失败 */
@@ -527,7 +603,7 @@ export interface BatchPreviewView {
   sample: BatchDeviceBrief[]
 }
 
-/** 创建请求；payload：SET_DESIRED 为 {desired:{…}}，INVOKE_SERVICE 为 {service, params} */
+/** 创建请求；payload：SET_DESIRED 为 {desired:{…}}，INVOKE_SERVICE 为 {service, params}，ROTATE_SECRET 为 {} */
 export interface CreateBatchJobRequest {
   name: string
   type: BatchJobType
@@ -595,7 +671,7 @@ export interface BatchThresholdSample {
   failed: number
 }
 
-/** 设备执行记录；refId 为指令 id（INVOKE_SERVICE）或影子版本（SET_DESIRED） */
+/** 设备执行记录；refId 为指令 id（INVOKE_SERVICE）、影子版本（SET_DESIRED）或轮换 id（ROTATE_SECRET） */
 export interface BatchItemView {
   seq: number
   deviceKey: string

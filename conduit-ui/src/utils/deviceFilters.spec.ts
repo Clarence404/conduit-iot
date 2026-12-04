@@ -9,6 +9,8 @@ import {
   hasAnyFilter,
   millisToDayRange,
   parseDeviceQuery,
+  deviceStatusMeta,
+  DEVICE_STATUS_OPTIONS,
   toDeviceParams,
   toDeviceQuery,
 } from './deviceFilters'
@@ -118,5 +120,20 @@ describe('canonical query and equality', () => {
   it('compares filters by value', () => {
     expect(sameDeviceFilters(emptyDeviceFilters(), emptyDeviceFilters())).toBe(true)
     expect(sameDeviceFilters(emptyDeviceFilters(), { ...emptyDeviceFilters(), online: 'true' })).toBe(false)
+  })
+})
+
+describe('device status (V0.4-B RETIRED)', () => {
+  it('accepts RETIRED in the query and sends it to the API', () => {
+    const f = parseDeviceQuery({ status: 'RETIRED' })
+    expect(f.status).toBe('RETIRED')
+    expect(toDeviceParams(f).status).toBe('RETIRED')
+  })
+
+  it('labels the three device states, retired in grey', () => {
+    expect(deviceStatusMeta('ENABLED')).toEqual({ label: '启用', tagType: 'success', effect: 'light' })
+    expect(deviceStatusMeta('DISABLED')).toEqual({ label: '禁用', tagType: 'info', effect: 'light' })
+    expect(deviceStatusMeta('RETIRED')).toEqual({ label: '已退役', tagType: 'info', effect: 'plain' })
+    expect(DEVICE_STATUS_OPTIONS.map((o) => o.label)).toEqual(['启用', '禁用', '已退役'])
   })
 })

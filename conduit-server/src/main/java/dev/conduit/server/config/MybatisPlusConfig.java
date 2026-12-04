@@ -21,8 +21,9 @@ import java.util.Set;
 @Configuration(proxyBeanMethods = false)
 public class MybatisPlusConfig {
 
-    /** 不按租户过滤的表：租户表本身、登录时需要全局查找的用户表，以及平台级的遥测重放任务表（无 tenant_id）。 */
-    static final Set<String> TENANT_FREE_TABLES = Set.of("tenant", "app_user", "telemetry_replay_job");
+    /** 不按租户过滤的表：租户表本身、登录时需要全局查找的用户表，平台级的遥测重放任务表与退役设备 Key 保留表（均无 tenant_id 过滤）。 */
+    static final Set<String> TENANT_FREE_TABLES = Set.of("tenant", "app_user", "telemetry_replay_job",
+            "device_key_tombstone");
 
     /**
      * 租户拦截器会给 TENANT_FREE_TABLES 之外的表的 SQL 自动加上 tenant_id = 当前租户。

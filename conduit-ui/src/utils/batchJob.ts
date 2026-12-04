@@ -18,6 +18,7 @@ import type { TagType } from './commandStatus'
 export const JOB_TYPE_LABELS: Record<BatchJobType, string> = {
   SET_DESIRED: '设期望值',
   INVOKE_SERVICE: '调用服务',
+  ROTATE_SECRET: '轮换密钥',
 }
 
 /** 任务状态的中文与标签颜色（CREATED 只是数据库瞬态，按运行中显示） */
@@ -101,10 +102,46 @@ const ITEM_REASONS: Record<string, string> = {
   TAKEOVER_UNKNOWN: '接手后无法确认',
   SHADOW_TOO_LARGE: '影子文档过大',
   TOO_MANY_PROPERTIES: '一次设置的属性过多',
+  // V0.4-B 批量轮换密钥与退役
+  DEVICE_RETIRED: '设备已退役',
+  DISPATCH_FAILED: '下发失败',
+  EXPIRED: '过期未完成',
+  NO_ACK: '设备未确认新密钥',
 }
 
-/** 设备原因的显示文本；有设备回传的说明时附在后面；两者都没有为「—」 */
-export function itemReasonText(reason: string | null, detail?: string | null): string {
+/**
+ * 批量轮换密钥（ROTATE_SECRET）的原因：结果取自轮换记录。CANCELLED / SUPERSEDED 与重置、退役、停用来自轮换被结束的原因，
+ * 说明（detail）里是轮换状态或轮换原因码（服务端 BatchResultTracker.mapRotation）。
+ */
+const ROTATE_REASONS: Record<string, string> = {
+  REJECTED: '设备拒绝',
+  CANCELLED: '轮换已被取消',
+  SUPERSEDED: '轮换已被新的轮换取代',
+  RESET: '轮换因重置密钥取消',
+  RETIRED: '轮换因设备退役取消',
+  DISABLED: '轮换因设备停用取消',
+}
+
+/** 轮换状态码：作为说明出现时已由原因表达，不再重复显示 */
+const ROTATION_STATE_CODES = new Set(['CANCELLED', 'SUPERSEDED'])
+/** 轮换原因码作为说明时的中文 */
+const ROTATION_DETAIL: Record<string, string> = {
+  NO_RECONNECT: '设备未用新密钥重连',
+  NO_ACK: '设备未确认新密钥',
+  DISPATCH_FAILED: '下发失败',
+}
+
+/**
+ * 设备原因的显示文本；有设备回传的说明时附在后面；两者都没有为「—」。
+ * @param type 任务类型：ROTATE_SECRET 的部分原因码含义不同（如 REJECTED 是设备拒绝新密钥），说明里的轮换状态 / 原因码也译成中文
+ */
+export function itemReasonText(reason: string | null, detail?: string | null, type?: BatchJobType): string {
+  if (type === 'ROTATE_SECRET') {
+    if (!reason) return detail ?? '—'
+    const text = ROTATE_REASONS[reason] ?? ITEM_REASONS[reason] ?? reason
+    if (!detail || ROTATION_STATE_CODES.has(detail)) return text
+    return `${text}（${ROTATION_DETAIL[detail] ?? detail}）`
+  }
   if (!reason) return detail ?? '—'
   const text = ITEM_REASONS[reason] ?? reason
   return detail ? `${text}（${detail}）` : text
@@ -208,9 +245,10 @@ export function pauseExplain(job: BatchJobView): string {
   }
 }
 
-/** 任务内容摘要：设期望值「属性 = 值」，调用服务「服务（参数）」 */
+/** 任务内容摘要：设期望值「属性 = 值」，调用服务「服务（参数）」，轮换密钥为固定说明（载荷为空） */
 export function payloadSummary(job: Pick<BatchJobView, 'type' | 'payload'>): string {
   const p = job.payload ?? {}
+  if (job.type === 'ROTATE_SECRET') return '生成新密钥并经 MQTT 加密下发'
   if (job.type === 'SET_DESIRED') {
     const entries = Object.entries(p.desired ?? {})
     return entries.length ? entries.map(([k, v]) => `${k} = ${String(v)}`).join('，') : '—'
@@ -242,6 +280,30 @@ export function targetSummary(target: Record<string, unknown> | null): string {
 export function defaultJobName(type: BatchJobType, content: string, scope: string, count: number): string {
   const name = `${JOB_TYPE_LABELS[type]}：${content}（${scope}，${count} 台）`
   return name.length > 64 ? `${name.slice(0, 63)}…` : name
+}
+
+/** 设备明细里 refId 列的标题：影子版本 / 指令 id / 轮换 id（按类型分派，新增类型须在此登记） */
+export function refColumnLabel(type: BatchJobType): string {
+  switch (type) {
+    case 'SET_DESIRED':
+      return '影子版本'
+    case 'INVOKE_SERVICE':
+      return '指令 id'
+    case 'ROTATE_SECRET':
+      return '轮换 id'
+  }
+}
+
+/** 设备链到详情的哪个标签：设期望值看影子，调用服务看控制，轮换密钥看凭据 */
+export function deviceTabForJob(type: BatchJobType): 'shadow' | 'control' | 'credential' {
+  switch (type) {
+    case 'SET_DESIRED':
+      return 'shadow'
+    case 'INVOKE_SERVICE':
+      return 'control'
+    case 'ROTATE_SECRET':
+      return 'credential'
+  }
 }
 
 /** 服务的显示名称：名称（标识） */

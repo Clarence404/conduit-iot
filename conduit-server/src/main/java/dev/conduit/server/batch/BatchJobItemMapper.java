@@ -138,7 +138,7 @@ public interface BatchJobItemMapper extends BaseMapper<BatchJobItem> {
                       @Param("nextAttemptAt") OffsetDateTime nextAttemptAt);
 
     /**
-     * 推后仍为 PENDING 的设备（INVOKE_SERVICE 离线检查）：记重试原因与下次尝试时刻，不改状态，故不调整任务计数。
+     * 推后仍为 PENDING 的设备（需在线检查类型的离线检查）：记重试原因与下次尝试时刻，不改状态，故不调整任务计数。
      * 条件 {@code state = 'PENDING'}：与认领、取消 / 到期收尾互斥。调用方保证 ids 非空，并在同一事务中先经
      * {@link BatchJobMapper#guard} 锁任务行。
      *

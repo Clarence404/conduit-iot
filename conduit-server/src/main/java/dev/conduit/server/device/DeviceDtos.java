@@ -1,5 +1,6 @@
 package dev.conduit.server.device;
 
+import dev.conduit.server.credential.CredentialDtos.ActiveRotationView;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -28,11 +29,20 @@ public final class DeviceDtos {
      * 设备响应视图。
      * @param online 是否在线（来自 Redis 在线状态）
      * @param lastReportAt 最近一次上报时间（毫秒），从未上报为 null
+     * @param secretUpdatedAt 当前密钥生效时刻（创建、导入、重置、轮换完成时写；V0.4-B）
+     * @param activeRotation 进行中的在线轮换（PENDING / ACKED），没有为 null（V0.4-B）
      */
     public record DeviceView(String deviceKey, String name, String productKey, String status,
-                             boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions) {
+                             boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
+                             OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation) {
         public DeviceView(String deviceKey,String name,String productKey,String status,boolean online,Long lastReportAt,OffsetDateTime createdAt) {
             this(deviceKey,name,productKey,status,online,lastReportAt,createdAt,null);
+        }
+
+        /** V0.4-B 之前的构造（不带密钥生效时刻与进行中轮换）。 */
+        public DeviceView(String deviceKey, String name, String productKey, String status, boolean online,
+                          Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions) {
+            this(deviceKey, name, productKey, status, online, lastReportAt, createdAt, permissions, null, null);
         }
     }
 

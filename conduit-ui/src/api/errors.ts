@@ -1,6 +1,7 @@
-/** 把接口错误（Axios 错误、ProblemDetail）转换成可直接展示给用户的中文文案与逐项错误列表。 */
+/** 把接口错误（Axios 错误、ProblemDetail）转换成可直接展示给用户的中文文案、逐项错误列表与设备导入的行错误。 */
 
 import { isAxiosError } from 'axios'
+import type { ImportRowError } from './types'
 
 /** 从接口错误中提取给用户看的文案：优先 ProblemDetail.detail。 */
 export function problemMessage(error: unknown): string {
@@ -45,6 +46,20 @@ export function problemErrors(error: unknown): ProblemFieldError[] {
     .filter((e): e is { identifier?: unknown; message?: unknown } => typeof e === 'object' && e !== null)
     .map((e) => ({
       identifier: typeof e.identifier === 'string' ? e.identifier : null,
+      message: typeof e.message === 'string' ? e.message : '',
+    }))
+}
+
+/** 从 IMPORT_INVALID 等错误响应中取出行错误（ProblemDetail.errors:[{row, column, message}]）；没有时为空数组 */
+export function importRowErrors(error: unknown): ImportRowError[] {
+  if (!isAxiosError(error)) return []
+  const errors = (error.response?.data as { errors?: unknown } | undefined)?.errors
+  if (!Array.isArray(errors)) return []
+  return errors
+    .filter((e): e is Record<string, unknown> => typeof e === 'object' && e !== null)
+    .map((e) => ({
+      row: typeof e.row === 'number' ? e.row : 0,
+      column: typeof e.column === 'string' ? e.column : '',
       message: typeof e.message === 'string' ? e.message : '',
     }))
 }

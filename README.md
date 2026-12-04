@@ -2,9 +2,9 @@
 
 Conduit IoT 以建设面向工业、能源、园区与设备运营场景的生产级多租户 IoT SaaS 平台为目标。当前版本已跑通「设备 MQTT 直连 → 接入 → 总线 → 处理 → 时序存储 → Web 展示」主链路，正在按 SaaS Roadmap 补齐安全隔离、设备控制、规则引擎、资产与仪表盘、开放生态、云原生和商业化能力；生产就绪状态以阶段验收与测试报告为准。
 
-功能：产品与设备管理、租户内客户/项目/站点/资产组织模型与管理界面、设备组织归属（V0.3-B1）、MQTT 接入与鉴权、物模型逐测点校验与可插拔解码（V0.2-A）、设备历史曲线（V0.2-B：设备详情「历史」标签页，按时间范围自动聚合，多测点联动缩放）、前端体验优化（首页总览、分组侧栏与面包屑、设备指标卡片与迷你趋势线、暗色模式与侧栏风格切换）、多租户与用户管理（V0.2-C：平台管理员管理租户并可进入租户代为操作，租户管理员管理本租户的产品、设备与用户，只读用户只能查看）、可靠性加固（V0.2-R/R2；transport 身份池多活：多个实例同时工作、在线调大身份池；设备收到平台持久接收回执前保留并重发本地副本；模拟器按物模型模拟各演示租户的设备）、单设备指令（V0.4-A1：物模型「服务」定义，设备详情「控制」标签对在线设备下发，设备回执后显示结果，并区分「未下发」与「结果未知」）、设备影子（V0.4-A2：物模型属性可标为「可写」，设备详情「影子」标签设置期望值，设备离线时保存、上线后自动补发，按版本确认，并与上报值对比显示是否已同步）、批量任务（V0.4-A3：按产品加项目 / 站点 / 资产圈选设备，批量设期望值或批量调用服务；速率限制、灰度首批、失败率阈值自动暂停、暂停 / 继续 / 取消，已下发的不撤回；每台设备的结果可追溯，多实例以租约接力执行）。
+功能：产品与设备管理、租户内客户/项目/站点/资产组织模型与管理界面、设备组织归属（V0.3-B1）、MQTT 接入与鉴权、物模型逐测点校验与可插拔解码（V0.2-A）、设备历史曲线（V0.2-B：设备详情「历史」标签页，按时间范围自动聚合，多测点联动缩放）、前端体验优化（首页总览、分组侧栏与面包屑、设备指标卡片与迷你趋势线、暗色模式与侧栏风格切换）、多租户与用户管理（V0.2-C：平台管理员管理租户并可进入租户代为操作，租户管理员管理本租户的产品、设备与用户，只读用户只能查看）、可靠性加固（V0.2-R/R2；transport 身份池多活：多个实例同时工作、在线调大身份池；设备收到平台持久接收回执前保留并重发本地副本；模拟器按物模型模拟各演示租户的设备）、单设备指令（V0.4-A1：物模型「服务」定义，设备详情「控制」标签对在线设备下发，设备回执后显示结果，并区分「未下发」与「结果未知」）、设备影子（V0.4-A2：物模型属性可标为「可写」，设备详情「影子」标签设置期望值，设备离线时保存、上线后自动补发，按版本确认，并与上报值对比显示是否已同步）、批量任务（V0.4-A3：按产品加项目 / 站点 / 资产圈选设备，批量设期望值或批量调用服务；速率限制、灰度首批、失败率阈值自动暂停、暂停 / 继续 / 取消，已下发的不撤回；每台设备的结果可追溯，多实例以租约接力执行）、设备开通与凭据（V0.4-B：CSV 批量导入设备并一次性下载密钥，自定义 deviceKey；设备详情「凭据」标签在线轮换密钥——新密钥加密后经 MQTT 下发，设备用新密钥连上即完成、旧密钥失效；批量轮换密钥作为批量任务的第三种类型；设备退役不可逆，记录与历史保留）。
 
-当前产品路线：[`docs/roadmap-saas.md`](docs/roadmap-saas.md)。历史与专项设计文档：`docs/superpowers/specs/2026-10-14-conduit-v0.1-design.md`（V0.1）、`docs/superpowers/specs/2026-10-15-conduit-v0.2a-thing-model-design.md`（V0.2-A 物模型与编解码）、`docs/superpowers/specs/2026-10-15-conduit-v0.2b-history-design.md`（V0.2-B 历史查询与曲线）、`docs/superpowers/specs/2026-10-15-conduit-ui-refresh-design.md`（前端体验优化）、`docs/superpowers/specs/2026-10-16-conduit-v0.2c-tenants-users-design.md`（V0.2-C 多租户与用户管理）、`docs/superpowers/specs/2026-10-16-conduit-v0.2r-reliability-design.md`（V0.2-R 可靠性加固）、`docs/superpowers/specs/2026-10-20-conduit-reliable-uplink-design.md`（V0.2-R2 端到端可靠上报）、`docs/superpowers/specs/2026-11-25-conduit-v0.4a1-device-commands-design.md`（V0.4-A1 单设备指令）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a2-device-shadow-design.md`（V0.4-A2 设备影子）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a3-batch-jobs-design.md`（V0.4-A3 批量任务）。
+当前产品路线：[`docs/roadmap-saas.md`](docs/roadmap-saas.md)。历史与专项设计文档：`docs/superpowers/specs/2026-10-14-conduit-v0.1-design.md`（V0.1）、`docs/superpowers/specs/2026-10-15-conduit-v0.2a-thing-model-design.md`（V0.2-A 物模型与编解码）、`docs/superpowers/specs/2026-10-15-conduit-v0.2b-history-design.md`（V0.2-B 历史查询与曲线）、`docs/superpowers/specs/2026-10-15-conduit-ui-refresh-design.md`（前端体验优化）、`docs/superpowers/specs/2026-10-16-conduit-v0.2c-tenants-users-design.md`（V0.2-C 多租户与用户管理）、`docs/superpowers/specs/2026-10-16-conduit-v0.2r-reliability-design.md`（V0.2-R 可靠性加固）、`docs/superpowers/specs/2026-10-20-conduit-reliable-uplink-design.md`（V0.2-R2 端到端可靠上报）、`docs/superpowers/specs/2026-11-25-conduit-v0.4a1-device-commands-design.md`（V0.4-A1 单设备指令）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a2-device-shadow-design.md`（V0.4-A2 设备影子）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a3-batch-jobs-design.md`（V0.4-A3 批量任务）、`docs/superpowers/specs/2026-12-04-conduit-v0.4b-device-provisioning-design.md`（V0.4-B 设备开通与凭据）。
 
 设备接入指南（流程、连接参数、上报格式、接收平台指令、示例代码、排错）：[`docs/device-integration.md`](docs/device-integration.md)
 
@@ -39,6 +39,8 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 **批量任务（V0.4-A3）**：任务与每台设备的执行记录存 PostgreSQL，server 内的执行器（每个实例一个守护线程）以租约认领任务，按速率逐台调用单设备指令或影子的服务层，不另建消息链路，下发仍走同一下行流。每个任务可设灰度首批（首批结束后暂停待人工继续）与失败率阈值（超过自动暂停）；取消与到期后已下发的设备不撤回，结果继续跟踪到截止时间后 10 分钟。实例宕机后租约在 30 秒内过期，其他实例接手续跑；A1 / A2 写入事务内的租约栅栏保证同一台设备不会被执行两次。需要 `batch.read` / `batch.manage` 权限。升级时全部 server 实例升级完成前不要创建批量任务；创建过批量任务后不得回滚到 V15 之前的 server。
 
+**在线轮换密钥（V0.4-B）**：发起时在设备行写入待生效密钥（只存哈希）与 PENDING 轮换记录，提交后先清身份缓存，再把用「当前密钥哈希」派生的密钥以 AES-256-GCM 加密的新密钥写入同一下行流（条目种类 CREDENTIAL）；transport 发布到 `down/credential` 后直接 ack。设备保存后经 `up/credential` 确认（沿上行链路回到流水线），再用新密钥重连；鉴权回调第一次看到待生效密钥匹配时锁库复核、提升为当前密钥，旧密钥随之失效。未确认（2 分钟）或有效期内未重连的由清扫记为过期。Redis 的身份缓存（`conduit:auth:v2:`）只存密钥的校验值，只拿到 Redis 解不开下发的密文。在线轮换不能用于已泄露的密钥，怀疑泄露请用「重置密钥」。批量导入走 `POST /api/v1/device-imports`（先预览后整批创建）；退役设备拒绝接入、不参与批量任务，删除后 Key 永不复用。升级时先 transport 后 server；全部 server 升级完成并再等约 5 分钟（身份缓存 TTL）后才发起轮换；回滚到 V16 之前须先取消进行中的轮换或执行清理 SQL，且回滚窗口内不要在旧版上操作已退役设备（详见 spec 第 12 节）。
+
 ### transport 身份池多活、共享订阅与内存持久会话
 
 - EMQX 使用**内存**持久会话（磁盘持久会话 `durable_sessions` 已关闭：压测证明它在积压下会静默楔死，恢复只能丢弃会话与积压，见 `docs/test-reports/2026-10-28-emqx-durable-session-wedge.md`）。
@@ -64,12 +66,12 @@ conduit/
 ├── conduit-common/                  dev.conduit.common
 │   ├── message/                     RawMessage：协议无关的统一消息，及其与 Stream 字段的编解码
 │   ├── bus/                         MessageBus 接口和 Redis Streams 实现（投递、消费组、认领、死信）
-│   └── command/                     下行流 DownlinkBus 与 Redis 实现（指令 / 影子两种条目）、发送报告消息
+│   └── command/                     下行流 DownlinkBus 与 Redis 实现（指令 / 影子 / 凭据三种条目）、发送报告消息
 ├── conduit-transport/               dev.conduit.transport（端口 8081）
 │   ├── adapter/                     ProtocolAdapter 接口；新增协议就是新增一个实现
 │   ├── allocation/                  身份池多活：Redis 租约分配身份、按配额抢占与让出、健康检查 allocation
 │   ├── monitor/                     经 EMQX REST API 监控本实例持有的会话与 EMQX 主机内存
-│   ├── downlink/                    消费下行流，经已连接的身份以 QoS 1 发布设备指令（写回发送报告）与影子文档
+│   ├── downlink/                    消费下行流，经已连接的身份以 QoS 1 发布设备指令（写回发送报告）、影子文档与加密的新密钥
 │   └── mqtt/                        MQTT 适配器：固定 clientId 的持久会话 + 共享订阅、实例内合批写总线成功后才确认、topic 解析
 ├── conduit-server/                  dev.conduit.server（端口 8080），按业务领域分包
 │   ├── auth/                        登录、JWT、权限矩阵、强制改密码、个人接口、代入留痕
@@ -78,7 +80,8 @@ conduit/
 │   ├── user/                        租户用户管理（/api/v1/users）
 │   ├── platform/                    平台管理员接口：平台概况、租户管理、进入租户
 │   ├── organization/                客户、项目、站点、资产与设备组织归属
-│   ├── product/  device/            产品、设备的增删改查和接口
+│   ├── product/  device/            产品、设备的增删改查和接口；device/imports 为 CSV 批量导入；退役与 Key 保留表
+│   ├── credential/                  在线轮换密钥：发起 / 取消 / 查询接口、加密下发、确认处理、鉴权提升协作、过期清扫
 │   ├── mqttauth/                    EMQX 鉴权回调
 │   ├── pipeline/                    数据流水线：消费总线、按物模型逐测点校验、重试、死信
 │   │   └── codec/                   可插拔解码器（标准 JSON、扁平 JSON）
@@ -91,8 +94,8 @@ conduit/
 │   ├── overview/                    首页总览接口：按租户统计设备、在线与最近 1 小时死信
 │   ├── security/  bootstrap/        密钥生成与哈希；启动时创建默认租户、租户管理员与平台管理员
 │   └── config/  web/                框架配置；统一错误响应、分页
-├── conduit-simulator/               dev.conduit.simulator：演示产品 + 各租户的物模型产品，按周期上报，响应平台指令与设备影子，演示间歇在线
-├── conduit-e2e/                     端到端测试（-Pe2e 时才参与构建）：临时环境中 3 个 transport 的 11 个场景（故障、扩缩容、调大 K、指令往返）
+├── conduit-simulator/               dev.conduit.simulator：演示产品 + 各租户的物模型产品，按周期上报，响应平台指令、设备影子与在线轮换密钥，演示间歇在线
+├── conduit-e2e/                     端到端测试（-Pe2e 时才参与构建）：临时环境中 3 个 transport 的 12 个场景（故障、扩缩容、调大 K、指令往返、在线轮换）
 ├── conduit-ui/                      Vue 3 + TypeScript + Element Plus（独立 npm 工程）
 │   └── src/  api/  stores/  router/  layouts/  views/  components/  composables/  utils/  styles/
 ├── deploy/
@@ -284,6 +287,7 @@ conduit-server 的指标经专用端点 `/internal/metrics` 抓取：它与 EMQX
 
 - 指令：订阅 `conduit/{productKey}/{deviceKey}/down/service`（QoS 1），按 `id` 去重、过期不执行，执行后向 `up/reply` 回执 `{"id","code","message","data"}`
 - 影子：订阅 `down/shadow`（QoS 1），上线先向 `up/shadow` 发 `{"method":"get"}`；只原子应用版本大于已处理版本的完整文档，向 `up/shadow` 确认 `{"method":"ack","version","code"}`
+- 在线轮换密钥（可选）：订阅 `down/credential`（QoS 1），用当前密钥解密新密钥并持久保存（不删旧密钥），向 `up/credential` 确认 `{"id","code","message"}` 后用新密钥重连，被拒时回退旧密钥
 - 产品可选解码器「标准 JSON」（上面的格式）或「扁平 JSON」（`{"ts":…,"Ua":220.1}`），并可定义物模型逐测点校验，详见 [设备接入指南](docs/device-integration.md)。
 
 ## 开发

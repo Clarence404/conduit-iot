@@ -16,6 +16,7 @@ const NOW = Date.UTC(2026, 9, 15, 8, 0, 0)
 vi.mock('@/api/devices', () => ({
   deviceApi: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), resetSecret: vi.fn(), remove: vi.fn(), latest: vi.fn() },
 }))
+vi.mock('@/api/deviceImports', () => ({ deviceImportApi: { preview: vi.fn(), commit: vi.fn() } }))
 vi.mock('@/api/products', () => ({
   productApi: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
 }))
@@ -86,8 +87,9 @@ describe('DevicesView', () => {
     vi.mocked(deviceApi.list).mockResolvedValue({items: [device({ permissions: ['device.manage', 'device.secret.rotate'] }), device({ deviceKey: 'dk2', permissions: ['device.read'] })], total: 2, page: 1, size: 10})
     const { wrapper } = await mountView()
     const rows=wrapper.findAll('.el-table__body tbody tr')
-    expect(rows[0]!.text()).toContain('重置密钥')
-    expect(rows[1]!.text()).not.toContain('重置密钥')
+    expect(rows[0]!.text()).toContain('删除')
+    // 重置密钥已移到设备详情「凭据」标签（V0.4-B）
+    expect(rows[0]!.text()).not.toContain('重置密钥')
     expect(rows[1]!.text()).not.toContain('删除')
     wrapper.unmount()
   })
@@ -236,6 +238,42 @@ describe('DevicesView', () => {
 
     expect(deviceApi.list).toHaveBeenLastCalledWith({ online: true, status: 'DISABLED', page: 1, size: 10 })
     expect(router.currentRoute.value.query).toEqual({ online: 'true', status: 'DISABLED' })
+    wrapper.unmount()
+  })
+
+  it('shows 批量导入 only to identities with device.manage (V0.4-B)', async () => {
+    const admin = await mountView()
+    expect(admin.wrapper.find('[data-test="device-import"]').exists()).toBe(true)
+    admin.wrapper.unmount()
+
+    const viewer = await mountView('/devices', 'TENANT_VIEWER')
+    expect(viewer.wrapper.find('[data-test="device-import"]').exists()).toBe(false)
+    viewer.wrapper.unmount()
+  })
+
+  it('shows a grey 已退役 tag and no enable toggle for a retired device', async () => {
+    vi.mocked(deviceApi.list).mockResolvedValue({ items: [device({ status: 'RETIRED', online: false })], total: 1, page: 1, size: 10 })
+    const { wrapper } = await mountView()
+
+    const tag = wrapper.find('.el-table .el-tag')
+    expect(tag.text()).toBe('已退役')
+    expect(tag.classes()).toContain('el-tag--info')
+    // 只看数据行（el-table 另有一份隐藏的列模板）
+    const labels = wrapper.findAll('.el-table__body button').map((b) => b.text())
+    expect(labels).not.toContain('启用')
+    expect(labels).not.toContain('禁用')
+    expect(labels).toContain('删除')
+    wrapper.unmount()
+  })
+
+  it('filters by the retired status', async () => {
+    const { wrapper, router } = await mountView()
+    await pick(wrapper, 'filter-status', '已退役')
+    await wrapper.find('.filter-bar').trigger('submit')
+    await settle()
+
+    expect(deviceApi.list).toHaveBeenLastCalledWith({ status: 'RETIRED', page: 1, size: 10 })
+    expect(router.currentRoute.value.query).toEqual({ status: 'RETIRED' })
     wrapper.unmount()
   })
 

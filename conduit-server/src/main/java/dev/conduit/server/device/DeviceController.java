@@ -1,5 +1,6 @@
 package dev.conduit.server.device;
 
+import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.device.DeviceDtos.CreateDeviceRequest;
 import dev.conduit.server.device.DeviceDtos.AssignDeviceRequest;
 import dev.conduit.server.device.DeviceDtos.DeviceAssignmentView;
@@ -12,6 +13,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -37,7 +39,7 @@ public class DeviceController {
     }
 
     /**
-     * 分页列出设备。可选筛选：productKey、keyword（名称或 deviceKey）、status（ENABLED|DISABLED）、
+     * 分页列出设备。可选筛选：productKey、keyword（名称或 deviceKey）、status（ENABLED|DISABLED|RETIRED）、
      * online（true|false）、reported（RECENT|STALE|NEVER，RECENT 为最近 1 小时内有上报）、
      * createdFrom（毫秒，含）、createdTo（毫秒，不含）。非法参数返回 400；online / reported 依赖 Redis，Redis 不可用时返回 503。
      */
@@ -85,6 +87,12 @@ public class DeviceController {
     @PostMapping("/{deviceKey}/reset-secret")
     public SecretView resetSecret(@PathVariable String deviceKey) {
         return service.resetSecret(deviceKey);
+    }
+
+    /** 退役设备（不可逆，需要 device.manage）；已退役 409 DEVICE_RETIRED。 */
+    @PostMapping("/{deviceKey}/retire")
+    public DeviceView retire(@AuthenticationPrincipal AuthPrincipal actor, @PathVariable String deviceKey) {
+        return service.retire(actor, deviceKey);
     }
 
     @DeleteMapping("/{deviceKey}")

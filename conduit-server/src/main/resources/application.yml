@@ -30,6 +30,12 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  servlet:
+    multipart:
+      # 设备批量导入的 CSV 业务上限 1 MiB；这里放宽到 2 MB，超过业务上限的文件由服务返回中文的 FILE_TOO_LARGE，
+      # 超过 2 MB 才由 multipart 层拒绝（同样映射为 FILE_TOO_LARGE）。
+      max-file-size: 2MB
+      max-request-size: 2MB
   mail:
     properties:
       mail:
@@ -103,6 +109,17 @@ conduit:
     backoff-max: 10m
     # 设备 get 的节流：同一版本 5 秒内已下发给该设备时不再下发
     get-min-interval: 5s
+  # 在线轮换密钥（V0.4-B spec 4.5）：新旧密钥并存，设备用新密钥首次连上即完成。任一项非正时启动失败。
+  credential:
+    # 轮换有效期：发起后这么久内设备没用新密钥连上即过期（批量发起时再取任务跟踪截止的较小值）
+    rotation-ttl: 24h
+    # 确认超时：已下发这么久仍没有收到设备确认即过期（凭据条目不写发送报告，设备不支持协议时平台只能靠它得知）
+    ack-timeout: 2m
+    # 过期清扫间隔与每轮最多处理的条数
+    sweep-interval: 10s
+    sweep-batch: 500
+    # 终态记录保留时长，每天清理一次
+    retention: 90d
   # 批量任务（V0.4-A3 spec 5）：任务存 PostgreSQL，各实例以租约认领执行；任一项非法（非正数、心跳不小于租约）时启动失败。
   batch:
     # 单个任务的目标设备上限、每租户进行中（含暂停）任务上限

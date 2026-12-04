@@ -35,7 +35,7 @@ public class BatchJob {
     private JsonNode target;
     private Long scopeProjectId;
     private Long scopeSiteId;
-    /** SET_DESIRED 为 {@code {"desired":{…}}}，INVOKE_SERVICE 为 {@code {"service":"…","params":{…}}}；值已按物模型规范化。 */
+    /** SET_DESIRED 为 {@code {"desired":{…}}}，INVOKE_SERVICE 为 {@code {"service":"…","params":{…}}}，ROTATE_SECRET 为 {@code {}}；值已按物模型规范化。 */
     @TableField(typeHandler = JsonNodeTypeHandler.class)
     private JsonNode payload;
     private Integer rate;

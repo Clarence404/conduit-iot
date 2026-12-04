@@ -24,7 +24,8 @@ class DemoSeedMigrationIT extends IntegrationTestBase {
 
             assertThat(count(schema, "tenant")).isEqualTo(4);
             assertThat(count(schema, "product")).isEqualTo(8);
-            assertThat(count(schema, "device")).isEqualTo(174);
+            // V4 的 174 台 + V17 每个演示租户 1 台已退役演示设备
+            assertThat(count(schema, "device")).isEqualTo(178);
             // V4 的 36 个 + V14 影子演示新增的 powerLimit、alarmThreshold
             assertThat(count(schema, "product_property")).isEqualTo(38);
             assertThat(count(schema, "customer")).isEqualTo(8);
@@ -36,10 +37,10 @@ class DemoSeedMigrationIT extends IntegrationTestBase {
             assertThat(jdbc.queryForObject("select count(*) from " + schema
                     + ".asset where parent_id is not null", Integer.class)).isEqualTo(32);
             assertThat(deviceCounts(schema)).containsExactlyInAnyOrderEntriesOf(Map.of(
-                    "default", 110,
-                    "huadong-power", 26,
-                    "huanan-water", 20,
-                    "xibei-energy", 18));
+                    "default", 111,
+                    "huadong-power", 27,
+                    "huanan-water", 21,
+                    "xibei-energy", 19));
             assertThat(jdbc.queryForObject("select count(*) from " + schema + ".device d join " + schema
                     + ".product p on p.id=d.product_id where p.name='三相电表（演示）' "
                     + "and d.name='10号楼配电室 电表10'", Integer.class)).isOne();
@@ -68,7 +69,8 @@ class DemoSeedMigrationIT extends IntegrationTestBase {
                     + "where name='三相电表（演示）'", Integer.class)).isOne();
             assertThat(jdbc.queryForObject("select count(*) from " + schema + ".device d join " + schema
                     + ".product p on p.id=d.product_id where p.name='三相电表（演示）'", Integer.class))
-                    .isEqualTo(100);
+                    // 100 台 V4 种子设备 + V17 的 1 台已退役演示设备（挂在该租户 id 最小的产品下）
+                    .isEqualTo(101);
             assertThat(jdbc.queryForObject("select count(*) from " + schema + ".device "
                     + "where name='1号楼配电室 电表01'", Integer.class)).isOne();
         } finally {

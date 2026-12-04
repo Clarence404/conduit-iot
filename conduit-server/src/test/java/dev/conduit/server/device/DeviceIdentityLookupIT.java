@@ -2,7 +2,6 @@ package dev.conduit.server.device;
 
 import dev.conduit.server.support.IntegrationTestBase;
 import org.junit.jupiter.api.Test;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -21,9 +20,6 @@ class DeviceIdentityLookupIT extends IntegrationTestBase {
 
     @Autowired
     DeviceIdentityCache cache;
-
-    @Autowired
-    ObjectMapper objectMapper;
 
     @Autowired
     dev.conduit.server.tenant.system.DeviceIdentityMapper identityMapper;
@@ -79,23 +75,110 @@ class DeviceIdentityLookupIT extends IntegrationTestBase {
     }
 
     @Test
-    void legacyEntryWithoutTenantStatusIsServedAsActiveWithoutRepair(CapturedOutput output) throws Exception {
-        String dk = unique("dk");
-        // V0.2-C 之前写入的缓存条目：没有 tenantStatus 字段
+    void legacyCacheEntryIsTreatedAsMiss() {
+        // V0.4-B 之前格式的条目（存哈希、没有校验值）：旧键里的从不被读取；即使出现在新键里也按未命中回源并改写为新格式
+        TestDevice device = createDevice(defaultTenantId(), "ENABLED");
+        String key = DeviceIdentityCache.key(device.deviceKey());
         String legacy = ("{\"deviceKey\":\"%s\",\"tenantId\":7,\"status\":\"ENABLED\",\"secretHash\":\"h\","
-                + "\"secretSalt\":\"s\",\"productKey\":\"pk\"}").formatted(dk);
-        redis.opsForValue().set(DeviceIdentityCache.key(dk), legacy);
-        // 注入的 Spring ObjectMapper 能直接读出旧条目
-        assertThat(objectMapper.readValue(legacy, DeviceIdentity.class).tenantStatus()).isNull();
+                + "\"secretSalt\":\"s\",\"productKey\":\"pk\",\"tenantStatus\":\"ACTIVE\"}")
+                .formatted(device.deviceKey());
+        redis.opsForValue().set(DeviceIdentityCache.legacyKey(device.deviceKey()), legacy);
+        assertThat(cache.get(device.deviceKey())).isEmpty();
+        // 旧键是滚动升级期间旧版实例的条目，新版只读新键、不改动它
+        assertThat(redis.opsForValue().get(DeviceIdentityCache.legacyKey(device.deviceKey()))).isEqualTo(legacy);
+        redis.opsForValue().set(key, legacy);
 
-        DeviceIdentity identity = lookup.find(dk).orElseThrow();
+        DeviceIdentity identity = lookup.findForMqtt(device.deviceKey()).orElseThrow();
 
-        assertThat(identity.tenantStatus()).isNull();
-        assertThat(identity.tenantActive()).isTrue();
-        assertThat(identity.tenantId()).isEqualTo(7);
-        // 没有走损坏条目的修复路径：不记告警、缓存里仍是原样的旧条目
-        assertThat(output).doesNotContain("Corrupt identity cache entry");
-        assertThat(redis.opsForValue().get(DeviceIdentityCache.key(dk))).isEqualTo(legacy);
+        assertThat(identity.tenantId()).isEqualTo(device.tenantId());
+        assertThat(identity.productKey()).isEqualTo(device.productKey());
+        assertThat(identity.secretVerifier()).isNotNull();
+        String rewritten = redis.opsForValue().get(key);
+        assertThat(rewritten).contains("secretVerifier").doesNotContain("secretHash");
+
+        // 批量读同样按未命中处理并删除旧条目
+        String other = unique("dk");
+        redis.opsForValue().set(DeviceIdentityCache.key(other), legacy.replace(device.deviceKey(), other));
+        assertThat(cache.getAll(List.of(other))).isEmpty();
+        assertThat(redis.hasKey(DeviceIdentityCache.key(other))).isFalse();
+        assertThat(cache.get(device.deviceKey())).contains(identity);
+    }
+
+    @Test
+    void evictRemovesBothNewAndLegacyKeys() {
+        String a = unique("dk");
+        String b = unique("dk");
+        for (String dk : List.of(a, b)) {
+            cache.put(new DeviceIdentity(dk, 1, "ENABLED", "v", "s", "pk", "ACTIVE"));
+            redis.opsForValue().set(DeviceIdentityCache.legacyKey(dk), "{\"deviceKey\":\"" + dk + "\"}");
+        }
+        assertThat(DeviceIdentityCache.key(a)).startsWith("conduit:auth:")
+                .isNotEqualTo(DeviceIdentityCache.legacyKey(a));
+
+        cache.evict(a);
+        assertThat(redis.hasKey(DeviceIdentityCache.key(a))).isFalse();
+        assertThat(redis.hasKey(DeviceIdentityCache.legacyKey(a))).isFalse();
+        assertThat(redis.hasKey(DeviceIdentityCache.key(b))).isTrue();
+
+        cache.evictAll(List.of(b));
+        assertThat(redis.hasKey(DeviceIdentityCache.key(b))).isFalse();
+        assertThat(redis.hasKey(DeviceIdentityCache.legacyKey(b))).isFalse();
+    }
+
+    @Test
+    void cachedJsonNeverContainsHash() {
+        TestDevice device = createDevice(defaultTenantId(), "ENABLED");
+        jdbc.update("update device set pending_secret_hash = ?, pending_secret_salt = ?, pending_rotation_id = ? "
+                + "where device_key = ?", secretHasher.hash("n3w", "11"), "11", "r-cache", device.deviceKey());
+        String hash = jdbc.queryForObject("select secret_hash from device where device_key = ?", String.class,
+                device.deviceKey());
+
+        lookup.findForMqtt(device.deviceKey()).orElseThrow();
+
+        String json = redis.opsForValue().get(DeviceIdentityCache.key(device.deviceKey()));
+        assertThat(json).isNotNull()
+                .doesNotContain(hash)
+                .doesNotContain(secretHasher.hash("n3w", "11"))
+                .doesNotContain("secretHash")
+                .contains(secretHasher.verifier(hash));
+    }
+
+    @Test
+    void sqlVerifierEqualsJavaVerifier() {
+        TestDevice device = createDevice(defaultTenantId(), "ENABLED");
+        String salt = jdbc.queryForObject("select secret_salt from device where device_key = ?", String.class,
+                device.deviceKey());
+
+        DeviceIdentity identity = dev.conduit.server.tenant.TenantContext.callAsSystem("test",
+                () -> identityMapper.findIdentity(device.deviceKey()));
+
+        assertThat(identity.secretVerifier()).isEqualTo(secretHasher.verifier(secretHasher.hash(device.secret(), salt)));
+        assertThat(secretHasher.matchesVerifier(device.secret(), identity.secretSalt(), identity.secretVerifier()))
+                .isTrue();
+        assertThat(identity.pendingVerifier()).isNull();
+        assertThat(identity.hasPending()).isFalse();
+    }
+
+    @Test
+    void pendingColumnsLoadedIntoIdentity() {
+        TestDevice device = createDevice(defaultTenantId(), "ENABLED");
+        long deviceId = jdbc.queryForObject("select id from device where device_key = ?", Long.class,
+                device.deviceKey());
+        String pendingSalt = secretHasher.newSalt();
+        jdbc.update("update device set pending_secret_hash = ?, pending_secret_salt = ?, pending_rotation_id = ? "
+                        + "where id = ?", secretHasher.hash("n3w", pendingSalt), pendingSalt, "r-pending", deviceId);
+
+        DeviceIdentity one = dev.conduit.server.tenant.TenantContext.callAsSystem("test",
+                () -> identityMapper.findIdentity(device.deviceKey()));
+        List<DeviceIdentity> many = dev.conduit.server.tenant.TenantContext.callAsSystem("test",
+                () -> identityMapper.findIdentities(List.of(device.deviceKey())));
+
+        assertThat(one.deviceId()).isEqualTo(deviceId);
+        assertThat(one.pendingSalt()).isEqualTo(pendingSalt);
+        assertThat(one.pendingRotationId()).isEqualTo("r-pending");
+        assertThat(one.pendingVerifier()).isEqualTo(secretHasher.verifier(secretHasher.hash("n3w", pendingSalt)));
+        assertThat(one.hasPending()).isTrue();
+        assertThat(many).containsExactly(one);
     }
 
     @Test

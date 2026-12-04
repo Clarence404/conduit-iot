@@ -156,6 +156,27 @@ class DeviceApiIT extends IntegrationTestBase {
     }
 
     @Test
+    void createAndResetWriteSecretUpdatedAt() throws Exception {
+        String dk = create("d");
+        java.sql.Timestamp created = jdbc.queryForObject("select secret_updated_at from device where device_key = ?",
+                java.sql.Timestamp.class, dk);
+        assertThat(created).isNotNull();
+
+        mvc.perform(post("/api/v1/devices/{dk}/reset-secret", dk).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk());
+
+        assertThat(jdbc.queryForObject("select secret_updated_at from device where device_key = ?",
+                java.sql.Timestamp.class, dk)).isAfter(created);
+    }
+
+    @Test
+    void platformGeneratedKeyNeverStartsWithConduit() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            assertThat(create("d" + i)).doesNotStartWithIgnoringCase("conduit");
+        }
+    }
+
+    @Test
     void deleteRemovesDeviceAndRedisState() throws Exception {
         String dk = create("d");
         presence.apply(dk, true, 1000, "ip");

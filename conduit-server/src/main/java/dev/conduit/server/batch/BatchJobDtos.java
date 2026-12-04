@@ -24,16 +24,21 @@ public final class BatchJobDtos {
                                 Long assetId, String assetCode, Long fromJobId, List<String> states) {
     }
 
-    /** 圈选预览请求：产品 + 范围。 */
-    public record PreviewRequest(String productKey, TargetRequest target) {
+    /**
+     * 圈选预览请求：产品 + 范围 + 任务类型。
+     *
+     * @param type 任务类型，缺省 SET_DESIRED；决定按哪个权限点统计设备（ROTATE_SECRET 只计有 device.secret.rotate 的设备）
+     */
+    public record PreviewRequest(String productKey, TargetRequest target, String type) {
     }
 
     /**
      * 创建请求。数值参数为 null 时取默认值：rate 10、maxInFlight 100、canarySize 0（不灰度）、failureThreshold 20、
      * deadlineHours 24。
      *
-     * @param type    SET_DESIRED 或 INVOKE_SERVICE
-     * @param payload SET_DESIRED 为 {@code {"desired":{属性:值}}}；INVOKE_SERVICE 为 {@code {"service":"…","params":{…}}}
+     * @param type    SET_DESIRED、INVOKE_SERVICE 或 ROTATE_SECRET
+     * @param payload SET_DESIRED 为 {@code {"desired":{属性:值}}}；INVOKE_SERVICE 为 {@code {"service":"…","params":{…}}}；
+     *                ROTATE_SECRET 缺省或 {@code {}}
      */
     public record CreateBatchJobRequest(String name, String type, String productKey, TargetRequest target,
                                         JsonNode payload, Integer rate, Integer maxInFlight, Integer canarySize,
@@ -48,7 +53,7 @@ public final class BatchJobDtos {
     public record DeviceBrief(String deviceKey, String name, Boolean online) {
     }
 
-    /** 圈选预览结果：匹配台数（已按调用者的 device.command 范围过滤、只含启用设备）与按 device_key 排序的前 20 台。 */
+    /** 圈选预览结果：匹配台数（已按调用者对该任务类型目标权限点的范围过滤、只含启用设备）与按 device_key 排序的前 20 台。 */
     public record PreviewView(int count, List<DeviceBrief> sample) {
     }
 
@@ -113,7 +118,7 @@ public final class BatchJobDtos {
      * 设备执行记录视图。
      *
      * @param deviceName 设备名称；设备已删除时为 null
-     * @param refId      指令 id（INVOKE_SERVICE）或影子版本（SET_DESIRED）
+     * @param refId      指令 id（INVOKE_SERVICE）、影子版本（SET_DESIRED）或轮换 id（ROTATE_SECRET）
      */
     public record BatchItemView(int seq, String deviceKey, String deviceName, boolean deviceDeleted, String state,
                                 String reason, String detail, String refId, int attempts, boolean waitingOnline,

@@ -65,21 +65,26 @@
 2. 完整文档写同一下行流（条目种类 SHADOW），transport 发布到 `down/shadow` 后直接 ack，不写发送报告。
 3. 设备按版本确认 / 拒绝发到 `up/shadow`，沿上行链路回到流水线，更新确认版本；同步状态由期望值与 Redis 最新值对比得出。
 
+**在线轮换密钥**（V0.4-B）
+1. 发起时设备行写入待生效密钥（只存哈希）、插入 PENDING 轮换；提交后先清身份缓存，再把用当前密钥哈希派生的密钥加密的新密钥写同一下行流（条目种类 CREDENTIAL）。
+2. transport 发布到 `down/credential` 后直接 ack，不写发送报告；设备确认 `up/credential` 沿上行链路回到流水线，更新轮换状态。
+3. 设备用新密钥重连时，鉴权回调锁库复核后把待生效密钥提升为当前密钥，轮换完成、旧密钥失效；未确认或未重连的由清扫记为过期。
+
 **存储与前端**
-- Redis 还存在线状态与设备身份缓存。
-- PostgreSQL 存租户、用户、组织、产品（含物模型属性、可写标记与服务）、设备、设备指令、设备影子、批量任务与设备执行记录、邀请、会话。
+- Redis 还存在线状态与设备身份缓存（只存密钥校验值，见「设备开通与凭据」）。
+- PostgreSQL 存租户、用户、组织、产品（含物模型属性、可写标记与服务）、设备（含待生效密钥）、设备指令、设备影子、密钥轮换记录、退役设备 Key 保留表、批量任务与设备执行记录、邀请、会话。
 - Vue 前端调用同一 server 的 REST 接口。邀请邮件经 `InvitationNotificationChannel` 发往 SMTP，演示环境由 Mailpit 收取。
 
 ![Conduit 租户内组织模型与设备归属](docs/images/organization-model.svg)
 
 | 模块 | 职责 |
 |---|---|
-| `conduit-common` | `MessageBus` 接口与 Redis Streams 实现、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子两种条目）与发送报告 `CommandDispatch` |
-| `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批写入总线；消费下行流、经已连接的身份发布设备指令与影子文档；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
-| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令与影子逻辑，结果跟踪） |
-| `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）与设备影子（按版本应用）；间歇在线设备演示离线补发 |
+| `conduit-common` | `MessageBus` 接口与 Redis Streams 实现、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子 / 凭据三种条目）与发送报告 `CommandDispatch` |
+| `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批写入总线；消费下行流、经已连接的身份发布设备指令、影子文档与加密的新密钥（`down/credential`），识别轮换确认 `up/credential`；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
+| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役 |
+| `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）、设备影子（按版本应用）与在线轮换密钥（解密、确认、新密钥重连、失败回退）；间歇在线设备演示离线补发 |
 | `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts |
-| `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，3 个 transport，11 个场景（故障、扩缩容、调大 K、指令往返）不丢数据、指令不重复执行 |
+| `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，3 个 transport，12 个场景（故障、扩缩容、调大 K、指令往返、在线轮换）不丢数据、指令不重复执行 |
 | `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`distributed/` 三节点分布式部署、`demo/` 演示初始化脚本、`package.sh` 打包 |
 
 ### 1.2 关键设计决定
@@ -90,18 +95,19 @@
 
 *租户过滤*
 - `product`、`device`、`product_property` 等业务表带 `tenant_id`，由 MyBatis-Plus 租户拦截器按令牌中的租户自动过滤。
-- `tenant`、`app_user`、`telemetry_replay_job`（平台级重放任务，`TENANT_FREE_TABLES`）不过滤；按租户查用户必须显式带 `tenant_id`。
+- `tenant`、`app_user`、`telemetry_replay_job`（平台级重放任务）、`device_key_tombstone`（退役设备 Key 保留表，V0.4-B）列入 `TENANT_FREE_TABLES`，不过滤；按租户查用户必须显式带 `tenant_id`。
 - 关联表用 `(tenant_id, …)` 组合外键，数据库层拒绝跨租户关联。
 
 *跨租户访问*
 - 跨租户 Mapper 只能放在 `dev.conduit.server.tenant.system` 包，并标注 `@InterceptorIgnore`。
 - 调用必须经 `TenantContext.callAsSystem(purpose, …)`，每次进入记一行 INFO。
-- 唯一例外：周期性维护任务用 `callAsSystemQuietly`，进入只记 DEBUG，确有改动时由调用方记一行 INFO。目前只有三处使用：指令超时清扫（每 2 秒一轮，`command-sweep`）、影子重发清扫（每 10 秒一轮，`shadow-sweep`）、批量任务执行器的认领 / 续租 / 保留期清理（每 2 秒与每 10 秒，`batch-claim` / `batch-heartbeat` / `batch-retention`）；请求路径与一次性管理操作不得使用。单个批量任务的执行在该任务租户的上下文中进行，不进入系统模式。
+- 唯一例外：周期性维护任务用 `callAsSystemQuietly`，进入只记 DEBUG，确有改动时由调用方记一行 INFO。目前只有四处使用：指令超时清扫（每 2 秒一轮，`command-sweep`）、影子重发清扫（每 10 秒一轮，`shadow-sweep`）、批量任务执行器的认领 / 续租 / 保留期清理（每 2 秒与每 10 秒，`batch-claim` / `batch-heartbeat` / `batch-retention`）、密钥轮换过期清扫（每 10 秒一轮，`credential-sweep`）；请求路径与一次性管理操作不得使用。单个批量任务的执行在该任务租户的上下文中进行，不进入系统模式。
+- 鉴权时的待生效密钥提升走普通的 `callAsSystem("credential-promote")`（每次进入一行 INFO，每次轮换通常只一次）；批量导入预览的跨租户 Key 占用检查为 `callAsSystem("device-import-key-check")`。
 - 一个事务只服务一个租户；已绑定租户的事务不得切换租户或进入系统模式。
 
 *Redis / InfluxDB 访问*
 - 必须先经受租户过滤的 PostgreSQL 查询拿到设备，再用查出的 `deviceKey` 读写，禁止直接用请求参数中的 `deviceKey`。
-- `conduit:auth:{deviceKey}` 是唯一的平台级例外：缓存身份必须携带可信的 `tenantId`，后续处理只采用该值。
+- 身份缓存 `conduit:auth:v2:{deviceKey}` 是唯一的平台级例外：缓存身份必须携带可信的 `tenantId`，后续处理只采用该值。缓存只存密钥校验值（当前与待生效），不存哈希；V0.4-B 之前的旧键 `conduit:auth:{deviceKey}` 不再读取，清缓存时一并删除。
 
 *角色与账号规则*
 - 角色：`PLATFORM_ADMIN`（`tenant_id` 为空，数据库约束保证）、`TENANT_ADMIN`、`TENANT_VIEWER`。
@@ -338,11 +344,12 @@
 - Testcontainers 临时环境，EMQX 使用内存持久会话，宿主机端口取 20000～29999 间的随机固定值，容器重启后端口不变。
 - 本地以 jar 启动 1 个 server 和 3 个 transport，初始 K = 16（与部署默认相同）；口令每次随机生成。
 
-*场景*（11 个）
+*场景*（12 个）
 - 设备连内部监听器被拒。
 - 故障：杀 server、杀任一 transport、杀全部 transport、重启 EMQX、可靠上报途中强杀 EMQX，各发 500 条。重启 EMQX 的两个场景使用带 `id` 的设备。
 - 扩缩容：负载下从 1 个实例扩到 3 个、从 3 个缩到 1 个、同时杀 2 个、把 K 从 16 调到 32。
 - 指令往返：对一台会回执的设备下发 20 条（服务超时 60 秒），第 6～10 条集中下发后立即强杀一个 transport。
+- 在线轮换（V0.4-B）：对一台会处理轮换的可靠上报设备发起轮换后强杀一个 transport，断言轮换 COMPLETED、设备确认的轮换 id 不重复、旧密钥被拒、新密钥可连、上报计数守恒。
 - 断言：计数恰好、无死信、无待确认；最终全部身份都有存活实例持有，各实例持有数相差不超过 1。指令全部 SUCCEEDED，设备对每个 id 只执行一次。
 
 *运行*
@@ -392,7 +399,8 @@
 
 **MQTT 鉴权**
 - EMQX 用 HTTP 回调鉴权；按协议，拒绝也回 200 + `result: deny`。
-- 鉴权结论计入 `conduit.mqtt.auth{result, reason}`，启动时就注册全部 10 个序列（2026-11-16 新增 `device_on_internal_listener`）。
+- 鉴权结论计入 `conduit.mqtt.auth{result, reason}`，启动时就注册全部 12 个序列（2026-11-16 新增 `device_on_internal_listener`；V0.4-B 新增放行 `device_pending_secret`、拒绝 `device_retired`）。
+- 设备判断顺序：不存在 → 已退役 → 停用 → 租户停用 → 当前密钥 → 待生效密钥（提升，见「设备开通与凭据」）。
 - EMQX 端：`request_timeout` 10 秒，8 条长连接。
 - server 端：`server.tomcat.keep-alive-timeout: 30m`、`max-keep-alive-requests: -1`。否则 Tomcat 关闭空闲连接的瞬间，EMQX 复用该连接会失败，并直接判为未授权。
 
@@ -415,6 +423,7 @@
 - 动态数据（在线状态、最新值、曲线）由模拟器生成。
 - Flyway V12：演示产品的服务定义（见「设备指令」）。
 - Flyway V14：演示产品的可写属性与 6 台设备的期望值（见「设备影子」）；演示属性数因此为 38。
+- Flyway V17：每个演示租户 1 台已退役演示设备（演示设备数因此为 178）与西北新能源的批量轮换示例任务（见「设备开通与凭据」）；V16 只含表结构。
 
 **模拟器**
 
@@ -527,8 +536,8 @@
 **批量任务**（V0.4-A3，`2026-12-03-conduit-v0.4a3-batch-jobs-design.md`，也是后续 OTA、配置灰度、凭据轮换的任务中心；设备侧无新协议，`device-integration.md` 不变）
 
 *任务与圈选*
-- 两种类型：`SET_DESIRED`（批量设期望值，逐台调 A2）与 `INVOKE_SERVICE`（批量调用服务，逐台调 A1）。一个任务只针对一个产品。
-- 圈选：产品 + 至多一个项目 / 站点 / 资产（资产含子资产），都不选 = 本租户该产品全部启用设备；只取调用者有 `device.command` 的设备，上限 1 万台，创建时快照进 `batch_job_item`，之后不变（不做动态组）。
+- 三种类型：`SET_DESIRED`（批量设期望值，逐台调 A2）、`INVOKE_SERVICE`（批量调用服务，逐台调 A1）与 V0.4-B 的 `ROTATE_SECRET`（批量在线轮换密钥，见「设备开通与凭据」）。一个任务只针对一个产品。
+- 圈选：产品 + 至多一个项目 / 站点 / 资产（资产含子资产），都不选 = 本租户该产品全部启用设备；只取调用者有 `device.command`（`ROTATE_SECRET` 为 `device.secret.rotate`）的设备，上限 1 万台，创建时快照进 `batch_job_item`，之后不变（不做动态组）。
 - 创建即开始。参数：速率 1～100 台 / 秒（默认 10）、同时在途上限 1～1000（默认 100）、灰度首批台数（0 = 不灰度）、失败率阈值（默认 20 %，结束台数 ≥ 10 才判）、截止 1～72 小时（默认 24）。每租户最多 10 个 RUNNING / PAUSED 任务（创建时锁租户行串行化）。
 - 状态 RUNNING / PAUSED（`MANUAL` / `CANARY` / `THRESHOLD` / `PERMISSION`）→ COMPLETED / CANCELLED / EXPIRED；`CREATED` 只是创建事务内的数据库瞬态（创建即开始），界面不出现。取消、到期后已下发的设备**不撤回**，结果继续跟踪到 `deadline + 10 分钟`（`tracking-grace`），期满仍未定的记 UNKNOWN（`NO_RESULT` / `NOT_ACKED`）。
 - 设备状态 PENDING / RUNNING / SUCCEEDED / FAILED / SKIPPED / UNKNOWN；结果取 A1 指令状态或 A2 确认版本：`INVOKE_SERVICE` 的 NOT_SENT / TIMED_OUT 先记 UNKNOWN，之后被改写为 SUCCEEDED / FAILED 时同步改写；`SET_DESIRED` 以「确认版本 ≥ 写入后的版本」为成功，设备拒绝版本 ≥ v 为 FAILED(`REJECTED`)。
@@ -580,6 +589,84 @@
 - V15 为演示租户（西北新能源）预置已完成示例任务「光伏逆变器限值 80 %」（`SET_DESIRED`，10 台，9 成功 1 未知）；存在即跳过，不覆盖人工数据。
 - 动态现象由既有模拟器产生：`powerLimit = 80` 在线成功、间歇在线设备上线后成功；`powerLimit = 5` 被模拟器拒绝并触发阈值暂停；水表 `selfTest` 回 `code = 2` 触发阈值暂停；`setValve` 在线成功、离线等待；灰度 10 % 首批后暂停待人工继续。
 
+#### 设备开通与凭据
+
+**设备开通与凭据**（V0.4-B，`2026-12-04-conduit-v0.4b-device-provisioning-design.md`，接入说明见 `docs/device-integration.md` 第 2、8 节）
+
+*批量导入*
+- `POST /api/v1/device-imports`（multipart：`productKey`、`file` ≤ 1 MiB、`dryRun` 缺省 `true`）。不放在 `/devices/` 下，避免与 `/devices/{deviceKey}` 路由和权限网关路径规则冲突。权限 `device.manage`（网关登记，无权 403）；enforce 下逐行检查目标站点，站点不存在与无权报同一句「站点不存在或无权限」。
+- CSV（自写解析器）：UTF-8 可带 BOM，RFC 4180，空行跳过；表头不区分大小写，列 `name`（必填，≤ 128）/ `siteCode`（空 = 默认站点）/ `assetCode`（须属于该站点）/ `deviceKey`（空 = 平台生成）。未知列 400 `UNKNOWN_COLUMN`（拼错的列会被静默丢掉）、缺 `name` 400 `MISSING_COLUMN`、数据行 1～1000（`TOO_MANY_ROWS` / `EMPTY_FILE`）、非法 UTF-8 或结构错误 `INVALID_CSV`（带行号）、超限 `FILE_TOO_LARGE`；名称含控制字符是行错误。
+- 全部行校验完才返回 `{total, valid, errors:[{row, column, message}], preview}`（行号按文件行，表头为第 1 行，预览前 20 行）。提交时有任一行错误整批不建（400 `IMPORT_INVALID`，带同样的行错误）；否则一个事务创建，201 带每台的明文密钥，只出现这一次。提交时撞唯一约束整批回滚，409 `DEVICE_KEY_CONFLICT`。
+- 跨租户占用在校验阶段查（预览与提交都做，提交时在事务外）：`tenant.system.DeviceKeyLookupMapper` 经 `callAsSystem("device-import-key-check")`，只报「设备 Key 已被占用」、不透露租户；提交事务已绑定租户、不能进系统模式，事务内只复查保留表与本租户，其余靠唯一约束。
+- 上传上限：Spring multipart 2 MB、web 镜像 nginx 对该路径 `client_max_body_size 2m`，比业务上限大一档，超限由 server 返回中文 400 而不是网关 413。一次导入记一行 INFO（产品、条数、操作人），不记密钥与行内容。
+- 界面：设备列表「批量导入」（`device.manage`）→ 选产品、下载模板（表头 + 两行中文示例）、选文件自动预览 →「导入 N 台」；成功后浏览器自动下载 `设备密钥-<产品名>-<yyyyMMddHHmmss>.csv`（`utils/keysCsv`：BOM、CRLF、RFC 4180，以 `=` `+` `-` `@` 制表符、回车开头的单元格前加单引号防公式注入），可「再次下载」，关闭前确认「密钥只显示这一次，关闭后无法再查看」。CSV 只在浏览器内生成。
+
+*deviceKey 规则*
+- 自定义 Key（如出厂序列号）`^[A-Za-z0-9][A-Za-z0-9_.-]{3,31}$`，不得以 `conduit` 开头（不区分大小写，transport 的 clientId 前缀），全平台唯一（`device_key` 同时是 MQTT 用户名与 clientId），且不在保留表 `device_key_tombstone`。
+- 平台生成 Key 时避开保留表与**当前租户可见**的设备；与其他租户的设备撞上 16 位随机 Key 时由唯一约束兜底，创建返回罕见的 409（已接受）。
+- `device_key_tombstone`（`device_key` 主键、原 `tenant_id`、`retired_at`、`deleted_at`）是平台级表，列入 `TENANT_FREE_TABLES`。删除退役设备时写入，新建、导入都拒绝其中的 Key，退役设备的 Key 永不复用。
+
+*在线轮换：原理与存储*
+- 平台生成新密钥（32 位），只存哈希，作为设备行上的**待生效密钥**（`pending_secret_hash` / `_salt` / `pending_rotation_id`，三者同空同不空）；旧密钥继续有效。设备用新密钥第一次鉴权成功即**提升**为当前密钥，旧密钥失效，轮换完成；`secret_updated_at` 记当前密钥生效时刻（创建、导入、重置、提升时写，V16 对已有设备回填为 `created_at`）。
+- 新密钥用当前密钥哈希派生的对称密钥加密下发：`key = SHA-256("conduit-credential-v1:" + 当前哈希)`，AES-256-GCM（随机 12 字节 nonce，AAD = `deviceKey|轮换 id`），算法标识 `A256GCM-SHA256-v1`（`CredentialCipher`；设备侧参考实现为模拟器的 `CredentialDecryptor`）。Redis 下行流只有密文，只拿到 Redis 的人解不开；能读 PostgreSQL 的人能解（他也能直接读哈希）。
+- `device_credential_rotation`（`r-` + ULID，`(tenant_id, device_id)` 组合外键、随设备级联删除，`batch_job_id` 可空）：PENDING → ACKED → COMPLETED，或 REJECTED / EXPIRED / CANCELLED / SUPERSEDED；部分唯一索引保证每台设备最多一个 PENDING / ACKED。原因码 `DISPATCH_FAILED` / `RESET` / `RETIRED` / `DISABLED` / `NO_ACK` / `NO_RECONNECT`，人工取消为 null。保留 90 天。
+- 锁顺序：凡同时改设备行与轮换行的操作一律先锁设备行再改轮换行；批量路径为任务行 → 设备行 → 轮换行。重置密钥、停用、退役都在同一事务结束进行中的轮换（CANCELLED，原因 `RESET` / `DISABLED` / `RETIRED`）并清待生效列。
+
+*在线轮换：协议*（`down/credential` / `up/credential`）
+- 下发 QoS 1、MQTT 过期 60 秒：`{"id","alg","salt","nonce","ciphertext","ts","expiresAt"}`。下行条目种类 `CREDENTIAL`，与 SHADOW 相同：transport 发布到 `down/credential` 后直接 ack，不写发送报告（发布成功、无订阅者、已过期都 ack）。
+- 确认 `up/credential`（`MessageType.CREDENTIAL_ACK`）`{"id","code","message"}`：`id` 1～64 字符、`code` 整数、`message` ≤ 256，都不得含 NUL；不合法进死信 `INVALID_CREDENTIAL_ACK`，按租户 + 设备 + id 找不到进 `UNKNOWN_ROTATION`。只改 PENDING：0 → ACKED，非 0 → REJECTED（清待生效列）；重复或迟到确认不改字段。流水线中与指令、影子消息同位置：先写本批属性并 ack，再处理；可恢复错误不 ack、等认领重投。
+- 设备侧：保存新密钥（不删旧密钥）→ 回确认 → 用新密钥重连，被拒回退旧密钥、每 60 秒最多再试一次直到 `expiresAt`；按 id 去重；用新密钥连上才删旧密钥。
+
+*在线轮换：鉴权与提升*
+- 身份缓存键 `conduit:auth:v2:{deviceKey}`（TTL 5 分钟），**只存校验值** `v = hex(SHA-256(哈希))`（当前与待生效各一）、盐、待生效轮换 id 与设备 id，从不存哈希（哈希是派生加密密钥的输入）。新版不读旧键 `conduit:auth:{deviceKey}`，清缓存时新旧两个键一并删除；新键里出现旧格式条目按未命中回源重建。
+- 鉴权顺序：不存在 → 已退役（`device_retired`）→ 停用 → 租户停用 → 当前校验值 → 待生效校验值。待生效匹配时才提升：`tenant.system.CredentialPromotionMapper` 经 `callAsSystem("credential-promote")`（每次进入一行 INFO，每次轮换通常只一次）在事务中按可信 `tenant_id` + `deviceKey` 锁设备行，复核轮换 id、库中待生效哈希与 `expires_at > now`（过期未清扫的待生效密钥等同错误口令），才写为当前、清待生效列、轮换 COMPLETED，提交后清缓存、放行（`device_pending_secret`）。
+- 锁住后已不匹配：口令等于库中当前密钥则放行（别的连接刚提升），否则拒绝 `wrong_secret` 并清缓存。**提升路径从不仅凭缓存放行**；数据库不可用时拒绝（记 WARN），设备按协议回退旧密钥。随机错口令只比校验值、不触库。
+
+*在线轮换：发起、取消与过期*
+- `POST /api/v1/devices/{deviceKey}/credential-rotations`（`device.secret.rotate`）：范围外 404 → 已退役 409 `DEVICE_RETIRED` → 停用 409 `DEVICE_DISABLED` → 不在线 409 `DEVICE_OFFLINE` → 锁设备行、把进行中的轮换记为 SUPERSEDED → 写待生效列、插入 PENDING（`expires_at = now + rotation-ttl`）→ 提交后**先清身份缓存、再写下行流**（否则设备用新密钥重连会被旧缓存拒绝）。
+- 清缓存或写下行流失败：平台不存新密钥明文、无法重发，同一请求把该轮换改为 CANCELLED(`DISPATCH_FAILED`)、按轮换 id 清待生效列，返回 503 `CREDENTIAL_DISPATCH_FAILED`。每次发起记一行 INFO（轮换 id、设备、操作人）。
+- `POST …/{id}/cancel`（`device.secret.rotate`）只对 PENDING / ACKED，否则 409 `ROTATION_STATE_CONFLICT`，原因留空；`GET …?page&size`（`device.read`）按时间倒序，视图不含任何密钥材料。设备视图增加 `secretUpdatedAt` 与 `activeRotation`（id、state、expiresAt），列表按页一次查询。
+- 确认超时 `ack-timeout`（默认 2 分钟）：PENDING 没收到确认 → EXPIRED(`NO_ACK`)。原因：凭据条目不写发送报告，设备不支持协议时平台无从得知，不设短超时批量任务的在途名额会被占满 24 小时。ACKED 到 `expires_at` 仍没用新密钥连上 → EXPIRED(`NO_RECONNECT`)。
+- 清扫 `CredentialRotationSweeper`（守护线程，`callAsSystemQuietly("credential-sweep")`，跨租户 Mapper 在 `tenant.system`）：每轮最多 `sweep-batch` 条到期的 PENDING（超过确认超时或已过 `expires_at`，均记 `NO_ACK`）/ ACKED（已过 `expires_at`），逐条独立事务按锁顺序锁设备行、条件 UPDATE 置 EXPIRED，只在 `pending_rotation_id` 仍是该轮换时清待生效列，提交后清缓存；有改动时记一行 INFO（条数）。每天删 90 天前的终态记录。多实例并行安全。
+- 配置 `conduit.credential.*`：`rotation-ttl` 24h、`ack-timeout` 2m、`sweep-interval` 10s、`sweep-batch` 500、`retention` 90d。
+
+*退役*
+- `POST /api/v1/devices/{deviceKey}/retire`（`device.manage`）：任何非 RETIRED 状态可退役，已退役 409 `DEVICE_RETIRED`。同一事务锁设备行，`status = RETIRED`、当前密钥哈希改为不可匹配的占位值、清待生效列、进行中的轮换 CANCELLED(`RETIRED`)、写 `retired_at` / `retired_by_name`；提交后清身份缓存与在线状态，记一行 INFO。
+- 不可逆：`PUT /devices/{key}` 改状态、重置密钥、指令、影子写入、轮换对退役设备一律 409 `DEVICE_RETIRED`（退役先于停用判断）；批量任务预检 SKIPPED(`DEVICE_RETIRED`)，圈选只取 ENABLED。读接口不受影响；设备列表 `status` 筛选增加 `RETIRED`。
+- 不踢在线会话（server 不持有 EMQX 管理接口）：之后的上报按停用设备进死信 `DEVICE_DISABLED`，下一次连接被拒（`device_retired`）。
+- 退役设备仍可删除（否则会永久挡住删除产品与租户），Key 写入保留表。首页总览 `DeviceStats` 未改：退役设备计入设备总数，不计入启用数。
+
+*批量轮换*（A3 第三种类型 `ROTATE_SECRET`）
+- 载荷为空对象；圈选、灰度、速率、阈值、截止、暂停 / 继续 / 取消同 A3。A3 中按类型二分的分支（预检、调用、补回、跟踪、圈选权限点、界面文案）全部改为穷举 `switch`，新类型不得落入默认分支。
+- 圈选与执行身份要求每台设备的 `device.secret.rotate`（另两种为 `device.command`）；`PreviewRequest` 增加 `type`（缺省 `SET_DESIRED`，严格读取白名单同步加入），决定圈选用哪个权限点。V16 先删再建 `ck_batch_job_type`。
+- 预检：删除 → 退役 SKIPPED(`DEVICE_RETIRED`) → 停用 → 无权。离线处理同 `INVOKE_SERVICE`（只读在线状态、不认领、不耗令牌、推后重试，截止仍离线 SKIPPED）；调用返回 `DEVICE_OFFLINE` 推后并退还令牌，`CREDENTIAL_DISPATCH_FAILED` 记 FAILED(`DISPATCH_FAILED`)。经 `BatchContext` 走单台发起逻辑，租约栅栏在同一事务、先锁任务行，轮换记 `batch_job_id`。
+- 结果：COMPLETED → SUCCEEDED；REJECTED → FAILED(`REJECTED`)；EXPIRED(`NO_ACK`) → FAILED(`NO_ACK`)（设备没回应协议，计入失败率）；其他 EXPIRED → UNKNOWN(`EXPIRED`)；CANCELLED / SUPERSEDED → UNKNOWN（原因取轮换原因，没有时取状态）。轮换有效期取 `min(rotation-ttl, 任务跟踪截止)`，任务结束后不留悬空的待生效密钥。补回按 `device_credential_rotation.batch_job_id` 找本任务的轮换。
+
+*权限与界面*
+- 不新增权限点：导入与退役 `device.manage`，轮换 `device.secret.rotate`，查询 `device.read`，批量轮换 `batch.manage` + 执行身份 `device.secret.rotate`。OPERATOR 可单台轮换，但没有 `batch.manage`。enforce 下缺 `device.secret.rotate` 或范围外一律 404（与 A1 / A2 一致）；shadow 模式按旧路径矩阵，只读用户的写操作 403。
+- 设备详情「凭据」标签（`?tab=credential`，`CredentialPanel`）：当前密钥生效时间、进行中的轮换与剩余有效期；「在线轮换」（确认框写明新旧并存、需设备支持协议、不能用于已泄露的密钥；离线禁用并提示）、「取消轮换」、「重置密钥」（从设备列表行内移到此处，确认框写明旧密钥立即失效、新密钥须线下写入）；轮换记录分页 10 条、七种状态中文，有进行中的轮换时每 5 秒刷新。只读身份隐藏全部操作。
+- 设备详情头部「更多 → 退役」（`device.manage`），确认框须输入 deviceKey，写明「不可撤销；设备将无法接入，记录与历史数据保留」；退役设备顶部常驻提示条，编辑、控制、影子、凭据写操作与「更多」全部隐藏。设备列表状态列与筛选增加「已退役」（灰色描边标签），退役行不显示启用 / 禁用。
+- 批量任务向导第三种类型「批量轮换密钥」：第二步无内容表单，显示协议要求提示；明细原因中文化（`EXPIRED` 过期未完成、`REJECTED` 设备拒绝、`DISPATCH_FAILED` 下发失败、`DEVICE_RETIRED` 设备已退役、`NO_ACK` 设备未确认新密钥），明细链到设备详情「凭据」标签。
+
+*部署*
+- Flyway V16 只含表结构（`device` 新列、`device_credential_rotation`、`device_key_tombstone`、`ck_batch_job_type`）；V17 为演示数据。
+- **先升级 transport，再升级 server**：滚动期间旧 transport 对不认识的条目种类记 ERROR 后 ack 跳过，旧 server 把 `up/credential` 按 `MALFORMED_ENVELOPE` 进死信，只影响升级窗口内发起的轮换（确认超时后过期，重新发起即可）。全部 server 升级完成**并再等约 5 分钟**（身份缓存 TTL）后才发起轮换或创建批量轮换任务：旧 server 的鉴权不认识待生效密钥；且旧格式缓存键含密钥哈希（下发密文的派生输入），最后一个旧 server 停止后最长再存活 5 分钟，其间发起的轮换可被只拿到 Redis 的人解开。
+- 新旧 server 混跑窗口：旧实例清缓存只删旧键，新实例的缓存最长过时一个 TTL（5 分钟，例如在旧实例上停用设备后新实例仍按缓存放行）；升级时尽快完成全部 server。
+- 回滚：回滚到 V16 之前的 server 时，**先处理进行中的轮换**：回滚前在新版取消全部进行中的轮换；若已无法在新版操作，则在回滚后、重新升级前由运维对 PostgreSQL 主库执行清理（两条语句放在同一事务）：`update device_credential_rotation set state = 'CANCELLED', reason = 'ROLLBACK', completed_at = now() where state in ('PENDING', 'ACKED');` 与 `update device set pending_secret_hash = null, pending_secret_salt = null, pending_rotation_id = null where pending_rotation_id is not null;`。原因：旧版「重置密钥」不清待生效列，重新升级后泄露的旧密钥持有者可解出待生效密钥并抢先提升。回滚窗口内不要在旧版上启用、重置或删除已退役设备：旧版不认识 `RETIRED`，可被改回 `ENABLED` 并重置出可匹配的哈希（退役设备复活），旧版删除退役设备也不写保留表，Key 之后可被复用。已完成的轮换不受影响。
+
+*已知限制*
+- 在线轮换不能用于已泄露的密钥（持有旧密钥的人也能解出新密钥并抢先提升），只能重置密钥（立即吊销、线下交付）。
+- 提升或重置后，若另一个请求恰好在清缓存的同一时刻回填身份缓存，旧密钥最长可在一个缓存 TTL（5 分钟）内仍被接受；窗口极窄、需并发未命中，与原有重置密钥的模式相同。
+- 平台不保存新密钥明文，不自动重发；下发失败直接作废（503），网络抖动时需重新发起。设备保存新密钥后又丢失，只能等轮换过期或人工取消，期间旧密钥仍可用。
+- 退役不踢在线会话；单台新建设备时名称含 NUL 等控制字符返回不带错误码的 409（原有行为，导入已按行错误拒绝），记入 `docs/backlog-v0.2.md`。
+- V17 的批量轮换示例任务 `finished_at` 为迁移时刻减 2 天，与 V15 的示例任务一样约 88 天后被保留期清理，不会重建。
+
+*演示*
+- V17（只在 4 个演示租户、存在即跳过、不覆盖人工数据）：每个演示租户 1 台「已退役演示设备」（固定 Key `demo-retired-<租户编码>`，截断到 32 位；挂在该租户 id 最小的 V4 演示产品下），带一条 CANCELLED(`RETIRED`) 轮换记录；西北新能源一个已完成的批量轮换示例任务「逆变器季度轮换密钥」（`ROTATE_SECRET`，5 台，4 成功 1 设备拒绝），轮换记录齐全。
+- 模拟器订阅 `down/credential`，按协议解密、内存中保存新旧密钥、回确认（随机延迟 200～800 毫秒）、用新密钥重连，失败回退旧密钥，按 id 去重；光伏逆变器按设备 Key 排序的第一台始终回 `code = 1`「设备不支持在线轮换」。重启时照旧经平台管理员重置密钥。
+- 导入：`deploy/demo/import-demo.csv`（西北新能源，10 行，文件第 8 行的资产编码故意不属于其站点），预览显示该行错误，删掉即可导入。
+- 预期现象：单台在线轮换 1～2 秒内「已完成」，设备短暂重连后继续上报；对那台逆变器轮换显示「设备拒绝」；离线设备「在线轮换」禁用；批量轮换灰度 10 % 首批后暂停；退役后设备下次重连被拒、详情可查历史。
+
 #### 界面与总览
 
 **首页总览** `GET /api/v1/overview`
@@ -594,7 +681,7 @@
 - 采样不足两次时为 `null`（显示「采样中」）；全部实例都未知时合计也为 `null`；真实零流量为 `0`。
 
 **设备列表筛选** `GET /api/v1/devices`
-- 参数：productKey、keyword、`online`、`status`、`reported`（RECENT / STALE / NEVER）、`createdFrom` / `createdTo`（毫秒，左闭右开）。非法值返回 400。
+- 参数：productKey、keyword、`online`、`status`（ENABLED / DISABLED / RETIRED，默认全部）、`reported`（RECENT / STALE / NEVER）、`createdFrom` / `createdTo`（毫秒，左闭右开）。非法值返回 400。
 - `online` 与 `reported` 依赖 Redis，走内存过滤与分页：开销 O(设备数)，Redis 不可用时返回 503。
 - 前端把已应用的筛选经 `router.replace` 同步到 query。
 
@@ -618,7 +705,8 @@
 *设备详情*
 - 信息卡 + 指标卡片：前 8 个数值测点画 1 小时迷你趋势线。
 - 点击卡片进入 `?tab=history&props=<标识>`。
-- 「控制」标签 `?tab=control` 下发指令，见「设备指令」。
+- 「控制」标签 `?tab=control` 下发指令，见「设备指令」；「影子」`?tab=shadow`；「凭据」`?tab=credential` 管理密钥（在线轮换、重置），见「设备开通与凭据」。
+- 头部「更多 → 退役」；退役设备常驻提示条并隐藏全部写操作。
 
 *外壳与品牌*
 - 应用外壳恰好一屏高，只有主区滚动；表格行高约 44px，1080p 屏下 10 行列表无需滚动。
@@ -707,7 +795,7 @@
 
 当前路线见 `docs/roadmap-saas.md`：V0.3 SaaS 基座与安全边界 → V0.4 设备生命周期与控制 → V0.5 规则引擎与告警 → V0.6 资产与仪表盘 → V0.7 开放平台 → V0.8 云原生与高可用 → V0.9 商业化 → V1.0 SaaS GA。
 
-V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog-v0.2.md`。
+V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog-v0.2.md`。
 
 ### 1.4 SaaS 升级约束（规划）
 
@@ -810,6 +898,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-03 V0.4-A2 终审修复：重发清扫只发启用设备与 ACTIVE 租户（并在下发前复查）；设备 `get` 按设备节流（同一版本 5 秒内不重发，`conduit.shadow.get-min-interval`），无影子行且产品无可写属性时不发空文档，同批 `get` 确实下发了的设备跳过上线补发（被节流的不算；不反过来丢弃 `get`，因上线补发不发已确认的影子）；按租户合批 `get` 记入 roadmap；拒绝回执 `property` 须为属性标识；期望项全部不可写或已删除时重新下发 409；界面保存带打开编辑区时的版本；未确认部分索引改为 `(device_id)`（spec 4.2、5.2、6.1、6.2，测试报告「终审修复」一节）。
 - 2026-12-03 V0.4-A3：批量任务。server 内租约执行器（任务与设备记录存 PostgreSQL，逐台调用 A1 / A2 服务层，不另建消息链路）；两种类型（批量设期望值、批量调用服务），圈选创建时快照、上限 1 万台，灰度首批、失败率阈值、暂停 / 继续 / 取消，取消与到期后已下发的不撤回、继续跟踪结果；活跃任务与跟踪任务分别计数认领；A1 / A2 写入事务内加租约栅栏（锁序任务行 → 设备行 / 影子行），不重复执行的保证来自栅栏；全租户限速只按本机分配；新权限点 `batch.read` / `batch.manage`；`callAsSystemQuietly` 使用者增至三处；创建过批量任务后不得回滚到 V15 之前的 server（`2026-12-03-conduit-v0.4a3-batch-jobs-design.md`、`docs/test-reports/2026-12-03-v0.4a3-batch-jobs.md`）。
 - 2026-12-03 V0.4-A3 终审修复：`INVOKE_SERVICE` 离线检查只读 Redis、不认领不耗令牌，令牌只由真正调用 A1 / A2 的设备消耗，到期设备从未推后过的优先，防止离线重试饿死在线设备；阈值样本改为总量增量（改写不算新样本）；创建 / 预览请求未知字段 400 `UNKNOWN_FIELD`；控制操作只要 `batch.manage` 即返回视图；创建按实际取到的台数复查上限（spec 5.2、5.4、6.2、6.3，测试报告第 8 节）。
+- 2026-12-04 V0.4-B：设备开通与凭据。CSV 批量导入（独立路径 `/api/v1/device-imports`，先预览后整批全有或全无，明文密钥只返回一次、浏览器内生成密钥 CSV；自定义 deviceKey 规则与退役 Key 保留表）；在线轮换密钥（新密钥用当前密钥哈希派生的密钥 AES-256-GCM 加密，经下行流 CREDENTIAL 条目发 `down/credential`、确认走 `up/credential`；新旧并存，鉴权首次看到待生效密钥即锁库复核后提升，从不凭缓存放行，数据库不可用时拒绝；发起后先清缓存再下发，失败作废 503；确认超时 2 分钟 NO_ACK；不能用于已泄露的密钥）；身份缓存改键 `conduit:auth:v2:` 且只存校验值（哈希是派生密钥的输入），旧键一并清除；退役 `RETIRED` 不可逆、不踢会话、可删除且 Key 永不复用；A3 第三种类型 `ROTATE_SECRET`（按类型穷举分派，预览带 `type`）；`callAsSystemQuietly` 使用者增至四处（`credential-sweep`）；鉴权计数 12 个序列；不新增权限点，enforce 下无权 404；V16 只含表结构、演示数据在 V17；先升级 transport 再升级 server（`2026-12-04-conduit-v0.4b-device-provisioning-design.md`、`docs/test-reports/2026-12-04-v0.4b-device-provisioning.md`）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

@@ -32,6 +32,15 @@ class SimulationPlannerTest {
     }
 
     @Test
+    void firstInverterByKeyRejectsRotation() {
+        List<DeviceCredentials> devices = List.of(dev("d-03"), dev("d-01"), dev("d-02"));
+
+        assertThat(SimulationPlanner.rejectingKeys("光伏逆变器", devices)).isEqualTo(Set.of("d-01"));
+        assertThat(SimulationPlanner.rejectingKeys("智能水表", devices)).isEmpty();
+        assertThat(SimulationPlanner.rejectingKeys("光伏逆变器", List.of())).isEmpty();
+    }
+
+    @Test
     void intermittentScheduleIs8On2Off() {
         long cycle = IntermittentSchedule.CYCLE_MILLIS;
         long start = 1_764_000_000_000L - Math.floorMod(1_764_000_000_000L, cycle);

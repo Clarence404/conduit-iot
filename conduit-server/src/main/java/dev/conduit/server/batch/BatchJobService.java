@@ -124,12 +124,12 @@ public class BatchJobService {
         if (length < 1 || length > MAX_NAME) {
             throw ApiException.badRequest("任务名称须为 1～" + MAX_NAME + " 个字符");
         }
-        BatchJobType type = Arrays.stream(BatchJobType.values()).filter(t -> t.name().equals(r.type())).findFirst()
-                .orElseThrow(() -> ApiException.badRequest("任务类型只能是 SET_DESIRED 或 INVOKE_SERVICE"));
+        BatchJobType type = parseType(r.type(), null);
         if (r.productKey() == null || r.productKey().isBlank()) {
             throw ApiException.badRequest("产品不能为空");
         }
-        if (r.payload() == null || !r.payload().isObject()) {
+        // ROTATE_SECRET 的载荷缺省或 {}，其余形态由 normalizePayload 报 INVALID_PAYLOAD
+        if (type != BatchJobType.ROTATE_SECRET && (r.payload() == null || !r.payload().isObject())) {
             throw ApiException.badRequest("payload 必须是 JSON 对象");
         }
         return new Params(name, type, r.productKey(),
@@ -138,6 +138,21 @@ public class BatchJobService {
                 range("canarySize", r.canarySize(), 0, 0, 10000),
                 range("failureThreshold", r.failureThreshold(), 20, 0, 100),
                 range("deadlineHours", r.deadlineHours(), 24, 1, 72));
+    }
+
+    /**
+     * 解析任务类型名。
+     *
+     * @param defaultType 名称为 null 时的缺省类型；缺省为 null 时 null 名称按非法处理
+     * @throws ApiException 400：名称不是任何一种类型
+     */
+    static BatchJobType parseType(String name, BatchJobType defaultType) {
+        if (name == null && defaultType != null) {
+            return defaultType;
+        }
+        return Arrays.stream(BatchJobType.values()).filter(t -> t.name().equals(name)).findFirst()
+                .orElseThrow(() -> ApiException.badRequest("任务类型只能是 "
+                        + Arrays.stream(BatchJobType.values()).map(Enum::name).collect(Collectors.joining("、"))));
     }
 
     private static int range(String field, Integer value, int defaultValue, int min, int max) {
@@ -156,10 +171,12 @@ public class BatchJobService {
         if (request == null || request.productKey() == null || request.productKey().isBlank()) {
             throw ApiException.badRequest("产品不能为空");
         }
+        BatchJobType type = parseType(request.type(), BatchJobType.SET_DESIRED);
+        String permission = type.targetPermission();
         Product product = productService.require(request.productKey());
         TargetScope scope = resolver.resolve(product, request.target());
-        int count = resolver.count(product, scope);
-        List<Device> sample = count == 0 ? List.of() : resolver.sample(product, scope, PREVIEW_SAMPLE);
+        int count = resolver.count(product, scope, permission);
+        List<Device> sample = count == 0 ? List.of() : resolver.sample(product, scope, PREVIEW_SAMPLE, permission);
         Map<String, Presence> online;
         try {
             online = presence.getAll(sample.stream().map(Device::getDeviceKey).toList());
@@ -187,7 +204,8 @@ public class BatchJobService {
         Product product = productService.require(p.productKey());
         JsonNode payload = normalizePayload(p.type(), product.getProductKey(), request.payload());
         TargetScope scope = resolver.resolve(product, request.target());
-        int count = resolver.count(product, scope);
+        String permission = p.type().targetPermission();
+        int count = resolver.count(product, scope, permission);
         if (count == 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "圈选范围内没有可执行的启用设备", "NO_TARGET_DEVICES");
         }
@@ -195,7 +213,7 @@ public class BatchJobService {
             throw new ApiException(HttpStatus.BAD_REQUEST,
                     "目标设备 " + count + " 台，超过上限 " + props.maxTargets() + " 台", "TOO_MANY_TARGETS");
         }
-        List<Device> targets = resolver.devices(product, scope);
+        List<Device> targets = resolver.devices(product, scope, permission);
         if (targets.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "圈选范围内没有可执行的启用设备", "NO_TARGET_DEVICES");
         }
@@ -267,26 +285,36 @@ public class BatchJobService {
 
     /**
      * 按物模型预校验并规范化载荷。SET_DESIRED：{@code {"desired":{…}}}，复用 A2 校验，不允许清除（值为 null）；
-     * INVOKE_SERVICE：{@code {"service":"…","params":{…}}}，复用 A1 校验。校验错误一律 400，保留原错误码。
+     * INVOKE_SERVICE：{@code {"service":"…","params":{…}}}，复用 A1 校验；
+     * ROTATE_SECRET：载荷缺省或 {@code {}} 规范化为 {@code {}}，其他内容 400 INVALID_PAYLOAD。校验错误一律 400，保留原错误码。
      */
     JsonNode normalizePayload(BatchJobType type, String productKey, JsonNode payload) {
         try {
             ObjectNode out = json.createObjectNode();
-            if (type == BatchJobType.SET_DESIRED) {
-                Map<String, JsonNode> desired = shadows.validateDesired(productKey, payload.get("desired"));
-                List<String> clears = desired.entrySet().stream().filter(e -> e.getValue() == null)
-                        .map(Map.Entry::getKey).toList();
-                if (!clears.isEmpty()) {
-                    throw ApiException.badRequest("批量设期望值不能清除属性: " + String.join(", ", clears));
+            switch (type) {
+                case SET_DESIRED -> {
+                    Map<String, JsonNode> desired = shadows.validateDesired(productKey, payload.get("desired"));
+                    List<String> clears = desired.entrySet().stream().filter(e -> e.getValue() == null)
+                            .map(Map.Entry::getKey).toList();
+                    if (!clears.isEmpty()) {
+                        throw ApiException.badRequest("批量设期望值不能清除属性: " + String.join(", ", clears));
+                    }
+                    ObjectNode values = out.putObject("desired");
+                    desired.forEach(values::set);
                 }
-                ObjectNode values = out.putObject("desired");
-                desired.forEach(values::set);
-            } else {
-                JsonNode service = payload.get("service");
-                Map<String, Object> params = commands.validateParams(productKey,
-                        service == null || !service.isTextual() ? null : service.asText(), payload.get("params"));
-                out.put("service", service.asText());
-                out.set("params", json.valueToTree(params));
+                case INVOKE_SERVICE -> {
+                    JsonNode service = payload.get("service");
+                    Map<String, Object> params = commands.validateParams(productKey,
+                            service == null || !service.isTextual() ? null : service.asText(), payload.get("params"));
+                    out.put("service", service.asText());
+                    out.set("params", json.valueToTree(params));
+                }
+                case ROTATE_SECRET -> {
+                    if (payload != null && !payload.isNull() && !(payload.isObject() && payload.isEmpty())) {
+                        throw new ApiException(HttpStatus.BAD_REQUEST, "批量轮换密钥不接受载荷参数",
+                                "INVALID_PAYLOAD");
+                    }
+                }
             }
             return out;
         } catch (ApiException e) {

@@ -20,7 +20,7 @@ import java.time.Duration;
  * @param heartbeat          续期间隔，必须小于 lease
  * @param tick               每个持有的任务执行一轮的间隔
  * @param resultBatch        每轮最多推进结果的设备数（也是每轮最多开始的设备数上限）
- * @param retryOffline       INVOKE_SERVICE 设备不在线或未结束指令已满时，多久后再试
+ * @param retryOffline       需在线检查类型（INVOKE_SERVICE、ROTATE_SECRET）的设备不在线、或 INVOKE_SERVICE 未结束指令已满时，多久后再试
  * @param staleClaim         「RUNNING 无 ref_id」超过多久视为执行者在调用前后宕机，按 spec 5.3 补回或重做；必须长于 lease
  * @param maxRatePerTenant   本机同租户全部任务合计的每秒台数上限（只按本机分配，不跨实例精确限速，spec 5.4）
  * @param trackingGrace      结果跟踪期 = 截止时间 + 该时长（spec 4.1）

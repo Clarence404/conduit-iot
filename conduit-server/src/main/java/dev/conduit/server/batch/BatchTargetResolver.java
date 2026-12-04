@@ -33,12 +33,12 @@ import java.util.stream.Collectors;
 /**
  * 批量任务的圈选（V0.4-A3 spec 6.2、6.4、6.5）：产品 + 至多一个项目 / 站点 / 资产（含全部子资产），或全租户，
  * 或「来源任务中失败 / 未知的设备」。只取启用的设备。
- * <p>两步：
+ * <p>两步（权限点随任务类型：{@link BatchJobType#targetPermission()}）：
  * <ol>
  *   <li>{@link #resolve} 在当前请求的授权上下文（batch.manage）下解析圈选对象，并要求调用者在该范围上持有
  *       batch.manage（全租户须租户级持有），对象不存在或不在范围内一律 404；得到任务范围与展示快照。</li>
- *   <li>{@link #count} / {@link #sample} / {@link #devices} 以 {@code device.command} 替换授权上下文后查设备，
- *       SQL 范围拦截器只留下调用者能下发指令的设备（范围外的不出现、不计数）。</li>
+ *   <li>{@link #count} / {@link #sample} / {@link #devices} 以任务类型的目标权限点（{@code device.command} 或
+ *       {@code device.secret.rotate}）替换授权上下文后查设备，SQL 范围拦截器只留下调用者持有该权限的设备（范围外的不出现、不计数）。</li>
  * </ol>
  * shadow 授权模式（无授权上下文）只按租户过滤，与单设备接口一致。设备按 device_key 排序。
  */
@@ -47,9 +47,6 @@ public class BatchTargetResolver {
 
     /** 圈选种类。 */
     public enum Kind { TENANT, PROJECT, SITE, ASSET, JOB }
-
-    /** 设备圈选所用的权限：与单设备下发一致。 */
-    static final String DEVICE_COMMAND = "device.command";
 
     private static final Set<BatchItemState> RETRY_STATES = Set.of(BatchItemState.FAILED, BatchItemState.UNKNOWN);
 
@@ -235,17 +232,21 @@ public class BatchTargetResolver {
         return List.copyOf(seen);
     }
 
-    /** 圈选的设备数（启用、在调用者 device.command 范围内）。 */
-    public int count(Product product, TargetScope scope) {
-        return BatchAccess.withPermission(DEVICE_COMMAND, () -> {
+    /**
+     * 圈选的设备数（启用、在调用者 {@code permission} 范围内；已退役、停用的设备不计）。
+     *
+     * @param permission 任务类型的目标权限点（{@link BatchJobType#targetPermission()}）
+     */
+    public int count(Product product, TargetScope scope, String permission) {
+        return BatchAccess.withPermission(permission, () -> {
             LambdaQueryWrapper<Device> q = query(product, scope);
             return q == null ? 0 : devices.selectCount(q).intValue();
         });
     }
 
     /** 按 device_key 排序的前 {@code limit} 台（只取 id、device_key、name）。 */
-    public List<Device> sample(Product product, TargetScope scope, int limit) {
-        return BatchAccess.withPermission(DEVICE_COMMAND, () -> {
+    public List<Device> sample(Product product, TargetScope scope, int limit, String permission) {
+        return BatchAccess.withPermission(permission, () -> {
             LambdaQueryWrapper<Device> q = query(product, scope);
             if (q == null) {
                 return List.<Device>of();
@@ -256,8 +257,8 @@ public class BatchTargetResolver {
     }
 
     /** 全部目标设备（只取 id、device_key、name），按 device_key 排序。调用方须先用 {@link #count} 检查上限。 */
-    public List<Device> devices(Product product, TargetScope scope) {
-        return BatchAccess.withPermission(DEVICE_COMMAND, () -> {
+    public List<Device> devices(Product product, TargetScope scope, String permission) {
+        return BatchAccess.withPermission(permission, () -> {
             LambdaQueryWrapper<Device> q = query(product, scope);
             if (q == null) {
                 return List.<Device>of();

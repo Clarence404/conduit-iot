@@ -5,7 +5,7 @@ import java.util.Map;
 
 /**
  * {@link DownlinkCommand} 与 Redis Stream 字段之间的转换。
- * 字段：cid、pk、dk、topic、payload、expiresAt，影子条目另有 kind=SHADOW；payload 为 JSON 文本，原样存放。
+ * 字段：cid、pk、dk、topic、payload、expiresAt，非指令条目另有 kind（SHADOW / CREDENTIAL）；payload 为 JSON 文本，原样存放。
  * 指令条目不写 kind（与旧版条目格式一致），读取时缺 kind 按 COMMAND 解析。
  */
 public final class DownlinkCodec {

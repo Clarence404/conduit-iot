@@ -1,9 +1,33 @@
 /**
  * 设备列表筛选条件与路由 query 的互相转换（纯函数）：解析（非法值忽略）、序列化、接口参数、
  * 日期范围与毫秒时间戳互转、「更多筛选」中生效条件计数。
- * query 键：productKey、keyword、online、status、reported、createdFrom、createdTo。
+ * query 键：productKey、keyword、online、status、reported、createdFrom、createdTo。另提供设备状态的中文与标签样式（含 V0.4-B 已退役）。
  */
 import type { DeviceStatus } from '@/api/types'
+import type { TagType } from './commandStatus'
+
+/** 设备状态标签：中文、颜色与样式；已退役为灰色描边标签，与「禁用」区分 */
+export interface DeviceStatusMeta {
+  label: string
+  tagType: TagType
+  effect: 'light' | 'plain'
+}
+
+const DEVICE_STATUS: Record<DeviceStatus, DeviceStatusMeta> = {
+  ENABLED: { label: '启用', tagType: 'success', effect: 'light' },
+  DISABLED: { label: '禁用', tagType: 'info', effect: 'light' },
+  RETIRED: { label: '已退役', tagType: 'info', effect: 'plain' },
+}
+
+/** 设备状态的标签；未知状态原样显示 */
+export function deviceStatusMeta(status: string): DeviceStatusMeta {
+  return DEVICE_STATUS[status as DeviceStatus] ?? { label: status, tagType: 'info', effect: 'light' }
+}
+
+/** 状态筛选下拉的选项（不含「全部」） */
+export const DEVICE_STATUS_OPTIONS: { value: DeviceStatus; label: string }[] = (['ENABLED', 'DISABLED', 'RETIRED'] as DeviceStatus[]).map(
+  (value) => ({ value, label: DEVICE_STATUS[value].label }),
+)
 
 export type OnlineFilter = '' | 'true' | 'false'
 export type StatusFilter = '' | DeviceStatus
@@ -58,7 +82,7 @@ export function parseDeviceQuery(query: Record<string, unknown>): DeviceFilters 
   const online = first(query.online)
   if (online === 'true' || online === 'false') f.online = online
   const status = first(query.status)
-  if (status === 'ENABLED' || status === 'DISABLED') f.status = status
+  if (status === 'ENABLED' || status === 'DISABLED' || status === 'RETIRED') f.status = status
   const reported = first(query.reported)
   if (reported === 'RECENT' || reported === 'STALE' || reported === 'NEVER') f.reported = reported
   const from = parseMillis(first(query.createdFrom))

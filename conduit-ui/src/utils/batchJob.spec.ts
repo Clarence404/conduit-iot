@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { UserView } from '@/api/types'
 import { counts } from '@/views/batchTestData'
-import { batchErrorText, canarySizeFor, failureRate, itemReasonText, jobStateMeta, progressSegments } from './batchJob'
+import { batchErrorText, canarySizeFor, deviceTabForJob, failureRate, itemReasonText, JOB_TYPE_LABELS, jobStateMeta, payloadSummary, progressSegments, refColumnLabel } from './batchJob'
 import { canManageBatch, canReadBatch } from './permissions'
 
 function user(patch: Partial<UserView> = {}): UserView {
@@ -50,6 +50,30 @@ describe('batchJob helpers', () => {
     expect(itemReasonText('PERMISSION_REVOKED')).toContain('权限')
     expect(itemReasonText('SOMETHING_NEW')).toBe('SOMETHING_NEW')
     expect(itemReasonText(null)).toBe('—')
+  })
+
+  it('labels the rotate-secret type and its item reasons in Chinese (V0.4-B)', () => {
+    expect(JOB_TYPE_LABELS.ROTATE_SECRET).toBe('轮换密钥')
+    expect(payloadSummary({ type: 'ROTATE_SECRET', payload: {} })).toBe('生成新密钥并经 MQTT 加密下发')
+    expect(itemReasonText('EXPIRED', null, 'ROTATE_SECRET')).toBe('过期未完成')
+    expect(itemReasonText('EXPIRED', 'NO_RECONNECT', 'ROTATE_SECRET')).toBe('过期未完成（设备未用新密钥重连）')
+    expect(itemReasonText('REJECTED', '1 设备不支持在线轮换', 'ROTATE_SECRET')).toBe('设备拒绝（1 设备不支持在线轮换）')
+    expect(itemReasonText('DISPATCH_FAILED')).toBe('下发失败')
+    expect(itemReasonText('DEVICE_RETIRED')).toBe('设备已退役')
+    expect(itemReasonText('NO_ACK', null, 'ROTATE_SECRET')).toBe('设备未确认新密钥')
+    // 轮换被人工取消 / 取代：原因取轮换状态，说明不再重复显示状态码
+    expect(itemReasonText('CANCELLED', 'CANCELLED', 'ROTATE_SECRET')).toBe('轮换已被取消')
+    expect(itemReasonText('SUPERSEDED', 'SUPERSEDED', 'ROTATE_SECRET')).toBe('轮换已被新的轮换取代')
+    expect(itemReasonText('RESET', 'CANCELLED', 'ROTATE_SECRET')).toBe('轮换因重置密钥取消')
+    // 其他类型的 REJECTED 文案不变
+    expect(itemReasonText('REJECTED', null, 'SET_DESIRED')).toBe('设备拒绝了期望值')
+  })
+
+  it('links each job type to its device tab and names its reference column (V0.4-B)', () => {
+    expect(deviceTabForJob('ROTATE_SECRET')).toBe('credential')
+    expect(deviceTabForJob('SET_DESIRED')).toBe('shadow')
+    expect(deviceTabForJob('INVOKE_SERVICE')).toBe('control')
+    expect(refColumnLabel('ROTATE_SECRET')).toBe('轮换 id')
   })
 
   it('maps known error codes and leaves others to the server message', () => {

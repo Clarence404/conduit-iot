@@ -5,6 +5,8 @@ import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.command.CommandDtos.IssueCommandRequest;
 import dev.conduit.server.command.CommandService;
 import dev.conduit.server.command.IssueOutcome;
+import dev.conduit.server.credential.CredentialRotationService;
+import dev.conduit.server.credential.RotationOutcome;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.presence.Presence;
@@ -47,17 +49,19 @@ import java.util.stream.Collectors;
  *   <li>失败率：只统计上次「继续」之后结束的设备，样本 ≥ min_samples 且超过阈值 → PAUSED(THRESHOLD)；</li>
  *   <li>灰度：未人工继续过（{@code resumed_at} 为空）且已开始数达到首批台数、首批全部结束或「等上线」→ PAUSED(CANARY)；</li>
  *   <li>开始新设备：数量 = min(令牌, max_in_flight − 在途, 灰度剩余)；按「从未尝试的在前、重试的按到期先后、再按 seq」取到期设备，
- *       逐台预检 →（INVOKE_SERVICE）批量读在线状态，离线的只推后、不认领 → 条件认领 → 调用 A1 / A2 → 回写 ref_id；</li>
+ *       逐台预检 →（需在线检查的类型：INVOKE_SERVICE、ROTATE_SECRET）批量读在线状态，离线的只推后、不认领 → 条件认领 → 调用 A1 / A2 / 轮换发起 → 回写 ref_id；</li>
  *   <li>没有待执行设备且没有在途设备 → COMPLETED（之后在跟踪期内继续推进「等上线」设备）。</li>
  * </ol>
- * <p><b>预检</b>（spec 4.3，执行器自己判断原因，不靠 A1 / A2 的返回码区分）：设备不存在 → SKIPPED(DEVICE_DELETED)；
- * 停用 → SKIPPED(DEVICE_DISABLED)；enforce 下执行身份对该设备无 device.command → SKIPPED(PERMISSION_REVOKED)；
- * 服务已删除 → FAILED(SERVICE_NOT_FOUND)；属性已不可写 → FAILED(PROPERTY_NOT_WRITABLE)。
+ * <p><b>预检</b>（spec 4.3，执行器自己判断原因，不靠 A1 / A2 的返回码区分；三种任务类型共用）：设备不存在 → SKIPPED(DEVICE_DELETED)；
+ * 已退役 → SKIPPED(DEVICE_RETIRED)；停用 → SKIPPED(DEVICE_DISABLED)；enforce 下执行身份对该设备无任务类型的目标权限点
+ * （{@link BatchJobType#targetPermission()}）→ SKIPPED(PERMISSION_REVOKED)；
+ * 服务已删除 → FAILED(SERVICE_NOT_FOUND)；属性已不可写 → FAILED(PROPERTY_NOT_WRITABLE)；ROTATE_SECRET 没有任务级载荷检查。
  * <p><b>令牌</b>（spec 5.4）：令牌只由真正调用了 A1 / A2 的设备消耗。预检结论（跳过 / 失败）、离线推后、A1 返回离线或
- * 未结束指令已满、调用被拒（校验错误）、认领落空都不消耗（取到后退回）。INVOKE_SERVICE 每轮在令牌数之外最多多看
+ * 未结束指令已满、调用被拒（校验错误）、认领落空都不消耗（取到后退回）。需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET）每轮在令牌数之外最多多看
  * {@link #OFFLINE_SCAN_PER_ROUND} 台做离线检查（只读 Redis、不建指令记录），离线重试再多也不会占掉令牌，
  * 也不会挡住从未尝试过的设备。
- * <p><b>授权上下文</b>：enforce / read-only 下预检权限与调用 A1 / A2 期间设置 {@code AuthorizationContext(scope, device.command)}，
+ * <p><b>授权上下文</b>：enforce / read-only 下预检权限与调用 A1 / A2 / 轮换发起期间设置
+ * {@code AuthorizationContext(scope, 任务类型的目标权限点)}，
  * 调用结束即清除；本类自己的任务 / 设备记录读写不在授权上下文中进行（这两张表没有范围拦截）。
  * <p><b>并发安全</b>：所有写入都以「本实例持有未过期的租约」为条件（{@link BatchJobMapper#guard}），并在同一事务中先锁任务行再改设备记录；
  * 失去租约抛 {@link BatchLeaseLostException}。本类无每任务状态（结果游标在 {@link BatchResultTracker}），可被多个执行者共用。
@@ -68,12 +72,10 @@ public class BatchJobRound {
 
     private static final Logger log = LoggerFactory.getLogger(BatchJobRound.class);
 
-    /** 设备 / 指令权限码：逐台检查与调用 A1 / A2 时的授权上下文。 */
-    static final String DEVICE_COMMAND = "device.command";
-    /** 原因码：INVOKE_SERVICE 设备不在线，稍后再试（到期时转 OFFLINE_UNTIL_DEADLINE）。 */
+    /** 原因码：需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET）设备不在线，稍后再试（到期时转 OFFLINE_UNTIL_DEADLINE）。 */
     static final String REASON_DEVICE_OFFLINE = "DEVICE_OFFLINE";
     /**
-     * INVOKE_SERVICE 每轮在令牌数之外最多多取的到期设备数，用于离线检查（只读 Redis 在线状态，离线的推后重试，不消耗令牌）。
+     * 需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET）每轮在令牌数之外最多多取的到期设备数，用于离线检查（只读 Redis 在线状态，离线的推后重试，不消耗令牌）。
      * 每轮取 min(result-batch, 令牌 + 本值) 台：大量离线设备每轮最多被检查这么多台，在线设备不会被它们挡住。
      */
     static final int OFFLINE_SCAN_PER_ROUND = 100;
@@ -95,6 +97,7 @@ public class BatchJobRound {
     private final DeviceMapper devices;
     private final CommandService commands;
     private final ShadowService shadows;
+    private final CredentialRotationService rotations;
     private final PresenceStore presence;
     private final BatchRunIdentity identity;
     private final BatchResultTracker tracker;
@@ -106,7 +109,8 @@ public class BatchJobRound {
     private final AtomicLong lastPresenceWarn = new AtomicLong();
 
     public BatchJobRound(BatchJobMapper jobs, BatchJobItemMapper items, DeviceMapper devices, CommandService commands,
-                         ShadowService shadows, PresenceStore presence, BatchRunIdentity identity,
+                         ShadowService shadows, CredentialRotationService rotations, PresenceStore presence,
+                         BatchRunIdentity identity,
                          BatchResultTracker tracker, BatchRecovery recovery, TransactionTemplate tx, Clock clock,
                          BatchProperties props) {
         this.jobs = jobs;
@@ -114,6 +118,7 @@ public class BatchJobRound {
         this.devices = devices;
         this.commands = commands;
         this.shadows = shadows;
+        this.rotations = rotations;
         this.presence = presence;
         this.identity = identity;
         this.tracker = tracker;
@@ -389,18 +394,18 @@ public class BatchJobRound {
     }
 
     /**
-     * 第 8 步：按配额取到期的待执行设备，逐台预检、（INVOKE_SERVICE）检查在线、认领、调用。
+     * 第 8 步：按配额取到期的待执行设备，逐台预检、（需在线检查的类型）检查在线、认领、调用。
      * <ol>
      *   <li>先取 min(配额, 可用令牌) 个令牌；取不到就不开始任何设备（离线检查也不做）；</li>
      *   <li>取到期设备 min(result-batch, 令牌 + {@link #OFFLINE_SCAN_PER_ROUND}) 台（SET_DESIRED 只取令牌数），顺序见
      *       {@link BatchJobItemMapper#selectDue}；</li>
-     *   <li>按顺序处理：预检未通过的直接结束；INVOKE_SERVICE 中按 Redis 不在线的收集起来，最后在一个事务里推后 retry-offline
+     *   <li>按顺序处理：预检未通过的直接结束；需在线检查的类型中按 Redis 不在线的收集起来，最后在一个事务里推后 retry-offline
      *       （仍为 PENDING，计数不变，不建指令）；其余认领并调用；</li>
      *   <li>本轮「开始」名额 = 取到的令牌数：预检结束与认领各占一个（灰度首批台数与每轮上限因此不变），离线推后不占；名额用完后
      *       剩下的设备留在 PENDING，下一轮再取（离线的照样推后）；</li>
      *   <li>令牌只由真正调用了 A1 / A2 的设备消耗（{@link #execute} 返回 true），其余全部退回。</li>
      * </ol>
-     * 在线状态读失败时本轮不开始 INVOKE_SERVICE 设备（令牌全部退回），WARN 每分钟最多一条。
+     * 在线状态读失败时本轮不开始需在线检查类型的设备（令牌全部退回），WARN 每分钟最多一条。
      */
     private void startDevices(BatchJob job, BatchRunIdentity.Result who, String owner, Instant now, int inFlight,
                               BatchRateLimiter limiter) {
@@ -414,7 +419,7 @@ public class BatchJobRound {
         }
         int used = 0;
         try {
-            boolean invoke = job.getType() == BatchJobType.INVOKE_SERVICE;
+            boolean invoke = job.getType().needsOnlineCheck();
             int scan = invoke ? Math.max(granted, Math.min(props.resultBatch(), granted + OFFLINE_SCAN_PER_ROUND))
                     : granted;
             List<BatchJobItem> due = items.selectDue(job.getId(), odt(now), scan);
@@ -521,7 +526,7 @@ public class BatchJobRound {
      * 一批设备的预检结果。
      *
      * @param byId      仍存在的设备（无授权上下文，只受租户过滤）
-     * @param permitted enforce 下执行身份对其有 device.command 的设备 id；shadow 为 null（不逐台检查）
+     * @param permitted enforce 下执行身份对其有任务类型目标权限点的设备 id；shadow 为 null（不逐台检查）
      * @param payload   任务级的载荷结论（服务已删除 / 属性不可写等），null 表示载荷仍有效
      */
     record Prechecks(Map<Long, Device> byId, Set<Long> permitted, Verdict payload) {
@@ -531,6 +536,9 @@ public class BatchJobRound {
             Device d = item.getDeviceId() == null ? null : byId.get(item.getDeviceId());
             if (d == null) {
                 return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_DELETED);
+            }
+            if (Device.RETIRED.equals(d.getStatus())) {
+                return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_RETIRED);
             }
             if (!Device.ENABLED.equals(d.getStatus())) {
                 return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_DISABLED);
@@ -550,7 +558,7 @@ public class BatchJobRound {
         if (who.scope() != null) {
             permitted = new HashSet<>();
             if (!ids.isEmpty()) {
-                AuthorizationContext.set(who.scope(), DEVICE_COMMAND);
+                AuthorizationContext.set(who.scope(), job.getType().targetPermission());
                 try {
                     for (Device d : devices.selectBatchIds(ids)) {
                         permitted.add(d.getId());
@@ -567,12 +575,16 @@ public class BatchJobRound {
     private Verdict payloadVerdict(BatchJob job) {
         JsonNode payload = job.getPayload();
         try {
-            if (job.getType() == BatchJobType.INVOKE_SERVICE) {
-                JsonNode service = payload.get("service");
-                commands.validateParams(job.getProductKey(), service == null ? null : service.asText(),
-                        payload.get("params"));
-            } else {
-                shadows.validateDesired(job.getProductKey(), payload.get("desired"));
+            switch (job.getType()) {
+                case INVOKE_SERVICE -> {
+                    JsonNode service = payload.get("service");
+                    commands.validateParams(job.getProductKey(), service == null ? null : service.asText(),
+                            payload.get("params"));
+                }
+                case SET_DESIRED -> shadows.validateDesired(job.getProductKey(), payload.get("desired"));
+                case ROTATE_SECRET -> {
+                    // 没有任务级载荷：恒为通过
+                }
             }
             return null;
         } catch (ApiException e) {
@@ -582,13 +594,12 @@ public class BatchJobRound {
 
     /** 载荷校验错误到原因码。 */
     static String payloadReason(BatchJobType type, ApiException e) {
-        if (type == BatchJobType.INVOKE_SERVICE) {
-            return REASON_SERVICE_NOT_FOUND.equals(e.code()) ? REASON_SERVICE_NOT_FOUND : REASON_INVALID_PARAMS;
-        }
-        if (e.code() != null && e.code().length() <= BatchResultTracker.MAX_REASON) {
-            return e.code();
-        }
-        return REASON_INVALID_VALUE;
+        return switch (type) {
+            case INVOKE_SERVICE -> REASON_SERVICE_NOT_FOUND.equals(e.code()) ? REASON_SERVICE_NOT_FOUND
+                    : REASON_INVALID_PARAMS;
+            case SET_DESIRED, ROTATE_SECRET -> e.code() != null && e.code().length() <= BatchResultTracker.MAX_REASON
+                    ? e.code() : REASON_INVALID_VALUE;
+        };
     }
 
     /** 预检未通过：PENDING → 终态（SKIPPED / FAILED）。 */
@@ -649,14 +660,17 @@ public class BatchJobRound {
         // 带上租约 owner：A1 / A2 在写入事务里经租约栅栏确认本执行者仍持有租约（spec 5.3）
         BatchContext ctx = new BatchContext(job.getId(), who.actor(), owner);
         if (who.scope() != null) {
-            AuthorizationContext.set(who.scope(), DEVICE_COMMAND);
+            AuthorizationContext.set(who.scope(), job.getType().targetPermission());
         }
         try {
-            if (job.getType() == BatchJobType.INVOKE_SERVICE) {
-                return invoke(job, owner, item, ctx);
-            }
-            setDesired(job, owner, item, ctx);
-            return true;
+            return switch (job.getType()) {
+                case INVOKE_SERVICE -> invoke(job, owner, item, ctx);
+                case SET_DESIRED -> {
+                    setDesired(job, owner, item, ctx);
+                    yield true;
+                }
+                case ROTATE_SECRET -> rotate(job, owner, item, ctx);
+            };
         } catch (ApiException e) {
             AuthorizationContext.clear();
             Verdict v = rejectedByCall(job.getType(), e);
@@ -691,6 +705,26 @@ public class BatchJobRound {
         return false;
     }
 
+    /**
+     * 调用在线轮换发起；返回是否消耗令牌。ISSUED 记轮换 id 为 ref_id（耗令牌）；OFFLINE 推后 retry-offline（退还令牌）；
+     * DISPATCH_FAILED（轮换已建但已作废）记 FAILED(DISPATCH_FAILED)（耗令牌）。轮换有效期上限为任务跟踪截止时刻。
+     */
+    private boolean rotate(BatchJob job, String owner, BatchJobItem item, BatchContext ctx) {
+        RotationOutcome outcome = rotations.issueForBatch(ctx, item.getDeviceKey(), job.getTrackingUntil().toInstant());
+        AuthorizationContext.clear();
+        log.debug("Batch job {} item {} rotation issued: {}", job.getId(), item.getDeviceKey(), outcome.kind());
+        switch (outcome.kind()) {
+            case ISSUED -> setRef(job, owner, item, outcome.rotationId(), false);
+            case OFFLINE -> {
+                retryLater(job, owner, item, REASON_DEVICE_OFFLINE);
+                return false;
+            }
+            case DISPATCH_FAILED -> finishRunning(job, owner, item,
+                    new Verdict(BatchItemState.FAILED, BatchJobItem.REASON_DISPATCH_FAILED));
+        }
+        return true;
+    }
+
     private void setDesired(BatchJob job, String owner, BatchJobItem item, BatchContext ctx) {
         ShadowBatchOutcome outcome = shadows.patchDesiredForBatch(ctx, item.getDeviceKey(), job.getPayload().get("desired"));
         AuthorizationContext.clear();
@@ -705,6 +739,9 @@ public class BatchJobRound {
         if (BatchJobItem.REASON_DEVICE_DISABLED.equals(code)) {
             return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_DISABLED);
         }
+        if (BatchJobItem.REASON_DEVICE_RETIRED.equals(code)) {
+            return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_RETIRED);
+        }
         if (REASON_SERVICE_NOT_FOUND.equals(code)) {
             return new Verdict(BatchItemState.FAILED, REASON_SERVICE_NOT_FOUND);
         }
@@ -712,11 +749,11 @@ public class BatchJobRound {
             // 设备不存在或已移出执行身份的范围（预检与调用之间发生）
             return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_DELETED);
         }
-        if (type == BatchJobType.INVOKE_SERVICE) {
-            return new Verdict(BatchItemState.FAILED, REASON_INVALID_PARAMS);
-        }
-        return new Verdict(BatchItemState.FAILED,
-                code != null && code.length() <= BatchResultTracker.MAX_REASON ? code : REASON_INVALID_VALUE);
+        return switch (type) {
+            case INVOKE_SERVICE -> new Verdict(BatchItemState.FAILED, REASON_INVALID_PARAMS);
+            case SET_DESIRED, ROTATE_SECRET -> new Verdict(BatchItemState.FAILED,
+                    code != null && code.length() <= BatchResultTracker.MAX_REASON ? code : REASON_INVALID_VALUE);
+        };
     }
 
     private void setRef(BatchJob job, String owner, BatchJobItem item, String ref, boolean waitingOnline) {

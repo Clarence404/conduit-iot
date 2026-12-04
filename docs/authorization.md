@@ -40,6 +40,15 @@ V0.4-A3 新增两个权限点：`batch.read`（查看任务与明细）与 `batc
 - 后台执行以「执行身份」调用单设备逻辑：每轮检查账号、租户、`read-only` 与 `batch.manage`，不满足则任务暂停（`PERMISSION`）；enforce 下对某台设备已无 `device.command` 则该台跳过（`PERMISSION_REVOKED`）。撤权在下一轮生效。
 - `shadow` 模式按旧路径矩阵：租户管理员可管理，只读用户只能看；`read-only` 模式下整个平台只读，任务暂停而不是逐台跳过。
 - `PermissionGateFilter` 把 `/api/v1/batch-jobs` 的 GET 映射到 `batch.read`、其他方法映射到 `batch.manage`，`/batch-jobs/{id}` 加入资源 404 规则。
+
+## 设备开通与凭据
+
+V0.4-B 不新增权限点（详见 spec `2026-12-04-conduit-v0.4b-device-provisioning-design.md` 第 6 节）：
+
+- 批量导入 `POST /api/v1/device-imports` 与退役 `POST /api/v1/devices/{deviceKey}/retire` 需要 `device.manage`。导入在网关登记，无权直接 403；enforce 下还逐行检查目标站点，站点不存在与无权报同一句行错误「站点不存在或无权限」，不透露站点是否存在。
+- 在线轮换的发起与取消（`POST …/credential-rotations`、`POST …/credential-rotations/{id}/cancel`）需要 `device.secret.rotate`，轮换记录 `GET …/credential-rotations` 需要 `device.read`。enforce 下范围外设备或缺少 `device.secret.rotate` 一律 404（与指令、影子一致）；shadow 模式按旧路径矩阵，租户管理员可写，只读用户的写操作 403、可查看记录。「重置密钥」仍为 `device.secret.rotate`。
+- 批量轮换（批量任务类型 `ROTATE_SECRET`）：创建与控制需要 `batch.manage`；圈选只取调用者有 `device.secret.rotate` 的设备（另两种类型为 `device.command`），预览请求带 `type` 以选用对应权限点；执行身份每轮检查同上，enforce 下对某台设备已无 `device.secret.rotate` 则该台跳过（`PERMISSION_REVOKED`）。
+- 内置角色：OPERATOR 有 `device.manage` 与 `device.secret.rotate`，可单台导入、退役、轮换，但没有 `batch.manage`，不能建批量轮换任务。界面按这些权限点隐藏（而不是禁用）「批量导入」「凭据」标签操作与「更多 → 退役」。
 ## 兼容迁移
 
 Flyway V8 只扩展表，不删除旧 `app_user.role` 或 JWT role。`authz_managed=false` 的用户继续按数据库当前旧角色获得兼容权限：最早创建且启用的未接管管理员为兼容 OWNER，其他管理员为 TENANT_ADMIN，旧 viewer 为租户级 VIEWER。新建账号同样适用，直到显式保存资源权限。

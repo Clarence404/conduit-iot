@@ -11,6 +11,9 @@ import HistoryPanel from '@/components/HistoryPanel.vue'
 import LatestValuesPanel from '@/components/LatestValuesPanel.vue'
 import ConnectionDialog from '@/components/ConnectionDialog.vue'
 import CommandPanel from '@/components/CommandPanel.vue'
+import ShadowPanel from '@/components/ShadowPanel.vue'
+import CredentialPanel from '@/components/CredentialPanel.vue'
+import RetireDeviceDialog from '@/components/RetireDeviceDialog.vue'
 import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
 import { thingModelApi } from '@/api/thingModel'
@@ -19,7 +22,7 @@ import { useCurrentPage } from '@/composables/useBreadcrumb'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 
 vi.mock('@/api/devices', () => ({
-  deviceApi: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), resetSecret: vi.fn(), remove: vi.fn(), latest: vi.fn() },
+  deviceApi: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), resetSecret: vi.fn(), remove: vi.fn(), latest: vi.fn(), assignment: vi.fn(), retire: vi.fn() },
 }))
 vi.mock('@/api/products', () => ({
   productApi: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
@@ -31,6 +34,8 @@ vi.mock('@/api/thingModel', () => ({
 }))
 vi.mock('@/api/commands', () => ({ commandApi: { issue: vi.fn(), list: vi.fn(), get: vi.fn() } }))
 vi.mock('@/api/services', () => ({ serviceApi: { list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() } }))
+vi.mock('@/api/shadow', () => ({ shadowApi: { get: vi.fn(), patch: vi.fn(), resync: vi.fn() } }))
+vi.mock('@/api/credentials', () => ({ credentialApi: { issue: vi.fn(), list: vi.fn(), cancel: vi.fn() } }))
 vi.mock('@/utils/echarts', () => ({ echarts: { init: vi.fn(), connect: vi.fn(), disconnect: vi.fn() } }))
 
 function device(patch: Partial<DeviceView> = {}): DeviceView {
@@ -55,7 +60,7 @@ async function mountAt(path: string, user: Partial<UserView> = {}) {
   const push = vi.spyOn(router, 'push')
   const wrapper = mount(DeviceDetailView, {
     props: { deviceKey: 'dk1' },
-    global: { plugins: [pinia, router, ElementPlus], stubs: { HistoryPanel: true, LatestValuesPanel: true, CommandPanel: true } },
+    global: { plugins: [pinia, router, ElementPlus], stubs: { HistoryPanel: true, LatestValuesPanel: true, CommandPanel: true, ShadowPanel: true, CredentialPanel: true } },
     attachTo: document.body,
   })
   await settle()
@@ -181,6 +186,66 @@ describe('DeviceDetailView', () => {
     const viewer = await mountAt('/devices/dk1?tab=control', { role: 'TENANT_VIEWER' })
     expect(viewer.wrapper.findComponent(CommandPanel).props('canCommand')).toBe(false)
     viewer.wrapper.unmount()
+  })
+
+  it('opens the credential tab from the query and passes the device and the rotate permission (V0.4-B)', async () => {
+    const { wrapper } = await mountAt('/devices/dk1?tab=credential')
+
+    expect(activeTabLabel(wrapper)).toBe('凭据')
+    const panel = wrapper.findComponent(CredentialPanel)
+    expect(panel.props('device')).toMatchObject({ deviceKey: 'dk1' })
+    expect(panel.props('canRotate')).toBe(true)
+    wrapper.unmount()
+
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ permissions: ['device.read', 'device.manage'] }))
+    const row = await mountAt('/devices/dk1?tab=credential')
+    expect(row.wrapper.findComponent(CredentialPanel).props('canRotate')).toBe(false)
+    row.wrapper.unmount()
+  })
+
+  it('offers 更多 → 退役 to a manager and opens the confirmation dialog', async () => {
+    const { wrapper } = await mountAt('/devices/dk1')
+
+    expect(wrapper.find('[data-test="device-more"]').exists()).toBe(true)
+    const vm = wrapper.vm as unknown as { onMore(cmd: string): void }
+    vm.onMore('retire')
+    await settle()
+    expect(wrapper.findComponent(RetireDeviceDialog).props('modelValue')).toBe(true)
+    expect(wrapper.findComponent(RetireDeviceDialog).props('deviceKey')).toBe('dk1')
+
+    // 退役成功：页面换成退役状态
+    wrapper.findComponent(RetireDeviceDialog).vm.$emit('retired', device({ status: 'RETIRED', online: false }))
+    await settle()
+    expect(wrapper.find('[data-test="retired-banner"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="device-more"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('hides 更多 from a viewer', async () => {
+    const { wrapper } = await mountAt('/devices/dk1', { role: 'TENANT_VIEWER' })
+    expect(wrapper.find('[data-test="device-more"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows a banner on a retired device and hides control, shadow, credential and other write actions', async () => {
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ status: 'RETIRED', online: false }))
+    const control = await mountAt('/devices/dk1?tab=control')
+    expect(control.wrapper.find('[data-test="retired-banner"]').text()).toContain('该设备已退役')
+    expect(control.wrapper.find('.info-card').text()).toContain('已退役')
+    expect(control.wrapper.findComponent(CommandPanel).props('canCommand')).toBe(false)
+    const labels = control.wrapper.findAll('button').map((b) => b.text())
+    expect(labels).not.toContain('编辑')
+    expect(labels).not.toContain('调整归属')
+    expect(control.wrapper.find('[data-test="device-more"]').exists()).toBe(false)
+    control.wrapper.unmount()
+
+    const shadow = await mountAt('/devices/dk1?tab=shadow')
+    expect(shadow.wrapper.findComponent(ShadowPanel).props('canCommand')).toBe(false)
+    shadow.wrapper.unmount()
+
+    const credential = await mountAt('/devices/dk1?tab=credential')
+    expect(credential.wrapper.findComponent(CredentialPanel).props('canRotate')).toBe(false)
+    credential.wrapper.unmount()
   })
 
   it('opens the connection dialog from the info card', async () => {

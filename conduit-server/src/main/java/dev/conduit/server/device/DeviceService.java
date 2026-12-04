@@ -10,7 +10,12 @@ import dev.conduit.server.device.DeviceDtos.DeviceCreated;
 import dev.conduit.server.device.DeviceDtos.DeviceView;
 import dev.conduit.server.device.DeviceDtos.SecretView;
 import dev.conduit.server.device.DeviceDtos.UpdateDeviceRequest;
+import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.credential.ActiveRotations;
+import dev.conduit.server.credential.CredentialRotation;
+import dev.conduit.server.credential.CredentialDtos.ActiveRotationView;
 import dev.conduit.server.presence.Presence;
+import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.organization.Asset;
 import dev.conduit.server.organization.OrganizationService;
 import dev.conduit.server.organization.Site;
@@ -29,6 +34,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -59,11 +65,17 @@ public class DeviceService {
     private final Clock clock;
     private final SiteMapper sites;
     private final OrganizationService organizations;
+    private final DeviceKeyPolicy keyPolicy;
+    private final DeviceKeyTombstoneMapper tombstones;
+    private final ActiveRotations activeRotations;
+    private final TransactionTemplate tx;
 
     public DeviceService(DeviceMapper devices, ProductMapper products, ProductService productService,
                          KeyGenerator keys, SecretHasher hasher, DeviceIdentityCache identityCache,
                          LatestValueStore latest, PresenceStore presence, Clock clock,
-                         SiteMapper sites, OrganizationService organizations) {
+                         SiteMapper sites, OrganizationService organizations, DeviceKeyPolicy keyPolicy,
+                         DeviceKeyTombstoneMapper tombstones, ActiveRotations activeRotations,
+                         TransactionTemplate tx) {
         this.devices = devices;
         this.products = products;
         this.productService = productService;
@@ -75,6 +87,10 @@ public class DeviceService {
         this.clock = clock;
         this.sites = sites;
         this.organizations = organizations;
+        this.keyPolicy = keyPolicy;
+        this.tombstones = tombstones;
+        this.activeRotations = activeRotations;
+        this.tx = tx;
     }
 
     /**
@@ -95,11 +111,12 @@ public class DeviceService {
         }
         d.setSiteId(site.getId());
         d.setAssetId(asset == null ? null : asset.getId());
-        d.setDeviceKey(keys.deviceKey());
+        d.setDeviceKey(keyPolicy.generate());
         d.setName(request.name());
         d.setSecretSalt(salt);
         d.setSecretHash(hasher.hash(secret, salt));
         d.setStatus(Device.ENABLED);
+        d.setSecretUpdatedAt(OffsetDateTime.now(clock));
         devices.insert(d);
 
         Device saved = devices.selectById(d.getId());
@@ -206,21 +223,60 @@ public class DeviceService {
     }
 
     /**
-     * 修改名称与启用状态。只更新这两列（以及更新时间），不会覆盖并发重置的密钥；状态确有变化时清除身份缓存，使禁用/启用立即对鉴权生效。
+     * 修改名称与启用状态。只更新这两列（以及更新时间），不会覆盖并发重置的密钥。事务内锁设备行：
+     * 设备已退役一律 409 DEVICE_RETIRED（退役不可逆）；改为 DISABLED 时同一事务结束进行中的密钥轮换（CANCELLED / DISABLED）
+     * 并清待生效密钥。提交后，状态确有变化或结束了轮换时清除身份缓存（尽力而为，失败只记 WARN），使禁用 / 启用立即对鉴权生效。
      */
     public DeviceView update(String deviceKey, UpdateDeviceRequest request) {
         Device d = require(deviceKey);
-        boolean statusChanged = !d.getStatus().equals(request.status());
-        // 只更新 name/status，避免用旧快照覆盖并发 reset-secret 写入的密钥
-        devices.update(null, new LambdaUpdateWrapper<Device>()
-                .eq(Device::getId, d.getId())
-                .set(Device::getName, request.name())
-                .set(Device::getStatus, request.status())
-                .set(Device::getUpdatedAt, OffsetDateTime.now(clock)));
-        if (statusChanged) {
-            identityCache.evict(deviceKey);
+        boolean evict = Boolean.TRUE.equals(tx.execute(status -> {
+            Device locked = lockFresh(d.getId());
+            boolean statusChanged = !locked.getStatus().equals(request.status());
+            boolean disabling = Device.DISABLED.equals(request.status());
+            if (disabling) {
+                activeRotations.end(locked.getId(), CredentialRotation.CANCELLED, CredentialRotation.REASON_DISABLED,
+                        OffsetDateTime.now(clock));
+            }
+            // 只更新 name/status，避免用旧快照覆盖并发 reset-secret 写入的密钥
+            devices.update(null, new LambdaUpdateWrapper<Device>()
+                    .eq(Device::getId, locked.getId())
+                    .set(Device::getName, request.name())
+                    .set(Device::getStatus, request.status())
+                    .set(Device::getUpdatedAt, OffsetDateTime.now(clock)));
+            return statusChanged || disabling;
+        }));
+        if (evict) {
+            bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         }
         return toViews(List.of(require(deviceKey))).getFirst();
+    }
+
+    /**
+     * 事务内锁设备行并重新读取（取最新状态）；设备已被并发删除抛 404，已退役抛 409 DEVICE_RETIRED。
+     * 锁顺序：设备行 → 轮换行。
+     */
+    private Device lockFresh(long deviceId) {
+        Device locked = lockFreshAllowRetired(deviceId);
+        if (Device.RETIRED.equals(locked.getStatus())) {
+            throw retired();
+        }
+        return locked;
+    }
+
+    /** 事务内锁设备行并重新读取，不拒绝已退役设备（删除用）；设备不存在抛 404。 */
+    private Device lockFreshAllowRetired(long deviceId) {
+        if (devices.lockById(deviceId) == null) {
+            throw ApiException.notFound("设备不存在");
+        }
+        Device locked = devices.selectById(deviceId);
+        if (locked == null) {
+            throw ApiException.notFound("设备不存在");
+        }
+        return locked;
+    }
+
+    private static ApiException retired() {
+        return new ApiException(HttpStatus.CONFLICT, "设备已退役，不能再操作", "DEVICE_RETIRED");
     }
 
     /** 查询设备的组织归属。 */
@@ -248,27 +304,76 @@ public class DeviceService {
     }
 
     /**
-     * 重置设备密钥：生成新密钥与盐，更新后清除身份缓存，旧密钥随之失效。返回新的明文密钥（仅此一次）。
+     * 重置设备密钥：生成新密钥与盐。设备已退役 409 DEVICE_RETIRED（否则会写回可匹配的哈希）。
+     * 事务内锁设备行、结束进行中的轮换（CANCELLED / RESET，待生效密钥一并清空）、写新哈希与 secret_updated_at；
+     * 提交后清除身份缓存（尽力而为：Redis 故障只记 WARN，不抛 500，避免新密钥已提交却丢失；旧密钥最长在一个缓存 TTL 内仍可能被接受）。
+     * 返回新的明文密钥（仅此一次）。
      */
     public SecretView resetSecret(String deviceKey) {
         Device d = require(deviceKey);
+        if (Device.RETIRED.equals(d.getStatus())) {
+            throw retired();
+        }
         String secret = keys.deviceSecret();
         String salt = hasher.newSalt();
-        devices.update(null, new LambdaUpdateWrapper<Device>()
-                .eq(Device::getId, d.getId())
-                .set(Device::getSecretHash, hasher.hash(secret, salt))
-                .set(Device::getSecretSalt, salt)
-                .set(Device::getUpdatedAt, OffsetDateTime.now(clock)));
-        identityCache.evict(deviceKey);
+        tx.executeWithoutResult(status -> {
+            Device locked = lockFresh(d.getId());
+            OffsetDateTime now = OffsetDateTime.now(clock);
+            activeRotations.end(locked.getId(), CredentialRotation.CANCELLED, CredentialRotation.REASON_RESET, now);
+            devices.update(null, new LambdaUpdateWrapper<Device>()
+                    .eq(Device::getId, locked.getId())
+                    .set(Device::getSecretHash, hasher.hash(secret, salt))
+                    .set(Device::getSecretSalt, salt)
+                    .set(Device::getSecretUpdatedAt, now)
+                    .set(Device::getUpdatedAt, now));
+        });
+        bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         return new SecretView(deviceKey, secret);
     }
 
+    /** 退役后当前密钥哈希与盐的占位值：不可能由任何口令算出，鉴权永不匹配。 */
+    static final String RETIRED_HASH = "0".repeat(64);
+    static final String RETIRED_SALT = "0".repeat(32);
+
     /**
-     * 删除设备。先删库，再尽力清理 Redis（身份缓存、最新值、在线状态）；Redis 清理失败只记录告警，不影响删除结果。InfluxDB 历史数据不删，随保留期过期。
+     * 退役设备（不可逆）：事务内锁行，已退役 409 DEVICE_RETIRED；{@code status = RETIRED}、当前哈希与盐改为占位值、
+     * 结束进行中的轮换（CANCELLED / RETIRED，清待生效列）、写 retired_at 与 retired_by_name。提交后清身份缓存与在线状态
+     * （尽力而为），记一行 INFO（设备、操作人）。已连接的 MQTT 会话不会被踢下线，之后的上报进死信 DEVICE_DISABLED，下一次连接被拒。
+     */
+    public DeviceView retire(AuthPrincipal actor, String deviceKey) {
+        Device d = require(deviceKey);
+        tx.executeWithoutResult(status -> {
+            Device locked = lockFresh(d.getId());
+            OffsetDateTime now = OffsetDateTime.now(clock);
+            activeRotations.end(locked.getId(), CredentialRotation.CANCELLED, CredentialRotation.REASON_RETIRED, now);
+            devices.update(null, new LambdaUpdateWrapper<Device>()
+                    .eq(Device::getId, locked.getId())
+                    .set(Device::getStatus, Device.RETIRED)
+                    .set(Device::getSecretHash, RETIRED_HASH)
+                    .set(Device::getSecretSalt, RETIRED_SALT)
+                    .set(Device::getRetiredAt, now)
+                    .set(Device::getRetiredByName, actor == null ? null : actor.username())
+                    .set(Device::getUpdatedAt, now));
+        });
+        bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
+        bestEffort(deviceKey, "presence", () -> presence.delete(deviceKey));
+        log.info("Device retired: deviceKey={}, operator={}", deviceKey, actor == null ? null : actor.username());
+        return toViews(List.of(require(deviceKey))).getFirst();
+    }
+
+    /**
+     * 删除设备。事务内锁行；退役设备同一事务把 deviceKey 写入保留表 device_key_tombstone（该 Key 永不复用），轮换记录随外键级联消失。
+     * 提交后尽力清理 Redis（身份缓存、最新值、在线状态），失败只记告警，不影响删除结果。InfluxDB 历史数据不删，随保留期过期。
      */
     public void delete(String deviceKey) {
         Device d = require(deviceKey);
-        devices.deleteById(d.getId());
+        tx.executeWithoutResult(status -> {
+            Device locked = lockFreshAllowRetired(d.getId());
+            if (Device.RETIRED.equals(locked.getStatus())) {
+                tombstones.insert(locked.getDeviceKey(), TenantContext.require(), locked.getRetiredAt());
+            }
+            devices.deleteById(locked.getId());
+        });
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         bestEffort(deviceKey, "latest", () -> latest.delete(deviceKey));
         bestEffort(deviceKey, "presence", () -> presence.delete(deviceKey));
@@ -281,7 +386,7 @@ public class DeviceService {
         try {
             cleanup.run();
         } catch (DataAccessException e) {
-            log.warn("Redis cleanup failed after device delete: deviceKey={}, key={}", deviceKey, keyName, e);
+            log.warn("Redis cleanup failed after device change: deviceKey={}, key={}", deviceKey, keyName, e);
         }
     }
 
@@ -308,7 +413,7 @@ public class DeviceService {
     }
 
     /**
-     * 用已经读好的在线状态与最近上报时间构建视图（筛选路径复用，避免再读一次 Redis）；产品标识仍批量查一次库。
+     * 用已经读好的在线状态与最近上报时间构建视图（筛选路径复用，避免再读一次 Redis）；产品标识与进行中的轮换各批量查一次库。
      */
     private List<DeviceView> toViews(List<Device> list, Map<String, Presence> presenceByDevice,
                                      Map<String, Long> lastReports) {
@@ -317,6 +422,8 @@ public class DeviceService {
         }
         Map<Long, String> productKeys = products.selectBatchIds(list.stream().map(Device::getProductId).distinct().toList())
                 .stream().collect(Collectors.toMap(Product::getId, Product::getProductKey));
+        // 进行中的轮换：整页一次查询
+        Map<Long, ActiveRotationView> rotations = activeRotations.findActive(list.stream().map(Device::getId).toList());
         var authorization=dev.conduit.server.authorization.AuthorizationContext.current();
         Map<Long,Site> siteById=authorization==null ? Map.of() : sites.selectBatchIds(list.stream().map(Device::getSiteId).distinct().toList())
                 .stream().collect(Collectors.toMap(Site::getId,s->s));
@@ -328,7 +435,8 @@ public class DeviceService {
                 permissions=dev.conduit.server.authorization.AuthorizationContext.permissions(site==null ? null : site.getProjectId(),d.getSiteId());
             }
             return new DeviceView(d.getDeviceKey(), d.getName(), productKeys.get(d.getProductId()), d.getStatus(),
-                    p != null && p.online(), lastReports.get(d.getDeviceKey()), d.getCreatedAt(),permissions);
+                    p != null && p.online(), lastReports.get(d.getDeviceKey()), d.getCreatedAt(), permissions,
+                    d.getSecretUpdatedAt(), rotations.get(d.getId()));
         }).toList();
     }
 

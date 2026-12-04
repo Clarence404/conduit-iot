@@ -1,19 +1,56 @@
 package dev.conduit.server.device;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import dev.conduit.server.tenant.Tenant;
+import org.apache.ibatis.annotations.AutomapConstructor;
 
 /**
- * 鉴权与流水线需要的设备身份（含所属租户的状态），跨租户查询，缓存在 conduit:auth:{deviceKey}（5 分钟）。
- * tenantStatus 为 V0.2-C 新增：升级前写入缓存的条目没有该字段（反序列化为 null），按租户启用处理，随缓存过期自然消失。
+ * 鉴权与流水线需要的设备身份（含所属租户的状态），跨租户查询，缓存在 conduit:auth:v2:{deviceKey}（5 分钟）。
+ * <p>V0.4-B 起<b>只存密钥的校验值</b> {@code hex(SHA-256(哈希))}，从不存哈希本身：轮换下发的新密钥用「当前哈希」派生的对称密钥加密，
+ * 只拿到 Redis 的人不能由校验值反推哈希。待生效密钥（在线轮换中）同理只存校验值，另带盐与轮换 id。
+ * 升级前写入的旧条目含 {@code secretHash}、没有 {@code secretVerifier}，反序列化后校验值为 null，由
+ * {@link DeviceIdentityCache} 按未命中处理并回源改写（未知字段忽略）。
+ * tenantStatus 为 V0.2-C 新增，null 按租户启用处理。
+ *
+ * @param deviceId          设备 id（7 参构造的旧调用方为 null）
+ * @param secretVerifier    当前密钥哈希的校验值
+ * @param pendingVerifier   待生效密钥哈希的校验值；没有进行中的轮换时与 pendingSalt、pendingRotationId 同为 null
+ * @param pendingRotationId 待生效密钥所属的轮换 id，提升时据此在库中复核
  */
-public record DeviceIdentity(String deviceKey, long tenantId, String status,
-                             String secretHash, String secretSalt, String productKey, String tenantStatus) {
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record DeviceIdentity(Long deviceId, String deviceKey, long tenantId, String status,
+                             String secretVerifier, String secretSalt, String productKey, String tenantStatus,
+                             String pendingVerifier, String pendingSalt, String pendingRotationId) {
+
+    /** 规范构造器；MyBatis 按列名映射到它（类里有多个构造器时必须标注）。 */
+    @AutomapConstructor
+    public DeviceIdentity {
+    }
 
     /**
-     * 设备是否处于启用状态；禁用的设备不应通过鉴权，其上报也不应被处理。
+     * 兼容构造：没有设备 id 与待生效密钥（测试与旧调用方）。第 4 个参数是校验值而不是哈希。
+     */
+    public DeviceIdentity(String deviceKey, long tenantId, String status, String secretVerifier, String secretSalt,
+                          String productKey, String tenantStatus) {
+        this(null, deviceKey, tenantId, status, secretVerifier, secretSalt, productKey, tenantStatus,
+                null, null, null);
+    }
+
+    /**
+     * 设备是否处于启用状态；禁用或退役的设备不应通过鉴权，其上报也不应被处理。
      */
     public boolean enabled() {
         return Device.ENABLED.equals(status);
+    }
+
+    /** 设备是否已退役；鉴权在判断停用之前先判断退役（原因 device_retired）。 */
+    public boolean retired() {
+        return Device.RETIRED.equals(status);
+    }
+
+    /** 是否有待生效密钥（在线轮换进行中）。 */
+    public boolean hasPending() {
+        return pendingVerifier != null && pendingSalt != null && pendingRotationId != null;
     }
 
     /**

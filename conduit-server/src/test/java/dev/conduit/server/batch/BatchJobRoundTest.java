@@ -3,7 +3,11 @@ package dev.conduit.server.batch;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.command.CommandService;
+import dev.conduit.server.authorization.AuthorizationContext;
+import dev.conduit.server.authorization.AuthorizedScope;
 import dev.conduit.server.command.IssueOutcome;
+import dev.conduit.server.credential.CredentialRotationService;
+import dev.conduit.server.credential.RotationOutcome;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.presence.Presence;
@@ -56,6 +60,7 @@ class BatchJobRoundTest {
     private DeviceMapper devices;
     private CommandService commands;
     private PresenceStore presence;
+    private CredentialRotationService rotations;
     private BatchJobRound round;
     private BatchJob current;
 
@@ -71,8 +76,9 @@ class BatchJobRoundTest {
         devices = mock(DeviceMapper.class);
         commands = mock(CommandService.class);
         presence = mock(PresenceStore.class);
-        round = new BatchJobRound(jobs, items, devices, commands, mock(ShadowService.class), presence, identity, tracker,
-                mock(BatchRecovery.class), tx, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
+        rotations = mock(CredentialRotationService.class);
+        round = new BatchJobRound(jobs, items, devices, commands, mock(ShadowService.class), rotations, presence,
+                identity, tracker, mock(BatchRecovery.class), tx, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
         when(jobs.selectById(anyLong())).thenAnswer(inv -> current);
         when(jobs.guard(anyLong(), anyString(), any())).thenReturn(1);
         when(identity.check(any())).thenReturn(new BatchRunIdentity.Result(new AuthPrincipal(7L, 1L, "ops", "TENANT_ADMIN"),
@@ -446,6 +452,93 @@ class BatchJobRoundTest {
         verify(items, never()).claim(anyLong(), any());
         verify(items, never()).deferPending(anyLong(), any(), anyString(), any());
         assertThat(limiter.acquire(9L, 100, NOW.toEpochMilli())).isEqualTo(10);
+    }
+
+    private static BatchJob rotateJob() {
+        BatchJob j = job();
+        j.setType(BatchJobType.ROTATE_SECRET);
+        j.setPayload(new ObjectMapper().createObjectNode());
+        return j;
+    }
+
+    @Test
+    void retiredDeviceSkippedForEveryType() {
+        for (BatchJobType type : BatchJobType.values()) {
+            current = job();
+            current.setType(type);
+            current.setPayload(type == BatchJobType.INVOKE_SERVICE
+                    ? new ObjectMapper().createObjectNode().put("service", "selfTest")
+                    : new ObjectMapper().createObjectNode());
+            List<BatchJobItem> due = dueItems(1);
+            Device retired = new Device();
+            retired.setId(101L);
+            retired.setDeviceKey("k1");
+            retired.setStatus(Device.RETIRED);
+            when(devices.selectBatchIds(any())).thenReturn(List.of(retired));
+            when(presence.getAll(any())).thenReturn(Map.of("k1", on()));
+            when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+
+            round.run(9L, 1L, "me", limiter(10));
+
+            verify(items).transition(eq(due.getFirst().getId()), eq("PENDING"), eq("SKIPPED"), eq("DEVICE_RETIRED"),
+                    any(), any());
+            verify(items, never()).claim(anyLong(), any());
+            org.mockito.Mockito.clearInvocations(items);
+        }
+    }
+
+    @Test
+    void rotateSetsSecretRotatePermissionDuringCall() {
+        current = rotateJob();
+        dueItems(1);
+        AuthorizedScope scope = mock(AuthorizedScope.class);
+        when(identity.check(any())).thenReturn(new BatchRunIdentity.Result(
+                new AuthPrincipal(7L, 1L, "ops", "TENANT_ADMIN"), scope, null));
+        when(presence.getAll(any())).thenReturn(Map.of("k1", on()));
+        List<String> seen = new ArrayList<>();
+        when(devices.selectBatchIds(any())).thenAnswer(inv -> {
+            if (AuthorizationContext.current() != null) {
+                seen.add("precheck:" + AuthorizationContext.current().permission());
+            }
+            Device d = new Device();
+            d.setId(101L);
+            d.setDeviceKey("k1");
+            d.setStatus(Device.ENABLED);
+            return List.of(d);
+        });
+        when(rotations.issueForBatch(any(), anyString(), any())).thenAnswer(inv -> {
+            seen.add("call:" + AuthorizationContext.current().permission());
+            return new RotationOutcome(RotationOutcome.Kind.ISSUED, "r-1");
+        });
+
+        round.run(9L, 1L, "me", limiter(10));
+
+        assertThat(seen).contains("precheck:device.secret.rotate", "call:device.secret.rotate");
+        verify(items).setRef(1L, "r-1", false);
+        assertThat(AuthorizationContext.current()).isNull();
+    }
+
+    @Test
+    void rotateOutcomesMapToItemStatesAndTokens() {
+        current = rotateJob();
+        dueItems(3);
+        when(presence.getAll(any())).thenReturn(Map.of("k1", on(), "k2", on(), "k3", on()));
+        when(rotations.issueForBatch(any(), eq("k1"), any()))
+                .thenReturn(new RotationOutcome(RotationOutcome.Kind.OFFLINE, null));
+        when(rotations.issueForBatch(any(), eq("k2"), any()))
+                .thenReturn(new RotationOutcome(RotationOutcome.Kind.DISPATCH_FAILED, "r-2"));
+        when(rotations.issueForBatch(any(), eq("k3"), any()))
+                .thenThrow(new ApiException(HttpStatus.CONFLICT, "已退役", "DEVICE_RETIRED"));
+        when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        BatchRateLimiter limiter = limiter(10);
+
+        round.run(9L, 1L, "me", limiter);
+
+        verify(items).backToPending(eq(1L), eq("DEVICE_OFFLINE"), any());
+        verify(items).transition(eq(2L), eq("RUNNING"), eq("FAILED"), eq("DISPATCH_FAILED"), any(), any());
+        verify(items).transition(eq(3L), eq("RUNNING"), eq("SKIPPED"), eq("DEVICE_RETIRED"), any(), any());
+        // 离线退还；DISPATCH_FAILED 耗令牌；被拒（409）退还：只有 1 个令牌被消耗
+        assertThat(limiter.acquire(9L, 100, NOW.toEpochMilli())).isEqualTo(9);
     }
 
     @Test

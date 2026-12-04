@@ -17,5 +17,7 @@ public enum MessageType {
     /** transport 报告某条指令的下发结果（已发出 / 未发出 / 未知）。 */
     COMMAND_DISPATCH,
     /** 设备影子上报（up/shadow），含 reported 与对期望版本的确认；不发业务回执。 */
-    SHADOW
+    SHADOW,
+    /** 设备对凭据轮换的确认（up/credential），server 据此推进轮换；不发业务回执。 */
+    CREDENTIAL_ACK
 }

@@ -10,7 +10,7 @@ import java.util.Locale;
  *
  * @param productKey  限定产品
  * @param keyword     名称或 deviceKey 模糊匹配
- * @param status      ENABLED 或 DISABLED（解析时不区分大小写，统一为大写）
+ * @param status      ENABLED、DISABLED 或 RETIRED（解析时不区分大小写，统一为大写）
  * @param online      在线状态；依赖 Redis
  * @param reported    最近上报情况；依赖 Redis
  * @param createdFrom 创建时间下界（毫秒，含）
@@ -41,8 +41,9 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
         if (st != null) {
             st = st.toUpperCase(Locale.ROOT);
         }
-        if (st != null && !st.equals(Device.ENABLED) && !st.equals(Device.DISABLED)) {
-            throw ApiException.badRequest("status 只能是 ENABLED 或 DISABLED");
+        if (st != null && !st.equals(Device.ENABLED) && !st.equals(Device.DISABLED)
+                && !st.equals(Device.RETIRED)) {
+            throw ApiException.badRequest("status 只能是 ENABLED、DISABLED 或 RETIRED");
         }
         Boolean on = null;
         String onlineParam = blankToNull(online);

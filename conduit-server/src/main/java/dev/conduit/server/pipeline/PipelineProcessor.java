@@ -7,6 +7,8 @@ import dev.conduit.common.message.MessageType;
 import dev.conduit.common.message.RawMessage;
 import dev.conduit.server.command.CommandReplyParser;
 import dev.conduit.server.command.CommandStatusUpdater;
+import dev.conduit.server.credential.CredentialAckHandler;
+import dev.conduit.server.credential.CredentialAckParser;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.device.DeviceIdentityLookup;
 import dev.conduit.server.pipeline.TelemetryIngestor.Prepared;
@@ -53,6 +55,8 @@ import java.util.stream.Collectors;
  * 可恢复错误不 ACK、等认领重投，不合法进死信 INVALID_SHADOW。上线事件（PRESENCE_CONNECTED）的在线状态写入并 ACK 之后，
  * 在批末触发影子补发（尽力而为，失败只记 WARN，见 {@link #triggerShadowOnConnect}）；同一批里该设备影子 {@code get} 确实下发了文档的
  * 不再补发（get 已下发当前版本）；被节流的 get 不算，补发照常。
+ * 凭据轮换确认（CREDENTIAL_ACK，V0.4-B）同样与指令消息同组、同规则：属性 ACK 之后交给 {@link CredentialAckHandler}，
+ * 可恢复错误不 ACK、等认领重投，不合法进死信 INVALID_CREDENTIAL_ACK，找不到轮换进 UNKNOWN_ROTATION。
  * 未处理的消息类型进死信 UNSUPPORTED_TYPE。
  * 重复投递由 InfluxDB 同 ts 覆盖与最新值按 ts 比较吸收；指令状态改写只在允许的源状态下生效，同样幂等。
  */
@@ -73,7 +77,7 @@ public class PipelineProcessor {
     private record PendingProperty(Delivery delivery, Prepared prepared) {
     }
 
-    /** 等本批属性写库并 ACK 之后再处理的指令与影子消息（COMMAND_REPLY / COMMAND_DISPATCH / SHADOW）。 */
+    /** 等本批属性写库并 ACK 之后再处理的指令、影子与凭据确认消息（COMMAND_REPLY / COMMAND_DISPATCH / SHADOW / CREDENTIAL_ACK）。 */
     private record PendingCommand(Delivery delivery, RawMessage message) {
     }
 
@@ -91,6 +95,7 @@ public class PipelineProcessor {
     private final PresenceStore presence;
     private final CommandStatusUpdater commands;
     private final ShadowUplinkHandler shadows;
+    private final CredentialAckHandler credentials;
     private final MeterRegistry meters;
     private final Backoff backoff;
     /** 入库端到端延迟 Timer，构造时解析一次并复用，避免每条消息查注册表。 */
@@ -120,15 +125,16 @@ public class PipelineProcessor {
     @Autowired
     public PipelineProcessor(MessageBus bus, PipelineProperties props, TelemetryIngestor ingestor,
                              PresenceHandler presenceHandler, PresenceStore presence, CommandStatusUpdater commands,
-                             ShadowUplinkHandler shadows, MeterRegistry meters) {
-        this(bus, props, ingestor, presenceHandler, presence, commands, shadows, meters,
+                             ShadowUplinkHandler shadows, CredentialAckHandler credentials, MeterRegistry meters) {
+        this(bus, props, ingestor, presenceHandler, presence, commands, shadows, credentials, meters,
                 Backoff.unlimited(Duration.ofSeconds(1), Duration.ofSeconds(30)), System::currentTimeMillis);
     }
 
     /** 可指定退避策略的构造器（供另外两个构造器委托）。 */
     PipelineProcessor(MessageBus bus, PipelineProperties props, TelemetryIngestor ingestor,
                       PresenceHandler presenceHandler, PresenceStore presence, CommandStatusUpdater commands,
-                      ShadowUplinkHandler shadows, MeterRegistry meters, Backoff backoff, LongSupplier clock) {
+                      ShadowUplinkHandler shadows, CredentialAckHandler credentials, MeterRegistry meters,
+                      Backoff backoff, LongSupplier clock) {
         this.clock = clock;
         this.ingestLatency = Timer.builder("conduit.pipeline.ingest.latency")
                 .description("属性消息从 transport 收到到写入时序库并更新最新值的耗时（仅实时消费，不含重放）")
@@ -154,6 +160,7 @@ public class PipelineProcessor {
         this.presence = presence;
         this.commands = commands;
         this.shadows = shadows;
+        this.credentials = credentials;
         this.meters = meters;
         this.backoff = backoff;
     }
@@ -165,27 +172,29 @@ public class PipelineProcessor {
     PipelineProcessor(MessageBus bus, PipelineProperties props, DeviceIdentityLookup identities,
                       ThingModelCache thingModels, DecoderRegistry decoders, PresenceHandler presenceHandler,
                       TelemetryWriter writer, LatestValueStore latest, PresenceStore presence,
-                      CommandStatusUpdater commands, ShadowUplinkHandler shadows, MeterRegistry meters,
-                      Duration initialBackoff, Duration maxBackoff) {
+                      CommandStatusUpdater commands, ShadowUplinkHandler shadows, CredentialAckHandler credentials,
+                      MeterRegistry meters, Duration initialBackoff, Duration maxBackoff) {
         this(bus, props, new TelemetryIngestor(identities, thingModels, decoders, writer, latest, meters),
-                presenceHandler, presence, commands, shadows, meters, Backoff.unlimited(initialBackoff, maxBackoff),
-                System::currentTimeMillis);
+                presenceHandler, presence, commands, shadows, credentials, meters,
+                Backoff.unlimited(initialBackoff, maxBackoff), System::currentTimeMillis);
     }
 
     /** 测试构造器：额外指定时钟，用于构造 transport 与 server 时钟漂移的场景。 */
     PipelineProcessor(MessageBus bus, PipelineProperties props, DeviceIdentityLookup identities,
                       ThingModelCache thingModels, DecoderRegistry decoders, PresenceHandler presenceHandler,
                       TelemetryWriter writer, LatestValueStore latest, PresenceStore presence,
-                      CommandStatusUpdater commands, ShadowUplinkHandler shadows, MeterRegistry meters,
-                      Duration initialBackoff, Duration maxBackoff, LongSupplier clock) {
+                      CommandStatusUpdater commands, ShadowUplinkHandler shadows, CredentialAckHandler credentials,
+                      MeterRegistry meters, Duration initialBackoff, Duration maxBackoff, LongSupplier clock) {
         this(bus, props, new TelemetryIngestor(identities, thingModels, decoders, writer, latest, meters),
-                presenceHandler, presence, commands, shadows, meters, Backoff.unlimited(initialBackoff, maxBackoff), clock);
+                presenceHandler, presence, commands, shadows, credentials, meters,
+                Backoff.unlimited(initialBackoff, maxBackoff), clock);
     }
 
     /**
      * 处理一批投递：逐条分流，在线/离线消息处理后统一 ACK，属性消息攒成一批后统一写库，指令消息在最后处理。
      * 每条投递的去向：投递次数超过 maxDeliveries 进 MAX_DELIVERY_EXCEEDED；信封损坏进 MALFORMED_ENVELOPE；
-     * EVENT 暂不支持、未处理的类型，进 UNSUPPORTED_TYPE；影子报文不合法进 INVALID_SHADOW；
+     * EVENT 暂不支持、未处理的类型，进 UNSUPPORTED_TYPE；影子报文不合法进 INVALID_SHADOW；凭据确认不合法进 INVALID_CREDENTIAL_ACK、
+     * 找不到轮换进 UNKNOWN_ROTATION；
      * 回执不合法进 INVALID_REPLY，发送报告字段不合法进 MALFORMED_ENVELOPE，
      * 找不到对应指令进 UNKNOWN_COMMAND；DecodeException 按其原因进死信；其他运行时异常只让该条进 PROCESSING_ERROR，
      * 不影响同批其他消息。
@@ -233,8 +242,8 @@ public class PipelineProcessor {
                             connected.add(message.deviceKey());
                         }
                     }
-                    // 指令与影子消息先收集，等本批属性写库并 ACK 之后再处理（见 processCommands）
-                    case COMMAND_REPLY, COMMAND_DISPATCH, SHADOW ->
+                    // 指令、影子与凭据确认消息先收集，等本批属性写库并 ACK 之后再处理（见 processCommands）
+                    case COMMAND_REPLY, COMMAND_DISPATCH, SHADOW, CREDENTIAL_ACK ->
                             commandMessages.add(new PendingCommand(delivery, message));
                     case EVENT -> dead(delivery, DeadReason.UNSUPPORTED_TYPE);
                     // 兜底：以后给 MessageType 加了类型却忘了在这里处理时进死信、不静默丢弃（信封里本版本不认识的类型名在解析时就进 MALFORMED_ENVELOPE）
@@ -371,6 +380,9 @@ public class PipelineProcessor {
                 } else if (message.type() == MessageType.COMMAND_REPLY) {
                     handleReply(message, identities);
                     type = "command_reply";
+                } else if (message.type() == MessageType.CREDENTIAL_ACK) {
+                    handleCredentialAck(message, identities);
+                    type = "credential_ack";
                 } else {
                     handleDispatch(message, identities);
                     type = "command_dispatch";
@@ -395,7 +407,7 @@ public class PipelineProcessor {
         ack(acks);
         if (deferred > 0) {
             if (commandsFailing.compareAndSet(false, true)) {
-                log.warn("Command / shadow update failed for {} message(s), left unacked for redelivery: {}",
+                log.warn("Command / shadow / credential update failed for {} message(s), left unacked for redelivery: {}",
                         deferred, String.valueOf(lastRecoverable));
             } else {
                 log.debug("Command / shadow update still failing, {} message(s) left unacked: {}", deferred,
@@ -434,6 +446,8 @@ public class PipelineProcessor {
             ShadowMessageParser.parse(message.payload());
         } else if (message.type() == MessageType.COMMAND_REPLY) {
             CommandReplyParser.parse(message.payload());
+        } else if (message.type() == MessageType.CREDENTIAL_ACK) {
+            CredentialAckParser.parse(message.payload());
         } else {
             parseDispatch(message);
         }
@@ -448,6 +462,19 @@ public class PipelineProcessor {
         DeviceIdentity identity = commandIdentity(message, identities);
         if (!commands.applyReply(identity.tenantId(), identity.deviceKey(), reply)) {
             throw new DecodeException(DeadReason.UNKNOWN_COMMAND, reply.id());
+        }
+    }
+
+    /**
+     * 凭据轮换确认：解析（不合法抛 INVALID_CREDENTIAL_ACK）→ 取可信身份（查不到抛 UNKNOWN_DEVICE）→ 按租户 + 设备 + id 改写轮换
+     * （不退避；可恢复错误抛给调用方）。找不到轮换抛 UNKNOWN_ROTATION（含伪造他人轮换 id、轮换随设备删除）。
+     * 不检查设备 / 租户是否停用：停用与退役时进行中的轮换已被取消，确认只会落在已结束的轮换上、不改字段。
+     */
+    private void handleCredentialAck(RawMessage message, Map<String, DeviceIdentity> identities) {
+        CredentialAckParser.CredentialAck ack = CredentialAckParser.parse(message.payload());
+        DeviceIdentity identity = commandIdentity(message, identities);
+        if (!credentials.apply(identity.tenantId(), identity.deviceKey(), ack)) {
+            throw new DecodeException(DeadReason.UNKNOWN_ROTATION, ack.id());
         }
     }
 

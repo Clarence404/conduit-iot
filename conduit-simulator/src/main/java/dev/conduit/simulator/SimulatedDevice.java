@@ -11,14 +11,22 @@ import java.util.Map;
  * @param productName 产品名称，决定指令响应与读数覆盖的行为；未知时为空串
  * @param overrides   指令与设备影子会改变的设备状态，与 {@code readings} 共用同一份
  * @param intermittent 是否「间歇在线」：按 {@link IntermittentSchedule} 周期性离线再上线
+ * @param rejectsRotation 是否对在线轮换密钥恒回拒绝（code=1「设备不支持在线轮换」），演示「设备拒绝」
  */
 public record SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings,
-                              String productName, DeviceOverrides overrides, boolean intermittent) {
+                              String productName, DeviceOverrides overrides, boolean intermittent,
+                              boolean rejectsRotation) {
+
+    /** 支持在线轮换的设备。 */
+    public SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings,
+                           String productName, DeviceOverrides overrides, boolean intermittent) {
+        this(credentials, format, readings, productName, overrides, intermittent, false);
+    }
 
     /** 常在线设备。 */
     public SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings,
                            String productName, DeviceOverrides overrides) {
-        this(credentials, format, readings, productName, overrides, false);
+        this(credentials, format, readings, productName, overrides, false, false);
     }
 
     /** 不区分产品的设备：产品名为空串，指令只做通用响应，读数不受覆盖。 */

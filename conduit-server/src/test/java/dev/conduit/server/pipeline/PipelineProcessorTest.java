@@ -8,6 +8,8 @@ import dev.conduit.common.message.RawMessage;
 import dev.conduit.common.message.RawMessageCodec;
 import dev.conduit.server.command.CommandReplyParser;
 import dev.conduit.server.command.CommandStatusUpdater;
+import dev.conduit.server.credential.CredentialAckHandler;
+import dev.conduit.server.credential.CredentialAckParser;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.device.DeviceIdentityLookup;
 import dev.conduit.server.pipeline.codec.DecodedPayload;
@@ -77,6 +79,7 @@ class PipelineProcessorTest {
     PresenceStore presence = mock(PresenceStore.class);
     CommandStatusUpdater commands = mock(CommandStatusUpdater.class);
     ShadowUplinkHandler shadows = mock(ShadowUplinkHandler.class);
+    CredentialAckHandler credentials = mock(CredentialAckHandler.class);
     PipelineProcessor processor;
 
     @BeforeEach
@@ -84,7 +87,7 @@ class PipelineProcessorTest {
         PipelineProperties props = new PipelineProperties(true, GROUP, "c", 100,
                 Duration.ofSeconds(1), Duration.ofSeconds(60), Duration.ofSeconds(10), 5, 1);
         processor = new PipelineProcessor(bus, props, identities, thingModels, decoders, presenceHandler, writer,
-                latest, presence, commands, shadows, meters, Duration.ofMillis(1), Duration.ofMillis(5));
+                latest, presence, commands, shadows, credentials, meters, Duration.ofMillis(1), Duration.ofMillis(5));
         when(thingModels.find("pk")).thenReturn(Optional.of(new ProductProfile("standard-json", Map.of())));
         when(decoders.find("standard-json")).thenReturn(Optional.of(decoder));
         when(decoder.decode(any(), any())).thenReturn(new DecodedPayload(1L, Map.of("Ua", 1.0)));
@@ -484,7 +487,7 @@ class PipelineProcessorTest {
         PipelineProperties props = new PipelineProperties(true, GROUP, "c", 100,
                 Duration.ofSeconds(1), Duration.ofSeconds(60), Duration.ofSeconds(10), 5, 1);
         return new PipelineProcessor(bus, props, identities, thingModels, decoders, presenceHandler, writer,
-                latest, presence, commands, shadows, meters, Duration.ofMillis(1), Duration.ofMillis(5), () -> nowMillis);
+                latest, presence, commands, shadows, credentials, meters, Duration.ofMillis(1), Duration.ofMillis(5), () -> nowMillis);
     }
 
     private io.micrometer.core.instrument.Timer ingestLatency() {
@@ -995,5 +998,69 @@ class PipelineProcessorTest {
         processor.process(List.of(new Delivery("1-0", RawMessageCodec.toFields(m), 1)));
 
         verify(shadows, never()).onConnected(anyLong(), anyMap());
+    }
+
+    // ---- 凭据轮换确认（CREDENTIAL_ACK，V0.4-B） ----
+
+    private Delivery credentialAck(String id, String dk, String payload) {
+        RawMessage m = new RawMessage("pk", dk, MessageType.CREDENTIAL_ACK, payload.getBytes(StandardCharsets.UTF_8),
+                1L, Map.of());
+        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+    }
+
+    @Test
+    void credentialAckHandledAfterPropertiesAcked() {
+        when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 7L, "ENABLED", "h", "s", "pk",
+                "ACTIVE")));
+        when(identities.find("d2")).thenReturn(Optional.of(identity("d2")));
+        when(credentials.apply(anyLong(), anyString(), any())).thenReturn(true);
+
+        processor.process(List.of(
+                credentialAck("1-0", "d1", "{\"id\":\"r-1\",\"code\":0}"),
+                delivery("2-0", "d2")));
+
+        InOrder order = inOrder(writer, bus, credentials);
+        order.verify(writer).write(anyList());
+        order.verify(bus).ack(GROUP, List.of("2-0"));
+        order.verify(credentials).apply(7L, "d1", new CredentialAckParser.CredentialAck("r-1", 0, null));
+        order.verify(bus).ack(GROUP, List.of("1-0"));
+        assertThat(processed("credential_ack")).isEqualTo(1.0);
+    }
+
+    @Test
+    void credentialAckForUnknownRotationIsDeadLettered() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        when(credentials.apply(anyLong(), anyString(), any())).thenReturn(false);
+        Delivery d = credentialAck("1-0", "d1", "{\"id\":\"r-x\",\"code\":0}");
+
+        processor.process(List.of(d));
+
+        verify(bus).recordDead(d, "UNKNOWN_ROTATION", Map.of());
+        verify(bus).ack(GROUP, List.of("1-0"));
+    }
+
+    @Test
+    void invalidCredentialAckIsDeadLetteredEvenWhileIdentityLookupIsDown() {
+        doThrow(new CannotGetJdbcConnectionException("down")).when(identities).findAll(any());
+        Delivery bad = credentialAck("1-0", "d1", "{\"code\":0}");
+        Delivery good = credentialAck("2-0", "d1", "{\"id\":\"r-1\",\"code\":0}");
+
+        processor.process(List.of(bad, good));
+
+        verifyDeadLettered(bad, "INVALID_CREDENTIAL_ACK");
+        verify(bus, never()).ack(GROUP, List.of("2-0"));
+        verify(credentials, never()).apply(anyLong(), anyString(), any());
+    }
+
+    @Test
+    void credentialAckIsNotRetriedInPlaceWhenDatabaseIsDown() {
+        when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
+        doThrow(new CannotGetJdbcConnectionException("down")).when(credentials).apply(anyLong(), anyString(), any());
+
+        processor.process(List.of(credentialAck("1-0", "d1", "{\"id\":\"r-1\",\"code\":0}")));
+
+        verify(credentials, times(1)).apply(anyLong(), anyString(), any());
+        verify(bus, never()).ack(anyString(), anyList());
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
 }

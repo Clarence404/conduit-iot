@@ -54,12 +54,14 @@ public final class SimulationPlanner {
                 config.maxDevicesPerProduct(), demoProductKeys, config.excludedProducts())) {
             Set<String> intermittent = intermittentKeys(product.devices(), product.properties(),
                     config.intermittentDevicesPerProduct());
+            Set<String> rejecting = rejectingKeys(product.productName(), product.devices());
             for (DeviceCredentials credentials : product.devices()) {
                 DeviceOverrides overrides = new DeviceOverrides(pacMax(product.properties()));
                 ReadingSource base = new ThingModelReadingSource(product.properties(), credentials.deviceKey(), zone);
                 devices.add(new SimulatedDevice(credentials, product.format(),
                         overrides.wrap(base, product.productName()), product.productName(), overrides,
-                        intermittent.contains(credentials.deviceKey())));
+                        intermittent.contains(credentials.deviceKey()),
+                        rejecting.contains(credentials.deviceKey())));
             }
             if (!intermittent.isEmpty()) {
                 log.info("Intermittent (8 min online / 2 min offline) devices of product '{}': {}",
@@ -82,6 +84,21 @@ public final class SimulationPlanner {
         }
         List<String> keys = devices.stream().map(DeviceCredentials::deviceKey).sorted().toList();
         return new java.util.LinkedHashSet<>(keys.subList(Math.max(0, keys.size() - count), keys.size()));
+    }
+
+    /** 演示「设备拒绝」在线轮换的产品。 */
+    static final String ROTATION_REJECTING_PRODUCT = "光伏逆变器";
+
+    /**
+     * 挑选恒拒绝在线轮换的设备：产品为「光伏逆变器」时取设备 Key 排序第一台（与 V17 演示批量轮换任务里被拒的那台一致），
+     * 其他产品为空。
+     */
+    static Set<String> rejectingKeys(String productName, List<DeviceCredentials> devices) {
+        if (!ROTATION_REJECTING_PRODUCT.equals(productName)) {
+            return Set.of();
+        }
+        return devices.stream().map(DeviceCredentials::deviceKey).min(String::compareTo)
+                .map(Set::of).orElse(Set.of());
     }
 
     /** 物模型中 pac 测点的上限，供逆变器有功限值换算；没有则为 null。 */

@@ -111,7 +111,7 @@ public class ShadowService {
 
     /**
      * 修改期望值（PATCH）。
-     * <p>校验顺序（任一步失败都不改数据）：设备范围 404 → 停用 409 DEVICE_DISABLED → 请求格式 / 属性数 400 →
+     * <p>校验顺序（任一步失败都不改数据）：设备范围 404 → 已退役 409 DEVICE_RETIRED → 停用 409 DEVICE_DISABLED → 请求格式 / 属性数 400 →
      * 属性不存在或不可写 400 PROPERTY_NOT_WRITABLE（值为 null 的清除不检查，已不可写或已删除的属性也能清除）→
      * 值不合格 400 → 版本冲突 409 SHADOW_VERSION_CONFLICT → 文档超过 64 个属性或 16 KiB 400 SHADOW_TOO_LARGE。
      * <p>与当前期望值完全相同（值相同、清除不存在的项）不加版本、不下发，{@code dispatch = UNCHANGED}。
@@ -396,6 +396,9 @@ public class ShadowService {
     }
 
     private static void requireEnabled(Device device) {
+        if (Device.RETIRED.equals(device.getStatus())) {
+            throw new ApiException(HttpStatus.CONFLICT, "设备已退役，不能修改期望值", "DEVICE_RETIRED");
+        }
         if (!Device.ENABLED.equals(device.getStatus())) {
             throw new ApiException(HttpStatus.CONFLICT, "设备已停用，不能修改期望值", "DEVICE_DISABLED");
         }

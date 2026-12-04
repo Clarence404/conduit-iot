@@ -49,6 +49,20 @@ docker compose up -d --build
 - 预编译前端里「连接信息」显示的 MQTT 端口在打包时确定（`VITE_MQTT_PORT`，默认 1883）；宿主机 `MQTT_PORT` 不是 1883 时，打包前设置 `VITE_MQTT_PORT`。
 - 日志在命名卷 `conduit_conduit-logs`（第二个 transport 在其 `transport-2` 子目录）。
 
+## OTA 固件升级（V0.4-C，2026-12-04）
+
+- **`CONDUIT_OTA_DOWNLOAD_BASE_URL`** 是写进升级通知的下载地址前缀，必须是**设备能访问到的 web 入口**（如 `http://<主机>:8090`），下载地址为它 + `/api/v1/ota/download/<升级 id>`。不设时取 `CONDUIT_PUBLIC_URL`。显式设为空则发起升级返回 503 `OTA_NOT_CONFIGURED`（批量任务里逐台记为失败）。演示模拟器在容器内经 `http://conduit-web` 下载，不受此值影响。
+- 固件包上传经 web 镜像的 nginx（该路径 `client_max_body_size 70m`、关闭请求缓冲），server 侧上限 64 MiB；固件文件存 PostgreSQL，备份体积随之增大。
+- **先升级 transport，再升级 server**：滚动期间旧 transport 对不认识的 OTA 下行条目记 ERROR 后 ack 跳过，旧 server 把 `up/ota` 按 `MALFORMED_ENVELOPE` 进死信，只影响升级窗口内发起的升级（2 分钟后记为结果未知，重新发起即可）。全部 server 升级完成之前不要发起升级或创建批量升级任务。
+- 回滚到 V18 之前的 server：先取消全部进行中的升级；一旦创建过批量升级任务（`UPGRADE_FIRMWARE`）不得回滚（旧版不认识该类型）。
+
+升级已有部署：
+
+```bash
+docker compose up -d --build conduit-transport conduit-transport-2
+docker compose up -d --build
+```
+
 ## 升级到 transport 身份池多活（从 2026-11-19 之前的版本）
 
 新版两个 transport 同时工作，经 Redis 租约分摊 MQTT 身份（旧版只有主实例连 8 条；默认 K = 16，2026-12-02 之前为 64）。**新旧版本不能混跑**；

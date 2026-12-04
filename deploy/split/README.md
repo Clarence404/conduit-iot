@@ -245,6 +245,15 @@ docker compose up -d --build
 - 两步之间的短暂窗口里，旧 server 把设备的 `up/shadow` 上行按 `MALFORMED_ENVELOPE` 进死信；若顺序反了，旧 transport 会把影子下行条目当指令处理，产生 `UNKNOWN_COMMAND` 死信。都是暂时的，升级完成后由重发清扫补发，无需人工处理。EMQX 主机不需要改动。
 - Flyway V14 会在 InfluxDB 共用的 `property` 表引入测点 `powerLimit`（INT）与 `alarmThreshold`（DOUBLE）。已有环境升级前确认没有其他产品以不同类型上报这两个名字（同名测点全表必须同一类型）。
 
+### 10. 升级到 OTA 固件升级（V0.4-C，2026-12-04）
+
+应用主机换上新包后同样先 transport、后 server（命令同第 9 节）。EMQX 主机不需要改动。
+
+- **`CONDUIT_OTA_DOWNLOAD_BASE_URL`** 是写进升级通知的下载地址前缀，必须是**设备能访问到的 web 入口**（如 `http://<主机>:8090`），下载地址为它 + `/api/v1/ota/download/<升级 id>`。拆分部署中 web 入口在**应用主机**，不是 EMQX 主机：设备要能访问应用主机的 web 端口。不设时取 `CONDUIT_PUBLIC_URL`。显式设为空则发起升级返回 503 `OTA_NOT_CONFIGURED`（批量任务里逐台记为失败）。演示模拟器在容器内经 `http://conduit-web` 下载，不受此值影响。
+- 固件包上传经 web 镜像的 nginx（该路径 `client_max_body_size 70m`、关闭请求缓冲），server 侧上限 64 MiB；固件文件存 PostgreSQL，备份体积随之增大。
+- **先升级 transport，再升级 server**：滚动期间旧 transport 对不认识的 OTA 下行条目记 ERROR 后 ack 跳过，旧 server 把 `up/ota` 按 `MALFORMED_ENVELOPE` 进死信，只影响升级窗口内发起的升级（2 分钟后记为结果未知，重新发起即可）。全部 server 升级完成之前不要发起升级或创建批量升级任务。
+- 回滚到 V18 之前的 server：先取消全部进行中的升级；一旦创建过批量升级任务（`UPGRADE_FIRMWARE`）不得回滚（旧版不认识该类型）。
+
 ## 可选：Linux 宿主机网络对照
 
 `emqx/docker-compose.host.yml` 提供去掉 Docker 桥接与 DNAT 的可选模式，目标是降低收包路径开销。

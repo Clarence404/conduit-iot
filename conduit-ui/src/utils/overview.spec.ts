@@ -28,6 +28,11 @@ describe('deadText', () => {
     expect(reasonLabel('UNKNOWN_COMMAND')).toBe('回执对应的指令不存在')
   })
 
+  it('labels the credential rotation ack reasons', () => {
+    expect(reasonLabel('INVALID_CREDENTIAL_ACK')).toBe('轮换确认格式不合法')
+    expect(reasonLabel('UNKNOWN_ROTATION')).toBe('确认对应的轮换不存在')
+  })
+
   it('keeps an unknown reason code as it is', () => {
     expect(reasonLabel('SOMETHING_NEW')).toBe('SOMETHING_NEW')
     expect(deadText({ total: 2, byReason: { SOMETHING_NEW: 2 } })).toBe('SOMETHING_NEW 2')

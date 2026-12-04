@@ -13,6 +13,7 @@ import dev.conduit.server.device.DeviceDtos.UpdateDeviceRequest;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.credential.ActiveRotations;
 import dev.conduit.server.credential.CredentialRotation;
+import dev.conduit.server.credential.CredentialDtos.ActiveRotationView;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.organization.Asset;
@@ -411,7 +412,7 @@ public class DeviceService {
     }
 
     /**
-     * 用已经读好的在线状态与最近上报时间构建视图（筛选路径复用，避免再读一次 Redis）；产品标识仍批量查一次库。
+     * 用已经读好的在线状态与最近上报时间构建视图（筛选路径复用，避免再读一次 Redis）；产品标识与进行中的轮换各批量查一次库。
      */
     private List<DeviceView> toViews(List<Device> list, Map<String, Presence> presenceByDevice,
                                      Map<String, Long> lastReports) {
@@ -420,6 +421,8 @@ public class DeviceService {
         }
         Map<Long, String> productKeys = products.selectBatchIds(list.stream().map(Device::getProductId).distinct().toList())
                 .stream().collect(Collectors.toMap(Product::getId, Product::getProductKey));
+        // 进行中的轮换：整页一次查询
+        Map<Long, ActiveRotationView> rotations = activeRotations.findActive(list.stream().map(Device::getId).toList());
         var authorization=dev.conduit.server.authorization.AuthorizationContext.current();
         Map<Long,Site> siteById=authorization==null ? Map.of() : sites.selectBatchIds(list.stream().map(Device::getSiteId).distinct().toList())
                 .stream().collect(Collectors.toMap(Site::getId,s->s));
@@ -431,7 +434,8 @@ public class DeviceService {
                 permissions=dev.conduit.server.authorization.AuthorizationContext.permissions(site==null ? null : site.getProjectId(),d.getSiteId());
             }
             return new DeviceView(d.getDeviceKey(), d.getName(), productKeys.get(d.getProductId()), d.getStatus(),
-                    p != null && p.online(), lastReports.get(d.getDeviceKey()), d.getCreatedAt(),permissions);
+                    p != null && p.online(), lastReports.get(d.getDeviceKey()), d.getCreatedAt(), permissions,
+                    d.getSecretUpdatedAt(), rotations.get(d.getId()));
         }).toList();
     }
 

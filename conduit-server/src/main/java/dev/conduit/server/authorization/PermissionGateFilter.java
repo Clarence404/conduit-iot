@@ -69,6 +69,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                     case "reset-secret" -> { if(seg.length==6) return "device.secret.rotate"; }
                     // 退役（不可逆）按设备管理权限
                     case "retire" -> { if(seg.length==6) return "device.manage"; }
+                    // 在线轮换密钥：发起与取消（含 /{id}/cancel）device.secret.rotate，查询轮换记录 device.read
+                    case "credential-rotations" -> { return read ? "device.read" : "device.secret.rotate"; }
                     default -> { }
                 }
             }

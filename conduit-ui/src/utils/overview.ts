@@ -18,6 +18,8 @@ const REASON_LABELS: Record<string, string> = {
   UNKNOWN_CODEC: '未知解码器',
   INVALID_REPLY: '回执格式不合法',
   UNKNOWN_COMMAND: '回执对应的指令不存在',
+  INVALID_CREDENTIAL_ACK: '轮换确认格式不合法',
+  UNKNOWN_ROTATION: '确认对应的轮换不存在',
 }
 
 /** 死信原因的中文名称；未知原因原样显示 */

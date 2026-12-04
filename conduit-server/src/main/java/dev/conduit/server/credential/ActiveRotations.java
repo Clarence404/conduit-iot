@@ -1,17 +1,23 @@
 package dev.conduit.server.credential;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import dev.conduit.server.credential.CredentialDtos.ActiveRotationView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
  * 结束设备进行中的密钥轮换：重置密钥、停用、退役、取代、取消、确认拒绝、过期共用（V0.4-B Task 3、4、5）。
- * 在当前租户上下文中执行（Mapper 受租户过滤）。
+ * 另提供设备视图用的批量查询（{@link #findActive}）。在当前租户上下文中执行（Mapper 受租户过滤）。
  */
 @Component
 public class ActiveRotations {
@@ -57,5 +63,29 @@ public class ActiveRotations {
         rotations.finish(id, toState, reason, at);
         log.debug("Rotation {} of device {} ended as {}", id, deviceId, toState);
         return Optional.of(id);
+    }
+
+    /**
+     * 批量查询设备进行中（PENDING / ACKED）的轮换，一次查询（设备视图用）。在当前租户上下文中执行。
+     *
+     * @param deviceIds 设备 id；空集合不查库
+     * @return 设备 id 到进行中轮换摘要；没有进行中轮换的设备不在其中
+     */
+    public Map<Long, ActiveRotationView> findActive(Collection<Long> deviceIds) {
+        if (deviceIds == null || deviceIds.isEmpty()) {
+            return Map.of();
+        }
+        List<CredentialRotation> rows = rotations.selectList(new LambdaQueryWrapper<CredentialRotation>()
+                .select(CredentialRotation::getId, CredentialRotation::getDeviceId, CredentialRotation::getState,
+                        CredentialRotation::getExpiresAt)
+                .in(CredentialRotation::getDeviceId, deviceIds)
+                .in(CredentialRotation::getState, CredentialRotation.ACTIVE_STATES));
+        Map<Long, ActiveRotationView> result = new HashMap<>();
+        if (rows != null) {
+            for (CredentialRotation r : rows) {
+                result.put(r.getDeviceId(), new ActiveRotationView(r.getId(), r.getState(), r.getExpiresAt()));
+            }
+        }
+        return result;
     }
 }

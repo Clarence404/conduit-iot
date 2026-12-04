@@ -59,7 +59,7 @@ class PermissionGateFilterTest {
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/reset-secret",false)).isEqualTo("device.secret.rotate");
     }
     @Test void deviceKeyEqualToRouteWordIsStillTheDeviceResource() {
-        for(String key:List.of("latest","history","shadow","commands","reset-secret","retire","assignment")) {
+        for(String key:List.of("latest","history","shadow","commands","reset-secret","retire","assignment","credential-rotations")) {
             String path="/api/v1/devices/"+key;
             assertThat(PermissionGateFilter.permission(path,true)).as("GET "+key).isEqualTo("device.read");
             assertThat(PermissionGateFilter.permission(path,false)).as("PUT/DELETE "+key).isEqualTo("device.manage");
@@ -72,7 +72,21 @@ class PermissionGateFilterTest {
             assertThat(PermissionGateFilter.permission(path+"/commands/c-1",true)).isEqualTo("device.read");
             assertThat(PermissionGateFilter.permission(path+"/shadow/desired",false)).isEqualTo("device.command");
             assertThat(PermissionGateFilter.permission(path+"/assignment",false)).isEqualTo("device.manage");
+            assertThat(PermissionGateFilter.permission(path+"/credential-rotations",false)).isEqualTo("device.secret.rotate");
+            assertThat(PermissionGateFilter.permission(path+"/credential-rotations",true)).isEqualTo("device.read");
         }
+    }
+    /** 在线轮换：发起与取消（含更深的 /{id}/cancel）需要 device.secret.rotate，查询轮换记录为 device.read。 */
+    @Test void credentialRotationPathsMapToRotateAndReadPermissions() {
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/credential-rotations",false)).isEqualTo("device.secret.rotate");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/credential-rotations",true)).isEqualTo("device.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/credential-rotations/r-01J/cancel",false)).isEqualTo("device.secret.rotate");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/credential-rotations/r-01J",true)).isEqualTo("device.read");
+        // 设备 Key 恰好叫 credential-rotations：对设备本身的读写仍按设备资源
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/credential-rotations",true)).isEqualTo("device.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/credential-rotations",false)).isEqualTo("device.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/credential-rotations/credential-rotations",false)).isEqualTo("device.secret.rotate");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/credential-rotations/latest",true)).isEqualTo("telemetry.latest.read");
     }
     @Test void commandPathsMapToCommandAndReadPermissions() {
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/commands",false)).isEqualTo("device.command");

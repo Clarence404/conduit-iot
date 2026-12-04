@@ -12,7 +12,8 @@ import java.util.Objects;
  * @param payload    已序列化的下发报文（JSON 文本）
  * @param expiresAt  过期时刻（毫秒），超过后 transport 不再下发
  * @param kind       条目种类：{@link Kind#COMMAND} 设备指令（transport 回写发送报告）；
- *                   {@link Kind#SHADOW} 影子下发（尽力投递，不写发送报告）
+ *                   {@link Kind#SHADOW} 影子下发（尽力投递，不写发送报告）；
+ *                   {@link Kind#CREDENTIAL} 凭据轮换下发（同影子，payload 为密文）
  */
 public record DownlinkCommand(String commandId, String productKey, String deviceKey, String topic,
                               String payload, long expiresAt, Kind kind) {
@@ -22,7 +23,9 @@ public record DownlinkCommand(String commandId, String productKey, String device
         /** 设备指令。 */
         COMMAND,
         /** 设备影子期望属性下发。 */
-        SHADOW
+        SHADOW,
+        /** 设备凭据轮换下发（payload 为密文，禁止写日志）；transport 处理方式同 SHADOW，不写发送报告。 */
+        CREDENTIAL
     }
 
     /** 旧 6 参构造：种类为 {@link Kind#COMMAND}。 */

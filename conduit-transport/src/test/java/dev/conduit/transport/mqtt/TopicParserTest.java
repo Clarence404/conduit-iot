@@ -40,6 +40,12 @@ class TopicParserTest {
     }
 
     @Test
+    void upCredentialIsCredentialAck() {
+        assertThat(TopicParser.parse("conduit/pk1/dk1/up/credential"))
+                .contains(new ParsedTopic("pk1", "dk1", MessageType.CREDENTIAL_ACK));
+    }
+
+    @Test
     void upShadowIsShadowType() {
         assertThat(TopicParser.parse("conduit/pk1/dk1/up/shadow"))
                 .contains(new ParsedTopic("pk1", "dk1", MessageType.SHADOW));

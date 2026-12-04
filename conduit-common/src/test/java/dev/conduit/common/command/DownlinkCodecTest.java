@@ -34,6 +34,22 @@ class DownlinkCodecTest {
     }
 
     @Test
+    void credentialKindRoundTrips() {
+        DownlinkCommand cred = new DownlinkCommand("r-1", "pk1", "dev-1", "down/credential", "{}", 5L,
+                DownlinkCommand.Kind.CREDENTIAL);
+        Map<String, String> fields = DownlinkCodec.toFields(cred);
+        assertThat(fields.get("kind")).isEqualTo("CREDENTIAL");
+        assertThat(DownlinkCodec.fromFields(fields)).isEqualTo(cred);
+    }
+
+    @Test
+    void unknownKindStillRejected() {
+        Map<String, String> fields = new HashMap<>(DownlinkCodec.toFields(CMD));
+        fields.put("kind", "CREDENTIALS");
+        assertThatThrownBy(() -> DownlinkCodec.fromFields(fields)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void entryWithoutKindReadsAsCommand() {
         assertThat(DownlinkCodec.fromFields(DownlinkCodec.toFields(CMD)).kind())
                 .isEqualTo(DownlinkCommand.Kind.COMMAND);

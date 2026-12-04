@@ -148,7 +148,35 @@ class ProvisioningDemoSeedIT extends IntegrationTestBase {
     }
 
     @Test
-    void retiredDeviceNeverAttachesToManuallyCreatedProducts() {
+    void retiredDeviceNeverAttachesToManuallyCreatedProducts() throws Exception {
+        String sql = StreamUtils.copyToString(
+                new ClassPathResource("db/migration/V17__provisioning_demo_seed.sql").getInputStream(),
+                StandardCharsets.UTF_8);
+        // 迁移文件中第 1 节（每个租户 1 台已退役演示设备）的那条语句
+        String retiredStatement = sql.substring(sql.indexOf("-- 1."), sql.indexOf("-- 2."));
+        String key = "demo-retired-default";
+        long tenant = defaultTenantId();
+        long manualId = -1_000_000L - (System.nanoTime() % 1000);
+        try {
+            // 删掉已种下的退役设备（轮换记录随设备级联删除），再放一个 id 比所有演示产品都小的人工产品，重放该语句
+            jdbc.update("delete from device where device_key = ?", key);
+            jdbc.update("insert into product (id, tenant_id, product_key, name) values (?, ?, ?, '人工建的产品')",
+                    manualId, tenant, unique("manual"));
+
+            jdbc.execute(retiredStatement);
+
+            assertThat(jdbc.queryForObject("select count(*) from device where device_key = ?", Integer.class, key))
+                    .isEqualTo(1);
+            assertThat(jdbc.queryForObject("""
+                    select p.product_key in (%s) from device d join product p on p.id = d.product_id
+                    where d.device_key = ?
+                    """.formatted(DEMO_PRODUCT_KEYS), Boolean.class, key)).isTrue();
+        } finally {
+            // 清理：删人工产品与重放出的设备，再重放一次恢复种子状态
+            jdbc.update("delete from device where device_key = ?", key);
+            jdbc.update("delete from product where id = ?", manualId);
+            jdbc.execute(retiredStatement);
+        }
         for (String code : DEMO_TENANTS) {
             assertThat(jdbc.queryForObject("""
                     select p.product_key in (%s) from device d join product p on p.id = d.product_id

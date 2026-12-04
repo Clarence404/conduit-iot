@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /**
  * 设备详情页：上方设备信息卡（名称、在线与启用状态、所属产品、设备 Key、最后上报、创建日期，「连接参数」弹窗与「编辑」，「编辑」只对可写身份显示）；
- * 下方「最新值 | 历史 | 控制 | 影子」四个标签页，标签与 ?tab= 同步（router.replace，不产生历史记录）。
+ * 下方「最新值 | 历史 | 控制 | 影子 | 凭据」五个标签页，标签与 ?tab= 同步（router.replace，不产生历史记录）。
+ * 「凭据」（V0.4-B）由 CredentialPanel 展示密钥生效时间、在线轮换与重置密钥，能否操作取行权限 device.secret.rotate。
+ * 信息卡右侧「更多 → 退役」（device.manage）打开 RetireDeviceDialog；已退役设备顶部常驻提示条，编辑、调整归属、下发、影子与凭据写操作和「更多」全部隐藏。
  * 最新值每 5 秒轮询，交给 LatestValuesPanel 以卡片或表格展示；点击卡片切到历史标签并只选中该测点（?tab=history&props=Ua）。
  * HistoryPanel 只在历史标签激活时挂载，从 ?props= 读取初始选中。CommandPanel（下发指令与指令记录）只在控制标签激活时挂载，
  * 离开标签即卸载，其轮询随之停止；能否下发取设备行权限 device.command，没有行权限时回退到 usePermission().can('device.command')。设备名称写入面包屑与浏览器标题；
@@ -29,6 +31,9 @@ import LatestValuesPanel from '@/components/LatestValuesPanel.vue'
 import HistoryPanel from '@/components/HistoryPanel.vue'
 import CommandPanel from '@/components/CommandPanel.vue'
 import ShadowPanel from '@/components/ShadowPanel.vue'
+import CredentialPanel from '@/components/CredentialPanel.vue'
+import RetireDeviceDialog from '@/components/RetireDeviceDialog.vue'
+import { ArrowDown } from '@element-plus/icons-vue'
 
 // 不能叫 key：key 是 Vue 保留属性，不会作为 prop 传入
 const props = defineProps<{ deviceKey: string }>()
@@ -37,10 +42,17 @@ const route = useRoute()
 const router = useRouter()
 const { setName } = useBreadcrumb()
 const { canWrite: legacyCanWrite, can } = usePermission()
-const canWrite = computed(() => device.value?.permissions ? device.value.permissions.includes('device.manage') : legacyCanWrite.value)
+/** 已退役：只能查看与删除，所有写操作隐藏 */
+const retired = computed(() => device.value?.status === 'RETIRED')
+const canManage = computed(() => device.value?.permissions ? device.value.permissions.includes('device.manage') : legacyCanWrite.value)
+const canWrite = computed(() => canManage.value && !retired.value)
 const canCommand = computed(() =>
-  device.value?.permissions ? device.value.permissions.includes('device.command') : can('device.command'),
+  !retired.value && (device.value?.permissions ? device.value.permissions.includes('device.command') : can('device.command')),
 )
+const canRotate = computed(() =>
+  !retired.value && (device.value?.permissions ? device.value.permissions.includes('device.secret.rotate') : can('device.secret.rotate')),
+)
+const retireVisible = ref(false)
 
 // 当前标签与 ?tab= 同步；用 replace 切换，不产生历史记录
 const activeTab = computed<DeviceTab>({
@@ -203,6 +215,24 @@ async function saveEdit() {
   }
 }
 
+/** 「更多」菜单：目前只有「退役」 */
+function onMore(command: string) {
+  if (command === 'retire') retireVisible.value = true
+}
+
+/** 退役成功：用服务端返回的设备视图刷新页面（之后写操作全部隐藏） */
+function onRetired(updated: DeviceView) {
+  device.value = updated
+}
+
+/** 凭据标签重读了设备视图：更新信息卡；「最后上报」取两者中较新的（最新值轮询可能已推进它） */
+function onCredentialUpdated(updated: DeviceView) {
+  if (updated.deviceKey !== props.deviceKey) return
+  const shown = device.value?.lastReportAt ?? null
+  const lastReportAt = shown !== null && (updated.lastReportAt ?? 0) < shown ? shown : updated.lastReportAt
+  device.value = { ...updated, lastReportAt }
+}
+
 /** 切换到另一台设备：面包屑名称与全部页面状态回到初始，再加载新设备及其最新值（骨架屏期间两个标签页面板都已卸载） */
 function resetForDevice() {
   setName(null)
@@ -218,6 +248,7 @@ function resetForDevice() {
   saving.value = false
   assignment.value = null
   assignmentVisible.value = false
+  retireVisible.value = false
   void loadDevice()
   // 不等下一轮 5 秒轮询，立即取新设备的最新值（失败由下一轮轮询重试）
   void loadLatest().catch(() => {})
@@ -230,13 +261,32 @@ usePolling(loadLatest, 5000)
 
 <template>
   <div v-if="device" class="detail">
+    <el-alert
+      v-if="retired"
+      data-test="retired-banner"
+      type="info"
+      show-icon
+      :closable="false"
+      title="该设备已退役：不能再接入平台，也不能启用、下发或轮换密钥；记录与历史数据保留，可查看或删除。"
+    />
     <DeviceInfoCard
       :device="device"
       :product-name="productName"
       :can-edit="canWrite"
       @connection="connectionVisible = true"
       @edit="openEdit"
-    />
+    >
+      <template #actions-extra>
+        <el-dropdown v-if="canWrite" data-test="device-more" trigger="click" @command="onMore">
+          <el-button>更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="retire">退役</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </template>
+    </DeviceInfoCard>
 
     <div class="cd-panel assignment-panel">
       <div><strong>组织归属</strong><div class="cd-muted">站点：{{ assignment?.siteCode ?? '加载中' }} · 资产：{{ assignment?.assetCode ?? '未分配' }}</div></div>
@@ -281,10 +331,19 @@ usePolling(loadLatest, 5000)
             :can-command="canCommand"
           />
         </el-tab-pane>
+        <el-tab-pane label="凭据" name="credential">
+          <CredentialPanel
+            v-if="activeTab === 'credential'"
+            :device="device"
+            :can-rotate="canRotate"
+            @updated="onCredentialUpdated"
+          />
+        </el-tab-pane>
       </el-tabs>
     </div>
 
     <ConnectionDialog v-model="connectionVisible" :product-key="device.productKey" :device-key="device.deviceKey" />
+    <RetireDeviceDialog v-model="retireVisible" :device-key="device.deviceKey" :device-name="device.name" @retired="onRetired" />
 
     <el-dialog v-model="editVisible" title="编辑设备" width="min(440px, 92vw)" :close-on-click-modal="false">
       <el-form label-width="80px" class="edit-form" @submit.prevent="saveEdit">

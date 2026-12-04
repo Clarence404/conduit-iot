@@ -1,5 +1,5 @@
 /**
- * 设备相关 REST 调用：分页查询、详情、创建、改名/启停、重置密钥、删除、最新值。
+ * 设备相关 REST 调用：分页查询、详情、创建、改名/启停、重置密钥、退役（V0.4-B，不可逆）、删除、最新值。
  * 创建与重置密钥的响应里带有设备密钥明文，服务端只返回这一次，调用方需立即展示给用户。
  * deviceKey 一律经 encodeURIComponent 拼进路径。
  */
@@ -29,6 +29,8 @@ export const deviceApi = {
     http.put<DeviceView>(path(deviceKey), { name, status }).then((r) => r.data),
   resetSecret: (deviceKey: string) =>
     http.post<SecretView>(`${path(deviceKey)}/reset-secret`).then((r) => r.data),
+  /** 退役设备（不可逆，需要 device.manage）；已退役 409 DEVICE_RETIRED */
+  retire: (deviceKey: string) => http.post<DeviceView>(`${path(deviceKey)}/retire`).then((r) => r.data),
   remove: (deviceKey: string) => http.delete(path(deviceKey)).then(() => undefined),
   latest: (deviceKey: string) => http.get<LatestView>(`${path(deviceKey)}/latest`).then((r) => r.data),
   assignment: (deviceKey: string) =>

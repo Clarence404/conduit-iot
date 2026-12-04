@@ -122,7 +122,7 @@ describe('BatchJobCreateView', () => {
 
   it('previews the target for the product and shows the device count and sample', async () => {
     const { wrapper } = await mountView()
-    expect(batchJobApi.preview).toHaveBeenCalledWith({ productKey: 'pk1', target: {} })
+    expect(batchJobApi.preview).toHaveBeenCalledWith({ productKey: 'pk1', target: {}, type: 'SET_DESIRED' })
     expect(wrapper.find('[data-test="preview-count"]').text()).toContain('128 台')
     expect(wrapper.find('[data-test="preview-sample"]').text()).toContain('1号逆变器')
   })
@@ -132,7 +132,7 @@ describe('BatchJobCreateView', () => {
     vm.scopeKind = 'project'
     vm.scopeCode = 'east'
     await settle()
-    expect(batchJobApi.preview).toHaveBeenLastCalledWith({ productKey: 'pk1', target: { projectCode: 'east' } })
+    expect(batchJobApi.preview).toHaveBeenLastCalledWith({ productKey: 'pk1', target: { projectCode: 'east' }, type: 'SET_DESIRED' })
   })
 
   it('shows preview error codes in Chinese and blocks the next step', async () => {
@@ -293,10 +293,33 @@ describe('BatchJobCreateView', () => {
     vi.mocked(batchJobApi.get).mockResolvedValue(job({ id: 7, type: 'INVOKE_SERVICE', payload: { service: 'setValve', params: { open: true } }, rate: 5, canarySize: 0, failureThreshold: 30 }))
     const { wrapper, vm } = await mountView('/batch-jobs/new?fromJobId=7')
     expect(batchJobApi.get).toHaveBeenCalledWith(7)
-    expect(batchJobApi.preview).toHaveBeenCalledWith({ productKey: 'pk1', target: { fromJobId: 7, states: ['FAILED', 'UNKNOWN'] } })
+    expect(batchJobApi.preview).toHaveBeenCalledWith({ productKey: 'pk1', target: { fromJobId: 7, states: ['FAILED', 'UNKNOWN'] }, type: 'INVOKE_SERVICE' })
     expect(wrapper.find('[data-test="from-job"]').exists()).toBe(true)
     expect(vm.jobType).toBe('INVOKE_SERVICE')
     expect(vm.serviceVals).toEqual({ open: true })
+  })
+
+  it('offers 批量轮换密钥 with no content form, a protocol hint, and previews with the type (V0.4-B)', async () => {
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    await wrapper.find('[data-test="type-rotate"]').trigger('click')
+    await settle()
+
+    expect(vm.jobType).toBe('ROTATE_SECRET')
+    expect(wrapper.find('[data-test="rotate-hint"]').text()).toContain('设备需支持在线轮换')
+    expect(wrapper.find('[data-test="prop-powerLimit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="param-open"]').exists()).toBe(false)
+    // 类型决定圈选用哪个权限点：预览请求带上类型
+    expect(batchJobApi.preview).toHaveBeenLastCalledWith({ productKey: 'pk1', target: {}, type: 'ROTATE_SECRET' })
+    expect(wrapper.find('[data-test="next"]').attributes('disabled')).toBeUndefined()
+
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    expect(vm.jobName).toContain('轮换密钥')
+    await wrapper.find('[data-test="submit"]').trigger('click')
+    await settle()
+    expect(batchJobApi.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'ROTATE_SECRET', payload: {} }))
   })
 
   it('shows no wizard to users without manage permission', async () => {

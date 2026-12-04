@@ -2,7 +2,8 @@
 /**
  * 新建批量任务向导（V0.4-A3 spec 8.3，路由 /batch-jobs/new，三步）：
  * 1. 选设备：产品 → 范围（全部 / 项目 / 站点 / 资产），实时调用预览显示「将对 N 台设备执行」与前 20 台；预览失败按错误码显示中文并阻止下一步。
- * 2. 设内容：类型二选一。设期望值：勾选可写属性并填值（批量不提供清除）；调用服务：选服务并按参数定义填写。取值控件复用 ParamField。
+ * 2. 设内容：类型三选一。设期望值：勾选可写属性并填值（批量不提供清除）；调用服务：选服务并按参数定义填写；取值控件复用 ParamField。
+ *    批量轮换密钥（V0.4-B）：没有内容表单，只显示协议要求提示。类型决定圈选用哪个权限点，所以预览请求带上类型，换类型时重新预览。
  * 3. 执行方式：速率、灰度首批（不灰度 / 5 % / 10 % / 自定义台数，按比例换算为台数后提交）、失败率阈值、截止时间、任务名称；
  *    「开始执行」前弹确认框列出要点，创建成功后进入任务详情，失败按错误码显示中文。
  * 带 ?fromJobId= 进入时以该任务的失败与结果未知设备为目标，并复制其类型、载荷与参数预填；带 ?productKey= 预选产品
@@ -120,7 +121,7 @@ async function runPreview() {
   previewing.value = true
   previewError.value = ''
   try {
-    const res = await batchJobApi.preview({ productKey: productKey.value, target: t })
+    const res = await batchJobApi.preview({ productKey: productKey.value, target: t, type: jobType.value })
     if (!previewSeq.isLatest(id)) return
     preview.value = res
   } catch (e) {
@@ -165,8 +166,9 @@ const desiredEntries = computed(() =>
   properties.value.filter((p) => desiredSel.value[p.identifier] && filled(desiredVals.value[p.identifier])),
 )
 
-/** 提交的载荷：设期望值为 {desired:{…}}，调用服务为 {service, params:{只含填了的参数}} */
+/** 提交的载荷：设期望值为 {desired:{…}}，调用服务为 {service, params:{只含填了的参数}}，轮换密钥为空对象 */
 const payload = computed<Record<string, unknown>>(() => {
+  if (jobType.value === 'ROTATE_SECRET') return {}
   if (jobType.value === 'SET_DESIRED') {
     return { desired: Object.fromEntries(desiredEntries.value.map((p) => [p.identifier, desiredVals.value[p.identifier]])) }
   }
@@ -177,8 +179,9 @@ const payload = computed<Record<string, unknown>>(() => {
   return { service: serviceId.value, params }
 })
 
-/** 第 2 步是否填写完整：设期望值至少一项；调用服务选了服务且必填参数都填了 */
+/** 第 2 步是否填写完整：设期望值至少一项；调用服务选了服务且必填参数都填了；轮换密钥没有内容 */
 const contentValid = computed(() => {
+  if (jobType.value === 'ROTATE_SECRET') return true
   if (jobType.value === 'SET_DESIRED') return desiredEntries.value.length > 0
   const s = currentService.value
   return s !== null && s.inputParams.every((p) => !p.required || filled(serviceVals.value[p.identifier]))
@@ -186,6 +189,7 @@ const contentValid = computed(() => {
 
 /** 内容摘要，用于默认名称与确认框 */
 const contentText = computed(() => {
+  if (jobType.value === 'ROTATE_SECRET') return '在线下发新密钥'
   if (jobType.value === 'SET_DESIRED') {
     return desiredEntries.value.map((p) => `${p.name || p.identifier} = ${desiredVals.value[p.identifier]}`).join('，')
   }
@@ -356,13 +360,14 @@ function applyFromJob(source: BatchJobView) {
   if (source.type === 'SET_DESIRED') {
     desiredSel.value = Object.fromEntries(Object.keys(p.desired ?? {}).map((k) => [k, true]))
     desiredVals.value = { ...(p.desired ?? {}) }
-  } else {
+  } else if (source.type === 'INVOKE_SERVICE') {
     serviceId.value = p.service ?? ''
     serviceVals.value = { ...(p.params ?? {}) }
   }
+  // ROTATE_SECRET 没有载荷可复制
 }
 
-watch([productKey, () => JSON.stringify(target.value)], () => void runPreview())
+watch([productKey, jobType, () => JSON.stringify(target.value)], () => void runPreview())
 watch(productKey, () => void loadModel())
 
 onMounted(async () => {
@@ -480,6 +485,7 @@ defineExpose({
               <el-radio-group v-model="jobType">
                 <el-radio-button value="SET_DESIRED">设期望值</el-radio-button>
                 <el-radio-button value="INVOKE_SERVICE">调用服务</el-radio-button>
+                <el-radio-button value="ROTATE_SECRET" data-test="type-rotate">批量轮换密钥</el-radio-button>
               </el-radio-group>
             </el-form-item>
 
@@ -505,6 +511,20 @@ defineExpose({
               </el-form-item>
               <p v-if="properties.length > 0" class="cd-muted note">与其他人对同一设备的修改按「后写为准」合并，只改这里勾选的属性。</p>
             </template>
+
+            <el-alert
+              v-else-if="jobType === 'ROTATE_SECRET'"
+              data-test="rotate-hint"
+              type="info"
+              show-icon
+              :closable="false"
+              title="设备需支持在线轮换协议（接入文档「在线轮换密钥」）"
+              class="alert"
+            >
+              <p class="rotate-line">平台为每台设备生成新密钥，用当前密钥派生的密钥加密后经 MQTT 下发；设备保存后回确认，再用新密钥重连即完成，旧密钥随之失效。</p>
+              <p class="rotate-line">2 分钟内没有确认的设备计为失败；离线设备等上线后再轮换，到截止仍离线的跳过。</p>
+              <p class="rotate-line">在线轮换不能用于已泄露的密钥，怀疑泄露请到设备详情「凭据」逐台重置密钥。</p>
+            </el-alert>
 
             <template v-else>
               <el-empty v-if="!modelLoading && services.length === 0" description="该产品尚未定义服务" :image-size="64" />
@@ -617,6 +637,9 @@ defineExpose({
 }
 .note {
   margin: 0 0 var(--cd-space-2) 100px;
+}
+.rotate-line {
+  margin: 4px 0 0;
 }
 .check {
   margin-right: 12px;

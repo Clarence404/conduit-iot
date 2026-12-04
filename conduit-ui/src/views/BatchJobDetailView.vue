@@ -2,7 +2,7 @@
 /**
  * 批量任务详情（V0.4-A3 spec 8.4，路由 /batch-jobs/:id）：头部（名称、状态、暂停原因说明）、内容与执行参数、
  * 进度与失败率、控制按钮（暂停 / 继续 / 取消、对失败设备新建任务）和设备明细表（可按状态筛选，原因为中文，设备链到详情的
- * 「影子」或「控制」标签）。
+ * 「影子」「控制」或「凭据」标签，按任务类型分派；批量轮换密钥的原因按轮换记录译成中文，V0.4-B）。
  * - 运行中每 3 秒刷新任务与当前明细页（setTimeout 链，上一轮结束后再等 3 秒，不重叠）；任务进入终态后再刷新一次即停，
  *   卸载或切换任务时停止，已在途的响应按代数丢弃。
  * - 灰度暂停说明首批结果与剩余台数，阈值暂停说明失败率；只读身份隐藏全部写操作。
@@ -24,6 +24,8 @@ import {
   pauseExplain,
   sampleRate,
   payloadSummary,
+  refColumnLabel,
+  deviceTabForJob,
   targetSummary,
 } from '@/utils/batchJob'
 import { formatDateTime } from '@/utils/format'
@@ -62,8 +64,8 @@ const stageRate = computed(() => (job.value ? sampleRate(job.value.thresholdSamp
 const manageable = computed(() => (job.value ? canControl(job.value) : false))
 const final = computed(() => (job.value ? isJobFinal(job.value.state) : false))
 const canRetry = computed(() => manageable.value && job.value !== null && job.value.counts.failed + job.value.counts.unknown > 0)
-/** 设备链到详情的哪个标签：设期望值看影子，调用服务看控制 */
-const deviceTab = computed(() => (job.value?.type === 'SET_DESIRED' ? 'shadow' : 'control'))
+/** 设备链到详情的哪个标签：设期望值看影子，调用服务看控制，轮换密钥看凭据 */
+const deviceTab = computed(() => (job.value ? deviceTabForJob(job.value.type) : 'control'))
 
 /* ---------- 轮询 ---------- */
 
@@ -275,9 +277,9 @@ defineExpose({ stateFilter, search })
               </template>
             </el-table-column>
             <el-table-column label="原因" min-width="220">
-              <template #default="{ row }">{{ itemReasonText(row.reason, row.detail) }}</template>
+              <template #default="{ row }">{{ itemReasonText(row.reason, row.detail, job.type) }}</template>
             </el-table-column>
-            <el-table-column :label="job.type === 'SET_DESIRED' ? '影子版本' : '指令 id'" width="190">
+            <el-table-column :label="refColumnLabel(job.type)" width="190">
               <template #default="{ row }">{{ row.refId ?? '—' }}</template>
             </el-table-column>
             <el-table-column label="开始" width="120">

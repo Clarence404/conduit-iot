@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
  * 设备列表页：筛选栏（主行：关键字、产品、在线状态、启用状态；「更多筛选」：最后上报、创建时间；回车即查询）+ 服务端分页（useTable，默认每页 10 条）；在线状态用圆点，启用状态用标签，
- * 最后上报显示相对时间。支持新建设备、启用/禁用、重置密钥、删除（只读身份看不到这些操作），行内可跳到设备详情与所属产品。
- * 创建设备和重置密钥的响应里有密钥明文，通过 SecretDialog 只展示一次。首次加载显示骨架屏，没有设备时引导新建，加载失败时改为「加载失败，点击重试」。
+ * 最后上报显示相对时间。支持新建设备、批量导入（V0.4-B，DeviceImportDialog）、启用/禁用、删除（只读身份看不到这些操作），行内可跳到设备详情与所属产品。
+ * 「重置密钥」已移到设备详情的「凭据」标签。已退役设备显示灰色「已退役」标签、不显示启用/禁用（退役不可逆），仍可删除；状态筛选含「已退役」。
+ * 创建设备的响应里有密钥明文，通过 SecretDialog 只展示一次。首次加载显示骨架屏，没有设备时引导新建，加载失败时改为「加载失败，点击重试」。
  * 查询只使用「已应用」的筛选条件（点查询/回车时才从输入框复制）：翻页、刷新、新建默认产品、空态判断都以它为准，不受尚未提交的输入影响。
  * 已应用的筛选同步到路由 query（router.replace，键见 utils/deviceFilters），进入页面时从 query 还原（非法值忽略），
  * 因此 /devices?online=true 之类的链接可直接打开筛选结果；「更多筛选」里有条件生效时保持展开，开关上显示个数。
@@ -11,7 +12,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh } from '@element-plus/icons-vue'
+import { Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
 import { siteApi } from '@/api/organization'
@@ -22,6 +23,8 @@ import type { DeviceStatus, DeviceView, ProductView, SiteView } from '@/api/type
 import { PAGE_SIZES } from '@/utils/pagination'
 import {
   dayRangeToMillis,
+  DEVICE_STATUS_OPTIONS,
+  deviceStatusMeta,
   emptyDeviceFilters,
   hasAnyFilter,
   hiddenFilterCount,
@@ -39,6 +42,7 @@ import FilterBar from '@/components/FilterBar.vue'
 import OnlineDot from '@/components/OnlineDot.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
 import SecretDialog from '@/components/SecretDialog.vue'
+import DeviceImportDialog from '@/components/DeviceImportDialog.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -103,6 +107,7 @@ const createVisible = ref(false)
 const creating = ref(false)
 const createForm = reactive({ productKey: '', name: '', siteCode: '' })
 
+const importVisible = ref(false)
 const secretVisible = ref(false)
 const secret = reactive({ deviceKey: '', value: '' })
 
@@ -199,29 +204,9 @@ async function toggleStatus(row: DeviceView) {
   }
 }
 
-/** 重置设备密钥：先确认（旧密钥立即失效），确认后展示新密钥。用户取消则不请求。同一设备操作进行中时忽略重复触发。 */
-async function resetSecret(row: DeviceView) {
-  if (busy.has(row.deviceKey)) {
-    return
-  }
-  busy.add(row.deviceKey)
-  try {
-    try {
-      await ElMessageBox.confirm(`重置后设备「${row.name}」需要使用新密钥重新连接，确定重置？`, '重置密钥', {
-        type: 'warning',
-      })
-    } catch {
-      return
-    }
-    try {
-      const res = await deviceApi.resetSecret(row.deviceKey)
-      showSecret(res.deviceKey, res.deviceSecret)
-    } catch (e) {
-      ElMessage.error(problemMessage(e))
-    }
-  } finally {
-    busy.delete(row.deviceKey)
-  }
+/** 导入成功：刷新列表（对话框保持打开，直到用户确认已保存密钥） */
+function onImported() {
+  void load()
 }
 
 /** 删除设备：先确认再请求；成功后重新加载（删掉当前页最后一条时 useTable 自动退到上一页）。 */
@@ -232,7 +217,8 @@ async function remove(row: DeviceView) {
   busy.add(row.deviceKey)
   try {
     try {
-      await ElMessageBox.confirm(`确定删除设备「${row.name}」？历史数据会随保留策略过期。`, '删除设备', {
+      const tail = row.status === 'RETIRED' ? '已退役设备的 Key 会保留，永不复用。' : ''
+      await ElMessageBox.confirm(`确定删除设备「${row.name}」？历史数据会随保留策略过期。${tail}`, '删除设备', {
         type: 'warning',
       })
     } catch {
@@ -291,10 +277,11 @@ onMounted(() => {
 
 <template>
   <div>
-    <PageHeader title="设备" subtitle="接入平台的设备：查看在线状态与最后上报，管理启用状态与密钥。">
+    <PageHeader title="设备" subtitle="接入平台的设备：查看在线状态与最后上报，新建、批量导入、启用与停用；密钥与退役在设备详情中管理。">
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
         <el-button v-if="canBatch" data-test="batch-create" @click="openBatchCreate">新建批量任务</el-button>
+        <el-button v-if="canWrite" data-test="device-import" :icon="Upload" :disabled="products.length === 0" @click="importVisible = true">批量导入</el-button>
         <el-button v-if="canWrite" type="primary" :icon="Plus" :disabled="products.length === 0" @click="openCreate">新建设备</el-button>
       </template>
     </PageHeader>
@@ -316,11 +303,10 @@ onMounted(() => {
             <el-option label="离线" value="false" />
           </el-select>
         </el-form-item>
-        <el-form-item label="启用状态">
+        <el-form-item label="状态">
           <el-select v-model="filters.status" class="short-select" data-test="filter-status">
             <el-option label="全部" value="" />
-            <el-option label="启用" value="ENABLED" />
-            <el-option label="禁用" value="DISABLED" />
+            <el-option v-for="o in DEVICE_STATUS_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
         <template #more>
@@ -366,25 +352,24 @@ onMounted(() => {
           </el-table-column>
           <el-table-column label="状态" width="90">
             <template #default="{ row }">
-              <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small">
-                {{ row.status === 'ENABLED' ? '启用' : '禁用' }}
+              <el-tag :type="deviceStatusMeta(row.status).tagType" :effect="deviceStatusMeta(row.status).effect" size="small">
+                {{ deviceStatusMeta(row.status).label }}
               </el-tag>
             </template>
           </el-table-column>
           <el-table-column label="最后上报" width="120">
             <template #default="{ row }"><RelativeTime :value="row.lastReportAt" /></template>
           </el-table-column>
-          <el-table-column label="操作" width="230">
+          <el-table-column label="操作" width="180">
             <template #default="{ row }">
               <el-button link type="primary" @click="router.push({ name: 'device-detail', params: { deviceKey: row.deviceKey } })">
                 详情
               </el-button>
-              <template v-if="canWrite || rowCan(row, 'device.secret.rotate')">
-                <el-button v-if="rowCan(row, 'device.manage')" link :type="row.status === 'ENABLED' ? 'warning' : 'success'" :loading="busy.has(row.deviceKey)" @click="toggleStatus(row)">
+              <template v-if="rowCan(row, 'device.manage')">
+                <el-button v-if="row.status !== 'RETIRED'" link :type="row.status === 'ENABLED' ? 'warning' : 'success'" :loading="busy.has(row.deviceKey)" @click="toggleStatus(row)">
                   {{ row.status === 'ENABLED' ? '禁用' : '启用' }}
                 </el-button>
-                <el-button v-if="rowCan(row, 'device.secret.rotate')" link type="warning" @click="resetSecret(row)">重置密钥</el-button>
-                <el-button v-if="rowCan(row, 'device.manage')" link type="danger" @click="remove(row)">删除</el-button>
+                <el-button link type="danger" @click="remove(row)">删除</el-button>
               </template>
             </template>
           </el-table-column>
@@ -440,6 +425,13 @@ onMounted(() => {
     </el-dialog>
 
     <SecretDialog v-model="secretVisible" :device-key="secret.deviceKey" :secret="secret.value" />
+    <DeviceImportDialog
+      v-if="canWrite"
+      v-model="importVisible"
+      :products="products"
+      :default-product-key="applied.productKey"
+      @imported="onImported"
+    />
   </div>
 </template>
 
@@ -448,7 +440,7 @@ onMounted(() => {
   width: 180px;
 }
 .short-select {
-  width: 100px;
+  width: 110px;
 }
 .reported-select {
   width: 180px;

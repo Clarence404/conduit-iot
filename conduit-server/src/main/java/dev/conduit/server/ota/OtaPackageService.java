@@ -19,10 +19,13 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 固件包管理（V0.4-C spec 第 3 节）：上传、列表、删除。产品经 {@link ProductService#require} 按当前租户查找，
@@ -166,6 +169,19 @@ public class OtaPackageService {
     public Optional<OtaPackage> findForProduct(long productId, long packageId) {
         return Optional.ofNullable(packages.selectOne(new LambdaQueryWrapper<OtaPackage>()
                 .eq(OtaPackage::getId, packageId).eq(OtaPackage::getProductId, productId)));
+    }
+
+    /**
+     * 按 id 批量取固件包的版本（批量任务视图显示目标版本），在当前租户内。
+     *
+     * @return 包 id → 版本；已删除的包不在结果中
+     */
+    public Map<Long, String> versions(Collection<Long> packageIds) {
+        if (packageIds.isEmpty()) {
+            return Map.of();
+        }
+        return packages.selectBatchIds(packageIds).stream()
+                .collect(Collectors.toMap(OtaPackage::getId, OtaPackage::getVersion, (a, b) -> a));
     }
 
     /** 包不存在或不属于该产品的 404。 */

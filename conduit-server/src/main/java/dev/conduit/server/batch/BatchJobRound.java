@@ -9,6 +9,10 @@ import dev.conduit.server.credential.CredentialRotationService;
 import dev.conduit.server.credential.RotationOutcome;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.ota.OtaPackage;
+import dev.conduit.server.ota.OtaPackageService;
+import dev.conduit.server.ota.OtaUpgradeService;
+import dev.conduit.server.ota.UpgradeOutcome;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.shadow.ShadowDtos.ShadowBatchOutcome;
@@ -31,6 +35,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
@@ -48,16 +53,21 @@ import java.util.stream.Collectors;
  *   <li>检查执行身份（{@link BatchRunIdentity}），无权 → PAUSED(PERMISSION)；</li>
  *   <li>失败率：只统计上次「继续」之后结束的设备，样本 ≥ min_samples 且超过阈值 → PAUSED(THRESHOLD)；</li>
  *   <li>灰度：未人工继续过（{@code resumed_at} 为空）且已开始数达到首批台数、首批全部结束或「等上线」→ PAUSED(CANARY)；</li>
+ *   <li>任务级前置（{@link #taskTarget}）：UPGRADE_FIRMWARE 的固件包已删除 → PAUSED(PACKAGE_DELETED)，本轮不开始新设备
+ *       （「继续」后下一轮同样检查，仍不存在立即再暂停）；</li>
  *   <li>开始新设备：数量 = min(令牌, max_in_flight − 在途, 灰度剩余)；按「从未尝试的在前、重试的按到期先后、再按 seq」取到期设备，
- *       逐台预检 →（需在线检查的类型：INVOKE_SERVICE、ROTATE_SECRET）批量读在线状态，离线的只推后、不认领 → 条件认领 → 调用 A1 / A2 / 轮换发起 → 回写 ref_id；</li>
+ *       逐台预检 →（需在线检查的类型：INVOKE_SERVICE、ROTATE_SECRET、UPGRADE_FIRMWARE）批量读在线状态，离线的只推后、不认领 →
+ *       条件认领 → 调用 A1 / A2 / 轮换发起 / 升级发起 → 回写 ref_id；</li>
  *   <li>没有待执行设备且没有在途设备 → COMPLETED（之后在跟踪期内继续推进「等上线」设备）。</li>
  * </ol>
- * <p><b>预检</b>（spec 4.3，执行器自己判断原因，不靠 A1 / A2 的返回码区分；三种任务类型共用）：设备不存在 → SKIPPED(DEVICE_DELETED)；
+ * <p><b>预检</b>（spec 4.3，执行器自己判断原因，不靠 A1 / A2 的返回码区分；各任务类型共用）：设备不存在 → SKIPPED(DEVICE_DELETED)；
  * 已退役 → SKIPPED(DEVICE_RETIRED)；停用 → SKIPPED(DEVICE_DISABLED)；enforce 下执行身份对该设备无任务类型的目标权限点
  * （{@link BatchJobType#targetPermission()}）→ SKIPPED(PERMISSION_REVOKED)；
- * 服务已删除 → FAILED(SERVICE_NOT_FOUND)；属性已不可写 → FAILED(PROPERTY_NOT_WRITABLE)；ROTATE_SECRET 没有任务级载荷检查。
+ * UPGRADE_FIRMWARE 设备已上报的版本等于目标版本 → SKIPPED(ALREADY_AT_VERSION)；
+ * 服务已删除 → FAILED(SERVICE_NOT_FOUND)；属性已不可写 → FAILED(PROPERTY_NOT_WRITABLE)；ROTATE_SECRET、UPGRADE_FIRMWARE 没有设备级的载荷检查
+ * （升级包是否存在在任务级检查）。
  * <p><b>令牌</b>（spec 5.4）：令牌只由真正调用了 A1 / A2 的设备消耗。预检结论（跳过 / 失败）、离线推后、A1 返回离线或
- * 未结束指令已满、调用被拒（校验错误）、认领落空都不消耗（取到后退回）。需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET）每轮在令牌数之外最多多看
+ * 未结束指令已满、调用被拒（校验错误）、认领落空都不消耗（取到后退回）。需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET、UPGRADE_FIRMWARE）每轮在令牌数之外最多多看
  * {@link #OFFLINE_SCAN_PER_ROUND} 台做离线检查（只读 Redis、不建指令记录），离线重试再多也不会占掉令牌，
  * 也不会挡住从未尝试过的设备。
  * <p><b>授权上下文</b>：enforce / read-only 下预检权限与调用 A1 / A2 / 轮换发起期间设置
@@ -72,10 +82,10 @@ public class BatchJobRound {
 
     private static final Logger log = LoggerFactory.getLogger(BatchJobRound.class);
 
-    /** 原因码：需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET）设备不在线，稍后再试（到期时转 OFFLINE_UNTIL_DEADLINE）。 */
+    /** 原因码：需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET、UPGRADE_FIRMWARE）设备不在线，稍后再试（到期时转 OFFLINE_UNTIL_DEADLINE）。 */
     static final String REASON_DEVICE_OFFLINE = "DEVICE_OFFLINE";
     /**
-     * 需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET）每轮在令牌数之外最多多取的到期设备数，用于离线检查（只读 Redis 在线状态，离线的推后重试，不消耗令牌）。
+     * 需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET、UPGRADE_FIRMWARE）每轮在令牌数之外最多多取的到期设备数，用于离线检查（只读 Redis 在线状态，离线的推后重试，不消耗令牌）。
      * 每轮取 min(result-batch, 令牌 + 本值) 台：大量离线设备每轮最多被检查这么多台，在线设备不会被它们挡住。
      */
     static final int OFFLINE_SCAN_PER_ROUND = 100;
@@ -89,6 +99,8 @@ public class BatchJobRound {
     static final String REASON_INVALID_PARAMS = "INVALID_PARAMS";
     /** 原因码：属性已不可写。 */
     static final String REASON_PROPERTY_NOT_WRITABLE = "PROPERTY_NOT_WRITABLE";
+    /** 错误码：UPGRADE_FIRMWARE 调用时固件包已不存在（预检之后被删除）。 */
+    static final String REASON_PACKAGE_NOT_FOUND = "PACKAGE_NOT_FOUND";
     /** 原因码：期望值按当前物模型不合格（无更具体的码时）。 */
     static final String REASON_INVALID_VALUE = "INVALID_VALUE";
 
@@ -98,6 +110,8 @@ public class BatchJobRound {
     private final CommandService commands;
     private final ShadowService shadows;
     private final CredentialRotationService rotations;
+    private final OtaUpgradeService upgrades;
+    private final OtaPackageService packages;
     private final PresenceStore presence;
     private final BatchRunIdentity identity;
     private final BatchResultTracker tracker;
@@ -109,8 +123,8 @@ public class BatchJobRound {
     private final AtomicLong lastPresenceWarn = new AtomicLong();
 
     public BatchJobRound(BatchJobMapper jobs, BatchJobItemMapper items, DeviceMapper devices, CommandService commands,
-                         ShadowService shadows, CredentialRotationService rotations, PresenceStore presence,
-                         BatchRunIdentity identity,
+                         ShadowService shadows, CredentialRotationService rotations, OtaUpgradeService upgrades,
+                         OtaPackageService packages, PresenceStore presence, BatchRunIdentity identity,
                          BatchResultTracker tracker, BatchRecovery recovery, TransactionTemplate tx, Clock clock,
                          BatchProperties props) {
         this.jobs = jobs;
@@ -119,6 +133,8 @@ public class BatchJobRound {
         this.commands = commands;
         this.shadows = shadows;
         this.rotations = rotations;
+        this.upgrades = upgrades;
+        this.packages = packages;
         this.presence = presence;
         this.identity = identity;
         this.tracker = tracker;
@@ -222,9 +238,15 @@ public class BatchJobRound {
             pause(job, owner, now, PauseReason.CANARY, "canary batch finished");
             return keep(reload(jobId));
         }
-        // 8. 开始新设备
-        startDevices(job, who, owner, now, inFlight, limiter);
-        // 9. 完成
+        // 8. 任务级前置：升级包已删除 → 暂停，本轮不开始新设备
+        TaskTarget target = taskTarget(job);
+        if (target.packageDeleted()) {
+            pause(job, owner, now, PauseReason.PACKAGE_DELETED, "firmware package deleted");
+            return keep(reload(jobId));
+        }
+        // 9. 开始新设备
+        startDevices(job, who, owner, now, inFlight, limiter, target.version());
+        // 10. 完成
         job = reload(jobId);
         if (job.getState() == BatchJobState.RUNNING && job.getPendingCount() == 0 && items.countInFlight(jobId) == 0) {
             OffsetDateTime at = odt(now());
@@ -248,7 +270,8 @@ public class BatchJobRound {
                     job.getTenantId(), job.getState(), closed);
             return new Outcome(Disposition.RELEASED, job.getState(), job.getRate());
         }
-        boolean rewritable = job.getType() == BatchJobType.INVOKE_SERVICE && items.countRewritable(job.getId()) > 0;
+        boolean rewritable = job.getType().rewritesUnknown()
+                && items.countRewritable(job.getId(), job.getType().rewritableUnknownReason()) > 0;
         if (job.getRunningCount() == 0 && job.getPendingCount() == 0 && !rewritable) {
             release(job, owner);
             log.debug("Batch job {} has nothing left to track, lease released", job.getId());
@@ -394,7 +417,29 @@ public class BatchJobRound {
     }
 
     /**
-     * 第 8 步：按配额取到期的待执行设备，逐台预检、（需在线检查的类型）检查在线、认领、调用。
+     * 任务级前置检查的结果。
+     *
+     * @param packageDeleted UPGRADE_FIRMWARE 的固件包已删除（或已不属于任务产品），任务须暂停
+     * @param version        UPGRADE_FIRMWARE 的目标版本（用于逐台预检 ALREADY_AT_VERSION）；其他类型为 null
+     */
+    record TaskTarget(boolean packageDeleted, String version) {
+    }
+
+    /** 任务级前置检查：UPGRADE_FIRMWARE 每轮查包（在任务的租户上下文中），其余类型没有。 */
+    private TaskTarget taskTarget(BatchJob job) {
+        return switch (job.getType()) {
+            case SET_DESIRED, INVOKE_SERVICE, ROTATE_SECRET -> new TaskTarget(false, null);
+            case UPGRADE_FIRMWARE -> {
+                Long packageId = BatchJobService.packageId(job);
+                Optional<OtaPackage> pkg = packageId == null ? Optional.empty()
+                        : packages.findForProduct(job.getProductId(), packageId);
+                yield pkg.map(p -> new TaskTarget(false, p.getVersion())).orElseGet(() -> new TaskTarget(true, null));
+            }
+        };
+    }
+
+    /**
+     * 第 9 步：按配额取到期的待执行设备，逐台预检、（需在线检查的类型）检查在线、认领、调用。
      * <ol>
      *   <li>先取 min(配额, 可用令牌) 个令牌；取不到就不开始任何设备（离线检查也不做）；</li>
      *   <li>取到期设备 min(result-batch, 令牌 + {@link #OFFLINE_SCAN_PER_ROUND}) 台（SET_DESIRED 只取令牌数），顺序见
@@ -408,7 +453,7 @@ public class BatchJobRound {
      * 在线状态读失败时本轮不开始需在线检查类型的设备（令牌全部退回），WARN 每分钟最多一条。
      */
     private void startDevices(BatchJob job, BatchRunIdentity.Result who, String owner, Instant now, int inFlight,
-                              BatchRateLimiter limiter) {
+                              BatchRateLimiter limiter, String targetVersion) {
         int quota = startQuota(job, inFlight, props.resultBatch());
         if (quota <= 0) {
             return;
@@ -426,7 +471,7 @@ public class BatchJobRound {
             if (due.isEmpty()) {
                 return;
             }
-            Prechecks checks = precheck(job, who, due);
+            Prechecks checks = precheck(job, who, due, targetVersion);
             Set<String> online = null;
             if (invoke) {
                 List<BatchJobItem> candidates = due.stream().filter(i -> checks.verdict(i) == null).toList();
@@ -526,10 +571,11 @@ public class BatchJobRound {
      * 一批设备的预检结果。
      *
      * @param byId      仍存在的设备（无授权上下文，只受租户过滤）
-     * @param permitted enforce 下执行身份对其有任务类型目标权限点的设备 id；shadow 为 null（不逐台检查）
-     * @param payload   任务级的载荷结论（服务已删除 / 属性不可写等），null 表示载荷仍有效
+     * @param permitted     enforce 下执行身份对其有任务类型目标权限点的设备 id；shadow 为 null（不逐台检查）
+     * @param payload       任务级的载荷结论（服务已删除 / 属性不可写等），null 表示载荷仍有效
+     * @param targetVersion UPGRADE_FIRMWARE 的目标版本：设备已上报的版本等于它时跳过；其他类型为 null
      */
-    record Prechecks(Map<Long, Device> byId, Set<Long> permitted, Verdict payload) {
+    record Prechecks(Map<Long, Device> byId, Set<Long> permitted, Verdict payload, String targetVersion) {
 
         /** 单台设备的预检结论；可以执行为 null。 */
         Verdict verdict(BatchJobItem item) {
@@ -546,11 +592,14 @@ public class BatchJobRound {
             if (permitted != null && !permitted.contains(d.getId())) {
                 return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_PERMISSION_REVOKED);
             }
+            if (targetVersion != null && targetVersion.equals(d.getFirmwareVersion())) {
+                return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_ALREADY_AT_VERSION);
+            }
             return payload;
         }
     }
 
-    private Prechecks precheck(BatchJob job, BatchRunIdentity.Result who, List<BatchJobItem> due) {
+    private Prechecks precheck(BatchJob job, BatchRunIdentity.Result who, List<BatchJobItem> due, String targetVersion) {
         List<Long> ids = due.stream().map(BatchJobItem::getDeviceId).filter(Objects::nonNull).distinct().toList();
         Map<Long, Device> byId = ids.isEmpty() ? Map.of()
                 : devices.selectBatchIds(ids).stream().collect(Collectors.toMap(Device::getId, Function.identity()));
@@ -568,7 +617,7 @@ public class BatchJobRound {
                 }
             }
         }
-        return new Prechecks(byId, permitted, payloadVerdict(job));
+        return new Prechecks(byId, permitted, payloadVerdict(job), targetVersion);
     }
 
     /** 任务级载荷检查：服务仍存在、参数仍合格；属性仍可写、值仍合格。 */
@@ -585,6 +634,9 @@ public class BatchJobRound {
                 case ROTATE_SECRET -> {
                     // 没有任务级载荷：恒为通过
                 }
+                case UPGRADE_FIRMWARE -> {
+                    // 包是否存在在任务级检查（taskTarget），已删除时整个任务暂停，不逐台记失败
+                }
             }
             return null;
         } catch (ApiException e) {
@@ -597,8 +649,8 @@ public class BatchJobRound {
         return switch (type) {
             case INVOKE_SERVICE -> REASON_SERVICE_NOT_FOUND.equals(e.code()) ? REASON_SERVICE_NOT_FOUND
                     : REASON_INVALID_PARAMS;
-            case SET_DESIRED, ROTATE_SECRET -> e.code() != null && e.code().length() <= BatchResultTracker.MAX_REASON
-                    ? e.code() : REASON_INVALID_VALUE;
+            case SET_DESIRED, ROTATE_SECRET, UPGRADE_FIRMWARE -> e.code() != null
+                    && e.code().length() <= BatchResultTracker.MAX_REASON ? e.code() : REASON_INVALID_VALUE;
         };
     }
 
@@ -670,9 +722,15 @@ public class BatchJobRound {
                     yield true;
                 }
                 case ROTATE_SECRET -> rotate(job, owner, item, ctx);
+                case UPGRADE_FIRMWARE -> upgrade(job, owner, item, ctx);
             };
         } catch (ApiException e) {
             AuthorizationContext.clear();
+            if (REASON_PACKAGE_NOT_FOUND.equals(e.code())) {
+                // 固件包在预检与调用之间被删除：不算这台设备的结果，退回待执行，下一轮任务级检查暂停任务
+                retryLater(job, owner, item, null, null);
+                return false;
+            }
             Verdict v = rejectedByCall(job.getType(), e);
             finishRunning(job, owner, item, v);
             return false;
@@ -725,6 +783,40 @@ public class BatchJobRound {
         return true;
     }
 
+    /**
+     * 调用单台升级发起（spec 5）；返回是否消耗令牌。ISSUED 记升级 id 为 ref_id（耗令牌）；OFFLINE 推后 retry-offline（退还令牌）；
+     * ALREADY_AT_VERSION（预检之后设备刚上报了目标版本）记 SKIPPED(ALREADY_AT_VERSION)（退还令牌）；DISPATCH_FAILED（升级已建但已作废）
+     * 记 FAILED(DISPATCH_FAILED)（耗令牌）。升级有效期取 min(timeoutMinutes, 任务跟踪截止)。
+     */
+    private boolean upgrade(BatchJob job, String owner, BatchJobItem item, BatchContext ctx) {
+        JsonNode payload = job.getPayload();
+        UpgradeOutcome outcome = upgrades.issueForBatch(ctx, item.getDeviceKey(), payload.path("packageId").asLong(),
+                payload.path("timeoutMinutes").asInt(OtaUpgradeService.DEFAULT_TIMEOUT_MINUTES),
+                job.getTrackingUntil().toInstant());
+        AuthorizationContext.clear();
+        log.debug("Batch job {} item {} upgrade issued: {}", job.getId(), item.getDeviceKey(), outcome.kind());
+        return switch (outcome.kind()) {
+            case ISSUED -> {
+                setRef(job, owner, item, outcome.upgradeId(), false);
+                yield true;
+            }
+            case OFFLINE -> {
+                retryLater(job, owner, item, REASON_DEVICE_OFFLINE);
+                yield false;
+            }
+            case ALREADY_AT_VERSION -> {
+                finishRunning(job, owner, item,
+                        new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_ALREADY_AT_VERSION));
+                yield false;
+            }
+            case DISPATCH_FAILED -> {
+                finishRunning(job, owner, item,
+                        new Verdict(BatchItemState.FAILED, BatchJobItem.REASON_DISPATCH_FAILED));
+                yield true;
+            }
+        };
+    }
+
     private void setDesired(BatchJob job, String owner, BatchJobItem item, BatchContext ctx) {
         ShadowBatchOutcome outcome = shadows.patchDesiredForBatch(ctx, item.getDeviceKey(), job.getPayload().get("desired"));
         AuthorizationContext.clear();
@@ -751,7 +843,7 @@ public class BatchJobRound {
         }
         return switch (type) {
             case INVOKE_SERVICE -> new Verdict(BatchItemState.FAILED, REASON_INVALID_PARAMS);
-            case SET_DESIRED, ROTATE_SECRET -> new Verdict(BatchItemState.FAILED,
+            case SET_DESIRED, ROTATE_SECRET, UPGRADE_FIRMWARE -> new Verdict(BatchItemState.FAILED,
                     code != null && code.length() <= BatchResultTracker.MAX_REASON ? code : REASON_INVALID_VALUE);
         };
     }
@@ -768,8 +860,14 @@ public class BatchJobRound {
     }
 
     private void retryLater(BatchJob job, String owner, BatchJobItem item, String reason) {
+        retryLater(job, owner, item, reason, odt(now().plus(props.retryOffline())));
+    }
+
+    /**
+     * RUNNING（无 ref_id）→ PENDING，记重试原因与下次尝试时刻（null = 立即可再试），计数相应调整；以租约为条件。
+     */
+    private void retryLater(BatchJob job, String owner, BatchJobItem item, String reason, OffsetDateTime next) {
         OffsetDateTime at = odt(now());
-        OffsetDateTime next = odt(now().plus(props.retryOffline()));
         tx.execute(status -> {
             if (jobs.guard(job.getId(), owner, at) != 1) {
                 throw new BatchLeaseLostException(job.getId());

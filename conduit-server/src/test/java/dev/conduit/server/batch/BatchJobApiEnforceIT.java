@@ -270,6 +270,28 @@ class BatchJobApiEnforceIT extends IntegrationTestBase {
     }
 
     @Test
+    void operatorCannotCreateUpgradeJob() throws Exception {
+        long pkg = jdbc.queryForObject("insert into ota_package (tenant_id, product_id, version, file_name, size_bytes, "
+                + "sha256, created_by_name) select tenant_id, id, '2.0.0', 'fw.bin', 3, repeat('a', 64), '测试员' "
+                + "from product where product_key = ? returning id", Long.class, productKey);
+        String body = """
+                {"name":"升级 2.0.0","type":"UPGRADE_FIRMWARE","productKey":"%s","target":{"projectId":%d},
+                 "payload":{"packageId":%d}}
+                """.formatted(productKey, paId, pkg);
+        // OPERATOR 有 device.command 但没有 batch.manage：创建 403
+        String operator = projectRole("OPERATOR", pa);
+        mvc.perform(post("/api/v1/batch-jobs").header(HttpHeaders.AUTHORIZATION, operator)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        // 管理员可以创建，视图带目标版本
+        mvc.perform(post("/api/v1/batch-jobs").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.type").value("UPGRADE_FIRMWARE"))
+                .andExpect(jsonPath("$.targetVersion").value("2.0.0"))
+                .andExpect(jsonPath("$.counts.total").value(2));
+    }
+
+    @Test
     void rotatePreviewCountsOnlyDevicesWithSecretRotate() throws Exception {
         for (String role : List.of("CUSTOM_CMD_ONLY", "CUSTOM_ROTATE_ONLY")) {
             String permission = role.equals("CUSTOM_CMD_ONLY") ? "device.command" : "device.secret.rotate";

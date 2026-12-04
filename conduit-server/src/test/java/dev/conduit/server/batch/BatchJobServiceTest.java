@@ -9,6 +9,8 @@ import dev.conduit.server.batch.BatchJobDtos.CreateBatchJobRequest;
 import dev.conduit.server.command.CommandService;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.organization.Asset;
+import dev.conduit.server.ota.OtaPackage;
+import dev.conduit.server.ota.OtaPackageService;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.product.ProductMapper;
 import dev.conduit.server.product.ProductService;
@@ -55,6 +57,8 @@ class BatchJobServiceTest {
     private BatchJobItemMapper items;
     private ShadowService shadows;
     private CommandService commands;
+    private ProductService productService;
+    private OtaPackageService packages;
     private BatchJobService service;
     private final AuthPrincipal admin = new AuthPrincipal(7L, 1L, "ops-admin", "TENANT_ADMIN");
 
@@ -67,9 +71,11 @@ class BatchJobServiceTest {
         commands = mock(CommandService.class);
         TransactionTemplate tx = mock(TransactionTemplate.class);
         when(tx.execute(any())).thenAnswer(inv -> ((TransactionCallback<Object>) inv.getArgument(0)).doInTransaction(null));
-        service = new BatchJobService(jobs, items, mock(BatchTargetResolver.class), mock(ProductService.class),
+        productService = mock(ProductService.class);
+        packages = mock(OtaPackageService.class);
+        service = new BatchJobService(jobs, items, mock(BatchTargetResolver.class), productService,
                 mock(ProductMapper.class), mock(DeviceMapper.class), shadows, commands, mock(PresenceStore.class),
-                mock(TenantMapper.class), tx, JSON, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
+                packages, mock(TenantMapper.class), tx, JSON, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
     }
 
     @AfterEach
@@ -123,8 +129,8 @@ class BatchJobServiceTest {
         when(productService.require("pk1")).thenReturn(product);
         when(resolver.count(any(), any(), anyString())).thenReturn(0);
         BatchJobService svc = new BatchJobService(jobs, items, resolver, productService, mock(ProductMapper.class),
-                mock(DeviceMapper.class), shadows, commands, mock(PresenceStore.class), mock(TenantMapper.class),
-                mock(TransactionTemplate.class), JSON, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
+                mock(DeviceMapper.class), shadows, commands, mock(PresenceStore.class), mock(OtaPackageService.class),
+                mock(TenantMapper.class), mock(TransactionTemplate.class), JSON, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
 
         svc.preview(new BatchJobDtos.PreviewRequest("pk1", null, null));
         verify(resolver).count(any(), any(), eq("device.command"));
@@ -157,6 +163,61 @@ class BatchJobServiceTest {
                 null, null, null, null)).type()).isEqualTo(BatchJobType.ROTATE_SECRET);
     }
 
+    /** 产品 pk1（id 5）下有包 id 11（版本 1.2.0）。 */
+    private void packageOfPk1() {
+        dev.conduit.server.product.Product product = new dev.conduit.server.product.Product();
+        product.setId(5L);
+        product.setProductKey("pk1");
+        when(productService.require("pk1")).thenReturn(product);
+        OtaPackage pkg = new OtaPackage();
+        pkg.setId(11L);
+        pkg.setProductId(5L);
+        pkg.setVersion("1.2.0");
+        when(packages.findForProduct(anyLong(), anyLong())).thenReturn(java.util.Optional.empty());
+        when(packages.findForProduct(5L, 11L)).thenReturn(java.util.Optional.of(pkg));
+    }
+
+    @Test
+    void upgradePayloadRequiresPackageOfSameProduct() throws Exception {
+        packageOfPk1();
+        assertThat(service.normalizePayload(BatchJobType.UPGRADE_FIRMWARE, "pk1",
+                JSON.readTree("{\"packageId\":11,\"timeoutMinutes\":30}")).toString())
+                .isEqualTo("{\"packageId\":11,\"timeoutMinutes\":30}");
+        // 包属于其他产品或不存在：400 PACKAGE_NOT_FOUND
+        assertThatThrownBy(() -> service.normalizePayload(BatchJobType.UPGRADE_FIRMWARE, "pk1",
+                JSON.readTree("{\"packageId\":12}")))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.code()).isEqualTo("PACKAGE_NOT_FOUND");
+                });
+        // 缺包 id、有效期越界：400
+        for (String bad : List.of("{}", "{\"packageId\":11,\"timeoutMinutes\":4}",
+                "{\"packageId\":11,\"timeoutMinutes\":1441}", "{\"packageId\":\"x\"}")) {
+            assertThatThrownBy(() -> service.normalizePayload(BatchJobType.UPGRADE_FIRMWARE, "pk1", JSON.readTree(bad)))
+                    .as(bad)
+                    .isInstanceOfSatisfying(ApiException.class,
+                            e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+    }
+
+    @Test
+    void upgradePayloadRejectsUnknownField() {
+        packageOfPk1();
+        assertThatThrownBy(() -> service.normalizePayload(BatchJobType.UPGRADE_FIRMWARE, "pk1",
+                JSON.readTree("{\"packageId\":11,\"force\":true}")))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.code()).isEqualTo("UNKNOWN_FIELD");
+                });
+    }
+
+    @Test
+    void upgradeTimeoutDefaultsTo60() throws Exception {
+        packageOfPk1();
+        assertThat(service.normalizePayload(BatchJobType.UPGRADE_FIRMWARE, "pk1", JSON.readTree("{\"packageId\":11}"))
+                .toString()).isEqualTo("{\"packageId\":11,\"timeoutMinutes\":60}");
+    }
+
     @Test
     void everyTypeHasTargetPermission() {
         for (BatchJobType type : BatchJobType.values()) {
@@ -165,6 +226,8 @@ class BatchJobServiceTest {
         assertThat(BatchJobType.SET_DESIRED.targetPermission()).isEqualTo("device.command");
         assertThat(BatchJobType.INVOKE_SERVICE.targetPermission()).isEqualTo("device.command");
         assertThat(BatchJobType.ROTATE_SECRET.targetPermission()).isEqualTo("device.secret.rotate");
+        assertThat(BatchJobType.UPGRADE_FIRMWARE.targetPermission()).isEqualTo("device.command");
+        assertThat(BatchJobType.UPGRADE_FIRMWARE.needsOnlineCheck()).isTrue();
         assertThat(BatchJobType.SET_DESIRED.needsOnlineCheck()).isFalse();
         assertThat(BatchJobType.INVOKE_SERVICE.needsOnlineCheck()).isTrue();
         assertThat(BatchJobType.ROTATE_SECRET.needsOnlineCheck()).isTrue();

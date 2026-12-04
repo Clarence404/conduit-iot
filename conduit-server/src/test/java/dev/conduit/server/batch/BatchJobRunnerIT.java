@@ -69,6 +69,12 @@ class BatchJobRunnerIT extends BatchExecutionSupport {
     dev.conduit.server.credential.CredentialRotationService rotationService;
 
     @Autowired
+    dev.conduit.server.ota.OtaUpgradeService upgradeService;
+
+    @Autowired
+    dev.conduit.server.ota.OtaPackageService packageService;
+
+    @Autowired
     Clock clock;
 
     @Autowired
@@ -110,8 +116,8 @@ class BatchJobRunnerIT extends BatchExecutionSupport {
 
     /** 与 Spring 中的轮次相同，只是 A1 / A2 换成给定实例（用于让某个执行者的调用停住）。 */
     private BatchJobRound roundWith(CommandService commands, ShadowService shadows) {
-        return new BatchJobRound(jobMapper, itemMapper, deviceMapper, commands, shadows, rotationService, presence,
-                identity, tracker, recovery, tx, clock, props);
+        return new BatchJobRound(jobMapper, itemMapper, deviceMapper, commands, shadows, rotationService, upgradeService,
+                packageService, presence, identity, tracker, recovery, tx, clock, props);
     }
 
     /** 反复认领直到持有给定任务（共享库里可能有更早的任务排在前面）。 */
@@ -313,6 +319,84 @@ class BatchJobRunnerIT extends BatchExecutionSupport {
         // 没有第二次发起
         assertThat(rotationsOf(rotate)).hasSize(1);
         assertCountsConsistent(rotate);
+
+        // UPGRADE_FIRMWARE：升级已建（带本任务 batch_job_id），设备记录还没有 ref_id
+        long upSite = newSite("升级补回站");
+        String uk = device(upSite, "up-1");
+        online(uk);
+        long pkg = otaPackage("9.9.9");
+        long upgrade = ((Number) com.jayway.jsonpath.JsonPath.read(createAt(admin, upSite, "UPGRADE_FIRMWARE",
+                        "{\"packageId\":" + pkg + "}", null)
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isCreated())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8), "$.id")).longValue();
+        strandItem(upgrade, 1);
+        var issuedUpgrade = TenantContext.callAs(tenant, () -> upgradeService.issueForBatch(
+                new BatchContext(upgrade, adminPrincipal()), uk, pkg, 60,
+                java.time.Instant.now().plus(java.time.Duration.ofHours(1))));
+        assertThat(issuedUpgrade.kind()).isEqualTo(dev.conduit.server.ota.UpgradeOutcome.Kind.ISSUED);
+
+        drive(r, "upgrade ref recovered", () -> item(upgrade, uk).get("ref_id") != null);
+        assertThat(item(upgrade, uk).get("ref_id")).isEqualTo(issuedUpgrade.upgradeId());
+        sim.ota.add(uk); // 补回之后才让设备响应，确保补回的是发起时的升级
+        drive(r, "upgrade completed", () -> "COMPLETED".equals(state(upgrade)) && count(upgrade, "running_count") == 0);
+        assertThat(item(upgrade, uk).get("state")).isEqualTo("SUCCEEDED");
+        // 没有第二次发起
+        assertThat(upgradesOf(upgrade)).hasSize(1);
+        assertCountsConsistent(upgrade);
+    }
+
+    @Test
+    void twoRunnersUpgradeEachDeviceOnce() throws Exception {
+        List<String> keys = devices(20, "u", true);
+        sim.ota.addAll(keys);
+        long id = createJob(admin, "UPGRADE_FIRMWARE", "{\"packageId\":" + otaPackage("2.0.0") + "}", "\"rate\":100");
+        BatchJobRunner a = runner("a");
+        BatchJobRunner b = runner("b");
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            AtomicBoolean expired = new AtomicBoolean();
+            // 执行到一半时让租约过期一次：持有者在下一次写入时发现失去租约，另一个执行者接手
+            Runnable expireHalfway = () -> {
+                if (count(id, "pending_count") < 12 && expired.compareAndSet(false, true)) {
+                    expireLease(id);
+                }
+            };
+            List<CompletableFuture<Void>> loops = List.of(a, b).stream().map(r -> CompletableFuture.runAsync(() -> {
+                try {
+                    start.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(40);
+                while (System.nanoTime() < deadline && !"COMPLETED".equals(state(id))) {
+                    r.pollOnce();
+                    r.heartbeatOnce();
+                    r.roundOnce();
+                    expireHalfway.run();
+                    try {
+                        Thread.sleep(20);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }, pool)).toList();
+            start.countDown();
+            CompletableFuture.allOf(loops.toArray(CompletableFuture[]::new)).get(60, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(state(id)).isEqualTo("COMPLETED");
+        assertThat(count(id, "succeeded_count")).isEqualTo(20);
+        // 每台设备恰好一次发起
+        for (String k : keys) {
+            assertThat(upgradesOf(id).stream().filter(x -> k.equals(x.get("device_key"))).count()).as(k).isEqualTo(1);
+        }
+        assertCountsConsistent(id);
     }
 
     @Test

@@ -72,26 +72,35 @@ public interface BatchJobItemMapper extends BaseMapper<BatchJobItem> {
 
     /**
      * 需要推进结果的设备（按 id 游标分页，到头回绕）：RUNNING 且已有 ref_id；{@code rewritable} 为 true 时另含
-     * 可被改写的 UNKNOWN（带 ref_id、不是跟踪期收口产生的 NO_RESULT）。
+     * 可被改写的 UNKNOWN（带 ref_id、不是跟踪期收口产生的 NO_RESULT；{@code onlyReason} 非空时原因还须等于它，
+     * 见 {@link BatchJobType#rewritableUnknownReason()}）。
      */
     @Select("""
             select * from batch_job_item
              where job_id = #{jobId} and id > #{afterId} and ref_id is not null
-               and (state = 'RUNNING' or (#{rewritable} = true and state = 'UNKNOWN' and reason is distinct from 'NO_RESULT'))
+               and (state = 'RUNNING' or (#{rewritable} = true and state = 'UNKNOWN' and reason is distinct from 'NO_RESULT'
+                    and (cast(#{onlyReason,jdbcType=VARCHAR} as varchar) is null
+                         or reason = cast(#{onlyReason,jdbcType=VARCHAR} as varchar))))
              order by id
              limit #{limit}
             """)
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
     List<BatchJobItem> selectTracked(@Param("jobId") long jobId, @Param("afterId") long afterId,
-                                     @Param("rewritable") boolean rewritable, @Param("limit") int limit);
+                                     @Param("rewritable") boolean rewritable, @Param("onlyReason") String onlyReason,
+                                     @Param("limit") int limit);
 
-    /** 可被改写的 UNKNOWN 设备数（INVOKE_SERVICE 跟踪期内决定是否继续持有任务）。 */
+    /**
+     * 可被改写的 UNKNOWN 设备数（INVOKE_SERVICE、UPGRADE_FIRMWARE 跟踪期内决定是否继续持有任务）。
+     * {@code onlyReason} 同 {@link #selectTracked}。
+     */
     @Select("""
             select count(*) from batch_job_item
              where job_id = #{jobId} and state = 'UNKNOWN' and ref_id is not null and reason is distinct from 'NO_RESULT'
+               and (cast(#{onlyReason,jdbcType=VARCHAR} as varchar) is null
+                    or reason = cast(#{onlyReason,jdbcType=VARCHAR} as varchar))
             """)
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
-    int countRewritable(@Param("jobId") long jobId);
+    int countRewritable(@Param("jobId") long jobId, @Param("onlyReason") String onlyReason);
 
     /** 认领后、回写 ref_id 前疑似宕机的设备：RUNNING、无 ref_id、started_at 早于 before（spec 5.3）。 */
     @Select("""
@@ -117,7 +126,7 @@ public interface BatchJobItemMapper extends BaseMapper<BatchJobItem> {
             """)
     int claim(@Param("id") long id, @Param("now") OffsetDateTime now);
 
-    /** 回写 ref_id（指令 id 或影子版本）与是否「等上线」；仅 RUNNING 且尚无 ref_id 时生效。 */
+    /** 回写 ref_id（指令 id、影子版本、轮换 id 或升级 id）与是否「等上线」；仅 RUNNING 且尚无 ref_id 时生效。 */
     @Update("""
             update batch_job_item set ref_id = #{refId}, waiting_online = #{waitingOnline}
              where id = #{id} and state = 'RUNNING' and ref_id is null

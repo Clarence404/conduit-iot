@@ -10,6 +10,10 @@ import dev.conduit.server.credential.CredentialRotationService;
 import dev.conduit.server.credential.RotationOutcome;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.ota.OtaPackage;
+import dev.conduit.server.ota.OtaPackageService;
+import dev.conduit.server.ota.OtaUpgradeService;
+import dev.conduit.server.ota.UpgradeOutcome;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.shadow.ShadowService;
@@ -37,6 +41,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -61,6 +66,8 @@ class BatchJobRoundTest {
     private CommandService commands;
     private PresenceStore presence;
     private CredentialRotationService rotations;
+    private OtaUpgradeService upgrades;
+    private OtaPackageService packages;
     private BatchJobRound round;
     private BatchJob current;
 
@@ -77,8 +84,15 @@ class BatchJobRoundTest {
         commands = mock(CommandService.class);
         presence = mock(PresenceStore.class);
         rotations = mock(CredentialRotationService.class);
-        round = new BatchJobRound(jobs, items, devices, commands, mock(ShadowService.class), rotations, presence,
-                identity, tracker, mock(BatchRecovery.class), tx, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
+        upgrades = mock(OtaUpgradeService.class);
+        packages = mock(OtaPackageService.class);
+        OtaPackage pkg = new OtaPackage();
+        pkg.setId(11L);
+        pkg.setProductId(5L);
+        pkg.setVersion("1.2.0");
+        when(packages.findForProduct(5L, 11L)).thenReturn(java.util.Optional.of(pkg));
+        round = new BatchJobRound(jobs, items, devices, commands, mock(ShadowService.class), rotations, upgrades,
+                packages, presence, identity, tracker, mock(BatchRecovery.class), tx, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
         when(jobs.selectById(anyLong())).thenAnswer(inv -> current);
         when(jobs.guard(anyLong(), anyString(), any())).thenReturn(1);
         when(identity.check(any())).thenReturn(new BatchRunIdentity.Result(new AuthPrincipal(7L, 1L, "ops", "TENANT_ADMIN"),
@@ -466,9 +480,13 @@ class BatchJobRoundTest {
         for (BatchJobType type : BatchJobType.values()) {
             current = job();
             current.setType(type);
-            current.setPayload(type == BatchJobType.INVOKE_SERVICE
-                    ? new ObjectMapper().createObjectNode().put("service", "selfTest")
-                    : new ObjectMapper().createObjectNode());
+            current.setProductId(5L);
+            current.setPayload(switch (type) {
+                case INVOKE_SERVICE -> new ObjectMapper().createObjectNode().put("service", "selfTest");
+                case UPGRADE_FIRMWARE -> new ObjectMapper().createObjectNode().put("packageId", 11)
+                        .put("timeoutMinutes", 60);
+                case SET_DESIRED, ROTATE_SECRET -> new ObjectMapper().createObjectNode();
+            });
             List<BatchJobItem> due = dueItems(1);
             Device retired = new Device();
             retired.setId(101L);
@@ -539,6 +557,104 @@ class BatchJobRoundTest {
         verify(items).transition(eq(3L), eq("RUNNING"), eq("SKIPPED"), eq("DEVICE_RETIRED"), any(), any());
         // 离线退还；DISPATCH_FAILED 耗令牌；被拒（409）退还：只有 1 个令牌被消耗
         assertThat(limiter.acquire(9L, 100, NOW.toEpochMilli())).isEqualTo(9);
+    }
+
+    private static BatchJob upgradeJob(long packageId) {
+        BatchJob j = job();
+        j.setType(BatchJobType.UPGRADE_FIRMWARE);
+        j.setProductId(5L);
+        j.setPayload(new ObjectMapper().createObjectNode().put("packageId", packageId).put("timeoutMinutes", 30));
+        return j;
+    }
+
+    @Test
+    void alreadyAtVersionSkipped() {
+        current = upgradeJob(11L);
+        List<BatchJobItem> due = dueItems(2);
+        Device atTarget = new Device();
+        atTarget.setId(101L);
+        atTarget.setDeviceKey("k1");
+        atTarget.setStatus(Device.ENABLED);
+        atTarget.setFirmwareVersion("1.2.0");
+        Device older = new Device();
+        older.setId(102L);
+        older.setDeviceKey("k2");
+        older.setStatus(Device.ENABLED);
+        older.setFirmwareVersion("1.1.0");
+        when(devices.selectBatchIds(any())).thenReturn(List.of(atTarget, older));
+        when(presence.getAll(any())).thenReturn(Map.of("k1", on(), "k2", on()));
+        when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        when(upgrades.issueForBatch(any(), eq("k2"), eq(11L), eq(30), any()))
+                .thenReturn(new UpgradeOutcome(UpgradeOutcome.Kind.ISSUED, "u-2"));
+        BatchRateLimiter limiter = limiter(10);
+
+        round.run(9L, 1L, "me", limiter);
+
+        // 已是目标版本：预检 SKIPPED，不认领、不调用
+        verify(items).transition(eq(due.getFirst().getId()), eq("PENDING"), eq("SKIPPED"), eq("ALREADY_AT_VERSION"),
+                any(), any());
+        verify(items, never()).claim(eq(1L), any());
+        verify(upgrades, never()).issueForBatch(any(), eq("k1"), anyLong(), anyInt(), any());
+        // 升级有效期上限为任务跟踪截止
+        verify(upgrades).issueForBatch(any(), eq("k2"), eq(11L), eq(30), eq(current.getTrackingUntil().toInstant()));
+        verify(items).setRef(2L, "u-2", false);
+        assertThat(limiter.acquire(9L, 100, NOW.toEpochMilli())).isEqualTo(9);
+    }
+
+    @Test
+    void deletedPackagePausesJob() {
+        current = upgradeJob(12L); // 包 12 不存在（已删除）
+        dueItems(2);
+        when(jobs.pauseByOwner(anyLong(), anyString(), anyString(), any())).thenReturn(1);
+
+        round.run(9L, 1L, "me", limiter(10));
+
+        verify(jobs).pauseByOwner(eq(9L), eq("me"), eq("PACKAGE_DELETED"), any());
+        verify(items, never()).selectDue(anyLong(), any(), anyInt());
+        verify(items, never()).claim(anyLong(), any());
+        verify(upgrades, never()).issueForBatch(any(), anyString(), anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void upgradeOutcomesMapToItemStatesAndTokens() {
+        current = upgradeJob(11L);
+        dueItems(4);
+        when(presence.getAll(any())).thenReturn(Map.of("k1", on(), "k2", on(), "k3", on(), "k4", on()));
+        when(upgrades.issueForBatch(any(), eq("k1"), anyLong(), anyInt(), any()))
+                .thenReturn(new UpgradeOutcome(UpgradeOutcome.Kind.OFFLINE, null));
+        when(upgrades.issueForBatch(any(), eq("k2"), anyLong(), anyInt(), any()))
+                .thenReturn(new UpgradeOutcome(UpgradeOutcome.Kind.ALREADY_AT_VERSION, null));
+        when(upgrades.issueForBatch(any(), eq("k3"), anyLong(), anyInt(), any()))
+                .thenReturn(new UpgradeOutcome(UpgradeOutcome.Kind.DISPATCH_FAILED, "u-3"));
+        // 包在预检与调用之间被删除：退回待执行（下一轮暂停任务），不记终态
+        when(upgrades.issueForBatch(any(), eq("k4"), anyLong(), anyInt(), any()))
+                .thenThrow(new ApiException(HttpStatus.NOT_FOUND, "固件包不存在", "PACKAGE_NOT_FOUND"));
+        when(items.backToPending(anyLong(), any(), any())).thenReturn(1);
+        when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        BatchRateLimiter limiter = limiter(10);
+
+        round.run(9L, 1L, "me", limiter);
+
+        verify(items).backToPending(eq(1L), eq("DEVICE_OFFLINE"), any());
+        verify(items).transition(eq(2L), eq("RUNNING"), eq("SKIPPED"), eq("ALREADY_AT_VERSION"), any(), any());
+        verify(items).transition(eq(3L), eq("RUNNING"), eq("FAILED"), eq("DISPATCH_FAILED"), any(), any());
+        verify(items).backToPending(eq(4L), isNull(), isNull());
+        // 只有 DISPATCH_FAILED 消耗令牌
+        assertThat(limiter.acquire(9L, 100, NOW.toEpochMilli())).isEqualTo(9);
+    }
+
+    @Test
+    void terminalUpgradeJobKeptWhileTimedOutUnknownRewritable() {
+        current = upgradeJob(11L);
+        current.setState(BatchJobState.COMPLETED);
+        current.setPendingCount(0);
+        current.setRunningCount(0);
+        current.setUnknownCount(1);
+        when(items.countRewritable(9L, "TIMED_OUT")).thenReturn(1);
+        assertThat(round.run(9L, 1L, "me", limiter(10)).disposition()).isEqualTo(BatchJobRound.Disposition.KEEP);
+
+        when(items.countRewritable(9L, "TIMED_OUT")).thenReturn(0);
+        assertThat(round.run(9L, 1L, "me", limiter(10)).disposition()).isEqualTo(BatchJobRound.Disposition.RELEASED);
     }
 
     @Test

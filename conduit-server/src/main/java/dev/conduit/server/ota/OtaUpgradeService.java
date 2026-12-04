@@ -71,10 +71,10 @@ public class OtaUpgradeService {
     static final String DOWNLOAD_PATH = "/api/v1/ota/download/";
     /** 下行条目的 MQTT 消息过期时长；升级本身的有效期另见 expires_at。 */
     static final Duration ENTRY_TTL = Duration.ofSeconds(60);
-    /** 有效期（分钟）缺省值与范围。 */
-    static final int DEFAULT_TIMEOUT_MINUTES = 60;
-    static final int MIN_TIMEOUT_MINUTES = 5;
-    static final int MAX_TIMEOUT_MINUTES = 1440;
+    /** 有效期（分钟）缺省值与范围（批量升级的载荷校验共用）。 */
+    public static final int DEFAULT_TIMEOUT_MINUTES = 60;
+    public static final int MIN_TIMEOUT_MINUTES = 5;
+    public static final int MAX_TIMEOUT_MINUTES = 1440;
     /** 令牌随机字节数。 */
     static final int TOKEN_BYTES = 32;
 

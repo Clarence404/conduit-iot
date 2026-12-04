@@ -5,6 +5,7 @@ import dev.conduit.server.auth.Roles;
 import dev.conduit.server.credential.CredentialRotationService;
 import dev.conduit.server.credential.CredentialRotationSweeper;
 import dev.conduit.server.device.DeviceIdentityCache;
+import dev.conduit.server.ota.OtaUpgradeSweeper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,13 +23,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 批量任务执行器端到端（shadow 授权模式，V0.4-A3 spec 4、5、7）：真实 PostgreSQL + Redis，执行器在后台线程中运行
  * （本类显式打开 {@code conduit.batch.executor.enabled}，并缩短认领、轮次、心跳与离线重试间隔），
- * 设备由 {@link DeviceSim} 经真实 A1 / A2 状态改写路径回执 / 确认。
+ * 设备由 {@link DeviceSim} 经真实 A1 / A2 状态改写路径回执 / 确认，轮换与固件升级经上行总线确认 / 上报。
  * <p>每个场景结束都断言任务计数与设备记录一致（{@link #assertCountsConsistent}）。
  * <p>{@code @DirtiesContext}：本类的上下文带着运行中的执行器，测试结束即关闭，不能被后续测试类复用（它们断言任务保持 RUNNING / PENDING）。
  */
@@ -47,6 +49,9 @@ class BatchJobExecutionIT extends BatchExecutionSupport {
 
     @Autowired
     CredentialRotationSweeper sweeper;
+
+    @Autowired
+    OtaUpgradeSweeper otaSweeper;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -499,6 +504,179 @@ class BatchJobExecutionIT extends BatchExecutionSupport {
         Map<String, Object> rotation = rotationsOf(id).getFirst();
         assertThat(rotation.get("state")).isEqualTo("CANCELLED");
         assertThat(rotation.get("reason")).isEqualTo("DISPATCH_FAILED");
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void upgradeHappyPath() throws Exception {
+        List<String> keys = devices(5, "u", true);
+        sim.ota.addAll(keys);
+        long pkg = otaPackage("1.2.0");
+        long id = upgradeJob(pkg, "\"rate\":100");
+
+        // 设备经总线报进度、再以目标版本 inform：升级 SUCCEEDED，执行记录 SUCCEEDED
+        waitUntil("job completed", Duration.ofSeconds(60), () -> "COMPLETED".equals(state(id)));
+        assertThat(count(id, "succeeded_count")).isEqualTo(5);
+        assertThat(upgradesOf(id)).hasSize(5).allSatisfy(u -> {
+            assertThat(u.get("state")).isEqualTo("SUCCEEDED");
+            assertThat(u.get("target_version")).isEqualTo("1.2.0");
+            assertThat((String) u.get("created_by_name")).isEqualTo(adminName + "（批量 #" + id + "）");
+        });
+        for (String k : keys) {
+            Map<String, Object> it = item(id, k);
+            assertThat(it.get("state")).isEqualTo("SUCCEEDED");
+            assertThat((String) it.get("ref_id")).startsWith("u-");
+            assertThat(jdbc.queryForObject("select firmware_version from device where device_key = ?", String.class, k))
+                    .isEqualTo("1.2.0");
+        }
+        // 任务视图带目标版本，载荷规范化后含缺省有效期
+        String body = mvc.perform(get("/api/v1/batch-jobs/{id}", id).header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat((String) JsonPath.read(body, "$.targetVersion")).isEqualTo("1.2.0");
+        assertThat(((Number) JsonPath.read(body, "$.payload.timeoutMinutes")).intValue()).isEqualTo(60);
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void upgradeOfflineDeferredWithoutToken() throws Exception {
+        List<String> keys = devices(3, "u", true);
+        sim.ota.addAll(keys);
+        String late = keys.get(1);
+        offline(late);
+        long id = upgradeJob(otaPackage("1.2.0"), "\"rate\":100");
+
+        waitUntil("online devices done", Duration.ofSeconds(60), () -> items(id, "SUCCEEDED") == 2);
+        Map<String, Object> waiting = item(id, late);
+        assertThat(waiting.get("state")).isEqualTo("PENDING");
+        assertThat(waiting.get("reason")).isEqualTo("DEVICE_OFFLINE");
+        assertThat(upgradesOf(id)).noneMatch(u -> late.equals(u.get("device_key")));
+        assertThat(state(id)).isEqualTo("RUNNING");
+        assertCountsConsistent(id);
+
+        online(late);
+        waitUntil("job completed", Duration.ofSeconds(60), () -> "COMPLETED".equals(state(id)));
+        assertThat(item(id, late).get("state")).isEqualTo("SUCCEEDED");
+        // 离线检查不认领：只有上线后那一次真正的发起计入尝试次数
+        assertThat(((Number) item(id, late).get("attempts")).intValue()).isEqualTo(1);
+        assertThat(upgradesOf(id)).hasSize(3);
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void upgradeAlreadyAtVersionSkipped() throws Exception {
+        List<String> keys = devices(2, "u", true);
+        sim.ota.addAll(keys);
+        jdbc.update("update device set firmware_version = '1.2.0' where device_key = ?", keys.get(0));
+        long id = upgradeJob(otaPackage("1.2.0"), "\"rate\":100");
+
+        waitUntil("job completed", Duration.ofSeconds(60), () -> "COMPLETED".equals(state(id)));
+        assertThat(item(id, keys.get(0))).containsEntry("state", "SKIPPED").containsEntry("reason", "ALREADY_AT_VERSION");
+        assertThat(item(id, keys.get(1)).get("state")).isEqualTo("SUCCEEDED");
+        assertThat(upgradesOf(id)).hasSize(1);
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void deviceFailureCountsAndPausesOnThreshold() throws Exception {
+        List<String> keys = devices(30, "u", true);
+        sim.ota.addAll(keys);
+        keys.forEach(k -> sim.otaFail.put(k, 7));
+        long id = upgradeJob(otaPackage("1.2.0"), "\"rate\":5,\"maxInFlight\":5");
+
+        waitUntil("threshold pause", Duration.ofSeconds(60), () -> "PAUSED".equals(state(id)));
+        assertThat(job(id).get("pause_reason")).isEqualTo("THRESHOLD");
+        assertThat(count(id, "failed_count")).isGreaterThanOrEqualTo(10);
+        assertThat(count(id, "pending_count")).isPositive();
+        waitUntil("in-flight drained", Duration.ofSeconds(30), () -> count(id, "running_count") == 0);
+        assertThat(jdbc.queryForList("select distinct reason from batch_job_item where job_id = ? and state = 'FAILED'",
+                String.class, id)).containsExactly("DEVICE_FAILED");
+        assertThat(jdbc.queryForList("select distinct detail from batch_job_item where job_id = ? and state = 'FAILED'",
+                String.class, id)).containsExactly("code=7: 安装失败");
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void noAckCountsAsFailure() throws Exception {
+        devices(3, "u", true); // 不响应升级
+        long id = upgradeJob(otaPackage("1.2.0"), "\"rate\":100");
+        waitUntil("upgrades issued", Duration.ofSeconds(60), () -> count(id, "running_count") == 3);
+
+        // 确认超时：把通知时间拨到 1 小时前，由清扫记为 TIMED_OUT(NO_ACK)
+        jdbc.update("update device_ota_upgrade set notified_at = now() - interval '1 hour' where batch_job_id = ?", id);
+        ReflectionTestUtils.invokeMethod(otaSweeper, "runOnce");
+
+        waitUntil("job completed", Duration.ofSeconds(60), () -> "COMPLETED".equals(state(id)));
+        assertThat(count(id, "failed_count")).isEqualTo(3);
+        assertThat(jdbc.queryForList("select distinct reason from batch_job_item where job_id = ?", String.class, id))
+                .containsExactly("NO_ACK");
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void timedOutUpgradeRewrittenToSuccess() throws Exception {
+        List<String> keys = devices(1, "u", true);
+        String k = keys.getFirst();
+        sim.ota.add(k);
+        sim.otaStall.add(k); // 只报进度，不 inform
+        long id = upgradeJob(otaPackage("1.2.0"), "\"rate\":100");
+        waitUntil("upgrade in progress", Duration.ofSeconds(60),
+                () -> upgradesOf(id).size() == 1 && "IN_PROGRESS".equals(upgradesOf(id).getFirst().get("state")));
+
+        // 有效期已过：清扫记 TIMED_OUT(NO_RESULT)，执行记录 UNKNOWN(TIMED_OUT)，任务完成
+        jdbc.update("update device_ota_upgrade set expires_at = now() - interval '1 second' where batch_job_id = ?", id);
+        ReflectionTestUtils.invokeMethod(otaSweeper, "runOnce");
+        waitUntil("job completed", Duration.ofSeconds(60), () -> "COMPLETED".equals(state(id)));
+        assertThat(item(id, k)).containsEntry("state", "UNKNOWN").containsEntry("reason", "TIMED_OUT");
+
+        // 设备之后以目标版本 inform：升级改写为成功，跟踪期内执行记录同步改写
+        sim.publishOta(k, "{\"method\":\"inform\",\"version\":\"1.2.0\"}");
+        waitUntil("rewritten", Duration.ofSeconds(60), () -> "SUCCEEDED".equals(item(id, k).get("state")));
+        Map<String, Object> u = upgradesOf(id).getFirst();
+        assertThat(u.get("state")).isEqualTo("SUCCEEDED");
+        assertThat(u.get("late_result")).isEqualTo(true);
+        assertThat(count(id, "unknown_count")).isZero();
+        assertThat(count(id, "succeeded_count")).isEqualTo(1);
+        assertCountsConsistent(id);
+    }
+
+    @Test
+    void upgradeExpiryCappedByTracking() throws Exception {
+        devices(1, "u", true); // 不响应
+        long id = createJob(admin, "UPGRADE_FIRMWARE",
+                "{\"packageId\":" + otaPackage("1.2.0") + ",\"timeoutMinutes\":1440}", "\"deadlineHours\":1");
+        waitUntil("upgrade issued", Duration.ofSeconds(60), () -> upgradesOf(id).size() == 1);
+
+        // 升级有效期（1440 分钟）被任务跟踪截止（截止 1 小时 + 宽限 10 分钟）截短
+        long expires = ((java.sql.Timestamp) upgradesOf(id).getFirst().get("expires_at")).getTime();
+        long tracking = ((java.sql.Timestamp) job(id).get("tracking_until")).getTime();
+        assertThat(Math.abs(expires - tracking)).isLessThan(2000);
+    }
+
+    @Test
+    void resumeAfterPackageDeletedPausesAgain() throws Exception {
+        List<String> keys = devices(2, "u", false); // 离线：留在待执行
+        sim.ota.addAll(keys);
+        long pkg = otaPackage("1.2.0");
+        long id = upgradeJob(pkg, "\"rate\":100");
+        waitUntil("offline deferred", Duration.ofSeconds(60),
+                () -> "DEVICE_OFFLINE".equals(item(id, keys.getFirst()).get("reason")));
+
+        // 包被删除（没有进行中的升级引用它）：下一轮暂停，原因 PACKAGE_DELETED，视图目标版本为 null
+        jdbc.update("delete from ota_package where id = ?", pkg);
+        waitUntil("package pause", Duration.ofSeconds(30), () -> "PAUSED".equals(state(id)));
+        assertThat(job(id).get("pause_reason")).isEqualTo("PACKAGE_DELETED");
+        String body = mvc.perform(get("/api/v1/batch-jobs/{id}", id).header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat((Object) JsonPath.read(body, "$.targetVersion")).isNull();
+
+        // 继续：包仍不存在，立即再暂停；设备上线也不会被发起
+        keys.forEach(this::online);
+        control(admin, id, "resume");
+        waitUntil("paused again", Duration.ofSeconds(30),
+                () -> "PAUSED".equals(state(id)) && job(id).get("resumed_at") != null);
+        assertThat(job(id).get("pause_reason")).isEqualTo("PACKAGE_DELETED");
+        assertThat(upgradesOf(id)).isEmpty();
+        assertThat(count(id, "pending_count")).isEqualTo(2);
         assertCountsConsistent(id);
     }
 }

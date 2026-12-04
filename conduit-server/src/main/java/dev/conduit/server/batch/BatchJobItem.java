@@ -10,7 +10,7 @@ import java.time.OffsetDateTime;
 /**
  * 设备执行记录（表 batch_job_item，带 tenant_id）：任务的每台目标设备一行（V0.4-A3 spec 4.2）。
  * 设备被删除时记录保留：外键只置空 {@code deviceId}，{@code deviceKey} 留作展示。
- * {@code refId} 为指令 id（INVOKE_SERVICE）、影子版本（SET_DESIRED）或轮换 id（ROTATE_SECRET）。
+ * {@code refId} 为指令 id（INVOKE_SERVICE）、影子版本（SET_DESIRED）、轮换 id（ROTATE_SECRET）或升级 id（UPGRADE_FIRMWARE）。
  */
 @Data
 @TableName("batch_job_item")
@@ -20,7 +20,7 @@ public class BatchJobItem {
     public static final String REASON_CANCELLED = "CANCELLED";
     /** 原因码：任务到期时尚未开始。 */
     public static final String REASON_DEADLINE = "DEADLINE";
-    /** 原因码：需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET）直到截止时间设备仍不在线。 */
+    /** 原因码：需在线检查的类型（INVOKE_SERVICE、ROTATE_SECRET、UPGRADE_FIRMWARE）直到截止时间设备仍不在线。 */
     public static final String REASON_OFFLINE_UNTIL_DEADLINE = "OFFLINE_UNTIL_DEADLINE";
     /** 原因码：设备已被删除。 */
     public static final String REASON_DEVICE_DELETED = "DEVICE_DELETED";
@@ -28,8 +28,10 @@ public class BatchJobItem {
     public static final String REASON_PERMISSION_REVOKED = "PERMISSION_REVOKED";
     /** 原因码：设备已退役（V0.4-B）。 */
     public static final String REASON_DEVICE_RETIRED = "DEVICE_RETIRED";
-    /** 原因码：ROTATE_SECRET 发起后清缓存或写下行流失败，本次轮换已作废。 */
+    /** 原因码：ROTATE_SECRET / UPGRADE_FIRMWARE 发起后写下行流（轮换另含清缓存）失败，本次轮换 / 升级已作废。 */
     public static final String REASON_DISPATCH_FAILED = "DISPATCH_FAILED";
+    /** 原因码：UPGRADE_FIRMWARE 设备已上报的固件版本等于目标版本，无需升级（V0.4-C）。 */
+    public static final String REASON_ALREADY_AT_VERSION = "ALREADY_AT_VERSION";
     /** 原因码：设备已停用。 */
     public static final String REASON_DEVICE_DISABLED = "DEVICE_DISABLED";
 

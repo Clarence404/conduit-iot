@@ -71,7 +71,7 @@
 3. 设备用新密钥重连时，鉴权回调锁库复核后把待生效密钥提升为当前密钥，轮换完成、旧密钥失效；未确认或未重连的由清扫记为过期。
 
 **OTA 固件升级**（V0.4-C）
-1. 固件包上传到 server，按 1 MiB 分块存 PostgreSQL；发起升级时插入 NOTIFIED 升级（令牌只存哈希），提交后把带一次性令牌的升级通知写同一下行流（条目种类 OTA）。
+1. 固件包上传到 server，按 1 MiB 分块存 PostgreSQL；发起升级时插入 NOTIFIED 升级（数据库只存令牌哈希），提交后把带一次性令牌的升级通知写同一下行流（条目种类 OTA，条目含明文令牌）。
 2. transport 发布到 `down/ota` 后直接 ack，不写发送报告；设备经 web 入口以 HTTP 调用 server 的下载接口（`Authorization: Bearer` 令牌，支持 Range 续传），server 按块流式读出。
 3. 设备的进度与版本上报 `up/ota` 沿上行链路回到流水线：进度改升级状态，`inform` 的版本等于目标版本即成功；无响应或超期由清扫记为结果未知。
 
@@ -687,26 +687,27 @@
 
 *单台升级*
 - `device` 加 `firmware_version` / `firmware_changed_at`（版本**变化**时才写）；`device_ota_upgrade`（`u-` + ULID，`(tenant_id, device_id)` 组合外键随设备级联删除，`batch_job_id` 可空）：NOTIFIED → IN_PROGRESS → SUCCEEDED，或 FAILED / TIMED_OUT / CANCELLED；部分唯一索引保证每台设备最多一个 NOTIFIED / IN_PROGRESS。原因码 `SUPERSEDED` / `RETIRED` / `DISABLED` / `DISPATCH_FAILED` / `NO_ACK` / `NO_RESULT`，人工取消为 null。保留 90 天。
-- 发起 `POST /api/v1/devices/{deviceKey}/ota-upgrades` `{packageId, timeoutMinutes}`（`device.command`）：范围外 404 → 未配置下载地址 503 `OTA_NOT_CONFIGURED` → 退役 409 → 停用 409 → 离线 409 `DEVICE_OFFLINE` → 包 404 `PACKAGE_NOT_FOUND` → 已是目标版本 409 → 有效期不在 5～1440 分钟（默认 60）400 → 锁设备行、锁包行（`for share`）、把进行中的升级记为 CANCELLED(`SUPERSEDED`) → 32 字节随机令牌（Base64URL 下发，库里只存 SHA-256）、插入 NOTIFIED → 提交后写下行流（种类 OTA）。写流失败同一请求作废为 CANCELLED(`DISPATCH_FAILED`)，503 `OTA_DISPATCH_FAILED`（平台不存令牌明文，不能重发）。
+- 发起 `POST /api/v1/devices/{deviceKey}/ota-upgrades` `{packageId, timeoutMinutes}`（`device.command`）：范围外 404 → 缺包 id 400（字段校验先于状态）→ 未配置下载地址 503 `OTA_NOT_CONFIGURED` → 退役 409 → 停用 409 → 离线 409 `DEVICE_OFFLINE` → 包 404 `PACKAGE_NOT_FOUND` → 已是目标版本 409 → 有效期不在 5～1440 分钟（默认 60）400 → 锁设备行、锁包行（`for share`）、把进行中的升级记为 CANCELLED(`SUPERSEDED`) → 32 字节随机令牌（Base64URL 下发，库里只存 SHA-256）、插入 NOTIFIED → 提交后写下行流（种类 OTA）。写流失败同一请求作废为 CANCELLED(`DISPATCH_FAILED`)，503 `OTA_DISPATCH_FAILED`（数据库只存令牌哈希，平台不能重发同一通知）。
 - 取消 `POST …/{id}/cancel`（`device.command`）只对进行中的升级，否则 409 `UPGRADE_STATE_CONFLICT`；令牌随之失效，**不撤回设备上已开始的安装**。查询 `GET …?page&size`（`device.read`），视图不含令牌。设备视图增加 `firmwareVersion`、`firmwareChangedAt`、`activeUpgrade`，列表按页一次查询。
 - 退役、停用在各自事务内锁设备行后把进行中的升级 CANCELLED(`RETIRED` / `DISABLED`)；重置密钥不影响升级。锁顺序：设备行 → 包行 → 升级行；批量为任务行 → 设备行 → 包行 → 升级行。
 
 *协议与下载*（`down/ota` / `up/ota`）
-- 通知 QoS 1、MQTT 过期 60 秒，字段顺序 `id, version, url, token, size, sha256, sign, signAlg, ts, expiresAt`；`url = download-base-url（去末尾 /）+ /api/v1/ota/download/{id}`。transport 发布后直接 ack，不写发送报告（同 SHADOW / CREDENTIAL）；payload 含令牌，禁止写日志。
-- 下载 `GET /api/v1/ota/download/{id}`（SecurityConfig `permitAll`，不经 JWT 与权限网关）：`Authorization: Bearer <token>`；经 `tenant.system.OtaDownloadMapper` 以 `callAsSystem("ota-download")` 查升级与租户，常量时间比较令牌哈希，令牌错 / 升级非 NOTIFIED·IN_PROGRESS / 已过 `expires_at` / 设备非 ENABLED 一律 404；再在该租户上下文中按块流式写出。单段 Range 206 + `Content-Range`，无 Range 或多段 200 全文件，越界 416；`ETag` 为 `"<sha256>"`。**下载是同步写响应**：每个并发下载占一个 Tomcat 线程（异步请求超时会切断慢速的大文件下载）。
+- 通知 QoS 1、MQTT 过期 60 秒，字段顺序 `id, version, url, token, size, sha256, sign, signAlg, ts, expiresAt`；`url = download-base-url（去末尾 /）+ /api/v1/ota/download/{id}`。transport 发布后直接 ack，不写发送报告（同 SHADOW / CREDENTIAL）；payload 含令牌，禁止写日志。**数据库只存令牌哈希；下行流 `conduit:stream:down` 的条目含明文令牌、保存到被 MAXLEN 修剪为止**，能读 Redis 的人可在升级有效期内下载该固件。
+- 下载 `GET /api/v1/ota/download/{id}`（SecurityConfig `permitAll`，不经 JWT 与权限网关）：`Authorization: Bearer <token>`；经 `tenant.system.OtaDownloadMapper` 以 `callAsSystem("ota-download")` 查升级与租户，常量时间比较令牌哈希，令牌错 / 升级非 NOTIFIED·IN_PROGRESS / 已过 `expires_at` / 设备非 ENABLED / 租户非 ACTIVE 一律 404；再在该租户上下文中按块流式写出。单段 Range 206 + `Content-Range`，无 Range 或多段 200 全文件，越界 416；`ETag` 为 `"<sha256>"`。**下载是同步写响应**：每个并发下载占一个 Tomcat 线程（异步请求超时会切断慢速的大文件下载）。开始写出后的任何意外错误（块缺失、读库失败等，客户端断开除外）记 ERROR 并中断连接，不交给全局异常处理器（不在固件内容后追加错误 JSON）。日志中的 id / Range 截断到 64 字符并替换控制字符。
 - 上报 `up/ota`：`{"method":"inform","version"}` 每次连上后发；`{"method":"progress","id","step","percent","code","message"}`，`step ∈ {DOWNLOADING, VERIFYING, INSTALLING, FAILED}`，`FAILED` 时 `code` 非 0。不合法进死信 `INVALID_OTA`，找不到升级进 `UNKNOWN_UPGRADE`；没有业务回执。**以 `inform` 的版本等于目标版本判成功**，不以设备自报安装完成为准。
 
 *流水线与清扫*
 - `MessageType.OTA` 与指令、影子、凭据消息同位置：先写本批属性并 ack 再处理；可恢复错误不 ack、等认领重投。
-- `inform` 按批、按租户处理：每租户一条语句只更新版本确实变化的设备，再一条查询取本批 `inform` 设备中有 NOTIFIED / IN_PROGRESS / TIMED_OUT（`late_result = false`）升级的，版本等于目标 → SUCCEEDED（TIMED_OUT 改写时置 `late_result`、记 WARN）。每租户每批固定两条语句，集中重连时不逐台写库。
+- `inform` 按批、按租户处理：每租户一条语句只更新版本确实变化的设备，再一条查询取本批 `inform` 设备中有 NOTIFIED / IN_PROGRESS / TIMED_OUT（`late_result = false`，且是该设备最新一次升级：之后又发起过升级的旧 TIMED_OUT 不改写，上报的版本可能来自后一次）升级的，版本等于目标 → SUCCEEDED（TIMED_OUT 改写时置 `late_result`、记 WARN）。每租户每批固定两条语句，集中重连时不逐台写库。
 - `progress` 只改进行中的升级：非 FAILED → IN_PROGRESS（`percent` 不回退，同 step 重复报文幂等）；FAILED → FAILED（记设备 code / message）。带源状态条件的乐观 UPDATE，最多 5 轮。
 - 清扫 `OtaUpgradeSweeper`（守护线程，`callAsSystemQuietly("ota-sweep")`，跨租户 Mapper 在 `tenant.system`）：每 10 秒，NOTIFIED 超过 `ack-timeout`（2 分钟）没有进度 → TIMED_OUT(`NO_ACK`)；进行中已过 `expires_at` → TIMED_OUT(`NO_RESULT`)；每天删 90 天前的终态记录；有改动时一行 INFO。多实例并行安全。
-- 配置 `conduit.ota.*`：`download-base-url`（为空时发起升级 503 `OTA_NOT_CONFIGURED`，启动不失败）、`ack-timeout` 2m、`sweep-interval` 10s、`sweep-batch` 500、`retention` 90d、`max-package-bytes` 64MiB；时长与数值非正启动失败。部署变量 `CONDUIT_OTA_DOWNLOAD_BASE_URL` 必须是**设备能访问的 web 入口**（独立部署为本机 web 端口；拆分部署为应用主机而非 EMQX 主机；分布式部署为 VIP）。
+- 配置 `conduit.ota.*`：`download-base-url`（为空时单台发起与批量升级的创建 / 预览都 503 `OTA_NOT_CONFIGURED`，启动不失败）、`ack-timeout` 2m、`sweep-interval` 10s、`sweep-batch` 500、`retention` 90d、`max-package-bytes` 64MiB；时长与数值非正启动失败。部署变量 `CONDUIT_OTA_DOWNLOAD_BASE_URL` 必须是**设备能访问的 web 入口**（独立部署为本机 web 端口；拆分部署为应用主机而非 EMQX 主机；分布式部署为 VIP），**部署包不兜底**（不取 `CONDUIT_PUBLIC_URL` 或 VIP），未设置即不能升级。
 
 *批量升级*（A3 第四种类型 `UPGRADE_FIRMWARE`）
 - 载荷 `{packageId, timeoutMinutes}`（严格读取，包须属于任务产品，否则 400 `PACKAGE_NOT_FOUND`；有效期缺省 60）；任务视图 `targetVersion` 由包取，包已删除为 null。圈选与执行身份权限点 `device.command`；离线处理同 `INVOKE_SERVICE`（只读在线状态、不认领、不耗令牌、推后重试，截止仍离线 SKIPPED）。
-- 预检：删除 → 退役 → 停用 → 无权 → 包已删除时任务 PAUSED(`PACKAGE_DELETED`)（继续时再检查）→ 已是目标版本 SKIPPED(`ALREADY_AT_VERSION`)。包在预检与调用之间被删：该设备退回 PENDING，下一轮任务暂停 `PACKAGE_DELETED`。
-- 调用经 `BatchContext` 走单台发起逻辑，租约栅栏在同一事务、先锁任务行；升级有效期取 `min(timeoutMinutes, 任务跟踪截止)`；`DEVICE_OFFLINE` 推后并退还令牌，`OTA_DISPATCH_FAILED` 记 FAILED(`DISPATCH_FAILED`)；未配置下载地址时逐台记 FAILED(`OTA_NOT_CONFIGURED`)。
+- 创建与预览：平台未配置下载地址时 503 `OTA_NOT_CONFIGURED`（在产品 404 之后、载荷与圈选之前），不建任务。
+- 预检：删除 → 退役 → 停用 → 无权 → 包已删除时任务 PAUSED(`PACKAGE_DELETED`) → 已是目标版本 SKIPPED(`ALREADY_AT_VERSION`)。包在预检与调用之间被删：该设备退回 PENDING，下一轮任务暂停 `PACKAGE_DELETED`。因 `PACKAGE_DELETED` 暂停的任务「继续」返回 409 `PACKAGE_DELETED`（「固件包已删除，任务无法继续，请取消后用新包重建」），界面隐藏「继续」。
+- 调用经 `BatchContext` 走单台发起逻辑，租约栅栏在同一事务、先锁任务行；升级有效期取 `min(timeoutMinutes, 任务跟踪截止)`；`DEVICE_OFFLINE` 推后并退还令牌，`OTA_DISPATCH_FAILED` 记 FAILED(`DISPATCH_FAILED`)；任务创建后才去掉下载地址配置时，之后开始的设备按通用分支记 FAILED(`OTA_NOT_CONFIGURED`)。
 - 结果：SUCCEEDED → SUCCEEDED；FAILED → FAILED(`DEVICE_FAILED`，明细带设备 code / message)；TIMED_OUT(`NO_ACK`) → FAILED(`NO_ACK`)（设备不支持协议，计入失败率，**之后不改写**，明细说明「之后的结果见设备固件记录」）；TIMED_OUT(`NO_RESULT`) → UNKNOWN(`TIMED_OUT`)，跟踪期内升级被改写为 SUCCEEDED 时同步改写；CANCELLED → UNKNOWN（原因取升级原因）。补回按 `device_ota_upgrade.batch_job_id` 找本任务的升级。
 
 *权限与界面*
@@ -724,7 +725,12 @@
 *已知限制*
 - 下载同步写响应，每个并发下载占一个 Tomcat 线程；大量设备同时下载大文件会占满线程池，靠批量任务限速与在途上限控制，对象存储留到 V0.8。
 - 通知丢失不自动重发（2 分钟后 NO_ACK）；平台不验签、不做密钥管理；不支持差分包、模块级多固件、按版本圈选、维护窗口与定时（记入 roadmap）。
-- 取消不撤回设备上已开始的安装；单台 TIMED_OUT 可被之后的目标版本改写为成功，批量 FAILED(`NO_ACK`) 不改写。
+- 取消不撤回设备上已开始的安装；单台 TIMED_OUT 可被之后的目标版本改写为成功（只限该设备最新一次升级），批量 FAILED(`NO_ACK`) 不改写。
+- 数据库只存令牌哈希，但下行流条目含明文令牌直到被 MAXLEN 修剪：能读 Redis 的人可在升级有效期内下载该固件。
+- `inform` 按租户提交：同批后面的租户意外失败时，前面租户的 `inform` 也进 `PROCESSING_ERROR` 死信（数据已写入，无丢失）；进度处理每条多一次按 deviceKey 查设备。
+- 下载接口每个带 Bearer 头的请求记两行 INFO（`callAsSystem` 与控制器），无限流。
+- 模拟器：重复通知可能触发两次重启；安装后重启期间有若干条 WARN。
+- 演示种子中 4 台已升级到 `1.1.0` 的记录与模拟器上报的 `1.0.0` 不一致（模拟器版本只在内存、启动为 `1.0.0`），属演示数据的已知现象。
 - V19 的批量升级示例任务 `finished_at` 为迁移时刻减 2 天，与 V15 / V17 的示例任务一样约 88 天后被保留期清理，不会重建。
 
 *演示*
@@ -813,7 +819,7 @@
 *`deploy/standalone`*
 - 以 `extends` 引用 dev 的服务；其 `.env` 含 dev 的全部必填变量，`CONDUIT_AUTH_URL=http://conduit-server:8080`。
 - 应用服务：conduit-server、两个同时工作的 transport（服务名 `conduit-transport` / `conduit-transport-2`，YAML 锚点复用，共享身份池 `TRANSPORT_POOL_SIZE`）、conduit-web、模拟器、Mailpit。
-- OTA（V0.4-C）：`.env` 的 `CONDUIT_OTA_DOWNLOAD_BASE_URL` 为设备能访问的 web 入口（编排中未单独设置时取 `CONDUIT_PUBLIC_URL`；显式设为空则发起升级 503 `OTA_NOT_CONFIGURED`）；模拟器 `SIM_OTA_URL_BASE=http://conduit-web` 在容器网络内下载、`SIM_FIRMWARE_VERSION` 为初始版本。
+- OTA（V0.4-C）：`.env` 的 `CONDUIT_OTA_DOWNLOAD_BASE_URL` 为设备能访问的 web 入口，编排不兜底：未设置时单台与批量升级都 503 `OTA_NOT_CONFIGURED`；模拟器 `SIM_OTA_URL_BASE=http://conduit-web` 在容器网络内下载、`SIM_FIRMWARE_VERSION` 为初始版本。
 - Java 服务设容器内存上限：server 1500m、transport 512m、simulator 384m；InfluxDB 4g（`INFLUX_MEM_LIMIT`，dev 编排缺省仍为 2g）。InfluxDB 写缓冲超过内存上限一半即强制快照、期间写入超时，2g 时 2.5 万台断网补传积压 60～90 万条并丢数（2026-12-02 实测）。
 
 *镜像*
@@ -838,7 +844,7 @@
 - EMQX：静态发现三节点，节点名 `emqx@<节点地址>`；集群端口 4370（Erlang 分布式）与 5369（RPC）固定，只能对三台开放。**EMQX 5.10.5 的社区许可写明多节点集群需要商业许可**（技术上能组网）；项目不处理，由使用者自行购买，不需要时可只用单节点（2026-12-03 所有者决定）。
 - PostgreSQL：Patroni 4.1.5 + etcd 3.5，同步复制（非 strict）；pg_rewind 沿用超级用户，`remove_data_directory_on_rewind_failure` / `_on_diverged_timelines` 开启，旧主库恢复后自动 rewind 或重新克隆加入。应用用 JDBC 多主机地址 `targetServerType=primary`，并带 `connectTimeout=3&socketTimeout=60&tcpKeepAlive=true`（`socketTimeout` 也作用于启动时的 Flyway，大迁移前需临时调大）。
 - Redis：一主两从、三哨兵 quorum 2，`min-replicas-to-write 1`（无可用从库时拒绝一切写入）、`appendfsync always`、复制积压 512mb、从库输出缓冲 `1gb 512mb 120`；应用经哨兵连接，`CONDUIT_BUS_REPLICA_ACKS=1`、`CONDUIT_REDIS_DEAD_PEER_TIMEOUT=10s`、连接超时 3s。Redis、哨兵、etcd 无口令无 TLS，安全依赖主机防火墙（放行清单见包 README）。
-- OTA（V0.4-C）：`CONDUIT_OTA_DOWNLOAD_BASE_URL` 未单独设置时取 VIP 上的 web 端口（`http://<VIP>:<DIST_WEB_PORT>`），任一台 server 都能从 PostgreSQL 读出固件。
+- OTA（V0.4-C）：`CONDUIT_OTA_DOWNLOAD_BASE_URL` 应设为 VIP 上的 web 端口（`http://<VIP>:<DIST_WEB_PORT>`），任一台 server 都能从 PostgreSQL 读出固件；编排不兜底，未设置时不能升级（503 `OTA_NOT_CONFIGURED`）。
 - 状态脚本 `check.py`（只读）、静态校验 `tests/render-configs.sh`。
 
 *容器名（`container_name`）*
@@ -967,6 +973,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-03 V0.4-A3 终审修复：`INVOKE_SERVICE` 离线检查只读 Redis、不认领不耗令牌，令牌只由真正调用 A1 / A2 的设备消耗，到期设备从未推后过的优先，防止离线重试饿死在线设备；阈值样本改为总量增量（改写不算新样本）；创建 / 预览请求未知字段 400 `UNKNOWN_FIELD`；控制操作只要 `batch.manage` 即返回视图；创建按实际取到的台数复查上限（spec 5.2、5.4、6.2、6.3，测试报告第 8 节）。
 - 2026-12-04 V0.4-B：设备开通与凭据。CSV 批量导入（独立路径 `/api/v1/device-imports`，先预览后整批全有或全无，明文密钥只返回一次、浏览器内生成密钥 CSV；自定义 deviceKey 规则与退役 Key 保留表）；在线轮换密钥（新密钥用当前密钥哈希派生的密钥 AES-256-GCM 加密，经下行流 CREDENTIAL 条目发 `down/credential`、确认走 `up/credential`；新旧并存，鉴权首次看到待生效密钥即锁库复核后提升，从不凭缓存放行，数据库不可用时拒绝；发起后先清缓存再下发，失败作废 503；确认超时 2 分钟 NO_ACK；不能用于已泄露的密钥）；身份缓存改键 `conduit:auth:v2:` 且只存校验值（哈希是派生密钥的输入），旧键一并清除；退役 `RETIRED` 不可逆、不踢会话、可删除且 Key 永不复用；A3 第三种类型 `ROTATE_SECRET`（按类型穷举分派，预览带 `type`）；`callAsSystemQuietly` 使用者增至四处（`credential-sweep`）；鉴权计数 12 个序列；不新增权限点，enforce 下无权 404；V16 只含表结构、演示数据在 V17；先升级 transport 再升级 server（`2026-12-04-conduit-v0.4b-device-provisioning-design.md`、`docs/test-reports/2026-12-04-v0.4b-device-provisioning.md`）。
 - 2026-12-04 V0.4-C：OTA 固件升级。固件包按 1 MiB 分块存 PostgreSQL（不存 server 本地卷，分布式三台 server 都能下载，单包 ≤ 64 MiB，对象存储留到 V0.8）；升级通知经下行流 OTA 条目发 `down/ota`，带一次性令牌（只存哈希、放 `Authorization` 头，不进 URL），设备经 web 入口 HTTP 下载（Range 续传、同步写响应）；进度与版本走 `up/ota`，以 `inform` 的版本等于目标版本判成功，`inform` 按批按租户每批两条语句；不比较版本大小，已是目标版本单台 409、批量跳过；取消不撤回设备上已开始的安装；2 分钟无响应 TIMED_OUT(`NO_ACK`)，单台结果未知可被之后的目标版本改写为成功，批量 FAILED(`NO_ACK`) 不改写；平台只转发签名不验签；A3 第四种类型 `UPGRADE_FIRMWARE`，包删除暂停 `PACKAGE_DELETED`；`callAsSystemQuietly` 使用者增至五处（`ota-sweep`），下载为 `callAsSystem("ota-download")` 每请求一行 INFO；multipart 上限 65MB / 66MB、nginx 固件路径 70m；不新增权限点；V18 只含表结构、演示数据在 V19；e2e 增至 13 个场景；先升级 transport 再升级 server（`2026-12-04-conduit-v0.4c-ota-design.md`、`docs/test-reports/2026-12-04-v0.4c-ota.md`）。
+- 2026-12-04 V0.4-C 终审修复：部署包的下载地址不再兜底（未设置即 503 `OTA_NOT_CONFIGURED`），批量升级在创建 / 预览时就 503；`inform` 只改写设备最新一次升级的 TIMED_OUT；下载另要求租户 ACTIVE，写出中途的任何意外错误中断连接；因 `PACKAGE_DELETED` 暂停的任务「继续」409 `PACKAGE_DELETED`；明确下行流条目含明文令牌（spec 第 14 节、测试报告「终审修复」一节）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

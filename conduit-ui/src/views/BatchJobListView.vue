@@ -9,7 +9,7 @@ import { useRouter } from 'vue-router'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { batchJobApi, type BatchJobFilter } from '@/api/batchJobs'
 import type { BatchJobState, BatchJobType, BatchJobView } from '@/api/types'
-import { JOB_STATE_OPTIONS, JOB_TYPE_LABELS, jobStateMeta } from '@/utils/batchJob'
+import { JOB_STATE_OPTIONS, JOB_TYPE_LABELS, canResume, jobStateMeta } from '@/utils/batchJob'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { canManageBatch } from '@/utils/permissions'
 import { useAuthStore } from '@/stores/auth'
@@ -121,7 +121,7 @@ defineExpose({ filters, search })
             <template #default="{ row }">
               <template v-if="canControl(row)">
                 <el-button v-if="row.state === 'RUNNING'" data-test="pause" link type="primary" @click="control(pause, row)">暂停</el-button>
-                <el-button v-if="row.state === 'PAUSED'" data-test="resume" link type="primary" @click="control(resume, row)">继续</el-button>
+                <el-button v-if="canResume(row)" data-test="resume" link type="primary" @click="control(resume, row)">继续</el-button>
                 <el-button v-if="row.state === 'RUNNING' || row.state === 'PAUSED'" data-test="cancel" link type="danger" @click="control(cancel, row)">取消</el-button>
               </template>
               <el-button data-test="detail" link type="primary" @click="router.push({ name: 'batch-job-detail', params: { id: row.id } })">详情</el-button>

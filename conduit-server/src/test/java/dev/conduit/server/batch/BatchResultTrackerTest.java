@@ -5,6 +5,8 @@ import dev.conduit.server.command.DeviceCommand;
 import dev.conduit.server.credential.CredentialRotation;
 import dev.conduit.server.credential.CredentialRotationMapper;
 import dev.conduit.server.command.DeviceCommandMapper;
+import dev.conduit.server.ota.OtaUpgrade;
+import dev.conduit.server.ota.OtaUpgradeMapper;
 import dev.conduit.server.shadow.DeviceShadow;
 import dev.conduit.server.shadow.DeviceShadowMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +29,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -45,6 +48,7 @@ class BatchResultTrackerTest {
     private DeviceCommandMapper commands;
     private DeviceShadowMapper shadows;
     private CredentialRotationMapper rotations;
+    private OtaUpgradeMapper upgrades;
     private BatchResultTracker tracker;
 
     @BeforeEach
@@ -55,9 +59,10 @@ class BatchResultTrackerTest {
         commands = mock(DeviceCommandMapper.class);
         shadows = mock(DeviceShadowMapper.class);
         rotations = mock(CredentialRotationMapper.class);
+        upgrades = mock(OtaUpgradeMapper.class);
         TransactionTemplate tx = mock(TransactionTemplate.class);
         when(tx.execute(any())).thenAnswer(inv -> ((TransactionCallback<Object>) inv.getArgument(0)).doInTransaction(null));
-        tracker = new BatchResultTracker(jobs, items, commands, shadows, rotations, tx, BatchProperties.defaults());
+        tracker = new BatchResultTracker(jobs, items, commands, shadows, rotations, upgrades, tx, BatchProperties.defaults());
         when(jobs.guard(anyLong(), anyString(), any())).thenReturn(1);
         when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
     }
@@ -182,6 +187,78 @@ class BatchResultTrackerTest {
                 rotation("COMPLETED", null))).isEmpty();
     }
 
+    private static OtaUpgrade upgrade(String state, String reason) {
+        OtaUpgrade u = new OtaUpgrade();
+        u.setId("u-1");
+        u.setState(state);
+        u.setReason(reason);
+        return u;
+    }
+
+    @Test
+    void upgradeStatesMapToItemStates() {
+        BatchJobItem running = item(1, BatchItemState.RUNNING, "u-1", 5L);
+
+        assertThat(BatchResultTracker.mapUpgrade(running, upgrade("SUCCEEDED", null)))
+                .contains(new Transition(1, BatchItemState.RUNNING, BatchItemState.SUCCEEDED, null, null));
+        OtaUpgrade failed = upgrade("FAILED", null);
+        failed.setDeviceCode(7);
+        failed.setDeviceMessage("flash write error");
+        assertThat(BatchResultTracker.mapUpgrade(running, failed))
+                .contains(new Transition(1, BatchItemState.RUNNING, BatchItemState.FAILED, "DEVICE_FAILED",
+                        "code=7: flash write error"));
+        assertThat(BatchResultTracker.mapUpgrade(running, upgrade("TIMED_OUT", "NO_ACK")))
+                .contains(new Transition(1, BatchItemState.RUNNING, BatchItemState.FAILED, "NO_ACK", null));
+        assertThat(BatchResultTracker.mapUpgrade(running, upgrade("TIMED_OUT", "NO_RESULT")))
+                .contains(new Transition(1, BatchItemState.RUNNING, BatchItemState.UNKNOWN, "TIMED_OUT", "NO_RESULT"));
+        assertThat(BatchResultTracker.mapUpgrade(running, upgrade("CANCELLED", "SUPERSEDED")))
+                .contains(new Transition(1, BatchItemState.RUNNING, BatchItemState.UNKNOWN, "SUPERSEDED", "CANCELLED"));
+        // 人工取消没有原因：记 CANCELLED
+        assertThat(BatchResultTracker.mapUpgrade(running, upgrade("CANCELLED", null)).orElseThrow().reason())
+                .isEqualTo("CANCELLED");
+        // 进行中不变
+        assertThat(BatchResultTracker.mapUpgrade(running, upgrade("NOTIFIED", null))).isEmpty();
+        assertThat(BatchResultTracker.mapUpgrade(running, upgrade("IN_PROGRESS", null))).isEmpty();
+        // 查不到（设备删除级联）
+        assertThat(BatchResultTracker.mapUpgrade(running, null))
+                .contains(new Transition(1, BatchItemState.RUNNING, BatchItemState.SKIPPED, "DEVICE_DELETED", null));
+    }
+
+    @Test
+    void timedOutUnknownRewrittenToSuccess() {
+        BatchJobItem unknown = item(2, BatchItemState.UNKNOWN, "u-1", 5L);
+        unknown.setReason("TIMED_OUT");
+        assertThat(BatchResultTracker.mapUpgrade(unknown, upgrade("SUCCEEDED", null)))
+                .contains(new Transition(2, BatchItemState.UNKNOWN, BatchItemState.SUCCEEDED, null, null));
+        // 仍是 TIMED_OUT 或已查不到：保持 UNKNOWN
+        assertThat(BatchResultTracker.mapUpgrade(unknown, upgrade("TIMED_OUT", "NO_RESULT"))).isEmpty();
+        assertThat(BatchResultTracker.mapUpgrade(unknown, null)).isEmpty();
+        // 来自取消的 UNKNOWN 不可改写
+        BatchJobItem cancelled = item(3, BatchItemState.UNKNOWN, "u-1", 5L);
+        cancelled.setReason("SUPERSEDED");
+        assertThat(BatchResultTracker.mapUpgrade(cancelled, upgrade("SUCCEEDED", null))).isEmpty();
+
+        // 跟踪期内只取原因为 TIMED_OUT 的 UNKNOWN
+        BatchJob job = job(BatchJobType.UPGRADE_FIRMWARE);
+        when(items.selectTracked(eq(9L), eq(0L), eq(true), eq("TIMED_OUT"), anyInt())).thenReturn(List.of(unknown));
+        when(upgrades.selectBatchIds(any())).thenReturn(List.of(upgrade("SUCCEEDED", null)));
+        assertThat(tracker.advance(job, "me", NOW)).isEqualTo(1);
+        ArgumentCaptor<BatchCounts> delta = ArgumentCaptor.forClass(BatchCounts.class);
+        verify(jobs).adjust(eq(9L), delta.capture(), any());
+        assertThat(delta.getValue().getUnknown()).isEqualTo(-1);
+        assertThat(delta.getValue().getSucceeded()).isEqualTo(1);
+    }
+
+    @Test
+    void noAckFailureNotRewritten() {
+        BatchJobItem failed = item(4, BatchItemState.FAILED, "u-1", 5L);
+        failed.setReason("NO_ACK");
+        assertThat(BatchResultTracker.mapUpgrade(failed, upgrade("SUCCEEDED", null))).isEmpty();
+        // 跟踪期满收口：升级为 NO_RESULT
+        when(items.closeRunning(eq(9L), eq("NO_RESULT"), any())).thenReturn(1);
+        assertThat(tracker.closeTracking(job(BatchJobType.UPGRADE_FIRMWARE), "me", NOW)).isEqualTo(1);
+    }
+
     @Test
     void shadowAckAndRejectionMapByVersion() {
         BatchJobItem running = item(1, BatchItemState.RUNNING, "7", 5L);
@@ -214,7 +291,7 @@ class BatchResultTrackerTest {
     @Test
     void rewritingUnknownToSucceededAdjustsCounters() {
         BatchJob job = job(BatchJobType.INVOKE_SERVICE);
-        when(items.selectTracked(eq(9L), eq(0L), eq(true), anyInt())).thenReturn(List.of(
+        when(items.selectTracked(eq(9L), eq(0L), eq(true), isNull(), anyInt())).thenReturn(List.of(
                 item(1, BatchItemState.UNKNOWN, "c-1", 5L),
                 item(2, BatchItemState.RUNNING, "c-2", 6L),
                 item(3, BatchItemState.RUNNING, "c-3", 7L)));
@@ -234,7 +311,7 @@ class BatchResultTrackerTest {
     @Test
     void onlyActuallyChangedRowsAreCounted() {
         BatchJob job = job(BatchJobType.INVOKE_SERVICE);
-        when(items.selectTracked(anyLong(), anyLong(), anyBoolean(), anyInt()))
+        when(items.selectTracked(anyLong(), anyLong(), anyBoolean(), any(), anyInt()))
                 .thenReturn(List.of(item(1, BatchItemState.RUNNING, "c-1", 5L)));
         when(commands.selectBatchIds(any())).thenReturn(List.of(command("c-1", "SUCCEEDED")));
         when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(0);
@@ -248,11 +325,11 @@ class BatchResultTrackerTest {
         BatchJob job = job(BatchJobType.INVOKE_SERVICE);
         job.setTrackingUntil(OffsetDateTime.ofInstant(NOW.minusSeconds(1), ZoneOffset.UTC));
         tracker.advance(job, "me", NOW);
-        verify(items).selectTracked(eq(9L), eq(0L), eq(false), anyInt());
+        verify(items).selectTracked(eq(9L), eq(0L), eq(false), any(), anyInt());
 
         // SET_DESIRED 没有可改写的 UNKNOWN
         tracker.advance(job(BatchJobType.SET_DESIRED), "me", NOW);
-        verify(items, never()).selectTracked(eq(9L), anyLong(), eq(true), anyInt());
+        verify(items, never()).selectTracked(eq(9L), anyLong(), eq(true), any(), anyInt());
     }
 
     @Test
@@ -272,7 +349,7 @@ class BatchResultTrackerTest {
     void lostLeaseRollsBackTheWholeBatch() {
         when(jobs.guard(anyLong(), anyString(), any())).thenReturn(0);
         BatchJob job = job(BatchJobType.INVOKE_SERVICE);
-        when(items.selectTracked(anyLong(), anyLong(), anyBoolean(), anyInt()))
+        when(items.selectTracked(anyLong(), anyLong(), anyBoolean(), any(), anyInt()))
                 .thenReturn(List.of(item(1, BatchItemState.RUNNING, "c-1", 5L)));
         when(commands.selectBatchIds(any())).thenReturn(List.of(command("c-1", "SUCCEEDED")));
 

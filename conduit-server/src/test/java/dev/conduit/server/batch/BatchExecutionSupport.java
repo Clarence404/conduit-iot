@@ -61,6 +61,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * （{@link ShadowStore#applyAck} / {@link ShadowStore#applyReject}），只对在线设备确认期望值。
  * <p>{@link DeviceSim} 也模拟「轮换密钥」的设备侧：{@link #rotDevices} 建带真实密钥的设备后，轮换发起时它按协议用旧密钥解出新密钥、
  * 经上行总线确认（或拒绝 / 静默），确认后再用新密钥鉴权完成提升。
+ * <p>{@link DeviceSim} 还模拟「固件升级」的设备侧（{@link DeviceSim#ota}）：收到进行中的升级后经上行总线报 DOWNLOADING 进度，
+ * 再以目标版本 {@code inform}（成功）、报 FAILED（{@link DeviceSim#otaFail}）或只报进度不 inform（{@link DeviceSim#otaStall}）。
+ * 不在 {@code ota} 中的设备不响应（用于确认超时）。
  * <p>{@link #assertCountsConsistent} 在一条 SQL 中同时读任务计数与设备记录的状态分布（同一快照），断言两者一致且合计等于 total。
  */
 abstract class BatchExecutionSupport extends IntegrationTestBase {
@@ -176,6 +179,24 @@ abstract class BatchExecutionSupport extends IntegrationTestBase {
             keys.add(k);
         }
         return keys;
+    }
+
+    /** 为本产品建一个固件包（只有元数据，批量发起不读内容），返回包 id。 */
+    protected long otaPackage(String version) {
+        return jdbc.queryForObject("insert into ota_package (tenant_id, product_id, version, file_name, size_bytes, "
+                + "sha256, created_by_name) select tenant_id, id, ?, 'fw.bin', 3, repeat('a', 64), '测试员' "
+                + "from product where product_key = ? returning id", Long.class, version, productKey);
+    }
+
+    /** 以给定固件包创建批量升级任务。 */
+    protected long upgradeJob(long packageId, String extra) throws Exception {
+        return createJob(admin, "UPGRADE_FIRMWARE", "{\"packageId\":" + packageId + "}", extra);
+    }
+
+    /** 本任务为设备建的升级记录（按创建先后）。 */
+    protected List<Map<String, Object>> upgradesOf(long jobId) {
+        return jdbc.queryForList("select u.*, d.device_key from device_ota_upgrade u "
+                + "join device d on d.id = u.device_id where u.batch_job_id = ? order by u.created_at", jobId);
     }
 
     /** 本任务为设备建的轮换记录（按创建先后）的某一列。 */
@@ -341,6 +362,13 @@ abstract class BatchExecutionSupport extends IntegrationTestBase {
         final Set<String> rotSilent = ConcurrentHashMap.newKeySet();
         /** 确认后不用新密钥重连的设备。 */
         final Set<String> noReconnect = ConcurrentHashMap.newKeySet();
+        /** 响应固件升级的设备；不在其中的不响应。 */
+        final Set<String> ota = ConcurrentHashMap.newKeySet();
+        /** 设备 → 升级失败码（非 0）：报 DOWNLOADING 后报 FAILED。 */
+        final Map<String, Integer> otaFail = new ConcurrentHashMap<>();
+        /** 只报进度、不以目标版本 inform 的设备（结果未知）。 */
+        final Set<String> otaStall = ConcurrentHashMap.newKeySet();
+        private final Set<String> otaHandled = ConcurrentHashMap.newKeySet();
         private final Set<String> acked = ConcurrentHashMap.newKeySet();
         private final Map<String, String> newSecrets = new ConcurrentHashMap<>();
         private ScheduledExecutorService timer;
@@ -445,8 +473,42 @@ abstract class BatchExecutionSupport extends IntegrationTestBase {
             }
         }
 
+        /** 设备侧的升级：每个进行中的升级只处理一次，经上行总线报进度、再 inform 或报失败；最后处理上行总线。 */
+        private void otaTick() {
+            if (ota.isEmpty()) {
+                return;
+            }
+            for (Map<String, Object> u : jdbc.queryForList("select u.id, u.target_version, d.device_key "
+                    + "from device_ota_upgrade u join device d on d.id = u.device_id "
+                    + "where u.tenant_id = ? and u.state in ('NOTIFIED', 'IN_PROGRESS')", tenantId)) {
+                String k = (String) u.get("device_key");
+                String id = (String) u.get("id");
+                if (!ota.contains(k) || !otaHandled.add(id)) {
+                    continue;
+                }
+                publishOta(k, "{\"method\":\"progress\",\"id\":\"" + id + "\",\"step\":\"DOWNLOADING\",\"percent\":50}");
+                Integer fail = otaFail.get(k);
+                if (fail != null) {
+                    publishOta(k, "{\"method\":\"progress\",\"id\":\"" + id + "\",\"step\":\"FAILED\",\"code\":" + fail
+                            + ",\"message\":\"安装失败\"}");
+                } else if (!otaStall.contains(k)) {
+                    publishOta(k, "{\"method\":\"inform\",\"version\":\"" + u.get("target_version") + "\"}");
+                }
+            }
+            while (pipelineRunner.pollOnce() > 0) {
+                // 处理本轮发布的进度与版本上报
+            }
+        }
+
+        /** 经上行总线发布一条 up/ota 报文。 */
+        void publishOta(String deviceKey, String json) {
+            bus.publish(new RawMessage(productKey, deviceKey, MessageType.OTA, json.getBytes(StandardCharsets.UTF_8),
+                    System.currentTimeMillis(), Map.of()));
+        }
+
         private void tick() {
             rotationTick();
+            otaTick();
             for (Map<String, Object> c : jdbc.queryForList("select id, device_key from device_command "
                     + "where tenant_id = ? and status in ('PENDING', 'SENT')", tenantId)) {
                 String k = (String) c.get("device_key");

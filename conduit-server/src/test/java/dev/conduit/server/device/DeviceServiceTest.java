@@ -48,7 +48,7 @@ class DeviceServiceTest {
         DeviceService service = new DeviceService(devices, mock(ProductMapper.class), mock(ProductService.class),
                 mock(KeyGenerator.class), mock(SecretHasher.class), identityCache, latest, presence, Clock.systemUTC(),
                 mock(SiteMapper.class), mock(OrganizationService.class),
-                mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class), mock(ActiveRotations.class), tx());
+                mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class), mock(ActiveRotations.class), mock(dev.conduit.server.ota.ActiveUpgrades.class), tx());
 
         Device d = new Device();
         d.setId(7L);
@@ -78,7 +78,7 @@ class DeviceServiceTest {
         DeviceService service = new DeviceService(devices, mock(ProductMapper.class), mock(ProductService.class),
                 keys, hasher, identityCache, mock(LatestValueStore.class), mock(PresenceStore.class),
                 Clock.systemUTC(), mock(SiteMapper.class), mock(OrganizationService.class),
-                mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class), mock(ActiveRotations.class), tx());
+                mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class), mock(ActiveRotations.class), mock(dev.conduit.server.ota.ActiveUpgrades.class), tx());
         Device d = new Device();
         d.setId(7L);
         d.setDeviceKey("dk1");
@@ -104,7 +104,7 @@ class DeviceServiceTest {
                 mock(KeyGenerator.class), mock(SecretHasher.class), mock(DeviceIdentityCache.class),
                 mock(LatestValueStore.class), presence, Clock.systemUTC(), mock(SiteMapper.class),
                 mock(OrganizationService.class), mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class),
-                mock(ActiveRotations.class), tx());
+                mock(ActiveRotations.class), mock(dev.conduit.server.ota.ActiveUpgrades.class), tx());
         Device d = new Device();
         d.setId(1L);
         d.setDeviceKey("dk1");
@@ -127,7 +127,7 @@ class DeviceServiceTest {
                 mock(KeyGenerator.class), mock(SecretHasher.class), mock(DeviceIdentityCache.class),
                 latest, mock(PresenceStore.class), Clock.systemUTC(), mock(SiteMapper.class),
                 mock(OrganizationService.class), mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class),
-                mock(ActiveRotations.class), tx());
+                mock(ActiveRotations.class), mock(dev.conduit.server.ota.ActiveUpgrades.class), tx());
         Device d = new Device();
         d.setId(1L);
         d.setDeviceKey("dk1");

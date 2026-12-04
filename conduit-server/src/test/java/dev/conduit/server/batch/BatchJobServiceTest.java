@@ -9,6 +9,9 @@ import dev.conduit.server.batch.BatchJobDtos.CreateBatchJobRequest;
 import dev.conduit.server.command.CommandService;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.organization.Asset;
+import dev.conduit.server.ota.OtaPackage;
+import dev.conduit.server.ota.OtaPackageService;
+import dev.conduit.server.ota.OtaProperties;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.product.ProductMapper;
 import dev.conduit.server.product.ProductService;
@@ -23,6 +26,7 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -55,6 +59,8 @@ class BatchJobServiceTest {
     private BatchJobItemMapper items;
     private ShadowService shadows;
     private CommandService commands;
+    private ProductService productService;
+    private OtaPackageService packages;
     private BatchJobService service;
     private final AuthPrincipal admin = new AuthPrincipal(7L, 1L, "ops-admin", "TENANT_ADMIN");
 
@@ -67,10 +73,18 @@ class BatchJobServiceTest {
         commands = mock(CommandService.class);
         TransactionTemplate tx = mock(TransactionTemplate.class);
         when(tx.execute(any())).thenAnswer(inv -> ((TransactionCallback<Object>) inv.getArgument(0)).doInTransaction(null));
-        service = new BatchJobService(jobs, items, mock(BatchTargetResolver.class), mock(ProductService.class),
+        productService = mock(ProductService.class);
+        packages = mock(OtaPackageService.class);
+        service = new BatchJobService(jobs, items, mock(BatchTargetResolver.class), productService,
                 mock(ProductMapper.class), mock(DeviceMapper.class), shadows, commands, mock(PresenceStore.class),
-                mock(TenantMapper.class), tx, JSON, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
+                packages, CONFIGURED_OTA, mock(TenantMapper.class), tx, JSON, Clock.fixed(NOW, ZoneOffset.UTC),
+                BatchProperties.defaults());
     }
+
+    /** 已配置下载地址的 OTA 配置。 */
+    private static final OtaProperties CONFIGURED_OTA = new OtaProperties("http://localhost:8090",
+            Duration.ofMinutes(2), Duration.ofSeconds(10), 500, Duration.ofDays(90),
+            OtaProperties.DEFAULT_MAX_PACKAGE_BYTES);
 
     @AfterEach
     void clear() {
@@ -123,8 +137,9 @@ class BatchJobServiceTest {
         when(productService.require("pk1")).thenReturn(product);
         when(resolver.count(any(), any(), anyString())).thenReturn(0);
         BatchJobService svc = new BatchJobService(jobs, items, resolver, productService, mock(ProductMapper.class),
-                mock(DeviceMapper.class), shadows, commands, mock(PresenceStore.class), mock(TenantMapper.class),
-                mock(TransactionTemplate.class), JSON, Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
+                mock(DeviceMapper.class), shadows, commands, mock(PresenceStore.class), mock(OtaPackageService.class),
+                CONFIGURED_OTA, mock(TenantMapper.class), mock(TransactionTemplate.class), JSON,
+                Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
 
         svc.preview(new BatchJobDtos.PreviewRequest("pk1", null, null));
         verify(resolver).count(any(), any(), eq("device.command"));
@@ -157,6 +172,94 @@ class BatchJobServiceTest {
                 null, null, null, null)).type()).isEqualTo(BatchJobType.ROTATE_SECRET);
     }
 
+    /** 产品 pk1（id 5）下有包 id 11（版本 1.2.0）。 */
+    private void packageOfPk1() {
+        dev.conduit.server.product.Product product = new dev.conduit.server.product.Product();
+        product.setId(5L);
+        product.setProductKey("pk1");
+        when(productService.require("pk1")).thenReturn(product);
+        OtaPackage pkg = new OtaPackage();
+        pkg.setId(11L);
+        pkg.setProductId(5L);
+        pkg.setVersion("1.2.0");
+        when(packages.findForProduct(anyLong(), anyLong())).thenReturn(java.util.Optional.empty());
+        when(packages.findForProduct(5L, 11L)).thenReturn(java.util.Optional.of(pkg));
+    }
+
+    @Test
+    void upgradePayloadRequiresPackageOfSameProduct() throws Exception {
+        packageOfPk1();
+        assertThat(service.normalizePayload(BatchJobType.UPGRADE_FIRMWARE, "pk1",
+                JSON.readTree("{\"packageId\":11,\"timeoutMinutes\":30}")).toString())
+                .isEqualTo("{\"packageId\":11,\"timeoutMinutes\":30}");
+        // 包属于其他产品或不存在：400 PACKAGE_NOT_FOUND
+        assertThatThrownBy(() -> service.normalizePayload(BatchJobType.UPGRADE_FIRMWARE, "pk1",
+                JSON.readTree("{\"packageId\":12}")))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.code()).isEqualTo("PACKAGE_NOT_FOUND");
+                });
+        // 缺包 id、有效期越界：400
+        for (String bad : List.of("{}", "{\"packageId\":11,\"timeoutMinutes\":4}",
+                "{\"packageId\":11,\"timeoutMinutes\":1441}", "{\"packageId\":\"x\"}")) {
+            assertThatThrownBy(() -> service.normalizePayload(BatchJobType.UPGRADE_FIRMWARE, "pk1", JSON.readTree(bad)))
+                    .as(bad)
+                    .isInstanceOfSatisfying(ApiException.class,
+                            e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+    }
+
+    /** 未配置下载地址：批量升级的创建与预览都 503 OTA_NOT_CONFIGURED，不建任务、不圈选。 */
+    @Test
+    void upgradeRequiresDownloadUrlOnCreateAndPreview() {
+        BatchTargetResolver resolver = mock(BatchTargetResolver.class);
+        dev.conduit.server.product.Product product = new dev.conduit.server.product.Product();
+        product.setId(5L);
+        product.setProductKey("pk1");
+        when(productService.require("pk1")).thenReturn(product);
+        BatchJobService svc = new BatchJobService(jobs, items, resolver, productService, mock(ProductMapper.class),
+                mock(DeviceMapper.class), shadows, commands, mock(PresenceStore.class), packages,
+                OtaProperties.defaults(), mock(TenantMapper.class), mock(TransactionTemplate.class), JSON,
+                Clock.fixed(NOW, ZoneOffset.UTC), BatchProperties.defaults());
+        packageOfPk1();
+
+        CreateBatchJobRequest create = new CreateBatchJobRequest("批量升级", "UPGRADE_FIRMWARE", "pk1", null,
+                JSON.createObjectNode().put("packageId", 11), null, null, null, null, null);
+        assertThatThrownBy(() -> svc.create(admin, create))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                    assertThat(e.code()).isEqualTo("OTA_NOT_CONFIGURED");
+                });
+        assertThatThrownBy(() -> svc.preview(new BatchJobDtos.PreviewRequest("pk1", null, "UPGRADE_FIRMWARE")))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                    assertThat(e.code()).isEqualTo("OTA_NOT_CONFIGURED");
+                });
+        verify(resolver, never()).count(any(), any(), anyString());
+        verify(jobs, never()).insert(any(BatchJob.class));
+        // 其他类型不受影响
+        svc.preview(new BatchJobDtos.PreviewRequest("pk1", null, "SET_DESIRED"));
+        verify(resolver).count(any(), any(), eq("device.command"));
+    }
+
+    @Test
+    void upgradePayloadRejectsUnknownField() {
+        packageOfPk1();
+        assertThatThrownBy(() -> service.normalizePayload(BatchJobType.UPGRADE_FIRMWARE, "pk1",
+                JSON.readTree("{\"packageId\":11,\"force\":true}")))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.code()).isEqualTo("UNKNOWN_FIELD");
+                });
+    }
+
+    @Test
+    void upgradeTimeoutDefaultsTo60() throws Exception {
+        packageOfPk1();
+        assertThat(service.normalizePayload(BatchJobType.UPGRADE_FIRMWARE, "pk1", JSON.readTree("{\"packageId\":11}"))
+                .toString()).isEqualTo("{\"packageId\":11,\"timeoutMinutes\":60}");
+    }
+
     @Test
     void everyTypeHasTargetPermission() {
         for (BatchJobType type : BatchJobType.values()) {
@@ -165,6 +268,8 @@ class BatchJobServiceTest {
         assertThat(BatchJobType.SET_DESIRED.targetPermission()).isEqualTo("device.command");
         assertThat(BatchJobType.INVOKE_SERVICE.targetPermission()).isEqualTo("device.command");
         assertThat(BatchJobType.ROTATE_SECRET.targetPermission()).isEqualTo("device.secret.rotate");
+        assertThat(BatchJobType.UPGRADE_FIRMWARE.targetPermission()).isEqualTo("device.command");
+        assertThat(BatchJobType.UPGRADE_FIRMWARE.needsOnlineCheck()).isTrue();
         assertThat(BatchJobType.SET_DESIRED.needsOnlineCheck()).isFalse();
         assertThat(BatchJobType.INVOKE_SERVICE.needsOnlineCheck()).isTrue();
         assertThat(BatchJobType.ROTATE_SECRET.needsOnlineCheck()).isTrue();
@@ -325,6 +430,22 @@ class BatchJobServiceTest {
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("JOB_STATE_CONFLICT"));
         assertThatThrownBy(() -> service.get(6L))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    /** 因固件包删除而暂停的任务不能继续：409 PACKAGE_DELETED（其他原因的暂停照常继续）。 */
+    @Test
+    void resumePackageDeletedIsConflictWithOwnCode() {
+        BatchJob paused = job(BatchJobState.PAUSED);
+        paused.setPauseReason(PauseReason.PACKAGE_DELETED);
+        when(jobs.selectById(5L)).thenReturn(paused);
+        when(jobs.resume(eq(5L), anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean(), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.resume(admin, 5L))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.code()).isEqualTo("PACKAGE_DELETED");
+                    assertThat(e.getMessage()).contains("取消后用新包重建");
+                });
     }
 
     @Test

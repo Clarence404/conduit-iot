@@ -12,6 +12,7 @@ import { batchJobApi } from '@/api/batchJobs'
 import { productApi } from '@/api/products'
 import { thingModelApi } from '@/api/thingModel'
 import { serviceApi } from '@/api/services'
+import { firmwareApi } from '@/api/ota'
 import { assetApi, projectApi, siteApi } from '@/api/organization'
 import type { PropertyView, Role, ServiceView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
@@ -23,6 +24,7 @@ vi.mock('@/api/batchJobs', () => ({
 vi.mock('@/api/products', () => ({ productApi: { list: vi.fn() } }))
 vi.mock('@/api/thingModel', () => ({ thingModelApi: { list: vi.fn() } }))
 vi.mock('@/api/services', () => ({ serviceApi: { list: vi.fn() } }))
+vi.mock('@/api/ota', () => ({ firmwareApi: { list: vi.fn(), upload: vi.fn(), remove: vi.fn() } }))
 vi.mock('@/api/organization', () => ({
   projectApi: { list: vi.fn() },
   siteApi: { list: vi.fn() },
@@ -110,6 +112,14 @@ describe('BatchJobCreateView', () => {
     vi.mocked(assetApi.list).mockResolvedValue([])
     vi.mocked(thingModelApi.list).mockResolvedValue([writable, readOnly])
     vi.mocked(serviceApi.list).mockResolvedValue([valve])
+    vi.mocked(firmwareApi.list).mockResolvedValue({
+      items: [
+        { id: 2, version: '1.1.0', fileName: 'inv-1.1.0.bin', size: 262144, sha256: 'a'.repeat(64), sign: null, signAlg: null, description: null, createdByName: 'admin', createdAt: '2026-12-04T08:00:00Z' },
+      ],
+      total: 1,
+      page: 1,
+      size: 100,
+    })
     vi.mocked(batchJobApi.preview).mockResolvedValue({
       count: 128,
       sample: [{ deviceKey: 'dk1', name: '1号逆变器', online: true }],
@@ -320,6 +330,85 @@ describe('BatchJobCreateView', () => {
     await wrapper.find('[data-test="submit"]').trigger('click')
     await settle()
     expect(batchJobApi.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'ROTATE_SECRET', payload: {} }))
+  })
+
+  it('offers 批量升级固件 with a package choice and a timeout, and submits {packageId, timeoutMinutes} (V0.4-C)', async () => {
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    await wrapper.find('[data-test="type-upgrade"]').trigger('click')
+    await settle()
+
+    expect(vm.jobType).toBe('UPGRADE_FIRMWARE')
+    expect(firmwareApi.list).toHaveBeenCalledWith('pk1', 1, 100)
+    expect(batchJobApi.preview).toHaveBeenLastCalledWith({ productKey: 'pk1', target: {}, type: 'UPGRADE_FIRMWARE' })
+    expect(wrapper.find('[data-test="prop-powerLimit"]').exists()).toBe(false)
+    const choice = wrapper.find('[data-test="package-2"]')
+    expect(choice.text()).toContain('1.1.0')
+    expect(choice.text()).toContain('256.0 KiB')
+    expect(wrapper.find('[data-test="upgrade-timeout"]').exists()).toBe(true)
+    // 没选包不能下一步
+    expect(wrapper.find('[data-test="next"]').attributes('disabled')).toBeDefined()
+    await choice.find('input').setValue(true)
+    await settle()
+    expect(wrapper.find('[data-test="next"]').attributes('disabled')).toBeUndefined()
+
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    expect(vm.jobName).toContain('升级固件')
+    expect(vm.jobName).toContain('1.1.0')
+    await wrapper.find('[data-test="submit"]').trigger('click')
+    await settle()
+    expect(batchJobApi.create).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'UPGRADE_FIRMWARE', payload: { packageId: 2, timeoutMinutes: 60 } }),
+    )
+  })
+
+  it('blocks a firmware job when the platform has no download URL (503 OTA_NOT_CONFIGURED on preview)', async () => {
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    vi.mocked(batchJobApi.preview).mockRejectedValue(apiError(503, 'OTA_NOT_CONFIGURED', 'x'))
+    await wrapper.find('[data-test="type-upgrade"]').trigger('click')
+    await settle()
+
+    expect(vm.jobType).toBe('UPGRADE_FIRMWARE')
+    expect(wrapper.find('[data-test="upgrade-preview-error"]').text()).toContain('未配置固件下载地址')
+    await wrapper.find('[data-test="package-2"] input').setValue(true)
+    await settle()
+    expect(wrapper.find('[data-test="next"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('loads firmware packages only for the firmware type, so a package-list failure leaves the other types usable (V0.4-C)', async () => {
+    vi.mocked(firmwareApi.list).mockRejectedValue(apiError(503, 'SERVICE_UNAVAILABLE', 'x'))
+    const { wrapper, vm } = await mountView()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    expect(firmwareApi.list).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-test="prop-powerLimit"]').exists()).toBe(true)
+    vm.jobType = 'INVOKE_SERVICE'
+    await settle()
+    expect(vm.serviceId).toBe('setValve')
+    expect(wrapper.find('[data-test="param-open"]').exists()).toBe(true)
+
+    await wrapper.find('[data-test="type-upgrade"]').trigger('click')
+    await settle()
+    expect(firmwareApi.list).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-test="packages-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="next"]').attributes('disabled')).toBeDefined()
+
+    vm.jobType = 'SET_DESIRED'
+    await settle()
+    expect(wrapper.find('[data-test="prop-powerLimit"]').exists()).toBe(true)
+
+    vi.mocked(firmwareApi.list).mockResolvedValue({ items: [{ id: 2, version: '1.1.0', fileName: 'inv-1.1.0.bin', size: 262144, sha256: 'a'.repeat(64), sign: null, signAlg: null, description: null, createdByName: 'admin', createdAt: '2026-12-04T08:00:00Z' }], total: 1, page: 1, size: 100 })
+    vm.jobType = 'UPGRADE_FIRMWARE'
+    await settle()
+    expect(wrapper.find('[data-test="packages-error"]').exists()).toBe(true)
+    await wrapper.find('[data-test="packages-retry"]').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-test="packages-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="package-2"]').exists()).toBe(true)
   })
 
   it('shows no wizard to users without manage permission', async () => {

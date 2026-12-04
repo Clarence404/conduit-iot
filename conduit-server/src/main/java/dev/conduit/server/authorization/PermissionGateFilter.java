@@ -22,7 +22,9 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         String path=request.getRequestURI();
         if(authentication==null || !(authentication.getPrincipal() instanceof AuthPrincipal actor) || actor.tenantId()==null
                 || !path.startsWith("/api/v1/") || path.startsWith("/api/v1/auth/") || path.equals("/api/v1/me") || path.startsWith("/api/v1/me/")
-                || path.startsWith("/api/v1/platform/") || path.equals("/api/v1/invitations/accept")) { chain.doFilter(request,response);return; }
+                || path.startsWith("/api/v1/platform/") || path.equals("/api/v1/invitations/accept")
+                // 固件下载只凭升级令牌鉴权（OtaDownloadController），即使请求恰好带着有效 JWT 也不按用户权限判断
+                || path.startsWith("/api/v1/ota/download/")) { chain.doFilter(request,response);return; }
         boolean read="GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod());
         try {
             var scope=authorization.resolve(actor);
@@ -71,10 +73,14 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                     case "retire" -> { if(seg.length==6) return "device.manage"; }
                     // 在线轮换密钥：发起与取消（含 /{id}/cancel）device.secret.rotate，查询轮换记录 device.read
                     case "credential-rotations" -> { return read ? "device.read" : "device.secret.rotate"; }
+                    // 单台固件升级：发起与取消（含 /{id}/cancel）device.command，查询升级记录 device.read
+                    case "ota-upgrades" -> { return read ? "device.read" : "device.command"; }
                     default -> { }
                 }
             }
         }
+        // 固件包：查看 product.read，上传与删除 product.manage（产品子资源，写操作按 tenantOnly 规则要求租户级权限）
+        if(path.matches("/api/v1/products/[^/]+/firmware(?:/.*)?")) return read ? "product.read" : "product.manage";
         // 设备 CSV 批量导入：device.manage，目标站点范围在服务内逐行判断
         if(path.equals("/api/v1/device-imports")) return "device.manage";
         for(String name:List.of("device","product","customer","project","site","asset"))

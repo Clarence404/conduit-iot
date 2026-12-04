@@ -1,12 +1,12 @@
 /**
- * 设备详情页与路由 query 的互相转换：?tab= 为标签（最新值 latest，默认；历史 history；控制 control；影子 shadow；凭据 credential），
+ * 设备详情页与路由 query 的互相转换：?tab= 为标签（最新值 latest，默认；历史 history；控制 control；影子 shadow；凭据 credential；固件 firmware），
  * ?props= 为进入历史标签时初始选中的测点（逗号分隔，由点击指标卡片写入）。
  */
 import type { LocationQuery, LocationQueryValue } from 'vue-router'
 
-export type DeviceTab = 'latest' | 'history' | 'control' | 'shadow' | 'credential'
+export type DeviceTab = 'latest' | 'history' | 'control' | 'shadow' | 'credential' | 'firmware'
 
-const TABS: readonly DeviceTab[] = ['latest', 'history', 'control', 'shadow', 'credential']
+const TABS: readonly DeviceTab[] = ['latest', 'history', 'control', 'shadow', 'credential', 'firmware']
 const DEFAULT_TAB: DeviceTab = 'latest'
 
 /** 把 ?tab= 解析为设备详情页的标签；重复参数取第一个，未知值回到「最新值」 */

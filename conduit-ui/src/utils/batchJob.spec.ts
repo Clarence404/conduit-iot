@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import type { UserView } from '@/api/types'
 import { counts } from '@/views/batchTestData'
-import { batchErrorText, canarySizeFor, deviceTabForJob, failureRate, itemReasonText, JOB_TYPE_LABELS, jobStateMeta, payloadSummary, progressSegments, refColumnLabel } from './batchJob'
+import { batchErrorText, canResume, canarySizeFor, deviceTabForJob, failureRate, itemReasonText, JOB_TYPE_LABELS, jobStateMeta, pauseExplain, payloadSummary, progressSegments, refColumnLabel } from './batchJob'
+import { job } from '@/views/batchTestData'
 import { canManageBatch, canReadBatch } from './permissions'
 
 function user(patch: Partial<UserView> = {}): UserView {
@@ -74,6 +75,35 @@ describe('batchJob helpers', () => {
     expect(deviceTabForJob('SET_DESIRED')).toBe('shadow')
     expect(deviceTabForJob('INVOKE_SERVICE')).toBe('control')
     expect(refColumnLabel('ROTATE_SECRET')).toBe('轮换 id')
+  })
+
+  it('labels the upgrade-firmware type, its reasons, pause reason and target version (V0.4-C)', () => {
+    expect(JOB_TYPE_LABELS.UPGRADE_FIRMWARE).toBe('升级固件')
+    expect(itemReasonText('ALREADY_AT_VERSION', null, 'UPGRADE_FIRMWARE')).toBe('已是目标版本')
+    expect(itemReasonText('DEVICE_FAILED', '3 存储空间不足', 'UPGRADE_FIRMWARE')).toBe('设备报告失败（3 存储空间不足）')
+    expect(itemReasonText('NO_ACK', null, 'UPGRADE_FIRMWARE')).toBe('设备未响应升级（设备未在 2 分钟内响应，之后的结果见设备固件记录）')
+    expect(itemReasonText('TIMED_OUT', 'NO_RESULT', 'UPGRADE_FIRMWARE')).toBe('结果未知（有效期内没有结果）')
+    expect(itemReasonText('DISPATCH_FAILED', null, 'UPGRADE_FIRMWARE')).toBe('下发失败')
+    expect(itemReasonText('OTA_NOT_CONFIGURED', null, 'UPGRADE_FIRMWARE')).toBe('未配置固件下载地址')
+    expect(itemReasonText('PACKAGE_DELETED', null, 'UPGRADE_FIRMWARE')).toBe('固件包已删除')
+    expect(itemReasonText('SUPERSEDED', 'CANCELLED', 'UPGRADE_FIRMWARE')).toBe('升级已被新的升级取代')
+    expect(itemReasonText('CANCELLED', 'CANCELLED', 'UPGRADE_FIRMWARE')).toBe('升级已被取消')
+    // 轮换的 NO_ACK 文案不受影响
+    expect(itemReasonText('NO_ACK', null, 'ROTATE_SECRET')).toBe('设备未确认新密钥')
+    expect(jobStateMeta('PAUSED', 'PACKAGE_DELETED').label).toBe('已暂停（固件包已删除）')
+    expect(pauseExplain(job({ type: 'UPGRADE_FIRMWARE', state: 'PAUSED', pauseReason: 'PACKAGE_DELETED' }))).toContain('固件包已删除')
+    expect(payloadSummary({ type: 'UPGRADE_FIRMWARE', payload: { packageId: 2, timeoutMinutes: 60 }, targetVersion: '1.1.0' })).toBe('升级到 1.1.0（单台有效期 60 分钟）')
+    expect(payloadSummary({ type: 'UPGRADE_FIRMWARE', payload: { packageId: 2, timeoutMinutes: 60 }, targetVersion: null })).toBe('固件包已删除')
+    expect(deviceTabForJob('UPGRADE_FIRMWARE')).toBe('firmware')
+    expect(refColumnLabel('UPGRADE_FIRMWARE')).toBe('升级 id')
+    expect(batchErrorText('PACKAGE_NOT_FOUND')).toContain('固件包')
+    expect(batchErrorText('OTA_NOT_CONFIGURED')).toContain('未配置固件下载地址')
+    // 固件包已删除的暂停不能继续：隐藏「继续」，说明与 409 文案都写明取消后用新包重建
+    expect(canResume({ state: 'PAUSED', pauseReason: 'PACKAGE_DELETED' })).toBe(false)
+    expect(canResume({ state: 'PAUSED', pauseReason: 'THRESHOLD' })).toBe(true)
+    expect(canResume({ state: 'RUNNING', pauseReason: null })).toBe(false)
+    expect(pauseExplain(job({ type: 'UPGRADE_FIRMWARE', state: 'PAUSED', pauseReason: 'PACKAGE_DELETED' }))).toContain('取消后用新包重建')
+    expect(batchErrorText('PACKAGE_DELETED')).toBe('固件包已删除，任务无法继续，请取消后用新包重建')
   })
 
   it('maps known error codes and leaves others to the server message', () => {

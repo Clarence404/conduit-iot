@@ -32,10 +32,12 @@ spring:
       enabled: true
   servlet:
     multipart:
-      # 设备批量导入的 CSV 业务上限 1 MiB；这里放宽到 2 MB，超过业务上限的文件由服务返回中文的 FILE_TOO_LARGE，
-      # 超过 2 MB 才由 multipart 层拒绝（同样映射为 FILE_TOO_LARGE）。
-      max-file-size: 2MB
-      max-request-size: 2MB
+      # 固件包业务上限 64 MiB（conduit.ota.max-package-bytes）；这里放宽一档到文件 65 MB、请求 66 MB（另含表单字段），
+      # 超过业务上限的文件由服务返回中文的 FILE_TOO_LARGE，超过这里才由 multipart 层拒绝（同样映射为 FILE_TOO_LARGE）。
+      # 设备批量导入的 CSV 业务上限 1 MiB 不变，由导入接口按声明大小先判断。
+      # 上传内容先落到临时文件（file-size-threshold 缺省 0），服务再按 1 MiB 分块读取写库，不整文件进内存。
+      max-file-size: 65MB
+      max-request-size: 66MB
   mail:
     properties:
       mail:
@@ -120,6 +122,20 @@ conduit:
     sweep-batch: 500
     # 终态记录保留时长，每天清理一次
     retention: 90d
+  # OTA 固件升级（V0.4-C spec 4.3）：时长与数值任一项非正时启动失败。
+  ota:
+    # 设备能访问的 web 入口（如 http://<主机>:8090，分布式部署为 VIP），下载地址为它 + /api/v1/ota/download/<升级 id>。
+    # 未配置时启动不失败，发起升级返回 503 OTA_NOT_CONFIGURED
+    download-base-url: ${CONDUIT_OTA_DOWNLOAD_BASE_URL:}
+    # 确认超时：已通知这么久仍没有任何进度即 TIMED_OUT(NO_ACK)
+    ack-timeout: 2m
+    # 超时清扫间隔与每轮最多处理的条数
+    sweep-interval: 10s
+    sweep-batch: 500
+    # 终态记录保留时长，每天清理一次
+    retention: 90d
+    # 固件包大小上限（字节，64 MiB）；调大时须同步调大上面的 multipart 上限与 web 镜像 nginx 的 client_max_body_size
+    max-package-bytes: 67108864
   # 批量任务（V0.4-A3 spec 5）：任务存 PostgreSQL，各实例以租约认领执行；任一项非法（非正数、心跳不小于租约）时启动失败。
   batch:
     # 单个任务的目标设备上限、每租户进行中（含暂停）任务上限

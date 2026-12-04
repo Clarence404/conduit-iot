@@ -8,6 +8,7 @@ import { mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage, ElPagination, ElTable } from 'element-plus'
 import ProductDetailView from './ProductDetailView.vue'
 import PropertyDialog from '@/components/PropertyDialog.vue'
+import FirmwarePackagesPanel from '@/components/FirmwarePackagesPanel.vue'
 import { productApi } from '@/api/products'
 import { codecApi } from '@/api/codecs'
 import { thingModelApi } from '@/api/thingModel'
@@ -20,6 +21,7 @@ vi.mock('@/api/products', () => ({
   productApi: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
 }))
 vi.mock('@/api/codecs', () => ({ codecApi: { list: vi.fn() } }))
+vi.mock('@/api/ota', () => ({ firmwareApi: { list: vi.fn(), upload: vi.fn(), remove: vi.fn() } }))
 vi.mock('@/api/thingModel', () => ({
   thingModelApi: {
     list: vi.fn(),
@@ -130,6 +132,20 @@ describe('ProductDetailView', () => {
 
       expect(activeTabLabel(wrapper)).toBe('物模型')
       wrapper.unmount()
+    })
+
+    it('opens the firmware tab and passes the product and the manage permission (V0.4-C)', async () => {
+      const { wrapper } = await mountAt('/products/pk1?tab=firmware', { FirmwarePackagesPanel: true })
+
+      expect(activeTabLabel(wrapper)).toBe('固件')
+      const panel = wrapper.findComponent(FirmwarePackagesPanel)
+      expect(panel.props('productKey')).toBe('pk1')
+      expect(panel.props('canWrite')).toBe(true)
+      wrapper.unmount()
+
+      const viewer = await mountAt('/products/pk1?tab=firmware', { FirmwarePackagesPanel: true }, { role: 'TENANT_VIEWER' })
+      expect(viewer.wrapper.findComponent(FirmwarePackagesPanel).props('canWrite')).toBe(false)
+      viewer.wrapper.unmount()
     })
 
     it('defaults to basic for a missing or unknown tab', async () => {

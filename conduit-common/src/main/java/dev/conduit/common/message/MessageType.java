@@ -19,5 +19,7 @@ public enum MessageType {
     /** 设备影子上报（up/shadow），含 reported 与对期望版本的确认；不发业务回执。 */
     SHADOW,
     /** 设备对凭据轮换的确认（up/credential），server 据此推进轮换；不发业务回执。 */
-    CREDENTIAL_ACK
+    CREDENTIAL_ACK,
+    /** 设备上报的固件升级进度与结果（up/ota），server 据此推进升级；不发业务回执。 */
+    OTA
 }

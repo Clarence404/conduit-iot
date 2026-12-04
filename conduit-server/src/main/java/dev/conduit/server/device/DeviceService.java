@@ -14,6 +14,9 @@ import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.credential.ActiveRotations;
 import dev.conduit.server.credential.CredentialRotation;
 import dev.conduit.server.credential.CredentialDtos.ActiveRotationView;
+import dev.conduit.server.ota.ActiveUpgrades;
+import dev.conduit.server.ota.OtaDtos.ActiveUpgradeView;
+import dev.conduit.server.ota.OtaUpgrade;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.organization.Asset;
@@ -68,6 +71,7 @@ public class DeviceService {
     private final DeviceKeyPolicy keyPolicy;
     private final DeviceKeyTombstoneMapper tombstones;
     private final ActiveRotations activeRotations;
+    private final ActiveUpgrades activeUpgrades;
     private final TransactionTemplate tx;
 
     public DeviceService(DeviceMapper devices, ProductMapper products, ProductService productService,
@@ -75,7 +79,7 @@ public class DeviceService {
                          LatestValueStore latest, PresenceStore presence, Clock clock,
                          SiteMapper sites, OrganizationService organizations, DeviceKeyPolicy keyPolicy,
                          DeviceKeyTombstoneMapper tombstones, ActiveRotations activeRotations,
-                         TransactionTemplate tx) {
+                         ActiveUpgrades activeUpgrades, TransactionTemplate tx) {
         this.devices = devices;
         this.products = products;
         this.productService = productService;
@@ -90,6 +94,7 @@ public class DeviceService {
         this.keyPolicy = keyPolicy;
         this.tombstones = tombstones;
         this.activeRotations = activeRotations;
+        this.activeUpgrades = activeUpgrades;
         this.tx = tx;
     }
 
@@ -225,7 +230,7 @@ public class DeviceService {
     /**
      * 修改名称与启用状态。只更新这两列（以及更新时间），不会覆盖并发重置的密钥。事务内锁设备行：
      * 设备已退役一律 409 DEVICE_RETIRED（退役不可逆）；改为 DISABLED 时同一事务结束进行中的密钥轮换（CANCELLED / DISABLED）
-     * 并清待生效密钥。提交后，状态确有变化或结束了轮换时清除身份缓存（尽力而为，失败只记 WARN），使禁用 / 启用立即对鉴权生效。
+     * 并清待生效密钥，进行中的固件升级同样 CANCELLED / DISABLED（令牌失效）。提交后，状态确有变化或结束了轮换时清除身份缓存（尽力而为，失败只记 WARN），使禁用 / 启用立即对鉴权生效。
      */
     public DeviceView update(String deviceKey, UpdateDeviceRequest request) {
         Device d = require(deviceKey);
@@ -234,8 +239,11 @@ public class DeviceService {
             boolean statusChanged = !locked.getStatus().equals(request.status());
             boolean disabling = Device.DISABLED.equals(request.status());
             if (disabling) {
+                OffsetDateTime now = OffsetDateTime.now(clock);
                 activeRotations.end(locked.getId(), CredentialRotation.CANCELLED, CredentialRotation.REASON_DISABLED,
-                        OffsetDateTime.now(clock));
+                        now);
+                // 进行中的固件升级一并取消，令牌随之失效（V0.4-C）
+                activeUpgrades.end(locked.getId(), OtaUpgrade.CANCELLED, OtaUpgrade.REASON_DISABLED, now);
             }
             // 只更新 name/status，避免用旧快照覆盖并发 reset-secret 写入的密钥
             devices.update(null, new LambdaUpdateWrapper<Device>()
@@ -337,7 +345,7 @@ public class DeviceService {
 
     /**
      * 退役设备（不可逆）：事务内锁行，已退役 409 DEVICE_RETIRED；{@code status = RETIRED}、当前哈希与盐改为占位值、
-     * 结束进行中的轮换（CANCELLED / RETIRED，清待生效列）、写 retired_at 与 retired_by_name。提交后清身份缓存与在线状态
+     * 结束进行中的轮换（CANCELLED / RETIRED，清待生效列）与进行中的固件升级（CANCELLED / RETIRED）、写 retired_at 与 retired_by_name。提交后清身份缓存与在线状态
      * （尽力而为），记一行 INFO（设备、操作人）。已连接的 MQTT 会话不会被踢下线，之后的上报进死信 DEVICE_DISABLED，下一次连接被拒。
      */
     public DeviceView retire(AuthPrincipal actor, String deviceKey) {
@@ -346,6 +354,7 @@ public class DeviceService {
             Device locked = lockFresh(d.getId());
             OffsetDateTime now = OffsetDateTime.now(clock);
             activeRotations.end(locked.getId(), CredentialRotation.CANCELLED, CredentialRotation.REASON_RETIRED, now);
+            activeUpgrades.end(locked.getId(), OtaUpgrade.CANCELLED, OtaUpgrade.REASON_RETIRED, now);
             devices.update(null, new LambdaUpdateWrapper<Device>()
                     .eq(Device::getId, locked.getId())
                     .set(Device::getStatus, Device.RETIRED)
@@ -413,7 +422,7 @@ public class DeviceService {
     }
 
     /**
-     * 用已经读好的在线状态与最近上报时间构建视图（筛选路径复用，避免再读一次 Redis）；产品标识与进行中的轮换各批量查一次库。
+     * 用已经读好的在线状态与最近上报时间构建视图（筛选路径复用，避免再读一次 Redis）；产品标识、进行中的轮换与固件升级各批量查一次库。
      */
     private List<DeviceView> toViews(List<Device> list, Map<String, Presence> presenceByDevice,
                                      Map<String, Long> lastReports) {
@@ -422,8 +431,10 @@ public class DeviceService {
         }
         Map<Long, String> productKeys = products.selectBatchIds(list.stream().map(Device::getProductId).distinct().toList())
                 .stream().collect(Collectors.toMap(Product::getId, Product::getProductKey));
-        // 进行中的轮换：整页一次查询
-        Map<Long, ActiveRotationView> rotations = activeRotations.findActive(list.stream().map(Device::getId).toList());
+        // 进行中的轮换与固件升级：整页各一次查询
+        List<Long> ids = list.stream().map(Device::getId).toList();
+        Map<Long, ActiveRotationView> rotations = activeRotations.findActive(ids);
+        Map<Long, ActiveUpgradeView> upgrades = activeUpgrades.findActive(ids);
         var authorization=dev.conduit.server.authorization.AuthorizationContext.current();
         Map<Long,Site> siteById=authorization==null ? Map.of() : sites.selectBatchIds(list.stream().map(Device::getSiteId).distinct().toList())
                 .stream().collect(Collectors.toMap(Site::getId,s->s));
@@ -436,7 +447,8 @@ public class DeviceService {
             }
             return new DeviceView(d.getDeviceKey(), d.getName(), productKeys.get(d.getProductId()), d.getStatus(),
                     p != null && p.online(), lastReports.get(d.getDeviceKey()), d.getCreatedAt(), permissions,
-                    d.getSecretUpdatedAt(), rotations.get(d.getId()));
+                    d.getSecretUpdatedAt(), rotations.get(d.getId()), d.getFirmwareVersion(),
+                    d.getFirmwareChangedAt(), upgrades.get(d.getId()));
         }).toList();
     }
 

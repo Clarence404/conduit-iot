@@ -2,10 +2,12 @@
 /**
  * 批量任务详情（V0.4-A3 spec 8.4，路由 /batch-jobs/:id）：头部（名称、状态、暂停原因说明）、内容与执行参数、
  * 进度与失败率、控制按钮（暂停 / 继续 / 取消、对失败设备新建任务）和设备明细表（可按状态筛选，原因为中文，设备链到详情的
- * 「影子」「控制」或「凭据」标签，按任务类型分派；批量轮换密钥的原因按轮换记录译成中文，V0.4-B）。
+ * 「影子」「控制」「凭据」或「固件」标签，按任务类型分派；批量轮换密钥的原因按轮换记录译成中文，V0.4-B；
+ * 批量升级固件显示目标版本（固件包已删除时注明），原因按升级记录译成中文，「设备未响应升级」说明之后的结果见设备固件记录，V0.4-C）。
  * - 运行中每 3 秒刷新任务与当前明细页（setTimeout 链，上一轮结束后再等 3 秒，不重叠）；任务进入终态后再刷新一次即停，
  *   卸载或切换任务时停止，已在途的响应按代数丢弃。
- * - 灰度暂停说明首批结果与剩余台数，阈值暂停说明失败率；只读身份隐藏全部写操作。
+ * - 灰度暂停说明首批结果与剩余台数，阈值暂停说明失败率，固件包已删除的暂停说明须取消后用新包重建并隐藏「继续」；
+ *   只读身份隐藏全部写操作。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -22,6 +24,7 @@ import {
   JOB_TYPE_LABELS,
   jobStateMeta,
   pauseExplain,
+  canResume,
   sampleRate,
   payloadSummary,
   refColumnLabel,
@@ -200,7 +203,7 @@ defineExpose({ stateFilter, search })
           <el-button :icon="Refresh" @click="refresh">刷新</el-button>
           <template v-if="manageable">
             <el-button v-if="job.state === 'RUNNING'" data-test="pause" :loading="busy" @click="control(pause)">暂停</el-button>
-            <el-button v-if="job.state === 'PAUSED'" data-test="resume" type="primary" :loading="busy" @click="control(resume)">继续</el-button>
+            <el-button v-if="canResume(job)" data-test="resume" type="primary" :loading="busy" @click="control(resume)">继续</el-button>
             <el-button v-if="job.state === 'RUNNING' || job.state === 'PAUSED'" data-test="cancel" type="danger" plain :loading="busy" @click="control(cancel)">取消任务</el-button>
           </template>
           <el-button v-if="canRetry" data-test="retry-failed" @click="retryFailed">对失败设备新建任务</el-button>
@@ -210,7 +213,7 @@ defineExpose({ stateFilter, search })
       <el-alert
         v-if="explain"
         data-test="pause-explain"
-        :type="job.pauseReason === 'THRESHOLD' || job.pauseReason === 'PERMISSION' ? 'warning' : 'info'"
+        :type="job.pauseReason === 'THRESHOLD' || job.pauseReason === 'PERMISSION' || job.pauseReason === 'PACKAGE_DELETED' ? 'warning' : 'info'"
         show-icon
         :closable="false"
         :title="explain"
@@ -231,6 +234,9 @@ defineExpose({ stateFilter, search })
         <h3 class="section-title">任务信息</h3>
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="内容">{{ payloadSummary(job) }}</el-descriptions-item>
+          <el-descriptions-item v-if="job.type === 'UPGRADE_FIRMWARE'" label="目标版本">
+            <span data-test="target-version">{{ job.targetVersion ?? '—（固件包已删除）' }}</span>
+          </el-descriptions-item>
           <el-descriptions-item label="圈选范围">{{ targetSummary(job.target) }}</el-descriptions-item>
           <el-descriptions-item label="执行速率">{{ job.rate }} 台 / 秒（同时在途最多 {{ job.maxInFlight }} 台）</el-descriptions-item>
           <el-descriptions-item label="灰度首批">{{ job.canarySize > 0 ? `${job.canarySize} 台` : '不灰度' }}</el-descriptions-item>

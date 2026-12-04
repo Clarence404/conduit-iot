@@ -115,6 +115,8 @@ services:
       SPRING_MAIL_PASSWORD: ${SMTP_PASSWORD:-}
       CONDUIT_NOTIFICATION_EMAIL_FROM: ${SMTP_FROM:-demo@conduit.local}
       CONDUIT_NOTIFICATION_PUBLIC_URL: ${CONDUIT_PUBLIC_URL:-http://localhost:8090}
+      # OTA 固件下载地址前缀（设备经 web 入口下载）：不兜底，未设置时不能发起升级（503 OTA_NOT_CONFIGURED）
+      CONDUIT_OTA_DOWNLOAD_BASE_URL: ${CONDUIT_OTA_DOWNLOAD_BASE_URL:-}
       CONDUIT_INTERNAL_TOKEN: ${CONDUIT_INTERNAL_TOKEN}
       TRANSPORT_MQTT_USERNAME: ${TRANSPORT_MQTT_USERNAME:-conduit-transport}
       TRANSPORT_MQTT_PASSWORD: ${TRANSPORT_MQTT_PASSWORD:?TRANSPORT_MQTT_PASSWORD is required}
@@ -256,6 +258,9 @@ services:
       # 不模拟的产品（名称或 productKey，逗号分隔）：模拟器会重置所模拟设备的密钥，默认排除压测脚本的「压测产品」，
       # 否则两边互相作废对方的密钥。用 `-` 而非 `:-`，使显式配成空表示不排除
       SIM_EXCLUDE_PRODUCTS: ${SIM_EXCLUDE_PRODUCTS-压测产品}
+      # OTA 演示：设备初始固件版本；下载地址的协议 + 主机 + 端口改写为容器网络内的 web 入口
+      SIM_FIRMWARE_VERSION: ${SIM_FIRMWARE_VERSION:-1.0.0}
+      SIM_OTA_URL_BASE: http://conduit-web
       # 光伏、用电、用水的日曲线按本地时间计算
       TZ: Asia/Shanghai
       CONDUIT_LOG_DIR: /var/log/conduit

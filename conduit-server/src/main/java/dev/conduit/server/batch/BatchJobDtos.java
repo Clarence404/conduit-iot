@@ -27,7 +27,8 @@ public final class BatchJobDtos {
     /**
      * 圈选预览请求：产品 + 范围 + 任务类型。
      *
-     * @param type 任务类型，缺省 SET_DESIRED；决定按哪个权限点统计设备（ROTATE_SECRET 只计有 device.secret.rotate 的设备）
+     * @param type 任务类型，缺省 SET_DESIRED；决定按哪个权限点统计设备（ROTATE_SECRET 只计有 device.secret.rotate 的设备，
+     *             其余三种为 device.command）
      */
     public record PreviewRequest(String productKey, TargetRequest target, String type) {
     }
@@ -36,13 +37,23 @@ public final class BatchJobDtos {
      * 创建请求。数值参数为 null 时取默认值：rate 10、maxInFlight 100、canarySize 0（不灰度）、failureThreshold 20、
      * deadlineHours 24。
      *
-     * @param type    SET_DESIRED、INVOKE_SERVICE 或 ROTATE_SECRET
+     * @param type    SET_DESIRED、INVOKE_SERVICE、ROTATE_SECRET 或 UPGRADE_FIRMWARE
      * @param payload SET_DESIRED 为 {@code {"desired":{属性:值}}}；INVOKE_SERVICE 为 {@code {"service":"…","params":{…}}}；
-     *                ROTATE_SECRET 缺省或 {@code {}}
+     *                ROTATE_SECRET 缺省或 {@code {}}；UPGRADE_FIRMWARE 为 {@code {"packageId":…,"timeoutMinutes":…}}
+     *                （见 {@link UpgradePayload}）
      */
     public record CreateBatchJobRequest(String name, String type, String productKey, TargetRequest target,
                                         JsonNode payload, Integer rate, Integer maxInFlight, Integer canarySize,
                                         Integer failureThreshold, Integer deadlineHours) {
+    }
+
+    /**
+     * UPGRADE_FIRMWARE 的载荷（V0.4-C spec 5），经 {@code BatchRequestReader} 严格读取（未知字段 400 UNKNOWN_FIELD）。
+     *
+     * @param packageId      固件包 id，须属于任务产品（否则 400 PACKAGE_NOT_FOUND）
+     * @param timeoutMinutes 单台升级有效期（分钟），5～1440，缺省 60；实际有效期另以任务跟踪截止为上限
+     */
+    public record UpgradePayload(Long packageId, Integer timeoutMinutes) {
     }
 
     /**
@@ -103,6 +114,7 @@ public final class BatchJobDtos {
      * @param waitingOnline 灰度暂停时首批中「等上线」且未结束的台数（其余状态为 0）；这些设备在 running 中，不计入 pending
      * @param thresholdSample 阈值判断样本（上次继续之后），见 {@link ThresholdSample}
      * @param permissions enforce 授权模式下调用者对该任务范围持有的 batch.* 权限（界面据此显示控制按钮）；shadow 模式为 null
+     * @param targetVersion UPGRADE_FIRMWARE 的目标固件版本（由包取）；包已删除或其他类型为 null
      */
     public record BatchJobView(long id, String name, String type, String productKey, String productName,
                                JsonNode target, JsonNode payload, int rate, int maxInFlight, int canarySize,
@@ -111,14 +123,14 @@ public final class BatchJobDtos {
                                String createdByName, boolean impersonated, String resumedByName,
                                OffsetDateTime resumedAt, OffsetDateTime createdAt, OffsetDateTime startedAt,
                                OffsetDateTime finishedAt, int waitingOnline, ThresholdSample thresholdSample,
-                               Set<String> permissions) {
+                               Set<String> permissions, String targetVersion) {
     }
 
     /**
      * 设备执行记录视图。
      *
      * @param deviceName 设备名称；设备已删除时为 null
-     * @param refId      指令 id（INVOKE_SERVICE）、影子版本（SET_DESIRED）或轮换 id（ROTATE_SECRET）
+     * @param refId      指令 id（INVOKE_SERVICE）、影子版本（SET_DESIRED）、轮换 id（ROTATE_SECRET）或升级 id（UPGRADE_FIRMWARE）
      */
     public record BatchItemView(int seq, String deviceKey, String deviceName, boolean deviceDeleted, String state,
                                 String reason, String detail, String refId, int attempts, boolean waitingOnline,

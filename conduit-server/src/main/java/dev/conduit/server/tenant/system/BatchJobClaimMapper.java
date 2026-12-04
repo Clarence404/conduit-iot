@@ -58,7 +58,7 @@ public interface BatchJobClaimMapper {
     /**
      * 认领租约为空或已过期、只需跟踪的终态任务（spec 5.1）：仍有 PENDING 设备（取消 / 到期后待收尾）、仍有 RUNNING 设备
      * （继续推进结果，跟踪期满时收口），或在跟踪期内仍有可被改写的 UNKNOWN 设备（INVOKE_SERVICE 中来自指令暂定终态、
-     * 带 ref_id、不是收口产生的）。计入单独的 {@code max-tracking-jobs-per-instance}，不占活跃任务名额；
+     * 带 ref_id、不是收口产生的；UPGRADE_FIRMWARE 中原因为 TIMED_OUT 的，即升级结果未知、之后可被目标版本改写为成功）。计入单独的 {@code max-tracking-jobs-per-instance}，不占活跃任务名额；
      * 执行器先认领活跃任务再认领这一类（活跃优先）。并发安全同 {@link #claimActive}。
      *
      * @return 认领到的任务数
@@ -75,7 +75,11 @@ public interface BatchJobClaimMapper {
                            or (j.type = 'INVOKE_SERVICE' and j.tracking_until > #{now}
                                and exists (select 1 from batch_job_item i
                                             where i.job_id = j.id and i.state = 'UNKNOWN'
-                                              and i.ref_id is not null and i.reason is distinct from 'NO_RESULT')))
+                                              and i.ref_id is not null and i.reason is distinct from 'NO_RESULT'))
+                           or (j.type = 'UPGRADE_FIRMWARE' and j.tracking_until > #{now}
+                               and exists (select 1 from batch_job_item i
+                                            where i.job_id = j.id and i.state = 'UNKNOWN'
+                                              and i.ref_id is not null and i.reason = 'TIMED_OUT')))
                     order by j.id
                     limit #{limit}
                     for update of j skip locked)

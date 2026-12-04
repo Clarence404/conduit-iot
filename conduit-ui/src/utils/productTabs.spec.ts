@@ -6,6 +6,7 @@ describe('tabFromQuery', () => {
     expect(tabFromQuery('basic')).toBe('basic')
     expect(tabFromQuery('model')).toBe('model')
     expect(tabFromQuery('devices')).toBe('devices')
+    expect(tabFromQuery('firmware')).toBe('firmware')
   })
 
   it('defaults to basic for missing or unknown values', () => {
@@ -25,6 +26,7 @@ describe('tabQuery', () => {
   it('sets the tab and keeps other query params', () => {
     expect(tabQuery({ foo: 'bar' }, 'model')).toEqual({ foo: 'bar', tab: 'model' })
     expect(tabQuery({ tab: 'model' }, 'devices')).toEqual({ tab: 'devices' })
+    expect(tabQuery({ tab: 'model', model: 'services' }, 'firmware')).toEqual({ tab: 'firmware' })
   })
 
   it('drops the param for the default tab', () => {

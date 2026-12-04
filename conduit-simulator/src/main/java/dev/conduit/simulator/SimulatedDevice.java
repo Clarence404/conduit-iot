@@ -12,10 +12,18 @@ import java.util.Map;
  * @param overrides   指令与设备影子会改变的设备状态，与 {@code readings} 共用同一份
  * @param intermittent 是否「间歇在线」：按 {@link IntermittentSchedule} 周期性离线再上线
  * @param rejectsRotation 是否对在线轮换密钥恒回拒绝（code=1「设备不支持在线轮换」），演示「设备拒绝」
+ * @param failsInstall 是否在 OTA 安装阶段恒报失败（code=3「存储空间不足」），演示升级失败（V0.4-C）
  */
 public record SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings,
                               String productName, DeviceOverrides overrides, boolean intermittent,
-                              boolean rejectsRotation) {
+                              boolean rejectsRotation, boolean failsInstall) {
+
+    /** 安装固件不会失败的设备。 */
+    public SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings,
+                           String productName, DeviceOverrides overrides, boolean intermittent,
+                           boolean rejectsRotation) {
+        this(credentials, format, readings, productName, overrides, intermittent, rejectsRotation, false);
+    }
 
     /** 支持在线轮换的设备。 */
     public SimulatedDevice(DeviceCredentials credentials, PayloadFormat format, ReadingSource readings,

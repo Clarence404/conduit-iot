@@ -6,6 +6,8 @@ import dev.conduit.server.command.DeviceCommand;
 import dev.conduit.server.command.DeviceCommandMapper;
 import dev.conduit.server.credential.CredentialRotation;
 import dev.conduit.server.credential.CredentialRotationMapper;
+import dev.conduit.server.ota.OtaUpgrade;
+import dev.conduit.server.ota.OtaUpgradeMapper;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.shadow.DesiredEntry;
@@ -34,6 +36,8 @@ import java.util.OptionalLong;
  *       找到即补回 ref_id（之后按指令状态推进），找不到判为未下发、置回 PENDING；</li>
  *   <li>SET_DESIRED：查影子中本任务涉及的属性是否带本任务的 {@code batchJobId}，是则以这些条目的最大版本补回，否则置回 PENDING；</li>
  *   <li>ROTATE_SECRET：按 {@code device_credential_rotation.batch_job_id} + device_id + {@code created_at ≥ started_at} 取最近一条的轮换 id 补回，
+ *       找不到置回 PENDING；</li>
+ *   <li>UPGRADE_FIRMWARE：按 {@code device_ota_upgrade.batch_job_id} + device_id + {@code created_at ≥ started_at} 取最近一条的升级 id 补回，
  *       找不到置回 PENDING。</li>
  * </ul>
  * <p><b>不重复的保证来自租约栅栏，而不是经过的时间</b>：执行器调用 A1 / A2 时在 {@link BatchContext} 中带上自己的租约 owner，
@@ -54,17 +58,20 @@ public class BatchRecovery {
     private final BatchJobItemMapper items;
     private final DeviceCommandMapper commands;
     private final CredentialRotationMapper rotations;
+    private final OtaUpgradeMapper upgrades;
     private final ShadowStore shadows;
     private final PresenceStore presence;
     private final TransactionTemplate tx;
     private final BatchProperties props;
 
     public BatchRecovery(BatchJobMapper jobs, BatchJobItemMapper items, DeviceCommandMapper commands,
-                         CredentialRotationMapper rotations, ShadowStore shadows, PresenceStore presence, TransactionTemplate tx, BatchProperties props) {
+                         CredentialRotationMapper rotations, OtaUpgradeMapper upgrades, ShadowStore shadows,
+                         PresenceStore presence, TransactionTemplate tx, BatchProperties props) {
         this.jobs = jobs;
         this.items = items;
         this.commands = commands;
         this.rotations = rotations;
+        this.upgrades = upgrades;
         this.shadows = shadows;
         this.presence = presence;
         this.tx = tx;
@@ -87,6 +94,7 @@ public class BatchRecovery {
                 case INVOKE_SERVICE -> findCommand(job, item);
                 case SET_DESIRED -> findShadow(job, item);
                 case ROTATE_SECRET -> findRotation(job, item);
+                case UPGRADE_FIRMWARE -> findUpgrade(job, item);
             };
             Boolean done = tx.execute(status -> {
                 if (jobs.guard(job.getId(), owner, at) != 1) {
@@ -114,7 +122,7 @@ public class BatchRecovery {
         return recovered + redo;
     }
 
-    /** 补回的引用：指令 id 或影子版本，以及是否「等上线」。 */
+    /** 补回的引用：指令 id、影子版本、轮换 id 或升级 id，以及是否「等上线」。 */
     record Ref(String id, boolean waitingOnline) {
     }
 
@@ -142,6 +150,20 @@ public class BatchRecovery {
                 .eq(CredentialRotation::getDeviceId, item.getDeviceId())
                 .ge(CredentialRotation::getCreatedAt, item.getStartedAt())
                 .orderByDesc(CredentialRotation::getCreatedAt)
+                .last("limit 1"));
+        return found.isEmpty() ? Optional.empty() : Optional.of(new Ref(found.getFirst().getId(), false));
+    }
+
+    /** UPGRADE_FIRMWARE：本任务在 started_at 之后为该设备建的最近一条升级。 */
+    private Optional<Ref> findUpgrade(BatchJob job, BatchJobItem item) {
+        if (item.getDeviceId() == null || item.getStartedAt() == null) {
+            return Optional.empty();
+        }
+        List<OtaUpgrade> found = upgrades.selectList(new LambdaQueryWrapper<OtaUpgrade>()
+                .eq(OtaUpgrade::getBatchJobId, job.getId())
+                .eq(OtaUpgrade::getDeviceId, item.getDeviceId())
+                .ge(OtaUpgrade::getCreatedAt, item.getStartedAt())
+                .orderByDesc(OtaUpgrade::getCreatedAt)
                 .last("limit 1"));
         return found.isEmpty() ? Optional.empty() : Optional.of(new Ref(found.getFirst().getId(), false));
     }

@@ -277,6 +277,9 @@ services:
       SPRING_MAIL_HOST: ${SMTP_HOST:-${NODE1_ADDR}}
       SPRING_MAIL_PORT: ${SMTP_PORT:-${MAILPIT_SMTP_PORT:-21025}}
       CONDUIT_NOTIFICATION_PUBLIC_URL: ${CONDUIT_PUBLIC_URL:-http://${VIP:?VIP is required}:${DIST_WEB_PORT:-8090}}
+      # OTA 固件下载地址前缀：设备经 VIP 上的 web 入口下载（任一台 server 都能从 PostgreSQL 读出固件）。
+      # 不兜底，未设置时不能发起升级（503 OTA_NOT_CONFIGURED）
+      CONDUIT_OTA_DOWNLOAD_BASE_URL: ${CONDUIT_OTA_DOWNLOAD_BASE_URL:-}
     # 只发布到本机节点地址，供各节点 HAProxy 转发
     ports: !override
       - "${NODE_ADDR}:${SERVER_NODE_PORT:-28091}:8080"

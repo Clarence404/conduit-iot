@@ -13,7 +13,8 @@ import java.util.Objects;
  * @param expiresAt  过期时刻（毫秒），超过后 transport 不再下发
  * @param kind       条目种类：{@link Kind#COMMAND} 设备指令（transport 回写发送报告）；
  *                   {@link Kind#SHADOW} 影子下发（尽力投递，不写发送报告）；
- *                   {@link Kind#CREDENTIAL} 凭据轮换下发（同影子，payload 为密文）
+ *                   {@link Kind#CREDENTIAL} 凭据轮换下发（同影子，payload 为密文）；
+ *                   {@link Kind#OTA} 固件升级通知（同影子，payload 含令牌，禁止写日志）
  */
 public record DownlinkCommand(String commandId, String productKey, String deviceKey, String topic,
                               String payload, long expiresAt, Kind kind) {
@@ -25,7 +26,9 @@ public record DownlinkCommand(String commandId, String productKey, String device
         /** 设备影子期望属性下发。 */
         SHADOW,
         /** 设备凭据轮换下发（payload 为密文，禁止写日志）；transport 处理方式同 SHADOW，不写发送报告。 */
-        CREDENTIAL
+        CREDENTIAL,
+        /** 固件升级通知（payload 含一次性下载令牌，禁止写日志）；transport 处理方式同 SHADOW，不写发送报告。 */
+        OTA
     }
 
     /** 旧 6 参构造：种类为 {@link Kind#COMMAND}。 */

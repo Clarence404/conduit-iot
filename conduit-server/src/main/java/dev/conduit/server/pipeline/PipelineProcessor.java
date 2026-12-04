@@ -11,6 +11,11 @@ import dev.conduit.server.credential.CredentialAckHandler;
 import dev.conduit.server.credential.CredentialAckParser;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.device.DeviceIdentityLookup;
+import dev.conduit.server.ota.OtaInformHandler;
+import dev.conduit.server.ota.OtaInformHandler.InformItem;
+import dev.conduit.server.ota.OtaMessage;
+import dev.conduit.server.ota.OtaMessageParser;
+import dev.conduit.server.ota.OtaProgressHandler;
 import dev.conduit.server.pipeline.TelemetryIngestor.Prepared;
 import dev.conduit.server.pipeline.codec.DecoderRegistry;
 import dev.conduit.server.presence.PresenceHandler;
@@ -57,6 +62,9 @@ import java.util.stream.Collectors;
  * 不再补发（get 已下发当前版本）；被节流的 get 不算，补发照常。
  * 凭据轮换确认（CREDENTIAL_ACK，V0.4-B）同样与指令消息同组、同规则：属性 ACK 之后交给 {@link CredentialAckHandler}，
  * 可恢复错误不 ACK、等认领重投，不合法进死信 INVALID_CREDENTIAL_ACK，找不到轮换进 UNKNOWN_ROTATION。
+ * OTA 上报（OTA，V0.4-C）同组同规则：{@code progress} 在逐条循环中交给 {@link OtaProgressHandler}（找不到升级进 UNKNOWN_UPGRADE）；
+ * {@code inform} 先收集，循环结束后一次交给 {@link OtaInformHandler#applyAll}（集中重连时每台都会发，每租户每批固定两条语句），
+ * 成功才 ACK 这些投递，可恢复错误全部不 ACK、等认领重投；不合法进死信 INVALID_OTA。
  * 未处理的消息类型进死信 UNSUPPORTED_TYPE。
  * 重复投递由 InfluxDB 同 ts 覆盖与最新值按 ts 比较吸收；指令状态改写只在允许的源状态下生效，同样幂等。
  */
@@ -77,8 +85,12 @@ public class PipelineProcessor {
     private record PendingProperty(Delivery delivery, Prepared prepared) {
     }
 
-    /** 等本批属性写库并 ACK 之后再处理的指令、影子与凭据确认消息（COMMAND_REPLY / COMMAND_DISPATCH / SHADOW / CREDENTIAL_ACK）。 */
+    /** 等本批属性写库并 ACK 之后再处理的指令、影子、凭据确认与 OTA 消息（COMMAND_REPLY / COMMAND_DISPATCH / SHADOW / CREDENTIAL_ACK / OTA）。 */
     private record PendingCommand(Delivery delivery, RawMessage message) {
+    }
+
+    /** 已取得可信身份、等逐条循环结束后按批处理的 OTA inform。 */
+    private record PendingInform(Delivery delivery, InformItem item) {
     }
 
     /** 指令状态更新是否处于连续可恢复失败中（各 worker 共用，用于首次 WARN、恢复 INFO）。 */
@@ -96,6 +108,8 @@ public class PipelineProcessor {
     private final CommandStatusUpdater commands;
     private final ShadowUplinkHandler shadows;
     private final CredentialAckHandler credentials;
+    private final OtaProgressHandler otaProgress;
+    private final OtaInformHandler otaInforms;
     private final MeterRegistry meters;
     private final Backoff backoff;
     /** 入库端到端延迟 Timer，构造时解析一次并复用，避免每条消息查注册表。 */
@@ -125,15 +139,18 @@ public class PipelineProcessor {
     @Autowired
     public PipelineProcessor(MessageBus bus, PipelineProperties props, TelemetryIngestor ingestor,
                              PresenceHandler presenceHandler, PresenceStore presence, CommandStatusUpdater commands,
-                             ShadowUplinkHandler shadows, CredentialAckHandler credentials, MeterRegistry meters) {
-        this(bus, props, ingestor, presenceHandler, presence, commands, shadows, credentials, meters,
+                             ShadowUplinkHandler shadows, CredentialAckHandler credentials,
+                             OtaProgressHandler otaProgress, OtaInformHandler otaInforms, MeterRegistry meters) {
+        this(bus, props, ingestor, presenceHandler, presence, commands, shadows, credentials, otaProgress, otaInforms,
+                meters,
                 Backoff.unlimited(Duration.ofSeconds(1), Duration.ofSeconds(30)), System::currentTimeMillis);
     }
 
     /** 可指定退避策略的构造器（供另外两个构造器委托）。 */
     PipelineProcessor(MessageBus bus, PipelineProperties props, TelemetryIngestor ingestor,
                       PresenceHandler presenceHandler, PresenceStore presence, CommandStatusUpdater commands,
-                      ShadowUplinkHandler shadows, CredentialAckHandler credentials, MeterRegistry meters,
+                      ShadowUplinkHandler shadows, CredentialAckHandler credentials,
+                      OtaProgressHandler otaProgress, OtaInformHandler otaInforms, MeterRegistry meters,
                       Backoff backoff, LongSupplier clock) {
         this.clock = clock;
         this.ingestLatency = Timer.builder("conduit.pipeline.ingest.latency")
@@ -161,6 +178,8 @@ public class PipelineProcessor {
         this.commands = commands;
         this.shadows = shadows;
         this.credentials = credentials;
+        this.otaProgress = otaProgress;
+        this.otaInforms = otaInforms;
         this.meters = meters;
         this.backoff = backoff;
     }
@@ -173,9 +192,10 @@ public class PipelineProcessor {
                       ThingModelCache thingModels, DecoderRegistry decoders, PresenceHandler presenceHandler,
                       TelemetryWriter writer, LatestValueStore latest, PresenceStore presence,
                       CommandStatusUpdater commands, ShadowUplinkHandler shadows, CredentialAckHandler credentials,
+                      OtaProgressHandler otaProgress, OtaInformHandler otaInforms,
                       MeterRegistry meters, Duration initialBackoff, Duration maxBackoff) {
         this(bus, props, new TelemetryIngestor(identities, thingModels, decoders, writer, latest, meters),
-                presenceHandler, presence, commands, shadows, credentials, meters,
+                presenceHandler, presence, commands, shadows, credentials, otaProgress, otaInforms, meters,
                 Backoff.unlimited(initialBackoff, maxBackoff), System::currentTimeMillis);
     }
 
@@ -184,9 +204,10 @@ public class PipelineProcessor {
                       ThingModelCache thingModels, DecoderRegistry decoders, PresenceHandler presenceHandler,
                       TelemetryWriter writer, LatestValueStore latest, PresenceStore presence,
                       CommandStatusUpdater commands, ShadowUplinkHandler shadows, CredentialAckHandler credentials,
+                      OtaProgressHandler otaProgress, OtaInformHandler otaInforms,
                       MeterRegistry meters, Duration initialBackoff, Duration maxBackoff, LongSupplier clock) {
         this(bus, props, new TelemetryIngestor(identities, thingModels, decoders, writer, latest, meters),
-                presenceHandler, presence, commands, shadows, credentials, meters,
+                presenceHandler, presence, commands, shadows, credentials, otaProgress, otaInforms, meters,
                 Backoff.unlimited(initialBackoff, maxBackoff), clock);
     }
 
@@ -194,7 +215,7 @@ public class PipelineProcessor {
      * 处理一批投递：逐条分流，在线/离线消息处理后统一 ACK，属性消息攒成一批后统一写库，指令消息在最后处理。
      * 每条投递的去向：投递次数超过 maxDeliveries 进 MAX_DELIVERY_EXCEEDED；信封损坏进 MALFORMED_ENVELOPE；
      * EVENT 暂不支持、未处理的类型，进 UNSUPPORTED_TYPE；影子报文不合法进 INVALID_SHADOW；凭据确认不合法进 INVALID_CREDENTIAL_ACK、
-     * 找不到轮换进 UNKNOWN_ROTATION；
+     * 找不到轮换进 UNKNOWN_ROTATION；OTA 上报不合法进 INVALID_OTA、进度找不到升级进 UNKNOWN_UPGRADE；
      * 回执不合法进 INVALID_REPLY，发送报告字段不合法进 MALFORMED_ENVELOPE，
      * 找不到对应指令进 UNKNOWN_COMMAND；DecodeException 按其原因进死信；其他运行时异常只让该条进 PROCESSING_ERROR，
      * 不影响同批其他消息。
@@ -242,8 +263,8 @@ public class PipelineProcessor {
                             connected.add(message.deviceKey());
                         }
                     }
-                    // 指令、影子与凭据确认消息先收集，等本批属性写库并 ACK 之后再处理（见 processCommands）
-                    case COMMAND_REPLY, COMMAND_DISPATCH, SHADOW, CREDENTIAL_ACK ->
+                    // 指令、影子、凭据确认与 OTA 消息先收集，等本批属性写库并 ACK 之后再处理（见 processCommands）
+                    case COMMAND_REPLY, COMMAND_DISPATCH, SHADOW, CREDENTIAL_ACK, OTA ->
                             commandMessages.add(new PendingCommand(delivery, message));
                     case EVENT -> dead(delivery, DeadReason.UNSUPPORTED_TYPE);
                     // 兜底：以后给 MessageType 加了类型却忘了在这里处理时进死信、不静默丢弃（信封里本版本不认识的类型名在解析时就进 MALFORMED_ENVELOPE）
@@ -330,6 +351,8 @@ public class PipelineProcessor {
      * PostgreSQL 故障期间任何一条回执都会让本 worker 的遥测入库停摆。因此可恢复错误（数据库不可用、乐观并发连续失败、
      * 身份查询暂时失败）只让该条保持未 ACK、不进死信，空闲后由现有认领机制重投（消耗投递次数；超过上限即进
      * MAX_DELIVERY_EXCEEDED，指令由清扫记为 TIMED_OUT）。解析错误、找不到设备 / 指令照旧进死信；其他意外错误进 PROCESSING_ERROR。
+     * OTA {@code inform} 在逐条循环中只解析、取身份并收集，循环结束后一次交给 {@link OtaInformHandler#applyAll}：成功才 ACK
+     * 这些投递；可恢复错误时全部不 ACK（计入 deferred）；意外错误时全部进 PROCESSING_ERROR。
      * 日志：可恢复失败首次 WARN、之后 DEBUG，恢复时 INFO（多个 worker 共用一个标志）。
      *
      * @param known      属性的批量身份预取结果（可能为 null，或不含只发指令消息的设备）
@@ -356,6 +379,7 @@ public class PipelineProcessor {
             }
         }
         List<String> acks = new ArrayList<>();
+        List<PendingInform> informs = new ArrayList<>();
         int deferred = 0;
         RuntimeException lastRecoverable = lookupFailure;
         for (PendingCommand item : pending) {
@@ -383,6 +407,14 @@ public class PipelineProcessor {
                 } else if (message.type() == MessageType.CREDENTIAL_ACK) {
                     handleCredentialAck(message, identities);
                     type = "credential_ack";
+                } else if (message.type() == MessageType.OTA) {
+                    InformItem inform = handleOta(message, identities);
+                    if (inform != null) {
+                        // inform 循环结束后按批处理，成功才 ACK
+                        informs.add(new PendingInform(delivery, inform));
+                        continue;
+                    }
+                    type = "ota_progress";
                 } else {
                     handleDispatch(message, identities);
                     type = "command_dispatch";
@@ -404,17 +436,34 @@ public class PipelineProcessor {
                 }
             }
         }
+        if (!informs.isEmpty()) {
+            try {
+                otaInforms.applyAll(informs.stream().map(PendingInform::item).toList());
+                informs.forEach(i -> acks.add(i.delivery().id()));
+                meters.counter("conduit.pipeline.processed", "type", "ota_inform").increment(informs.size());
+            } catch (ProcessingAbortedException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                if (Backoff.isRecoverable(e)) {
+                    deferred += informs.size();
+                    lastRecoverable = e;
+                } else {
+                    log.error("Unexpected failure applying {} OTA inform(s)", informs.size(), e);
+                    informs.forEach(i -> dead(i.delivery(), DeadReason.PROCESSING_ERROR));
+                }
+            }
+        }
         ack(acks);
         if (deferred > 0) {
             if (commandsFailing.compareAndSet(false, true)) {
-                log.warn("Command / shadow / credential update failed for {} message(s), left unacked for redelivery: {}",
+                log.warn("Command / shadow / credential / OTA update failed for {} message(s), left unacked for redelivery: {}",
                         deferred, String.valueOf(lastRecoverable));
             } else {
-                log.debug("Command / shadow update still failing, {} message(s) left unacked: {}", deferred,
+                log.debug("Command / shadow / credential / OTA update still failing, {} message(s) left unacked: {}", deferred,
                         String.valueOf(lastRecoverable));
             }
         } else if (!acks.isEmpty() && commandsFailing.compareAndSet(true, false)) {
-            log.info("Command / shadow updates recovered");
+            log.info("Command / shadow / credential / OTA updates recovered");
         }
     }
 
@@ -448,6 +497,8 @@ public class PipelineProcessor {
             CommandReplyParser.parse(message.payload());
         } else if (message.type() == MessageType.CREDENTIAL_ACK) {
             CredentialAckParser.parse(message.payload());
+        } else if (message.type() == MessageType.OTA) {
+            OtaMessageParser.parse(message.payload());
         } else {
             parseDispatch(message);
         }
@@ -476,6 +527,34 @@ public class PipelineProcessor {
         if (!credentials.apply(identity.tenantId(), identity.deviceKey(), ack)) {
             throw new DecodeException(DeadReason.UNKNOWN_ROTATION, ack.id());
         }
+    }
+
+    /**
+     * OTA 上报：解析（不合法抛 INVALID_OTA）→ 取可信身份（查不到抛 UNKNOWN_DEVICE）。{@code progress} 立即按租户 + 设备 + id 改写升级
+     * （不退避；可恢复错误抛给调用方；找不到升级抛 UNKNOWN_UPGRADE，含伪造他人升级 id、升级随设备删除）；{@code inform} 只返回待按批处理的条目。
+     * 不检查设备 / 租户是否停用（同凭据确认）：退役与停用时进行中的升级已被取消，进度只会落在已结束的升级上、不改字段；
+     * inform 只记录设备上报的版本事实。
+     *
+     * @return inform 的待处理条目；progress 返回 null
+     */
+    private InformItem handleOta(RawMessage message, Map<String, DeviceIdentity> identities) {
+        OtaMessage parsed = OtaMessageParser.parse(message.payload());
+        DeviceIdentity identity = commandIdentity(message, identities);
+        return switch (parsed) {
+            case OtaMessage.Inform inform -> {
+                if (identity.deviceId() == null) {
+                    // 身份均由 DeviceIdentityMapper 带出设备 id；缺失说明数据异常，按意外错误进 PROCESSING_ERROR
+                    throw new IllegalStateException("device id missing in identity of " + identity.deviceKey());
+                }
+                yield new InformItem(identity.tenantId(), identity.deviceId(), identity.deviceKey(), inform.version());
+            }
+            case OtaMessage.Progress progress -> {
+                if (!otaProgress.apply(identity.tenantId(), identity.deviceKey(), progress)) {
+                    throw new DecodeException(DeadReason.UNKNOWN_UPGRADE, progress.id());
+                }
+                yield null;
+            }
+        };
     }
 
     /**

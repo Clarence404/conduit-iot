@@ -169,6 +169,41 @@ describe('BatchJobDetailView', () => {
     expect(second.wrapper.find('[data-test="items-table"] tbody a').attributes('href')).toContain('tab=control')
   })
 
+  it('shows the target version and upgrade reasons, and links devices to the firmware tab (V0.4-C)', async () => {
+    vi.mocked(batchJobApi.get).mockResolvedValue(
+      job({ type: 'UPGRADE_FIRMWARE', payload: { packageId: 2, timeoutMinutes: 60 }, targetVersion: '1.1.0' }),
+    )
+    vi.mocked(batchJobApi.items).mockResolvedValue({
+      items: [
+        item({ state: 'FAILED', reason: 'NO_ACK', refId: 'u-1' }),
+        item({ seq: 2, deviceKey: 'dk2', state: 'FAILED', reason: 'DEVICE_FAILED', detail: '3 存储空间不足', refId: 'u-2' }),
+      ],
+      total: 2,
+      page: 1,
+      size: 10,
+    })
+    const { wrapper } = await mountView()
+    expect(wrapper.find('[data-test="target-version"]').text()).toBe('1.1.0')
+    const text = wrapper.find('[data-test="items-table"] tbody').text()
+    expect(text).toContain('设备未在 2 分钟内响应，之后的结果见设备固件记录')
+    expect(text).toContain('设备报告失败（3 存储空间不足）')
+    expect(wrapper.find('[data-test="items-table"] tbody a').attributes('href')).toContain('tab=firmware')
+    expect(wrapper.find('[data-test="items-table"]').text()).toContain('升级 id')
+  })
+
+  it('shows that the package was deleted when the job has no target version', async () => {
+    vi.mocked(batchJobApi.get).mockResolvedValue(
+      job({ type: 'UPGRADE_FIRMWARE', state: 'PAUSED', pauseReason: 'PACKAGE_DELETED', payload: { packageId: 2, timeoutMinutes: 60 }, targetVersion: null }),
+    )
+    const { wrapper } = await mountView()
+    expect(wrapper.find('[data-test="target-version"]').text()).toContain('固件包已删除')
+    expect(wrapper.text()).toContain('已暂停（固件包已删除）')
+    expect(wrapper.text()).toContain('取消后用新包重建')
+    // 不能继续：隐藏「继续」，「取消任务」照常
+    expect(wrapper.find('[data-test="resume"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="cancel"]').exists()).toBe(true)
+  })
+
   it('creates a follow-up job for failed devices through the wizard query', async () => {
     vi.mocked(batchJobApi.get).mockResolvedValue(job({ state: 'COMPLETED', counts: counts({ pending: 0, succeeded: 90, failed: 6, unknown: 4 }) }))
     const { wrapper, router } = await mountView()

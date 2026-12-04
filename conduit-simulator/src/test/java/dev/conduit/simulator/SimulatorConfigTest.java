@@ -38,6 +38,25 @@ class SimulatorConfigTest {
     }
 
     @Test
+    void firmwareVersionAndOtaUrlBase() {
+        SimulatorConfig defaults = SimulatorConfig.fromEnv(Map.of("CONDUIT_ADMIN_PASSWORD", "pw"));
+        assertThat(defaults.firmwareVersion()).isEqualTo("1.0.0");
+        assertThat(defaults.otaUrlBase()).isEmpty();
+
+        SimulatorConfig custom = SimulatorConfig.fromEnv(Map.of("CONDUIT_ADMIN_PASSWORD", "pw",
+                "SIM_FIRMWARE_VERSION", "2.3.1-rc1", "SIM_OTA_URL_BASE", "http://conduit-web/"));
+        assertThat(custom.firmwareVersion()).isEqualTo("2.3.1-rc1");
+        assertThat(custom.otaUrlBase()).isEqualTo("http://conduit-web");
+
+        assertThatThrownBy(() -> SimulatorConfig.fromEnv(Map.of("CONDUIT_ADMIN_PASSWORD", "pw",
+                "SIM_FIRMWARE_VERSION", "-bad version")))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("SIM_FIRMWARE_VERSION");
+        assertThatThrownBy(() -> SimulatorConfig.fromEnv(Map.of("CONDUIT_ADMIN_PASSWORD", "pw",
+                "SIM_OTA_URL_BASE", "conduit-web")))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("SIM_OTA_URL_BASE");
+    }
+
+    @Test
     void requiresAdminPassword() {
         assertThatThrownBy(() -> SimulatorConfig.fromEnv(Map.of()))
                 .isInstanceOf(IllegalStateException.class)

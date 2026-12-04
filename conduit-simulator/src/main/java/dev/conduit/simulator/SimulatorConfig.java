@@ -31,6 +31,10 @@ import java.util.Set;
  * @param excludedProducts  多租户发现时排除的产品（名称或 productKey），默认排除压测脚本的「压测产品」：
  *                          模拟器会重置所模拟设备的密钥，与压测脚本共用设备会互相作废对方的密钥
  * @param intermittentDevicesPerProduct 每个有可写属性的产品里「间歇在线」设备数（按设备 Key 取最后几台），0 表示关闭
+ * @param firmwareVersion   模拟设备启动时的固件版本（{@code SIM_FIRMWARE_VERSION}，缺省 1.0.0，规则同平台固件版本），
+ *                          只在内存，升级后变化、重启后回到它
+ * @param otaUrlBase        固件下载地址改写的「协议 + 主机 + 端口」（{@code SIM_OTA_URL_BASE}，缺省空 = 不改写；
+ *                          容器内设 {@code http://conduit-web}），已去掉末尾的 /
  */
 public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPassword,
                               String mqttHost, int mqttPort, String productName,
@@ -39,11 +43,15 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
                               String platformUsername, String platformPassword,
                               TenantFilter tenants, int maxDevicesPerProduct,
                               Duration ackTimeout, int maxPending, Set<String> excludedProducts,
-                              int intermittentDevicesPerProduct) {
+                              int intermittentDevicesPerProduct, String firmwareVersion, String otaUrlBase) {
 
     public SimulatorConfig {
         excludedProducts = Set.copyOf(excludedProducts);
     }
+
+    /** 固件版本规则（同平台 OtaVersions）。 */
+    private static final java.util.regex.Pattern VERSION =
+            java.util.regex.Pattern.compile("^[0-9A-Za-z][0-9A-Za-z._+-]{0,31}$");
 
     /** 本地联调用的配置文件（classpath 根目录，不入库），键名与环境变量相同。 */
     static final String LOCAL_PROPERTIES = "simulator-local.properties";
@@ -66,7 +74,8 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
      * SIM_EXCLUDE_PRODUCTS 缺省为「压测产品」，显式配成空表示不排除。
      *
      * @throws IllegalStateException CONDUIT_ADMIN_PASSWORD 缺失或为空、SIM_PAYLOAD_FORMAT 非法、
-     *                               SIM_MAX_DEVICES_PER_PRODUCT 小于 1
+     *                               SIM_MAX_DEVICES_PER_PRODUCT 小于 1、SIM_FIRMWARE_VERSION 不合规则、
+     *                               SIM_OTA_URL_BASE 非空且不是 http(s) 地址
      * @throws NumberFormatException 数值类配置项格式错误
      */
     public static SimulatorConfig fromEnv(Map<String, String> env) {
@@ -88,7 +97,9 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
                 positiveDuration(env, "SIM_ACK_TIMEOUT_MS", 30_000),
                 atLeastOne(env, "SIM_MAX_PENDING", 1000),
                 commaSet(env.getOrDefault("SIM_EXCLUDE_PRODUCTS", "压测产品")),
-                nonNegative(env, "SIM_INTERMITTENT_DEVICES_PER_PRODUCT", 1));
+                nonNegative(env, "SIM_INTERMITTENT_DEVICES_PER_PRODUCT", 1),
+                firmwareVersion(env.getOrDefault("SIM_FIRMWARE_VERSION", "1.0.0").trim()),
+                urlBase(env.getOrDefault("SIM_OTA_URL_BASE", "").trim()));
     }
 
     /** 是否模拟各租户的产品：平台管理员密码非空时才开启。 */
@@ -129,6 +140,32 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
             }
         }
         return items;
+    }
+
+    /** 校验 SIM_FIRMWARE_VERSION。 */
+    private static String firmwareVersion(String value) {
+        if (!VERSION.matcher(value).matches()) {
+            throw new IllegalStateException("SIM_FIRMWARE_VERSION is not a valid firmware version: " + value);
+        }
+        return value;
+    }
+
+    /** 校验 SIM_OTA_URL_BASE：空串或 http(s) 绝对地址，去掉末尾的 /。 */
+    private static String urlBase(String value) {
+        if (value.isEmpty()) {
+            return value;
+        }
+        URI uri;
+        try {
+            uri = URI.create(value);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("SIM_OTA_URL_BASE is not a valid URL: " + value);
+        }
+        if (uri.getHost() == null || !("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))) {
+            throw new IllegalStateException("SIM_OTA_URL_BASE must be an http(s) URL such as http://conduit-web: "
+                    + value);
+        }
+        return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
     }
 
     /** 读取不小于 1 的整数配置，缺省取 defaultValue。 */

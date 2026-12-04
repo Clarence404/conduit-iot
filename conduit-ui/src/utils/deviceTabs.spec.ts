@@ -9,6 +9,7 @@ describe('deviceTabFromQuery', () => {
     expect(deviceTabFromQuery('control')).toBe('control')
     expect(deviceTabFromQuery('shadow')).toBe('shadow')
     expect(deviceTabFromQuery('credential')).toBe('credential')
+    expect(deviceTabFromQuery('firmware')).toBe('firmware')
   })
 
   it('defaults to latest for missing or unknown values', () => {
@@ -30,6 +31,10 @@ describe('deviceTabQuery', () => {
 
   it('writes the control tab and drops props on the way', () => {
     expect(deviceTabQuery({ tab: 'history', props: 'Ua' }, 'control')).toEqual({ tab: 'control' })
+  })
+
+  it('writes the firmware tab (V0.4-C)', () => {
+    expect(deviceTabQuery({ tab: 'history', props: 'Ua' }, 'firmware')).toEqual({ tab: 'firmware' })
   })
 
   it('writes the credential tab (V0.4-B)', () => {

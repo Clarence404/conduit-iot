@@ -12,6 +12,10 @@ import dev.conduit.server.credential.CredentialAckHandler;
 import dev.conduit.server.credential.CredentialAckParser;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.device.DeviceIdentityLookup;
+import dev.conduit.server.ota.OtaInformHandler;
+import dev.conduit.server.ota.OtaInformHandler.InformItem;
+import dev.conduit.server.ota.OtaMessage;
+import dev.conduit.server.ota.OtaProgressHandler;
 import dev.conduit.server.pipeline.codec.DecodedPayload;
 import dev.conduit.server.pipeline.codec.DecoderRegistry;
 import dev.conduit.server.pipeline.codec.PayloadDecoder;
@@ -80,6 +84,8 @@ class PipelineProcessorTest {
     CommandStatusUpdater commands = mock(CommandStatusUpdater.class);
     ShadowUplinkHandler shadows = mock(ShadowUplinkHandler.class);
     CredentialAckHandler credentials = mock(CredentialAckHandler.class);
+    OtaProgressHandler otaProgress = mock(OtaProgressHandler.class);
+    OtaInformHandler otaInforms = mock(OtaInformHandler.class);
     PipelineProcessor processor;
 
     @BeforeEach
@@ -87,7 +93,7 @@ class PipelineProcessorTest {
         PipelineProperties props = new PipelineProperties(true, GROUP, "c", 100,
                 Duration.ofSeconds(1), Duration.ofSeconds(60), Duration.ofSeconds(10), 5, 1);
         processor = new PipelineProcessor(bus, props, identities, thingModels, decoders, presenceHandler, writer,
-                latest, presence, commands, shadows, credentials, meters, Duration.ofMillis(1), Duration.ofMillis(5));
+                latest, presence, commands, shadows, credentials, otaProgress, otaInforms, meters, Duration.ofMillis(1), Duration.ofMillis(5));
         when(thingModels.find("pk")).thenReturn(Optional.of(new ProductProfile("standard-json", Map.of())));
         when(decoders.find("standard-json")).thenReturn(Optional.of(decoder));
         when(decoder.decode(any(), any())).thenReturn(new DecodedPayload(1L, Map.of("Ua", 1.0)));
@@ -487,7 +493,7 @@ class PipelineProcessorTest {
         PipelineProperties props = new PipelineProperties(true, GROUP, "c", 100,
                 Duration.ofSeconds(1), Duration.ofSeconds(60), Duration.ofSeconds(10), 5, 1);
         return new PipelineProcessor(bus, props, identities, thingModels, decoders, presenceHandler, writer,
-                latest, presence, commands, shadows, credentials, meters, Duration.ofMillis(1), Duration.ofMillis(5), () -> nowMillis);
+                latest, presence, commands, shadows, credentials, otaProgress, otaInforms, meters, Duration.ofMillis(1), Duration.ofMillis(5), () -> nowMillis);
     }
 
     private io.micrometer.core.instrument.Timer ingestLatency() {
@@ -1060,6 +1066,111 @@ class PipelineProcessorTest {
         processor.process(List.of(credentialAck("1-0", "d1", "{\"id\":\"r-1\",\"code\":0}")));
 
         verify(credentials, times(1)).apply(anyLong(), anyString(), any());
+        verify(bus, never()).ack(anyString(), anyList());
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
+    }
+
+    // ---- OTA 上报（V0.4-C） ----
+
+    private Delivery ota(String id, String dk, String payload) {
+        RawMessage m = new RawMessage("pk", dk, MessageType.OTA, payload.getBytes(StandardCharsets.UTF_8), 1L, Map.of());
+        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+    }
+
+    /** 带设备 id 的可信身份（inform 按设备 id 批量更新）。 */
+    private static DeviceIdentity otaIdentity(String dk, long deviceId, long tenantId) {
+        return new DeviceIdentity(deviceId, dk, tenantId, "ENABLED", "h", "s", "pk", "ACTIVE", null, null, null);
+    }
+
+    @Test
+    void otaHandledAfterPropertiesAcked() {
+        when(identities.find("d1")).thenReturn(Optional.of(otaIdentity("d1", 11L, 7L)));
+        when(identities.find("d2")).thenReturn(Optional.of(identity("d2")));
+        when(identities.find("d3")).thenReturn(Optional.of(otaIdentity("d3", 13L, 8L)));
+        when(otaProgress.apply(anyLong(), anyString(), any())).thenReturn(true);
+
+        processor.process(List.of(
+                ota("1-0", "d1", "{\"method\":\"progress\",\"id\":\"u-1\",\"step\":\"DOWNLOADING\",\"percent\":5}"),
+                delivery("2-0", "d2"),
+                ota("3-0", "d3", "{\"method\":\"inform\",\"version\":\"1.2.0\"}"),
+                ota("4-0", "d1", "{\"method\":\"inform\",\"version\":\"1.0.0\"}")));
+
+        InOrder order = inOrder(writer, bus, otaProgress, otaInforms);
+        order.verify(writer).write(anyList());
+        order.verify(bus).ack(GROUP, List.of("2-0"));
+        order.verify(otaProgress).apply(7L, "d1", new OtaMessage.Progress("u-1", "DOWNLOADING", 5, null, null));
+        // inform 在逐条循环之后按批一次处理
+        order.verify(otaInforms).applyAll(List.of(new InformItem(8L, 13L, "d3", "1.2.0"),
+                new InformItem(7L, 11L, "d1", "1.0.0")));
+        order.verify(bus).ack(GROUP, List.of("1-0", "3-0", "4-0"));
+        verify(otaInforms, times(1)).applyAll(anyList());
+        assertThat(processed("ota_progress")).isEqualTo(1.0);
+        assertThat(processed("ota_inform")).isEqualTo(2.0);
+    }
+
+    @Test
+    void informFailureLeavesInformDeliveriesUnacked() {
+        when(identities.find("d1")).thenReturn(Optional.of(otaIdentity("d1", 11L, 7L)));
+        when(otaProgress.apply(anyLong(), anyString(), any())).thenReturn(true);
+        doThrow(new CannotGetJdbcConnectionException("down")).when(otaInforms).applyAll(anyList());
+
+        processor.process(List.of(
+                ota("1-0", "d1", "{\"method\":\"inform\",\"version\":\"1.2.0\"}"),
+                ota("2-0", "d1", "{\"method\":\"progress\",\"id\":\"u-1\",\"step\":\"INSTALLING\"}")));
+
+        verify(otaInforms, times(1)).applyAll(anyList());
+        verify(bus).ack(GROUP, List.of("2-0"));
+        verify(bus, never()).ack(GROUP, List.of("1-0"));
+        verify(bus, never()).ack(eq(GROUP), argThat(ids -> ids.contains("1-0")));
+        verify(bus, never()).recordDead(any(), anyString(), anyMap());
+    }
+
+    @Test
+    void unexpectedInformFailureDeadLettersInformDeliveries() {
+        when(identities.find("d1")).thenReturn(Optional.of(otaIdentity("d1", 11L, 7L)));
+        doThrow(new BadSqlGrammarException("x", "sql", new java.sql.SQLException("bad"))).when(otaInforms)
+                .applyAll(anyList());
+        Delivery d = ota("1-0", "d1", "{\"method\":\"inform\",\"version\":\"1.2.0\"}");
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "PROCESSING_ERROR");
+    }
+
+    @Test
+    void otaProgressForUnknownUpgradeIsDeadLettered() {
+        when(identities.find("d1")).thenReturn(Optional.of(otaIdentity("d1", 11L, 7L)));
+        when(otaProgress.apply(anyLong(), anyString(), any())).thenReturn(false);
+        Delivery d = ota("1-0", "d1", "{\"method\":\"progress\",\"id\":\"u-x\",\"step\":\"DOWNLOADING\"}");
+
+        processor.process(List.of(d));
+
+        verifyDeadLettered(d, "UNKNOWN_UPGRADE");
+        verify(otaInforms, never()).applyAll(anyList());
+    }
+
+    @Test
+    void invalidOtaIsDeadLetteredEvenWhileIdentityLookupIsDown() {
+        doThrow(new CannotGetJdbcConnectionException("down")).when(identities).findAll(any());
+        Delivery bad = ota("1-0", "d1", "{\"method\":\"reboot\"}");
+        Delivery good = ota("2-0", "d1", "{\"method\":\"inform\",\"version\":\"1.2.0\"}");
+
+        processor.process(List.of(bad, good));
+
+        verifyDeadLettered(bad, "INVALID_OTA");
+        verify(bus, never()).ack(GROUP, List.of("2-0"));
+        verify(otaInforms, never()).applyAll(anyList());
+    }
+
+    @Test
+    void otaProgressIsNotRetriedInPlaceWhenDatabaseIsDown() {
+        when(identities.find("d1")).thenReturn(Optional.of(otaIdentity("d1", 11L, 7L)));
+        doThrow(new CannotGetJdbcConnectionException("down")).when(otaProgress).apply(anyLong(), anyString(), any());
+
+        processor.process(List.of(ota("1-0", "d1",
+                "{\"method\":\"progress\",\"id\":\"u-1\",\"step\":\"DOWNLOADING\"}")));
+
+        verify(otaProgress, times(1)).apply(anyLong(), anyString(), any());
         verify(bus, never()).ack(anyString(), anyList());
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }

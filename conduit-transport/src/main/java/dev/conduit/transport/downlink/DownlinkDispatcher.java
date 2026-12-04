@@ -39,6 +39,7 @@ import java.util.function.Supplier;
  *   <li>影子条目（kind=SHADOW）：任何分支都不写发送报告；发布成功、无订阅者、已过期都直接 ack
  *       （影子靠设备上线或 server 重发补齐，不追踪投递结果）；发布异常或无 PUBACK 仍不 ack，留给认领重试。</li>
  *   <li>凭据条目（kind=CREDENTIAL）：处理同影子条目；payload 是密文，日志只记种类与条目 id。</li>
+ *   <li>OTA 条目（kind=OTA）：处理同影子条目；payload 含一次性下载令牌，日志只记种类与条目 id。</li>
  * </ul>
  *
  * <p>线程：独立的单个平台守护线程 {@code transport-downlink}，与合批提交器、分配器线程不共享锁，下发不拖慢上行。
@@ -355,6 +356,7 @@ public class DownlinkDispatcher implements SmartLifecycle {
         return switch (c.kind()) {
             case SHADOW -> "shadow";
             case CREDENTIAL -> "credential";
+            case OTA -> "ota";
             default -> "command";
         };
     }

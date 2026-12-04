@@ -15,10 +15,14 @@ import dev.conduit.server.batch.BatchJobDtos.CreateBatchJobRequest;
 import dev.conduit.server.batch.BatchJobDtos.DeviceBrief;
 import dev.conduit.server.batch.BatchJobDtos.PreviewRequest;
 import dev.conduit.server.batch.BatchJobDtos.PreviewView;
+import dev.conduit.server.batch.BatchJobDtos.UpgradePayload;
 import dev.conduit.server.batch.BatchTargetResolver.TargetScope;
 import dev.conduit.server.command.CommandService;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.ota.OtaPackageService;
+import dev.conduit.server.ota.OtaProperties;
+import dev.conduit.server.ota.OtaUpgradeService;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.product.Product;
@@ -78,6 +82,8 @@ public class BatchJobService {
     private final ShadowService shadows;
     private final CommandService commands;
     private final PresenceStore presence;
+    private final OtaPackageService packages;
+    private final OtaProperties otaProps;
     private final TenantMapper tenants;
     private final TransactionTemplate tx;
     private final ObjectMapper json;
@@ -87,8 +93,8 @@ public class BatchJobService {
     public BatchJobService(BatchJobMapper jobs, BatchJobItemMapper items, BatchTargetResolver resolver,
                            ProductService productService, ProductMapper products, DeviceMapper devices,
                            ShadowService shadows, CommandService commands, PresenceStore presence,
-                           TenantMapper tenants, TransactionTemplate tx, ObjectMapper json, Clock clock,
-                           BatchProperties props) {
+                           OtaPackageService packages, OtaProperties otaProps, TenantMapper tenants,
+                           TransactionTemplate tx, ObjectMapper json, Clock clock, BatchProperties props) {
         this.jobs = jobs;
         this.items = items;
         this.resolver = resolver;
@@ -98,6 +104,8 @@ public class BatchJobService {
         this.shadows = shadows;
         this.commands = commands;
         this.presence = presence;
+        this.packages = packages;
+        this.otaProps = otaProps;
         this.tenants = tenants;
         this.tx = tx;
         this.json = json;
@@ -166,6 +174,9 @@ public class BatchJobService {
     /**
      * 圈选预览：要求 batch.manage 覆盖圈选范围（同创建），返回匹配台数与按 device_key 排序的前 20 台。
      * 在线状态读失败时各设备的 online 为 null，不影响预览。
+     *
+     * @throws ApiException 400 产品为空 / 类型非法；404 产品不存在；503 OTA_NOT_CONFIGURED（UPGRADE_FIRMWARE 且平台未配置
+     *                      下载地址，在产品检查之后、圈选之前）
      */
     public PreviewView preview(PreviewRequest request) {
         if (request == null || request.productKey() == null || request.productKey().isBlank()) {
@@ -174,6 +185,7 @@ public class BatchJobService {
         BatchJobType type = parseType(request.type(), BatchJobType.SET_DESIRED);
         String permission = type.targetPermission();
         Product product = productService.require(request.productKey());
+        requireOtaConfigured(type);
         TargetScope scope = resolver.resolve(product, request.target());
         int count = resolver.count(product, scope, permission);
         List<Device> sample = count == 0 ? List.of() : resolver.sample(product, scope, PREVIEW_SAMPLE, permission);
@@ -191,7 +203,8 @@ public class BatchJobService {
     }
 
     /**
-     * 创建并开始一个任务（spec 6.2）。校验顺序：字段格式 400 → 产品 404 → 载荷按物模型预校验 400（保留 A1 / A2 的
+     * 创建并开始一个任务（spec 6.2）。校验顺序：字段格式 400 → 产品 404 →（UPGRADE_FIRMWARE）平台未配置下载地址
+     * 503 OTA_NOT_CONFIGURED → 载荷按物模型预校验 400（保留 A1 / A2 的
      * 错误码，无码时为 INVALID_PAYLOAD；服务不存在为 400 SERVICE_NOT_FOUND）→ 圈选对象不在 batch.manage 范围 404 →
      * 0 台 400 NO_TARGET_DEVICES → 超过上限 400 TOO_MANY_TARGETS → 本租户活跃任务已达上限 409 TOO_MANY_ACTIVE_JOBS。
      * <p>通过后在一个事务中（先锁租户行，串行化同租户的并发创建以守住活跃任务上限）插入 RUNNING 任务与全部 PENDING
@@ -286,9 +299,15 @@ public class BatchJobService {
     /**
      * 按物模型预校验并规范化载荷。SET_DESIRED：{@code {"desired":{…}}}，复用 A2 校验，不允许清除（值为 null）；
      * INVOKE_SERVICE：{@code {"service":"…","params":{…}}}，复用 A1 校验；
-     * ROTATE_SECRET：载荷缺省或 {@code {}} 规范化为 {@code {}}，其他内容 400 INVALID_PAYLOAD。校验错误一律 400，保留原错误码。
+     * ROTATE_SECRET：载荷缺省或 {@code {}} 规范化为 {@code {}}，其他内容 400 INVALID_PAYLOAD；
+     * UPGRADE_FIRMWARE：{@code {"packageId","timeoutMinutes"}} 严格读取（未知字段 400 UNKNOWN_FIELD、类型不符 400 INVALID_REQUEST），
+     * 缺包 id 或有效期不在 5～1440 分钟 400 INVALID_PAYLOAD，包不存在或不属于该产品 400 PACKAGE_NOT_FOUND；规范化后两个字段
+     * 都写入（有效期缺省 60）。校验错误一律 400，保留原错误码。
+     *
+     * @throws ApiException 503 OTA_NOT_CONFIGURED：UPGRADE_FIRMWARE 且平台未配置下载地址（先于载荷校验；不改写为 400）
      */
     JsonNode normalizePayload(BatchJobType type, String productKey, JsonNode payload) {
+        requireOtaConfigured(type);
         try {
             ObjectNode out = json.createObjectNode();
             switch (type) {
@@ -315,10 +334,42 @@ public class BatchJobService {
                                 "INVALID_PAYLOAD");
                     }
                 }
+                case UPGRADE_FIRMWARE -> {
+                    UpgradePayload upgrade = BatchRequestReader.read(json, payload, UpgradePayload.class);
+                    if (upgrade == null || upgrade.packageId() == null) {
+                        throw new ApiException(HttpStatus.BAD_REQUEST, "请选择固件包", "INVALID_PAYLOAD");
+                    }
+                    int minutes = upgrade.timeoutMinutes() == null ? OtaUpgradeService.DEFAULT_TIMEOUT_MINUTES
+                            : upgrade.timeoutMinutes();
+                    if (minutes < OtaUpgradeService.MIN_TIMEOUT_MINUTES || minutes > OtaUpgradeService.MAX_TIMEOUT_MINUTES) {
+                        throw new ApiException(HttpStatus.BAD_REQUEST, "升级有效期须在 "
+                                + OtaUpgradeService.MIN_TIMEOUT_MINUTES + "～" + OtaUpgradeService.MAX_TIMEOUT_MINUTES
+                                + " 分钟之间", "INVALID_PAYLOAD");
+                    }
+                    Product product = productService.require(productKey);
+                    if (packages.findForProduct(product.getId(), upgrade.packageId()).isEmpty()) {
+                        throw new ApiException(HttpStatus.BAD_REQUEST, "固件包不存在或不属于该产品", "PACKAGE_NOT_FOUND");
+                    }
+                    out.put("packageId", upgrade.packageId());
+                    out.put("timeoutMinutes", minutes);
+                }
             }
             return out;
         } catch (ApiException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, e.getMessage(), e.code() == null ? "INVALID_PAYLOAD" : e.code());
+        }
+    }
+
+    /**
+     * UPGRADE_FIRMWARE 要求平台已配置固件下载地址：未配置时整个任务的每台设备都会失败，在创建 / 预览时就拒绝
+     * （V0.4-C 终审修复），而不是逐台记失败。
+     *
+     * @throws ApiException 503 OTA_NOT_CONFIGURED
+     */
+    private void requireOtaConfigured(BatchJobType type) {
+        if (type == BatchJobType.UPGRADE_FIRMWARE && !otaProps.downloadConfigured()) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "平台未配置固件下载地址（conduit.ota.download-base-url），不能创建批量升级", "OTA_NOT_CONFIGURED");
         }
     }
 
@@ -357,8 +408,9 @@ public class BatchJobService {
         }
         Page<BatchJob> result = jobs.selectPage(new Page<>(page, size), q);
         Map<Long, String> names = productNames(result.getRecords());
-        return new PageView<>(result.getRecords().stream().map(j -> view(j, names.get(j.getProductId()))).toList(),
-                result.getTotal(), page, size);
+        Map<Long, String> versions = targetVersions(result.getRecords());
+        return new PageView<>(result.getRecords().stream().map(j -> view(j, names.get(j.getProductId()), versions))
+                .toList(), result.getTotal(), page, size);
     }
 
     /** 任务详情；不存在、其他租户或不在调用者 batch.read 范围内一律 404。 */
@@ -410,12 +462,20 @@ public class BatchJobService {
     }
 
     /**
-     * 继续：仅 PAUSED（任何暂停原因），否则 409 JOB_STATE_CONFLICT。执行身份改为继续者并记继续人；失败率基线设为当前计数，
-     * 阈值只看此后新结束的设备。执行器以 {@code resumed_at} 非空判断已人工继续过（此后不再有灰度暂停）。
+     * 继续：仅 PAUSED，否则 409 JOB_STATE_CONFLICT；暂停原因为 PACKAGE_DELETED（固件包已删除）时 409 PACKAGE_DELETED：
+     * 包不会再回来，继续只会立即再暂停，须取消后用新包重建（V0.4-C 终审修复）。执行身份改为继续者并记继续人；失败率基线
+     * 设为当前计数，阈值只看此后新结束的设备。执行器以 {@code resumed_at} 非空判断已人工继续过（此后不再有灰度暂停）。
+     * 条件 UPDATE 同时排除 PACKAGE_DELETED，0 行时按最新的任务行区分两种 409。
      */
     public BatchJobView resume(AuthPrincipal actor, long id) {
         BatchJob job = requireVisible(id, BatchAccess.MANAGE);
         if (jobs.resume(job.getId(), actor.userId(), actor.username(), actor.impersonating(), now()) == 0) {
+            BatchJob current = jobs.selectById(job.getId());
+            if (current != null && current.getState() == BatchJobState.PAUSED
+                    && current.getPauseReason() == PauseReason.PACKAGE_DELETED) {
+                throw new ApiException(HttpStatus.CONFLICT, "固件包已删除，任务无法继续，请取消后用新包重建",
+                        "PACKAGE_DELETED");
+            }
             throw stateConflict("只有已暂停的任务可以继续");
         }
         log.info("Batch job resumed: id={} tenant={} user={} previousReason={}", job.getId(), job.getTenantId(),
@@ -500,6 +560,31 @@ public class BatchJobService {
     }
 
     private BatchJobView view(BatchJob j, String productName) {
+        return view(j, productName, targetVersions(List.of(j)));
+    }
+
+    /**
+     * 一批任务中 UPGRADE_FIRMWARE 的目标版本（一次查询）：包 id → 版本，已删除的包不在结果中。
+     */
+    private Map<Long, String> targetVersions(List<BatchJob> list) {
+        List<Long> ids = list.stream().map(BatchJobService::packageId).filter(Objects::nonNull).distinct().toList();
+        return ids.isEmpty() ? Map.of() : packages.versions(ids);
+    }
+
+    /** UPGRADE_FIRMWARE 载荷中的包 id；其他类型为 null。 */
+    static Long packageId(BatchJob j) {
+        if (j.getType() == null) {
+            return null;
+        }
+        return switch (j.getType()) {
+            case UPGRADE_FIRMWARE -> j.getPayload() != null && j.getPayload().path("packageId").canConvertToLong()
+                    ? j.getPayload().path("packageId").asLong() : null;
+            case SET_DESIRED, INVOKE_SERVICE, ROTATE_SECRET -> null;
+        };
+    }
+
+    private BatchJobView view(BatchJob j, String productName, Map<Long, String> versions) {
+        Long packageId = packageId(j);
         Set<String> permissions = AuthorizationContext.current() == null ? null
                 : batchPermissions(AuthorizationContext.permissions(j.getScopeProjectId(), j.getScopeSiteId()));
         // 只在灰度暂停时统计「等上线」台数，避免列表每行多一次查询
@@ -513,7 +598,7 @@ public class BatchJobService {
                         j.getFailedCount(), j.getSkippedCount(), j.getUnknownCount()),
                 j.getCreatedByName(), Boolean.TRUE.equals(j.getImpersonated()), j.getResumedByName(),
                 j.getResumedAt(), j.getCreatedAt(), j.getStartedAt(), j.getFinishedAt(), waitingOnline,
-                ThresholdSample.of(j), permissions);
+                ThresholdSample.of(j), permissions, packageId == null ? null : versions.get(packageId));
     }
 
     private static Set<String> batchPermissions(Set<String> all) {

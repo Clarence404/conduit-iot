@@ -60,6 +60,13 @@ public class DeviceSimulator {
     /** 新密钥被拒后再次尝试的间隔（协议规定 60 秒），与对账新旧密钥的检查间隔；测试可缩短。 */
     private long credentialRetryMillis = CredentialResponder.DEFAULT_RETRY_MILLIS;
     private long credentialCheckMillis = 5_000;
+    /** 模拟设备启动时的固件版本与下载地址改写（V0.4-C），见 {@link #withOta}。 */
+    private String firmwareVersion = "1.0.0";
+    private String otaUrlBase = "";
+    /** OTA 进度报文之间的间隔、安装后到断开（模拟安装耗时）、断开到重连（模拟重启）的时长。 */
+    static final long OTA_STEP_MILLIS = 500;
+    static final long OTA_INSTALL_MILLIS = 2_000;
+    static final long OTA_RESTART_MILLIS = 3_000;
 
     public DeviceSimulator(String host, int port, Duration interval, int messagesPerDevice) {
         this(host, port, interval, messagesPerDevice, DEFAULT_COMPLETION_TIMEOUT, PayloadFormat.STANDARD, false);
@@ -123,6 +130,15 @@ public class DeviceSimulator {
         return this;
     }
 
+    /**
+     * 设置模拟设备启动时的固件版本（每台设备各自在内存中升级）与下载地址改写的「协议 + 主机 + 端口」（空串不改写）。
+     */
+    DeviceSimulator withOta(String initialFirmwareVersion, String urlBase) {
+        this.firmwareVersion = initialFirmwareVersion;
+        this.otaUrlBase = urlBase == null ? "" : urlBase;
+        return this;
+    }
+
     /** 替换连接重试策略（测试用较短的间隔与次数）。 */
     DeviceSimulator withConnectRetry(ConnectRetry retry) {
         this.connectRetry = retry;
@@ -151,6 +167,13 @@ public class DeviceSimulator {
             t.setDaemon(true);
             return t;
         });
+        // OTA 下载与升级流程（含等待安装、重启）会阻塞，放在单独的线程池，不占上报调度线程
+        java.util.concurrent.ExecutorService otaExecutor = Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "simulator-ota-" + threadCounter.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        });
+        FirmwareDownloader downloader = new FirmwareDownloader();
         CountDownLatch finished = new CountDownLatch(finite ? devices.size() : 1);
         AtomicInteger failedDevices = new AtomicInteger();
         AtomicInteger doneMessages = new AtomicInteger();
@@ -173,7 +196,9 @@ public class DeviceSimulator {
                         new CredentialResponder(device.credentials().deviceKey(), device.credentials().secret(),
                                 device.rejectsRotation(), new java.util.Random(), credentialRetryMillis));
                 credentialHandlers.add(credential);
-                clients.add(connect(device.credentials(), connected, scheduler, device, responder, shadow, credential,
+                OtaHandler ota = new OtaHandler(otaExecutor, device, credential,
+                        new OtaResponder(firmwareVersion, device.failsInstall(), otaUrlBase, downloader));
+                clients.add(connect(device.credentials(), connected, scheduler, device, responder, shadow, credential, ota,
                         id -> {
                     if (queue.acknowledge(id)) {
                         int totalDone = doneMessages.incrementAndGet();
@@ -271,6 +296,7 @@ public class DeviceSimulator {
             }
         } finally {
             scheduler.shutdownNow();
+            otaExecutor.shutdownNow();
             for (Mqtt5AsyncClient c : connected) {
                 disconnectQuietly(c);
             }
@@ -286,14 +312,14 @@ public class DeviceSimulator {
     private Mqtt5AsyncClient connect(DeviceCredentials d, List<Mqtt5AsyncClient> connected,
                                      ScheduledExecutorService scheduler, SimulatedDevice device,
                                      CommandResponder responder, ShadowResponder shadow, CredentialHandler credential,
-                                     Consumer<String> onAck)
+                                     OtaHandler ota, Consumer<String> onAck)
             throws InterruptedException {
         return connectRetry.call("device " + d.deviceKey() + " to " + host + ":" + port, () -> {
             CompletableFuture<Void> firstSubscription = new CompletableFuture<>();
             AtomicReference<Mqtt5AsyncClient> reference = new AtomicReference<>();
             Mqtt5AsyncClient client = buildClient(d, reference, firstSubscription, onAck,
                     new CommandHandler(scheduler, device, responder), new ShadowHandler(scheduler, device, shadow),
-                    credential);
+                    credential, ota);
             reference.set(client);
             try {
                 credential.connect(client).get(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
@@ -312,7 +338,7 @@ public class DeviceSimulator {
     private Mqtt5AsyncClient buildClient(DeviceCredentials d, AtomicReference<Mqtt5AsyncClient> reference,
                                          CompletableFuture<Void> firstSubscription, Consumer<String> onAck,
                                          CommandHandler commands, ShadowHandler shadow,
-                                         CredentialHandler credentials) {
+                                         CredentialHandler credentials, OtaHandler ota) {
         String ackTopic = "conduit/%s/%s/down/ack".formatted(d.productKey(), d.deviceKey());
         return MqttClient.builder().useMqttVersion5()
                 .identifier(d.deviceKey())
@@ -329,6 +355,7 @@ public class DeviceSimulator {
                     subscribeForCommands(client, d, commands);
                     subscribeForShadow(client, d, shadow);
                     subscribeForCredentials(client, d, credentials);
+                    subscribeForOta(client, d, ota);
                     subscribeForAcks(client, ackTopic, d.deviceKey(), onAck).whenComplete((ignored, error) -> {
                         if (error == null) {
                             firstSubscription.complete(null);
@@ -408,6 +435,24 @@ public class DeviceSimulator {
                     } else if (ack.getReasonCodes().stream().anyMatch(Mqtt5SubAckReasonCode::isError)) {
                         log.warn("Device {} credential subscription rejected: {}", d.deviceKey(), ack.getReasonCodes());
                     }
+                });
+    }
+
+    /**
+     * 每次连接（含重连、升级后的重启）都订阅 OTA 下行 topic（QoS 1），订阅完成后上报一次当前固件版本（inform）；
+     * 订阅失败只记 WARN，仍上报版本。
+     */
+    private void subscribeForOta(Mqtt5AsyncClient client, DeviceCredentials d, OtaHandler ota) {
+        String topic = "conduit/%s/%s/down/ota".formatted(d.productKey(), d.deviceKey());
+        client.subscribeWith().topicFilter(topic).qos(MqttQos.AT_LEAST_ONCE)
+                .callback(publish -> ota.onOta(client, publish.getPayloadAsBytes()))
+                .send().whenComplete((ack, error) -> {
+                    if (error != null) {
+                        log.warn("Device {} could not subscribe to OTA: {}", d.deviceKey(), error.getMessage());
+                    } else if (ack.getReasonCodes().stream().anyMatch(Mqtt5SubAckReasonCode::isError)) {
+                        log.warn("Device {} OTA subscription rejected: {}", d.deviceKey(), ack.getReasonCodes());
+                    }
+                    ota.inform(client);
                 });
     }
 
@@ -620,6 +665,97 @@ public class DeviceSimulator {
                 cycling.set(false);
                 log.warn("Credential reconnect failed for {}", device.credentials().deviceKey(), e);
             }
+        }
+    }
+
+    /**
+     * 一台设备的 OTA 处理（V0.4-C）：收到通知后在 OTA 线程池里交给 {@link OtaResponder}（同步下载、校验），
+     * 进度报文以 QoS 1 依序发到 up/ota、相邻两条间隔 {@link #OTA_STEP_MILLIS}；安装成功时等 {@link #OTA_INSTALL_MILLIS}
+     * 后断开（模拟重启），{@link #OTA_RESTART_MILLIS} 后以新版本重连，连上后由连接监听器发 inform。
+     * 通知含下载令牌，不记录载荷。
+     */
+    private final class OtaHandler {
+        private final java.util.concurrent.ExecutorService executor;
+        private final SimulatedDevice device;
+        private final CredentialHandler credential;
+        private final OtaResponder responder;
+
+        OtaHandler(java.util.concurrent.ExecutorService executor, SimulatedDevice device,
+                   CredentialHandler credential, OtaResponder responder) {
+            this.executor = executor;
+            this.device = device;
+            this.credential = credential;
+            this.responder = responder;
+        }
+
+        private String topic() {
+            DeviceCredentials d = device.credentials();
+            return "conduit/%s/%s/up/ota".formatted(d.productKey(), d.deviceKey());
+        }
+
+        /** 上报当前固件版本。 */
+        void inform(Mqtt5AsyncClient client) {
+            publish(client, device.credentials().deviceKey(), topic(), responder.inform());
+        }
+
+        /** 收到一条升级通知；线程池已关闭（模拟结束）时忽略。 */
+        void onOta(Mqtt5AsyncClient client, byte[] payload) {
+            try {
+                executor.execute(() -> run(client, payload));
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                log.debug("OTA executor closed, dropping notification for {}", device.credentials().deviceKey());
+            }
+        }
+
+        /** 处理通知、依序发出进度；安装成功时模拟安装耗时、断开重启并以新版本重连。 */
+        private void run(Mqtt5AsyncClient client, byte[] payload) {
+            String deviceKey = device.credentials().deviceKey();
+            try {
+                List<byte[]> messages = responder.handle(payload, System.currentTimeMillis());
+                for (int i = 0; i < messages.size(); i++) {
+                    if (i > 0) {
+                        Thread.sleep(OTA_STEP_MILLIS);
+                    }
+                    publish(client, deviceKey, topic(), messages.get(i));
+                }
+                String version = responder.pendingVersion();
+                if (version == null) {
+                    return;
+                }
+                Thread.sleep(OTA_INSTALL_MILLIS);
+                log.info("Device {} installed firmware {}, restarting", deviceKey, version);
+                responder.installed(version);
+                try {
+                    client.disconnect().get(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                    log.debug("Device {} disconnect before restart failed: {}", deviceKey, e.getMessage());
+                }
+                Thread.sleep(OTA_RESTART_MILLIS);
+                reconnect(client);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (RuntimeException e) {
+                log.warn("OTA handling failed for {}", deviceKey, e);
+            }
+        }
+
+        /** 重启后重连，失败每秒重试，最多 30 次；自动重连已接手（或已连上）即停止。 */
+        private void reconnect(Mqtt5AsyncClient client) throws InterruptedException {
+            for (int attempt = 1; attempt <= 30; attempt++) {
+                if (client.getState().isConnectedOrReconnect()) {
+                    return;
+                }
+                try {
+                    credential.connect(client).get(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                    return;
+                } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException
+                         | RuntimeException e) {
+                    log.debug("Device {} reconnect after firmware restart failed (attempt {}): {}",
+                            device.credentials().deviceKey(), attempt, e.getMessage());
+                }
+                Thread.sleep(1_000);
+            }
+            log.warn("Device {} could not reconnect after the firmware restart", device.credentials().deviceKey());
         }
     }
 

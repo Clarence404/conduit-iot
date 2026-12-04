@@ -4,6 +4,8 @@ import dev.conduit.server.command.DeviceCommand;
 import dev.conduit.server.command.DeviceCommandMapper;
 import dev.conduit.server.credential.CredentialRotation;
 import dev.conduit.server.credential.CredentialRotationMapper;
+import dev.conduit.server.ota.OtaUpgrade;
+import dev.conduit.server.ota.OtaUpgradeMapper;
 import dev.conduit.server.shadow.DeviceShadow;
 import dev.conduit.server.shadow.DeviceShadowMapper;
 import org.slf4j.Logger;
@@ -24,7 +26,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 批量任务的结果推进（V0.4-A3 spec 4.3、5.2 第 3 步）：按指令状态 / 影子确认把已下发设备映射到终态，批量查询，每轮最多
+ * 批量任务的结果推进（V0.4-A3 spec 4.3、5.2 第 3 步）：按指令状态 / 影子确认 / 轮换与升级状态把已下发设备映射到终态，批量查询，每轮最多
  * {@code conduit.batch.result-batch} 台（按记录 id 游标分页、到头回绕，避免长期等上线的设备挡住其余设备）。
  * <p><b>INVOKE_SERVICE</b>（ref_id = 指令 id）：
  * <ul>
@@ -39,6 +41,11 @@ import java.util.stream.Collectors;
  * <p><b>ROTATE_SECRET</b>（ref_id = 轮换 id，不可改写）：COMPLETED → SUCCEEDED；REJECTED → FAILED(REJECTED，说明为设备的 code / message)；
  * EXPIRED 且原因 NO_ACK → FAILED(NO_ACK)，其他 EXPIRED → UNKNOWN(EXPIRED)；CANCELLED / SUPERSEDED → UNKNOWN（原因取轮换原因，没有时取状态）；
  * PENDING / ACKED 不变；轮换查不到（设备删除时级联删除）→ SKIPPED(DEVICE_DELETED)；跟踪期满仍未定的收口为 UNKNOWN(NO_RESULT)。
+ * <p><b>UPGRADE_FIRMWARE</b>（ref_id = 升级 id，V0.4-C spec 5）：SUCCEEDED → SUCCEEDED；FAILED → FAILED(DEVICE_FAILED，说明为设备的
+ * code / message)；TIMED_OUT(NO_ACK) → FAILED(NO_ACK)（设备不支持协议，计入失败率，之后不改写）；其他 TIMED_OUT →
+ * UNKNOWN(TIMED_OUT)，跟踪期内升级被目标版本的 inform 改写为 SUCCEEDED 时同步改写为 SUCCEEDED（只有这一种 UNKNOWN 可改写，
+ * 见 {@link BatchJobType#rewritableUnknownReason()}）；CANCELLED → UNKNOWN（原因取升级原因，没有时 CANCELLED）；
+ * NOTIFIED / IN_PROGRESS 不变；升级查不到（设备删除时级联删除）→ SKIPPED(DEVICE_DELETED)；跟踪期满仍未定的收口为 UNKNOWN(NO_RESULT)。
  * <p>每批改写在一个事务中完成：先经 {@link BatchJobMapper#guard} 锁定任务行（失去租约则整批回滚），再逐条带源状态条件改写设备记录，
  * 最后按实际改动行数一次性调整计数。
  */
@@ -57,6 +64,8 @@ public class BatchResultTracker {
     public static final String REASON_EXPIRED = "EXPIRED";
     /** 原因码：ROTATE_SECRET 设备始终没有确认新密钥。 */
     public static final String REASON_NO_ACK = "NO_ACK";
+    /** 原因码：UPGRADE_FIRMWARE 升级有效期内没有结果（升级 TIMED_OUT(NO_RESULT)），跟踪期内仍可被改写为成功。 */
+    public static final String REASON_TIMED_OUT = BatchJobType.UPGRADE_REWRITABLE_REASON;
     /** 原因码：SET_DESIRED 跟踪期满仍未确认。 */
     public static final String REASON_NOT_ACKED = "NOT_ACKED";
     /** detail 列长度上限。 */
@@ -69,19 +78,21 @@ public class BatchResultTracker {
     private final DeviceCommandMapper commands;
     private final DeviceShadowMapper shadows;
     private final CredentialRotationMapper rotations;
+    private final OtaUpgradeMapper upgrades;
     private final TransactionTemplate tx;
     private final BatchProperties props;
     /** 每个任务的结果游标（记录 id），只是本进程内的分页位置，丢失无害（从头再扫一遍）。 */
     private final Map<Long, Long> cursors = new ConcurrentHashMap<>();
 
     public BatchResultTracker(BatchJobMapper jobs, BatchJobItemMapper items, DeviceCommandMapper commands,
-                              DeviceShadowMapper shadows, CredentialRotationMapper rotations, TransactionTemplate tx,
-                              BatchProperties props) {
+                              DeviceShadowMapper shadows, CredentialRotationMapper rotations, OtaUpgradeMapper upgrades,
+                              TransactionTemplate tx, BatchProperties props) {
         this.jobs = jobs;
         this.items = items;
         this.commands = commands;
         this.shadows = shadows;
         this.rotations = rotations;
+        this.upgrades = upgrades;
         this.tx = tx;
         this.props = props;
     }
@@ -208,6 +219,54 @@ public class BatchResultTracker {
     }
 
     /**
+     * UPGRADE_FIRMWARE 一台设备的结果映射（纯函数）。RUNNING 记录按升级状态映射；UNKNOWN(TIMED_OUT) 记录只在升级被改写为
+     * SUCCEEDED 时改写；其他记录（含 FAILED(NO_ACK)）不变。
+     *
+     * @param item    RUNNING 或 UNKNOWN 记录，ref_id 为升级 id
+     * @param upgrade 该记录 ref_id 对应的升级；查不到为 null
+     * @return 需要的改写；不需要改写为 empty
+     */
+    public static Optional<Transition> mapUpgrade(BatchJobItem item, OtaUpgrade upgrade) {
+        BatchItemState from = item.getState();
+        if (from == BatchItemState.UNKNOWN) {
+            // 只有「结果未知」可被之后的成功改写；来自取消的 UNKNOWN、升级已查不到的保持原样
+            if (REASON_TIMED_OUT.equals(item.getReason()) && upgrade != null
+                    && OtaUpgrade.SUCCEEDED.equals(upgrade.getState())) {
+                return Optional.of(new Transition(item.getId(), from, BatchItemState.SUCCEEDED, null, null));
+            }
+            return Optional.empty();
+        }
+        if (from != BatchItemState.RUNNING) {
+            return Optional.empty();
+        }
+        if (upgrade == null) {
+            return Optional.of(new Transition(item.getId(), from, BatchItemState.SKIPPED,
+                    BatchJobItem.REASON_DEVICE_DELETED, null));
+        }
+        String state = upgrade.getState();
+        if (OtaUpgrade.SUCCEEDED.equals(state)) {
+            return Optional.of(new Transition(item.getId(), from, BatchItemState.SUCCEEDED, null, null));
+        }
+        if (OtaUpgrade.FAILED.equals(state)) {
+            return Optional.of(new Transition(item.getId(), from, BatchItemState.FAILED, REASON_DEVICE_FAILED,
+                    replyDetail(upgrade.getDeviceCode(), upgrade.getDeviceMessage())));
+        }
+        if (OtaUpgrade.TIMED_OUT.equals(state)) {
+            if (OtaUpgrade.REASON_NO_ACK.equals(upgrade.getReason())) {
+                return Optional.of(new Transition(item.getId(), from, BatchItemState.FAILED, REASON_NO_ACK, null));
+            }
+            return Optional.of(new Transition(item.getId(), from, BatchItemState.UNKNOWN, REASON_TIMED_OUT,
+                    upgrade.getReason()));
+        }
+        if (OtaUpgrade.CANCELLED.equals(state)) {
+            String reason = upgrade.getReason() == null ? state : upgrade.getReason();
+            return Optional.of(new Transition(item.getId(), from, BatchItemState.UNKNOWN, truncate(reason, MAX_REASON),
+                    state));
+        }
+        return Optional.empty();
+    }
+
+    /**
      * 推进一个任务的一批结果。
      *
      * @param job   任务（当前租户上下文中读到的）
@@ -217,10 +276,11 @@ public class BatchResultTracker {
      * @throws BatchLeaseLostException 已失去租约（整批回滚）
      */
     public int advance(BatchJob job, String owner, Instant now) {
-        boolean rewritable = job.getType() == BatchJobType.INVOKE_SERVICE && now.isBefore(job.getTrackingUntil().toInstant());
+        boolean rewritable = job.getType().rewritesUnknown() && now.isBefore(job.getTrackingUntil().toInstant());
         long after = cursors.getOrDefault(job.getId(), 0L);
         int limit = props.resultBatch();
-        List<BatchJobItem> tracked = items.selectTracked(job.getId(), after, rewritable, limit);
+        List<BatchJobItem> tracked = items.selectTracked(job.getId(), after, rewritable,
+                job.getType().rewritableUnknownReason(), limit);
         cursors.put(job.getId(), tracked.size() < limit ? 0L : tracked.getLast().getId());
         if (tracked.isEmpty()) {
             return 0;
@@ -229,6 +289,7 @@ public class BatchResultTracker {
             case INVOKE_SERVICE -> mapCommands(tracked);
             case SET_DESIRED -> mapShadows(tracked);
             case ROTATE_SECRET -> mapRotations(tracked);
+            case UPGRADE_FIRMWARE -> mapUpgrades(tracked);
         };
         if (changes.isEmpty()) {
             return 0;
@@ -236,10 +297,13 @@ public class BatchResultTracker {
         return apply(job.getId(), owner, now, changes);
     }
 
-    /** 跟踪期满收口：仍为 RUNNING 的设备一律记 UNKNOWN（INVOKE_SERVICE、ROTATE_SECRET 为 NO_RESULT，SET_DESIRED 为 NOT_ACKED）。 */
+    /**
+     * 跟踪期满收口：仍为 RUNNING 的设备一律记 UNKNOWN（INVOKE_SERVICE、ROTATE_SECRET、UPGRADE_FIRMWARE 为 NO_RESULT，
+     * SET_DESIRED 为 NOT_ACKED）。
+     */
     public int closeTracking(BatchJob job, String owner, Instant now) {
         String reason = switch (job.getType()) {
-            case INVOKE_SERVICE, ROTATE_SECRET -> REASON_NO_RESULT;
+            case INVOKE_SERVICE, ROTATE_SECRET, UPGRADE_FIRMWARE -> REASON_NO_RESULT;
             case SET_DESIRED -> REASON_NOT_ACKED;
         };
         OffsetDateTime at = odt(now);
@@ -310,6 +374,18 @@ public class BatchResultTracker {
         List<Transition> out = new ArrayList<>();
         for (BatchJobItem item : tracked) {
             mapRotation(item, byId.get(item.getRefId())).ifPresent(out::add);
+        }
+        return out;
+    }
+
+    private List<Transition> mapUpgrades(List<BatchJobItem> tracked) {
+        List<String> ids = tracked.stream().map(BatchJobItem::getRefId).filter(Objects::nonNull).distinct().toList();
+        Map<String, OtaUpgrade> byId = ids.isEmpty() ? Map.of()
+                : upgrades.selectBatchIds(ids).stream().collect(Collectors.toMap(OtaUpgrade::getId,
+                Function.identity(), (a, b) -> a));
+        List<Transition> out = new ArrayList<>();
+        for (BatchJobItem item : tracked) {
+            mapUpgrade(item, byId.get(item.getRefId())).ifPresent(out::add);
         }
         return out;
     }

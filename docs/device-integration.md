@@ -1,6 +1,6 @@
 # 设备接入指南
 
-本文说明一台设备从开通、连接、可靠数据上报到接收平台指令的完整流程，以及对接时需要遵守的约定。上报部分对应 V0.2-R2，指令部分对应 V0.4-A1，设备影子部分对应 V0.4-A2，批量导入、在线轮换密钥与退役对应 V0.4-B 的实际实现。
+本文说明一台设备从开通、连接、可靠数据上报到接收平台指令的完整流程，以及对接时需要遵守的约定。上报部分对应 V0.2-R2，指令部分对应 V0.4-A1，设备影子部分对应 V0.4-A2，批量导入、在线轮换密钥与退役对应 V0.4-B，OTA 固件升级对应 V0.4-C 的实际实现。
 
 管理 API 已增加项目/站点授权：创建或移动设备时，操作者必须具备目标站点内的 device.manage；建议显式传 `siteCode`（可选 `assetCode`）。未传站点时只在操作者有默认站点权限的兼容路径下成功。设备最新值、历史、密钥重置和指令下发 / 查询均先在 PostgreSQL 校验设备范围，无权返回404；MQTT 鉴权和设备上报仍按可信设备身份处理，不使用登录用户的数据范围，详见[授权说明](authorization.md)。
 
@@ -30,7 +30,7 @@ sequenceDiagram
 
 设备上下线不需要设备自己上报：EMQX 的连接、断开事件经 transport 进入同一条总线，由 server 更新在线状态。
 
-平台指令走反方向：server 写 Redis 下行流，transport 经自己的 MQTT 连接发给设备，设备的执行回执再沿上行链路回到 server，见第 6 节。设备影子（期望属性）也走这条下行链路，设备离线时平台保存期望值、上线后补发，见第 7 节。在线轮换密钥同样经下行链路把加密的新密钥发给设备，见第 8 节。
+平台指令走反方向：server 写 Redis 下行流，transport 经自己的 MQTT 连接发给设备，设备的执行回执再沿上行链路回到 server，见第 6 节。设备影子（期望属性）也走这条下行链路，设备离线时平台保存期望值、上线后补发，见第 7 节。在线轮换密钥同样经下行链路把加密的新密钥发给设备，见第 8 节。OTA 固件升级经下行链路发升级通知，设备再经 HTTP 从平台的 web 入口下载固件，见第 9 节。
 
 ## 2. 准备：产品和设备
 
@@ -516,7 +516,167 @@ def on_credential(client, msg: dict):
 
 模拟器订阅 `down/credential`，按本节解密、确认（随机延迟 200～800 毫秒）、用新密钥重连，失败回退旧密钥；光伏逆变器产品按设备 Key 排序的第一台始终回 `code = 1`「设备不支持在线轮换」，用于演示设备拒绝。演示租户西北新能源预置了已完成的批量任务「逆变器季度轮换密钥」（Flyway V17）。步骤与实测见 [`docs/test-reports/2026-12-04-v0.4b-device-provisioning.md`](test-reports/2026-12-04-v0.4b-device-provisioning.md)。
 
-## 9. 对接示例
+## 9. OTA 固件升级
+
+设备装到现场后，靠远程升级修缺陷、加功能（V0.4-C）。管理员先在产品详情「固件」标签上传固件包（版本号 + 文件，≤ 64 MiB，平台计算 SHA-256，可附厂商签名）；之后对一台在线设备发起升级（设备详情「固件」标签或 `POST /api/v1/devices/{deviceKey}/ota-upgrades`，需要 `device.command`），或用批量任务的「批量升级固件」类型分批、灰度升级。
+
+平台经 MQTT 下发**升级通知**，设备经 **HTTP** 从平台下载固件（支持断点续传）、校验后安装，按步骤上报进度；重启后用新固件连上并上报版本，**平台以上报的版本等于目标版本判成功**（只报「安装完成」而版本没变不算成功）。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Server as conduit-server
+    participant Dev as 设备
+    Server->>Dev: down/ota 升级通知（id、url、一次性令牌、size、sha256）
+    Dev->>Server: HTTP GET url（Authorization: Bearer 令牌，可带 Range）
+    Dev->>Server: up/ota progress DOWNLOADING / VERIFYING / INSTALLING
+    Dev->>Dev: 校验 SHA-256（与签名）→ 安装 → 重启
+    Dev->>Server: 重连后 up/ota inform（新版本）
+    Server->>Server: 版本 = 目标版本 → 成功
+```
+
+### 9.1 上报当前版本（inform）
+
+设备**每次连上后**（包括升级重启后）发布一次 `conduit/{productKey}/{deviceKey}/up/ota`，QoS 1：
+
+```json
+{"method":"inform","version":"1.0.0"}
+```
+
+- `version` 规则同固件包：字母或数字开头，只含字母、数字和 `. _ + -`，最多 32 位。
+- 平台保存版本并显示在设备列表「固件版本」列与设备详情；版本没变的重复上报不写库。平台**不比较版本大小**：允许降级，但不会对已上报为目标版本的设备发起升级（单台 409 `ALREADY_AT_VERSION`，批量跳过）。
+- 没有业务回执。没有上报过版本的设备也能升级，只是平台无法判断「已是此版本」。
+
+### 9.2 升级通知与下载
+
+设备每次（重）连接后订阅 `conduit/{productKey}/{deviceKey}/down/ota`，QoS 1。通知带 60 秒 MQTT 消息过期间隔：
+
+```json
+{"id":"u-01JEXAMPLE0000000000000000","version":"1.1.0","url":"http://<平台 web 入口>/api/v1/ota/download/u-01JEXAMPLE0000000000000000","token":"<一次性令牌>","size":262144,"sha256":"<小写十六进制>","sign":null,"signAlg":null,"ts":1764800000000,"expiresAt":1764803600000}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `id` | 升级 id（`u-` + ULID），设备按它去重，进度上报原样带回 |
+| `version` | 目标版本 |
+| `url` | 下载地址，由平台配置的 web 入口（`CONDUIT_OTA_DOWNLOAD_BASE_URL`）拼出，设备须能访问 |
+| `token` | 一次性下载令牌（Base64URL），只放在请求头里，**不得写进日志或 URL** |
+| `size` | 文件字节数 |
+| `sha256` | 文件 SHA-256（小写十六进制） |
+| `sign` / `signAlg` | 厂商签名与算法，原样转发；没有为 null。平台不验签，由设备用自己的厂商公钥验证 |
+| `ts` | 平台下发时间（毫秒） |
+| `expiresAt` | 本次升级的截止时间（毫秒）；过了它下载 404，平台记为结果未知 |
+
+下载：`GET url`，请求头 `Authorization: Bearer <token>`。
+
+- 不带 `Range` 返回 200 与全文件；支持单段 `Range: bytes=a-b` / `bytes=a-`，返回 206 与 `Content-Range`，用于断点续传；多段 Range 按不支持处理、返回 200 全文件；越界 416。
+- `Content-Type: application/octet-stream`，`ETag` 为 `"<sha256>"`。
+- 令牌无效、升级已结束（成功、失败、取消、被取代、结果未知）、已过 `expiresAt`、设备已停用 / 退役或所属租户已停用一律 404，不区分原因。取消升级后令牌立即失效。
+- 下载中途服务端出错时连接被直接中断（不会返回「成功」的截断文件），设备按断点续传重试或报失败。
+
+断点续传示例（已下载 `n` 字节后断网，恢复后从第 `n` 字节续传）：
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -H "Range: bytes=${n}-" -o part2.bin "$URL"   # 206，Content-Range: bytes n-(size-1)/size
+cat part1.bin part2.bin > firmware.bin && sha256sum firmware.bin                      # 与通知里的 sha256 比对
+```
+
+### 9.3 进度上报（progress）
+
+发布到 `up/ota`，QoS 1：
+
+```json
+{"method":"progress","id":"u-01JEXAMPLE0000000000000000","step":"DOWNLOADING","percent":50}
+{"method":"progress","id":"u-01JEXAMPLE0000000000000000","step":"FAILED","code":3,"message":"存储空间不足"}
+```
+
+| 字段 | 规则 |
+|---|---|
+| `id` | 必填，1～64 字符，原样带回通知的 `id` |
+| `step` | 必填：`DOWNLOADING`、`VERIFYING`、`INSTALLING`、`FAILED` |
+| `percent` | 可选，0～100 的整数；平台显示的百分比不回退 |
+| `code` | `FAILED` 时必填且非 0，值由设备定义（参考：下载失败 1、校验失败 2、存储空间不足 3） |
+| `message` | 可选，最长 256 字符，显示在平台的升级记录里 |
+
+- 字符串不得含 NUL。不合法（不是 JSON 对象、`method` 未知、缺字段、`FAILED` 时 `code` 为 0、超长）进死信 `INVALID_OTA`；按租户、设备与 `id` 找不到升级进 `UNKNOWN_UPGRADE`。没有业务回执。
+- 平台只处理进行中的升级：已结束升级的迟到进度不改任何状态。
+- 下载失败、SHA-256 或签名校验不通过时报 `FAILED`，**不安装**。设备侧回滚（如 A/B 分区）由设备自己实现：失败后照常以旧版本 `inform`。
+
+### 9.4 设备侧要求
+
+1. **每次连上后都订阅 `down/ota` 并发一次 `inform`**；升级重启后用新固件连上，发 `inform` 报新版本，平台以此判成功。
+2. 按 `id` 去重：重复收到同一 `id` 不再下载、不再安装。
+3. 收到的 `version` 等于当前版本时不安装，直接回一次 `inform`（平台记为成功）。
+4. 已过 `expiresAt` 的通知不处理。
+5. 先下载到临时存储、校验 SHA-256（有签名时验签），全部通过才安装；中途断网用 `Range` 续传。
+6. **必须在开始下载前上报 `DOWNLOADING`**：通知后 2 分钟内（`conduit.ota.ack-timeout`）没有任何进度也没有 `inform`，平台判为结果未知（原因「设备未响应升级」，批量任务里计为失败），令牌随即失效：续传返回 404、之后的进度被忽略。只有在此之前已下载完整文件的设备，装好后用新版本 `inform` 仍会被记为成功（迟到结果）。
+7. 令牌、下载 URL 的完整请求头不得写进日志。
+
+### 9.5 平台侧状态
+
+设备详情「固件」标签显示当前版本、进行中的升级（等待设备响应 / 下载中 / 校验中 / 安装中，带百分比与剩余有效期）与升级记录：
+
+| 状态 | 含义 |
+|---|---|
+| 已通知 | 已下发通知，等设备响应 |
+| 升级中 | 收到进度（下载中 / 校验中 / 安装中） |
+| 成功 | 设备上报的版本等于目标版本 |
+| 失败 | 设备报 `FAILED`，记录里显示设备回执 `code message` |
+| 结果未知 | 2 分钟内没有响应，或有效期（单台默认 60 分钟，5～1440 可选）内没有结果；之后上报目标版本会改写为成功（仅限该设备最新一次升级） |
+| 已取消 | 人工取消、被新升级取代、设备退役 / 停用、或通知下发失败 |
+
+每台设备同时最多一个进行中的升级，发起新的会取代旧的（旧令牌立即失效）。**取消不撤回设备上已开始的安装**：设备若已下载完成，仍可能装上并上报新版本。结果未知的升级只有在它仍是该设备最新一次升级时才会被之后的目标版本改写为成功。平台数据库只存令牌哈希，不会自动重发通知：下发失败返回 503 `OTA_DISPATCH_FAILED`、本次升级作废，重新发起即可；平台未配置下载地址时单台发起与批量升级都返回 503 `OTA_NOT_CONFIGURED`。
+
+### 9.6 示例（Python，paho-mqtt 2.x + requests）
+
+```python
+import hashlib, json, requests
+
+def on_connect(client, userdata, flags, reason_code, properties):
+    if reason_code.is_failure:
+        return
+    client.subscribe(f"conduit/{PK}/{DK}/down/ota", qos=1)
+    client.publish(OTA_UP, json.dumps({"method": "inform", "version": store.version}), qos=1)
+
+def progress(uid, step, percent=None, code=0, message=None):
+    body = {"method": "progress", "id": uid, "step": step}
+    if percent is not None: body["percent"] = percent
+    if step == "FAILED": body.update(code=code, message=message)
+    client.publish(OTA_UP, json.dumps(body), qos=1)
+
+def on_ota(msg: dict):                              # 在单独线程里执行，不阻塞 MQTT 回调
+    if msg["id"] in handled or now_millis() > msg["expiresAt"]:
+        return
+    handled.add(msg["id"])
+    if msg["version"] == store.version:
+        client.publish(OTA_UP, json.dumps({"method": "inform", "version": store.version}), qos=1)
+        return
+    data = bytearray()
+    while len(data) < msg["size"]:                  # 断网时带 Range 从已下载处续传
+        headers = {"Authorization": f"Bearer {msg['token']}"}
+        if data: headers["Range"] = f"bytes={len(data)}-"
+        try:
+            r = requests.get(msg["url"], headers=headers, timeout=30)
+        except requests.RequestException:
+            continue                                # 实际设备应退避并限制重试次数
+        if r.status_code not in (200, 206):
+            return progress(msg["id"], "FAILED", code=1, message="固件下载失败")
+        data = bytearray(r.content) if r.status_code == 200 else data + r.content
+        progress(msg["id"], "DOWNLOADING", percent=min(100, len(data) * 100 // msg["size"]))
+    progress(msg["id"], "VERIFYING")
+    if hashlib.sha256(data).hexdigest() != msg["sha256"]:
+        return progress(msg["id"], "FAILED", code=2, message="固件校验失败")
+    progress(msg["id"], "INSTALLING")
+    install_and_reboot(data, msg["version"])        # 重启后 on_connect 发 inform 报新版本
+```
+
+仓库模拟器 `conduit-simulator` 的 `FirmwareDownloader` 与 `OtaResponder` 是同样逻辑的 Java 参考实现（每 25 % 报一次下载进度，中途断开带 `Range` 续传一次；版本只在内存，重启后回到初始版本）。
+
+### 9.7 演示
+
+演示租户的智能水表与光伏逆变器各有 `1.0.0`、`1.1.0` 两个固件包（Flyway V19，约 256 KiB 的确定性内容），西北新能源预置了已完成的批量任务「逆变器固件升级 1.1.0」（5 台，4 成功 1 设备报告失败）。模拟器每次连上后 `inform`（初始 `1.0.0`，`SIM_FIRMWARE_VERSION` 可改），收到通知后真实下载、校验，依次报下载中 → 校验中 → 安装中，等 2 秒断开、3 秒后用新版本重连；光伏逆变器按设备 Key 排序的第二台安装时报 `code = 3`「存储空间不足」。模拟器在容器内经 `SIM_OTA_URL_BASE`（如 `http://conduit-web`）改写下载地址的主机部分。步骤与实测见 [`docs/test-reports/2026-12-04-v0.4c-ota.md`](test-reports/2026-12-04-v0.4c-ota.md)。
+
+## 10. 对接示例
 
 **命令行（mosquitto_pub）**
 
@@ -569,12 +729,12 @@ while True:
 
 仓库里的设备模拟器 `conduit-simulator` 是 Java 参考实现，使用 HiveMQ MQTT Client，支持业务回执、断线重连、超时重发与待确认队列背压。其待确认队列仅在内存中，不能直接照搬为生产设备的持久化方案。
 
-## 10. 核对结果
+## 11. 核对结果
 
 - **Web**：「设备」页能看到设备「在线」，「最后上报」时间在更新；进入设备详情，最新值表格每 5 秒刷新一次。
 - **API**：`GET /api/v1/devices/{deviceKey}/latest` 返回 `{deviceKey, values}`，`values` 每项为一个测点：`identifier`（测点标识）、`name`（物模型中的名称）、`value`、`ts`（采样时间）、`unit`、`decimals`、`enumLabel`（枚举值对应的名称）；测点在物模型中未定义时 `name`、`unit`、`decimals`、`enumLabel` 为 null。V0.1 中测点标识放在 `name` 字段，V0.2-A 起改为 `identifier`。
 
-## 11. 常见问题
+## 12. 常见问题
 
 **连接被拒绝（CONNACK 返回未授权）**
 
@@ -609,6 +769,8 @@ docker compose exec redis \
 | `UNKNOWN_COMMAND` | 指令回执的 `id` 找不到属于本设备的指令 |
 | `INVALID_CREDENTIAL_ACK` | `up/credential` 确认不合法：不是 JSON 对象、缺 `id`、`code` 不是整数、超长或含 NUL，见 8.2 |
 | `UNKNOWN_ROTATION` | 轮换确认的 `id` 找不到属于本设备的轮换 |
+| `INVALID_OTA` | `up/ota` 报文不合法：不是 JSON 对象、`method` 未知、版本号不合规、`step` 未知、`FAILED` 时 `code` 为 0、超长或含 NUL，见 9.1、9.3 |
+| `UNKNOWN_UPGRADE` | 升级进度的 `id` 找不到属于本设备的升级 |
 | `INVALID_SHADOW` | `up/shadow` 报文不合法：不是 JSON 对象、`method` 未知、`version` / `code` 缺失或类型不对、超长、含 NUL，或确认的 `version` 大于平台当前版本，见 7.2 |
 | `MALFORMED_ENVELOPE` | 总线上的消息缺少必要字段（平台内部问题，与设备 payload 无关） |
 | `PROCESSING_ERROR` | 平台内部处理异常，只影响这一条消息 |
@@ -620,13 +782,15 @@ docker compose exec redis \
 
 PUBACK 不能证明消息已持久进入平台。设备继续保留本地副本，并在自己的回执超时后原样重发。Redis 或 transport 暂时不可用时也采用同一处理；收到业务回执后才可删除副本。
 
-## 12. 当前限制
+## 13. 当前限制
 
-- 上行只支持属性上报（`up/property`）、指令回执（`up/reply`）、影子确认 / 请求（`up/shadow`）与轮换确认（`up/credential`），事件上报尚未支持。
+- 上行只支持属性上报（`up/property`）、指令回执（`up/reply`）、影子确认 / 请求（`up/shadow`）、轮换确认（`up/credential`）与固件版本 / 升级进度（`up/ota`），事件上报尚未支持。
 - 指令只对在线设备下发，不排队、不能取消；需要离线下发的设置请用设备影子（第 7 节）。批量下发见 V0.4-A3（[roadmap](roadmap-saas.md)）。
 - 设备影子整台设备一个版本号，不支持按属性分别计版本或多人编辑合并（并发修改以版本冲突拒绝）；期望值修改只记日志，没有修改历史页面。
 - 未启用 TLS，凭证在网络中明文传输，只适合内网和演示环境。
 - 禁用或退役设备不会立即断开它已有的 MQTT 连接，之后上报的数据会进入死信，下一次连接被拒。
 - 在线轮换不能用于已泄露的密钥（第 8 节），只能「重置密钥」。重置或轮换完成后，旧密钥在极少数并发情况下（另一个请求恰好在清缓存的同一时刻回填身份缓存）最长约 5 分钟仍可连接；吊销泄露密钥时请知悉这一窗口。
 - 批量导入只支持 CSV（不支持 Excel），每次最多 1000 行、整批全有或全无，不能在导入时预置期望值；不支持动态注册、出厂身份认领与 X.509 证书认证。
+- OTA 只支持整包升级（不支持差分包）、一台设备一个可升级固件（不支持模块级多固件）；平台不验签、不做密钥管理；不支持按固件版本圈选、维护窗口与定时升级；通知丢失不自动重发（2 分钟后记为结果未知，可重新发起）；单包上限 64 MiB，文件存 PostgreSQL，海量设备同时下载大文件的场景留到对象存储（V0.8）。
+- OTA 下载走平台的 web 入口（HTTP，未启用 TLS），设备必须能访问 `CONDUIT_OTA_DOWNLOAD_BASE_URL`；令牌只防止越权下载，不能代替传输加密，固件完整性靠设备校验 SHA-256 与签名。
 - 只支持 MQTT 直连；HTTP、Modbus TCP 等协议计划在 V1.1 提供。

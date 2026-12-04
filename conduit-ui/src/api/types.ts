@@ -172,6 +172,84 @@ export interface DeviceView {
   secretUpdatedAt?: string | null
   /** 进行中的在线轮换（PENDING / ACKED），没有为 null（V0.4-B） */
   activeRotation?: ActiveRotationView | null
+  /** 设备最近上报的固件版本，未上报为 null（V0.4-C） */
+  firmwareVersion?: string | null
+  /** 固件版本最近一次变化的时刻（同版本的重复上报不更新；V0.4-C） */
+  firmwareChangedAt?: string | null
+  /** 进行中的固件升级（NOTIFIED / IN_PROGRESS），没有为 null（V0.4-C） */
+  activeUpgrade?: ActiveUpgradeView | null
+}
+
+/* ---------- OTA 固件升级（V0.4-C，与服务端 OtaDtos 一致） ---------- */
+
+/** 固件包视图（不含文件内容）；sha256 为小写十六进制 */
+export interface FirmwarePackageView {
+  id: number
+  version: string
+  fileName: string
+  /** 字节数 */
+  size: number
+  sha256: string
+  sign: string | null
+  signAlg: string | null
+  description: string | null
+  createdByName: string | null
+  createdAt: string
+}
+
+/** 上传固件包的表单字段（空串视为未填） */
+export interface FirmwareUploadFields {
+  version: string
+  sha256: string
+  sign: string
+  signAlg: string
+  description: string
+}
+
+/** 升级状态：已通知 / 升级中 / 成功 / 失败 / 结果未知 / 已取消 */
+export type UpgradeState = 'NOTIFIED' | 'IN_PROGRESS' | 'SUCCEEDED' | 'FAILED' | 'TIMED_OUT' | 'CANCELLED'
+/** 设备上报的升级步骤 */
+export type UpgradeStep = 'DOWNLOADING' | 'VERIFYING' | 'INSTALLING' | 'FAILED'
+
+/** 设备视图里「进行中的升级」摘要 */
+export interface ActiveUpgradeView {
+  id: string
+  targetVersion: string
+  state: 'NOTIFIED' | 'IN_PROGRESS'
+  step: UpgradeStep | null
+  percent: number | null
+  expiresAt: string
+}
+
+/** 一次升级的记录；不含令牌。reason：SUPERSEDED / RETIRED / DISABLED / DISPATCH_FAILED / NO_ACK / NO_RESULT，人工取消为 null */
+export interface UpgradeView {
+  id: string
+  fromVersion: string | null
+  targetVersion: string
+  /** 包删除后为 null */
+  packageId: number | null
+  state: UpgradeState
+  step: UpgradeStep | null
+  percent: number | null
+  reason: string | null
+  /** 设备报失败时的 code / message */
+  deviceCode: number | null
+  deviceMessage: string | null
+  /** 结果未知之后被设备上报的目标版本改写为成功 */
+  lateResult: boolean
+  /** 发起人快照；批量为「用户名（批量 #id）」 */
+  createdByName: string | null
+  batchJobId: number | null
+  createdAt: string
+  progressAt: string | null
+  finishedAt: string | null
+  expiresAt: string | null
+}
+
+/** 发起单台升级的请求体；timeoutMinutes 5～1440，缺省 60 */
+export interface IssueUpgradeRequest {
+  packageId: number
+  timeoutMinutes: number
 }
 
 /* ---------- 设备开通与凭据（V0.4-B，与服务端 DeviceImportDtos / CredentialDtos 一致） ---------- */
@@ -566,12 +644,12 @@ export interface PatchDesiredRequest {
 
 /* ---------- 批量任务（V0.4-A3，与服务端 BatchJobDtos 一致） ---------- */
 
-/** 批量任务类型：设期望值（A2 影子）/ 调用服务（A1 指令）/ 轮换密钥（V0.4-B 在线轮换） */
-export type BatchJobType = 'SET_DESIRED' | 'INVOKE_SERVICE' | 'ROTATE_SECRET'
+/** 批量任务类型：设期望值（A2 影子）/ 调用服务（A1 指令）/ 轮换密钥（V0.4-B 在线轮换）/ 升级固件（V0.4-C OTA） */
+export type BatchJobType = 'SET_DESIRED' | 'INVOKE_SERVICE' | 'ROTATE_SECRET' | 'UPGRADE_FIRMWARE'
 /** 任务状态；CREATED 只是数据库瞬态，界面不会遇到 */
 export type BatchJobState = 'CREATED' | 'RUNNING' | 'PAUSED' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED'
-/** 暂停原因：手动 / 灰度首批结束 / 失败率超阈值 / 执行身份已无权限 */
-export type BatchPauseReason = 'MANUAL' | 'CANARY' | 'THRESHOLD' | 'PERMISSION'
+/** 暂停原因：手动 / 灰度首批结束 / 失败率超阈值 / 执行身份已无权限 / 固件包已删除（V0.4-C） */
+export type BatchPauseReason = 'MANUAL' | 'CANARY' | 'THRESHOLD' | 'PERMISSION' | 'PACKAGE_DELETED'
 /** 设备执行状态 */
 export type BatchItemState = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'SKIPPED' | 'UNKNOWN'
 
@@ -603,7 +681,10 @@ export interface BatchPreviewView {
   sample: BatchDeviceBrief[]
 }
 
-/** 创建请求；payload：SET_DESIRED 为 {desired:{…}}，INVOKE_SERVICE 为 {service, params}，ROTATE_SECRET 为 {} */
+/**
+ * 创建请求；payload：SET_DESIRED 为 {desired:{…}}，INVOKE_SERVICE 为 {service, params}，ROTATE_SECRET 为 {}，
+ * UPGRADE_FIRMWARE 为 {packageId, timeoutMinutes}
+ */
 export interface CreateBatchJobRequest {
   name: string
   type: BatchJobType
@@ -637,7 +718,13 @@ export interface BatchJobView {
   productName: string | null
   /** 圈选快照，仅展示：{type, projectName, siteName, assetName, fromJobId …} */
   target: Record<string, unknown> | null
-  payload: { desired?: Record<string, unknown>; service?: string; params?: Record<string, unknown> } | null
+  payload: {
+    desired?: Record<string, unknown>
+    service?: string
+    params?: Record<string, unknown>
+    packageId?: number
+    timeoutMinutes?: number
+  } | null
   rate: number
   maxInFlight: number
   canarySize: number
@@ -660,6 +747,8 @@ export interface BatchJobView {
   /** 阈值判断样本：与服务端同一口径，只含上次「继续」之后结束的设备 */
   thresholdSample: BatchThresholdSample
   permissions?: string[] | null
+  /** UPGRADE_FIRMWARE 的目标固件版本；包已删除或其他类型为 null */
+  targetVersion?: string | null
 }
 
 /**
@@ -671,7 +760,7 @@ export interface BatchThresholdSample {
   failed: number
 }
 
-/** 设备执行记录；refId 为指令 id（INVOKE_SERVICE）、影子版本（SET_DESIRED）或轮换 id（ROTATE_SECRET） */
+/** 设备执行记录；refId 为指令 id（INVOKE_SERVICE）、影子版本（SET_DESIRED）、轮换 id（ROTATE_SECRET）或升级 id（UPGRADE_FIRMWARE） */
 export interface BatchItemView {
   seq: number
   deviceKey: string

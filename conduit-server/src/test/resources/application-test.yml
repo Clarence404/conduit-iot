@@ -24,6 +24,9 @@ conduit:
   shadow:
     # 重发清扫的后台线程在测试中实际不运行，避免它在断言之间另行下发；用到清扫的测试直接调用 runOnce
     sweep-interval: 1h
+  ota:
+    # 发起升级需要下载地址；集成测试只校验拼接结果，不实际经此地址访问
+    download-base-url: http://localhost:8090
   credential:
     # 轮换过期清扫的后台线程在测试中实际不运行；用到清扫的测试直接调用 runOnce
     sweep-interval: 1h

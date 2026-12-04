@@ -35,6 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 设备退役（V0.4-B）：不可逆、取消进行中的轮换、鉴权拒绝、指令与影子 409、删除写保留表、导入拒绝保留 Key、
  * 读不受影响、列表筛选、已退役设备的上报进死信；以及重置密钥与停用对进行中轮换的取消。
+ * V0.4-C：退役、停用取消进行中的固件升级（下载令牌随之失效），重置密钥不影响升级。
  */
 class DeviceRetireIT extends IntegrationTestBase {
 
@@ -319,5 +320,75 @@ class DeviceRetireIT extends IntegrationTestBase {
         assertThat(jdbc.queryForObject("select pending_rotation_id from device where id = ?", String.class, deviceId(d)))
                 .isNull();
         assertThat(mqttAuth.authenticate(d.deviceKey(), d.deviceKey(), rotation[1]).allow()).isFalse();
+    }
+
+    /** 为设备上传一个固件包并直接写入一次进行中的升级（令牌已知），返回 {升级 id, 令牌}。 */
+    private String[] startUpgrade(TestDevice d) throws Exception {
+        String body = mvc.perform(multipart("/api/v1/products/{pk}/firmware", d.productKey())
+                        .file(new MockMultipartFile("file", "fw.bin", "application/octet-stream", new byte[]{1, 2, 3}))
+                        .param("version", "5.0.0").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long packageId = ((Number) JsonPath.read(body, "$.id")).longValue();
+        String id = unique("u-");
+        String token = unique("tok");
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(token.getBytes(StandardCharsets.UTF_8)));
+        jdbc.update("""
+                insert into device_ota_upgrade (id, tenant_id, device_id, package_id, target_version, state, token_hash,
+                                                created_by_name, notified_at, expires_at)
+                values (?, ?, ?, ?, '5.0.0', 'NOTIFIED', ?, '测试员', now(), now() + interval '1 hour')
+                """, id, d.tenantId(), deviceId(d), packageId, hash);
+        return new String[]{id, token};
+    }
+
+    private Map<String, Object> upgradeRow(String id) {
+        return jdbc.queryForMap("select state, reason, finished_at from device_ota_upgrade where id = ?", id);
+    }
+
+    private int download(String[] upgrade) throws Exception {
+        return mvc.perform(get("/api/v1/ota/download/{id}", upgrade[0])
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + upgrade[1])).andReturn().getResponse().getStatus();
+    }
+
+    @Test
+    void retireCancelsUpgradeAndDownload404() throws Exception {
+        TestDevice d = createDevice(defaultTenantId(), "ENABLED");
+        String[] upgrade = startUpgrade(d);
+        assertThat(download(upgrade)).isEqualTo(200);
+
+        retire(d);
+
+        assertThat(upgradeRow(upgrade[0])).containsEntry("state", "CANCELLED").containsEntry("reason", "RETIRED");
+        assertThat(upgradeRow(upgrade[0]).get("finished_at")).isNotNull();
+        assertThat(download(upgrade)).isEqualTo(404);
+    }
+
+    @Test
+    void disableCancelsUpgrade() throws Exception {
+        TestDevice d = createDevice(defaultTenantId(), "ENABLED");
+        String[] upgrade = startUpgrade(d);
+
+        mvc.perform(put("/api/v1/devices/{dk}", d.deviceKey()).header(HttpHeaders.AUTHORIZATION, auth)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"停用中\",\"status\":\"DISABLED\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(upgradeRow(upgrade[0])).containsEntry("state", "CANCELLED").containsEntry("reason", "DISABLED");
+        // 重新启用后旧令牌仍无效（升级已结束）
+        mvc.perform(put("/api/v1/devices/{dk}", d.deviceKey()).header(HttpHeaders.AUTHORIZATION, auth)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"启用\",\"status\":\"ENABLED\"}"))
+                .andExpect(status().isOk());
+        assertThat(download(upgrade)).isEqualTo(404);
+    }
+
+    @Test
+    void resetSecretKeepsUpgrade() throws Exception {
+        TestDevice d = createDevice(defaultTenantId(), "ENABLED");
+        String[] upgrade = startUpgrade(d);
+
+        mvc.perform(post("/api/v1/devices/{dk}/reset-secret", d.deviceKey()).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk());
+
+        assertThat(upgradeRow(upgrade[0])).containsEntry("state", "NOTIFIED");
+        assertThat(download(upgrade)).isEqualTo(200);
     }
 }

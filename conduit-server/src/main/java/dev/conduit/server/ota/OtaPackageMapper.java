@@ -23,6 +23,15 @@ public interface OtaPackageMapper extends BaseMapper<OtaPackage> {
     @Select("select id from ota_package where id = #{id} for update")
     Long lockById(@Param("id") long id);
 
+    /**
+     * 在事务中以共享锁锁定固件包行（发起升级：锁设备行之后、插入引用它的升级之前）。与删除包的 {@link #lockById}
+     * 互斥，删除不会插在「包仍存在」的检查与插入升级之间；多个并发发起之间互不阻塞。
+     *
+     * @return 包 id；不存在或不属于当前租户时为 null
+     */
+    @Select("select id from ota_package where id = #{id} for share")
+    Long lockForShare(@Param("id") long id);
+
     /** 写入一块固件内容；租户与包须一致（组合外键保证）。 */
     @Insert("""
             insert into ota_package_chunk (tenant_id, package_id, seq, data)

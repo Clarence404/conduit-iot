@@ -45,4 +45,58 @@ public final class OtaDtos {
                     p.getSign(), p.getSignAlg(), p.getDescription(), p.getCreatedByName(), p.getCreatedAt());
         }
     }
+
+    /**
+     * 发起单台升级的请求体（{@code POST /api/v1/devices/{deviceKey}/ota-upgrades}）。
+     *
+     * @param packageId      目标固件包 id（必填，须属于设备的产品）
+     * @param timeoutMinutes 升级有效期（分钟，5～1440），缺省 60；过期后下载 404、清扫记为 TIMED_OUT(NO_RESULT)
+     */
+    public record IssueRequest(Long packageId, Integer timeoutMinutes) {
+    }
+
+    /**
+     * 一次升级的视图（升级记录列表、发起与取消的响应）。从不包含令牌及其哈希。
+     *
+     * @param id            升级 id（{@code u-} + ULID）
+     * @param fromVersion   发起时设备已上报的版本，未上报为 null
+     * @param targetVersion 目标版本
+     * @param packageId     目标固件包 id；包删除后为 null
+     * @param state         NOTIFIED / IN_PROGRESS / SUCCEEDED / FAILED / TIMED_OUT / CANCELLED
+     * @param step          最近一次进度的步骤，未收到进度为 null
+     * @param percent       最近一次进度的百分比
+     * @param reason        结束原因码（SUPERSEDED / RETIRED / DISABLED / DISPATCH_FAILED / NO_ACK / NO_RESULT），人工取消为 null
+     * @param deviceCode    设备报失败时的 code
+     * @param deviceMessage 设备报失败时的 message
+     * @param lateResult    TIMED_OUT 之后被设备上报的目标版本改写为 SUCCEEDED
+     * @param createdByName 发起人快照（批量为「用户名（批量 #id）」）
+     * @param batchJobId    发起该升级的批量任务 id，单台发起为 null
+     */
+    public record UpgradeView(String id, String fromVersion, String targetVersion, Long packageId, String state,
+                              String step, Integer percent, String reason, Integer deviceCode, String deviceMessage,
+                              boolean lateResult, String createdByName, Long batchJobId, OffsetDateTime createdAt,
+                              OffsetDateTime progressAt, OffsetDateTime finishedAt, OffsetDateTime expiresAt) {
+
+        /** 由升级记录构建视图（不取令牌哈希）。 */
+        public static UpgradeView of(OtaUpgrade u) {
+            return new UpgradeView(u.getId(), u.getFromVersion(), u.getTargetVersion(), u.getPackageId(), u.getState(),
+                    u.getStep(), u.getPercent(), u.getReason(), u.getDeviceCode(), u.getDeviceMessage(),
+                    Boolean.TRUE.equals(u.getLateResult()), u.getCreatedByName(), u.getBatchJobId(), u.getCreatedAt(),
+                    u.getProgressAt(), u.getFinishedAt(), u.getExpiresAt());
+        }
+    }
+
+    /**
+     * 设备视图中「进行中的升级」摘要（NOTIFIED / IN_PROGRESS），没有时设备视图中为 null。
+     *
+     * @param id            升级 id
+     * @param targetVersion 目标版本
+     * @param state         NOTIFIED 或 IN_PROGRESS
+     * @param step          最近一次进度的步骤
+     * @param percent       最近一次进度的百分比
+     * @param expiresAt     有效期截止
+     */
+    public record ActiveUpgradeView(String id, String targetVersion, String state, String step, Integer percent,
+                                    OffsetDateTime expiresAt) {
+    }
 }

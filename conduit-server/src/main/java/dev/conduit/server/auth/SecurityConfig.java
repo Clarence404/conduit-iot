@@ -27,7 +27,10 @@ import java.io.IOException;
  *   <li>其余 /api/v1/** 的 GET：租户管理员、只读用户；其他方法：租户管理员。批量任务 /api/v1/batch-jobs/**（V0.4-A3）
  *       沿用这条：shadow 授权模式下租户管理员可预览、创建与控制，只读用户只能查看（含预览在内的 POST 一律 403）。
  *       设备批量导入 /api/v1/device-imports、设备退役 /api/v1/devices/{key}/retire 与在线轮换的发起 / 取消
- *       /api/v1/devices/{key}/credential-rotations/**（V0.4-B）同为 POST，同样只有租户管理员可调用，只读用户只能查看轮换记录。</li>
+ *       /api/v1/devices/{key}/credential-rotations/**（V0.4-B）同为 POST，同样只有租户管理员可调用，只读用户只能查看轮换记录；
+ *       /api/v1/devices/{key}/ota-upgrades/**（V0.4-C）同理。</li>
+ *   <li>GET /api/v1/ota/download/**（V0.4-C 固件下载）公开：设备没有 JWT，由下载接口凭升级通知里的一次性令牌鉴权，
+ *       令牌无效、升级已结束或过期一律 404；权限网关同样放行该路径。</li>
  * </ul>
  * 未认证 401、无权限 403，均为 problem+json。过滤器顺序：JwtAuthFilter → PasswordChangeGateFilter → ImpersonationLogFilter → 权限判断。
  */
@@ -49,6 +52,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout",
                                 "/api/v1/invitations/accept").permitAll()
                         .requestMatchers("/internal/**").permitAll()
+                        // 固件下载：设备没有 JWT，由下载接口自己凭升级通知里的一次性令牌鉴权（无效一律 404）
+                        .requestMatchers(HttpMethod.GET, "/api/v1/ota/download/**").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
                         .requestMatchers("/actuator/**").hasRole(Roles.PLATFORM_ADMIN)
                         .requestMatchers("/api/v1/auth/**", "/api/v1/me", "/api/v1/me/**").authenticated()

@@ -94,6 +94,31 @@ class PermissionGateFilterTest {
         assertThat(PermissionGateFilter.permission("/api/v1/devices/credential-rotations/credential-rotations",false)).isEqualTo("device.secret.rotate");
         assertThat(PermissionGateFilter.permission("/api/v1/devices/credential-rotations/latest",true)).isEqualTo("telemetry.latest.read");
     }
+    /** 单台升级：发起与取消（含 /{id}/cancel）需要 device.command，查询升级记录为 device.read；设备 Key 恰好叫 ota-upgrades 仍按设备资源。 */
+    @Test void otaUpgradePathsMapToCommandAndReadPermissions() {
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/ota-upgrades",false)).isEqualTo("device.command");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/ota-upgrades",true)).isEqualTo("device.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/ota-upgrades/u-01J/cancel",false)).isEqualTo("device.command");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/ota-upgrades/u-01J",true)).isEqualTo("device.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/ota-upgrades",true)).isEqualTo("device.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/ota-upgrades",false)).isEqualTo("device.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/ota-upgrades/ota-upgrades",false)).isEqualTo("device.command");
+    }
+    /** 固件下载只凭升级令牌鉴权（不经权限网关）：即使请求带着有效 JWT、enforce 下也没有任何权限，过滤器也直接放行。 */
+    @Test void otaDownloadPathIsNotGated() throws Exception {
+        var actor=actor();
+        var service=mock(AuthorizationService.class);
+        when(service.enforcing()).thenReturn(true);
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(),true));
+        var chain=mock(FilterChain.class);
+        var request=new MockHttpServletRequest("GET","/api/v1/ota/download/u-01J");
+        var response=new MockHttpServletResponse();
+        new PermissionGateFilter(service,new ObjectMapper()).doFilter(request,response,chain);
+        verify(chain).doFilter(request,response);
+        assertThat(response.getStatus()).isEqualTo(200);
+        verify(service,never()).resolve(any());
+        assertThat(AuthorizationContext.current()).isNull();
+    }
     @Test void commandPathsMapToCommandAndReadPermissions() {
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/commands",false)).isEqualTo("device.command");
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/commands",true)).isEqualTo("device.read");

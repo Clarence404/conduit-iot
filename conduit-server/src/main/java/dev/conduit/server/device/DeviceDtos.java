@@ -1,6 +1,7 @@
 package dev.conduit.server.device;
 
 import dev.conduit.server.credential.CredentialDtos.ActiveRotationView;
+import dev.conduit.server.ota.OtaDtos.ActiveUpgradeView;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -31,10 +32,15 @@ public final class DeviceDtos {
      * @param lastReportAt 最近一次上报时间（毫秒），从未上报为 null
      * @param secretUpdatedAt 当前密钥生效时刻（创建、导入、重置、轮换完成时写；V0.4-B）
      * @param activeRotation 进行中的在线轮换（PENDING / ACKED），没有为 null（V0.4-B）
+     * @param firmwareVersion 设备最近上报的固件版本，未上报为 null（V0.4-C）
+     * @param firmwareChangedAt 固件版本最近一次变化的时刻（V0.4-C）
+     * @param activeUpgrade 进行中的固件升级（NOTIFIED / IN_PROGRESS），没有为 null（V0.4-C）
      */
     public record DeviceView(String deviceKey, String name, String productKey, String status,
                              boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
-                             OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation) {
+                             OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation,
+                             String firmwareVersion, OffsetDateTime firmwareChangedAt,
+                             ActiveUpgradeView activeUpgrade) {
         public DeviceView(String deviceKey,String name,String productKey,String status,boolean online,Long lastReportAt,OffsetDateTime createdAt) {
             this(deviceKey,name,productKey,status,online,lastReportAt,createdAt,null);
         }
@@ -43,6 +49,14 @@ public final class DeviceDtos {
         public DeviceView(String deviceKey, String name, String productKey, String status, boolean online,
                           Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions) {
             this(deviceKey, name, productKey, status, online, lastReportAt, createdAt, permissions, null, null);
+        }
+
+        /** V0.4-C 之前的构造（不带固件版本与进行中升级）。 */
+        public DeviceView(String deviceKey, String name, String productKey, String status, boolean online,
+                          Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
+                          OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation) {
+            this(deviceKey, name, productKey, status, online, lastReportAt, createdAt, permissions, secretUpdatedAt,
+                    activeRotation, null, null, null);
         }
     }
 

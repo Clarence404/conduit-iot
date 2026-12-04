@@ -66,9 +66,14 @@ class CredentialSimulatorIT {
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(
                             Map.of("username", "admin", "password", DASHBOARD_PASSWORD)))).build();
-            HttpResponse<String> response = HTTP.send(login, HttpResponse.BodyHandlers.ofString());
-            assertThat(response.statusCode()).as("dashboard login: %s", response.body()).isEqualTo(200);
-            token = JSON.readTree(response.body()).get("token").asText();
+            // 容器日志出现 running 时 dashboard 的 HTTP 监听可能还没就绪：重试登录直到成功
+            String[] loginBody = new String[1];
+            await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1)).ignoreExceptions().untilAsserted(() -> {
+                HttpResponse<String> response = HTTP.send(login, HttpResponse.BodyHandlers.ofString());
+                assertThat(response.statusCode()).as("dashboard login: %s", response.body()).isEqualTo(200);
+                loginBody[0] = response.body();
+            });
+            token = JSON.readTree(loginBody[0]).get("token").asText();
         }
         HttpRequest.Builder request = HttpRequest.newBuilder(apiUri(path))
                 .header("Authorization", "Bearer " + token).header("Content-Type", "application/json");

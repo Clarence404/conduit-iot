@@ -36,7 +36,7 @@ import static org.awaitility.Awaitility.await;
  * ①强制结束 server 数秒后重启；②强制结束任一 transport；③3 个 transport 都结束、设备继续上报约 20 秒后重启；
  * ④重启 EMQX 容器（带 id 的可靠设备，靠设备重发不丢）；⑤可靠上报期间强杀 EMQX 后原地启动；
  * ⑥从 1 个实例扩到 3 个（每台 200 条，使负载覆盖整个迁移）；⑦从 3 个缩到 1 个（正常停止）；⑧同时强制结束 2 个；
- * ⑨把 K 从 16 调到 32（K 只增不减，排在最后）。
+ * ⑨把 K 从 16 调到 32（K 只增不减，排在其后）；场景 10 指令往返、场景 12 在线轮换密钥（轮换期间强杀 transport）。
  * 另有场景 0：设备凭据连只供 transport 使用的内部监听器必须被拒（验证 EMQX 回调确实带上 X-Conduit-Listener）。
  * 每个场景断言：InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 conduit-server 没有待确认消息；
  * 最后等到全部身份都有运行中的实例持有、各实例持有数相差不超过 1。结束时删除所建产品与设备。
@@ -320,6 +320,114 @@ class ReliabilityE2EIT {
                 cleanUp(api, productKey);
             }
         }
+    }
+
+    /**
+     * 场景 12：在线轮换密钥（V0.4-B）。一台会处理轮换协议的可靠上报设备（带 id，持续上报 120 条）在线，对它发起轮换后
+     * 立即强杀 transport-0（可能正持有未确认的下行条目，空闲 30 秒后由别的实例认领重发，MQTT 过期 60 秒内仍能送达）。
+     * 断言：轮换 COMPLETED（设备用新密钥连上，平台提升新密钥）；旧密钥此后连接被拒；新密钥可连；
+     * 期间上报计数守恒（InfluxDB 恰好 120 点、无死信、无待确认）。结束时恢复被杀的 transport。
+     */
+    @Test
+    @Order(11)
+    void scenario12CredentialRotationSurvivesTransportKill() throws Exception {
+        int total = 120;
+        try (ConduitApiClient api = env.api()) {
+            String productKey = api.findOrCreateProduct("e2e 场景 12 电表 "
+                    + Long.toString(System.currentTimeMillis() % 1_000_000, 36), "standard-json");
+            CredentialE2eDevice device = null;
+            Thread sender = null;
+            try {
+                DeviceCredentials creds = api.createDevice(productKey, "e2e 场景12 电表01");
+                String oldSecret = creds.secret();
+                CredentialE2eDevice d = new CredentialE2eDevice(env.mqttHost(), env.mqttPort(), creds);
+                device = d;
+                java.util.concurrent.atomic.AtomicInteger acknowledged = new java.util.concurrent.atomic.AtomicInteger();
+                CompletableFuture<Void> sending = new CompletableFuture<>();
+                sender = Thread.ofPlatform().name("e2e-scenario12-sender").daemon().start(() -> {
+                    try {
+                        String topic = "conduit/%s/%s/up/property".formatted(d.productKey(), d.deviceKey());
+                        long lastTs = 0;
+                        long next = System.currentTimeMillis();
+                        for (int seq = 1; seq <= total; seq++) {
+                            long ts = Math.max(System.currentTimeMillis(), lastTs + 1);
+                            lastTs = ts;
+                            String id = d.deviceKey() + "-" + seq;
+                            Map<String, Object> params = new java.util.LinkedHashMap<>();
+                            params.put("Ua", 220 + seq / 100.0);
+                            d.publishUntilPlatformAcked(topic, id,
+                                    dev.conduit.simulator.PayloadFormat.STANDARD.encode(id, ts, params), () -> false);
+                            acknowledged.incrementAndGet();
+                            next += INTERVAL.toMillis();
+                            long wait = next - System.currentTimeMillis();
+                            if (wait > 0) {
+                                Thread.sleep(wait);
+                            }
+                        }
+                        sending.complete(null);
+                    } catch (Throwable t) {
+                        sending.completeExceptionally(t);
+                    }
+                });
+                // 上报进行中、设备在线（轮换只发给在线设备，在线状态由 EMQX 上线事件经流水线写入）
+                await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofMillis(500))
+                        .until(() -> acknowledged.get() >= 20);
+                await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1))
+                        .untilAsserted(() -> assertThat(api.isDeviceOnline(creds.deviceKey())).isTrue());
+
+                String rotationId = api.rotateCredential(creds.deviceKey());
+                log.info("Scenario 12: rotation {} issued after {} acknowledged reports, killing transport 0",
+                        rotationId, acknowledged.get());
+                env.killTransport(0);
+
+                sending.get(5, TimeUnit.MINUTES);
+                await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(2)).untilAsserted(() ->
+                        assertThat(api.credentialRotations(creds.deviceKey()).path("items").get(0).path("state")
+                                .asText()).as("state of rotation %s", rotationId).isEqualTo("COMPLETED"));
+                assertThat(d.rotationsAcked()).as("rotations the device answered").isEqualTo(1);
+                String newSecret = d.connectedSecret();
+                assertThat(newSecret).as("the device is now connecting with the rotated secret")
+                        .isNotEqualTo(oldSecret);
+
+                // 旧密钥作废：用旧密钥连被拒；新密钥可连（用不同 clientId，不踢掉设备自己的会话）
+                assertThatThrownBy(() -> probe(creds.deviceKey(), oldSecret).connect())
+                        .isInstanceOfSatisfying(Mqtt5ConnAckException.class, e -> assertThat(
+                                e.getMqttMessage().getReasonCode()).isIn(Mqtt5ConnAckReasonCode.NOT_AUTHORIZED,
+                                Mqtt5ConnAckReasonCode.BAD_USER_NAME_OR_PASSWORD));
+                Mqtt5BlockingClient withNew = probe(creds.deviceKey(), newSecret);
+                withNew.connect();
+                withNew.disconnect();
+
+                await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(3))
+                        .untilAsserted(() -> assertThat(env.influxCount(productKey))
+                                .as("points of scenario 12 in InfluxDB").isEqualTo(total));
+                assertThat(env.deadLetters()).as("dead letters of scenario 12").doesNotContain(productKey);
+                await().atMost(E2eEnvironment.CLAIM_MIN_IDLE.plusSeconds(60)).pollInterval(Duration.ofSeconds(3))
+                        .untilAsserted(() -> assertThat(env.pendingCount())
+                                .as("pending entries in group conduit-server").isZero());
+                assertThat(env.influxCount(productKey)).as("no extra points after the backlog drained")
+                        .isEqualTo(total);
+
+                env.startTransport(0);
+                env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
+            } finally {
+                if (sender != null) {
+                    sender.interrupt();
+                }
+                if (device != null) {
+                    device.close();
+                }
+                cleanUp(api, productKey);
+            }
+        }
+    }
+
+    /** 用给定密钥与随机 clientId 建一个连设备端口的探测客户端（同一用户名、不同 clientId，不影响设备自己的会话）。 */
+    private Mqtt5BlockingClient probe(String deviceKey, String secret) {
+        return MqttClient.builder().useMqttVersion5().identifier("probe-" + Long.toString(System.nanoTime(), 36))
+                .serverHost(env.mqttHost()).serverPort(env.mqttPort())
+                .simpleAuth().username(deviceKey).password(secret.getBytes(StandardCharsets.UTF_8))
+                .applySimpleAuth().buildBlocking();
     }
 
     /** 串行下发第 n 条指令并等到终态；断言 SUCCEEDED 并记录延迟。 */

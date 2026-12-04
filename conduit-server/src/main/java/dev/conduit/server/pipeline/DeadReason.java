@@ -35,5 +35,12 @@ public enum DeadReason {
     /** 设备凭据轮换确认（up/credential）不合法（不是 JSON、缺 id、code 不是整数、message 超长或含 NUL）；不改变轮换状态。 */
     INVALID_CREDENTIAL_ACK,
     /** 凭据轮换确认按租户 + 设备 + id 找不到对应轮换（id 不存在、属于别的设备，或轮换随设备删除）；不改变任何记录。 */
-    UNKNOWN_ROTATION
+    UNKNOWN_ROTATION,
+    /**
+     * 设备 OTA 上报（up/ota）不合法（不是 JSON、method 缺失或未知、version 不合规则、step 未知、percent 不是 0～100 的整数、
+     * FAILED 时 code 缺失或为 0、id / message 超长或含 NUL）；不改变升级状态与设备固件版本。
+     */
+    INVALID_OTA,
+    /** OTA 进度上报按租户 + 设备 + id 找不到对应升级（id 不存在、属于别的设备，或升级随设备删除）；不改变任何记录。 */
+    UNKNOWN_UPGRADE
 }

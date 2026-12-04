@@ -13,6 +13,7 @@ import ConnectionDialog from '@/components/ConnectionDialog.vue'
 import CommandPanel from '@/components/CommandPanel.vue'
 import ShadowPanel from '@/components/ShadowPanel.vue'
 import CredentialPanel from '@/components/CredentialPanel.vue'
+import DeviceFirmwarePanel from '@/components/DeviceFirmwarePanel.vue'
 import RetireDeviceDialog from '@/components/RetireDeviceDialog.vue'
 import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
@@ -36,6 +37,10 @@ vi.mock('@/api/commands', () => ({ commandApi: { issue: vi.fn(), list: vi.fn(), 
 vi.mock('@/api/services', () => ({ serviceApi: { list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() } }))
 vi.mock('@/api/shadow', () => ({ shadowApi: { get: vi.fn(), patch: vi.fn(), resync: vi.fn() } }))
 vi.mock('@/api/credentials', () => ({ credentialApi: { issue: vi.fn(), list: vi.fn(), cancel: vi.fn() } }))
+vi.mock('@/api/ota', () => ({
+  firmwareApi: { list: vi.fn(), upload: vi.fn(), remove: vi.fn() },
+  otaUpgradeApi: { issue: vi.fn(), list: vi.fn(), cancel: vi.fn() },
+}))
 vi.mock('@/utils/echarts', () => ({ echarts: { init: vi.fn(), connect: vi.fn(), disconnect: vi.fn() } }))
 
 function device(patch: Partial<DeviceView> = {}): DeviceView {
@@ -60,7 +65,7 @@ async function mountAt(path: string, user: Partial<UserView> = {}) {
   const push = vi.spyOn(router, 'push')
   const wrapper = mount(DeviceDetailView, {
     props: { deviceKey: 'dk1' },
-    global: { plugins: [pinia, router, ElementPlus], stubs: { HistoryPanel: true, LatestValuesPanel: true, CommandPanel: true, ShadowPanel: true, CredentialPanel: true } },
+    global: { plugins: [pinia, router, ElementPlus], stubs: { HistoryPanel: true, LatestValuesPanel: true, CommandPanel: true, ShadowPanel: true, CredentialPanel: true, DeviceFirmwarePanel: true } },
     attachTo: document.body,
   })
   await settle()
@@ -201,6 +206,29 @@ describe('DeviceDetailView', () => {
     const row = await mountAt('/devices/dk1?tab=credential')
     expect(row.wrapper.findComponent(CredentialPanel).props('canRotate')).toBe(false)
     row.wrapper.unmount()
+  })
+
+  it('opens the firmware tab from the query and passes the device and the command permission (V0.4-C)', async () => {
+    const { wrapper } = await mountAt('/devices/dk1?tab=firmware')
+
+    expect(activeTabLabel(wrapper)).toBe('固件')
+    const panel = wrapper.findComponent(DeviceFirmwarePanel)
+    expect(panel.props('device')).toMatchObject({ deviceKey: 'dk1' })
+    expect(panel.props('canCommand')).toBe(true)
+    // 固件标签重读了设备视图：信息卡随之更新
+    panel.vm.$emit('updated', device({ name: '改名后的电表' }))
+    await settle()
+    expect(wrapper.find('.info-card h2').text()).toBe('改名后的电表')
+    wrapper.unmount()
+
+    const viewer = await mountAt('/devices/dk1?tab=firmware', { role: 'TENANT_VIEWER' })
+    expect(viewer.wrapper.findComponent(DeviceFirmwarePanel).props('canCommand')).toBe(false)
+    viewer.wrapper.unmount()
+
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ status: 'RETIRED', online: false }))
+    const retired = await mountAt('/devices/dk1?tab=firmware')
+    expect(retired.wrapper.findComponent(DeviceFirmwarePanel).props('canCommand')).toBe(false)
+    retired.wrapper.unmount()
   })
 
   it('offers 更多 → 退役 to a manager and opens the confirmation dialog', async () => {

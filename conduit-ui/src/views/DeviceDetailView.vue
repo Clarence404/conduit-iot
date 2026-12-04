@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
  * 设备详情页：上方设备信息卡（名称、在线与启用状态、所属产品、设备 Key、最后上报、创建日期，「连接参数」弹窗与「编辑」，「编辑」只对可写身份显示）；
- * 下方「最新值 | 历史 | 控制 | 影子 | 凭据」五个标签页，标签与 ?tab= 同步（router.replace，不产生历史记录）。
+ * 下方「最新值 | 历史 | 控制 | 影子 | 凭据 | 固件」六个标签页，标签与 ?tab= 同步（router.replace，不产生历史记录）。
  * 「凭据」（V0.4-B）由 CredentialPanel 展示密钥生效时间、在线轮换与重置密钥，能否操作取行权限 device.secret.rotate。
- * 信息卡右侧「更多 → 退役」（device.manage）打开 RetireDeviceDialog；已退役设备顶部常驻提示条，编辑、调整归属、下发、影子与凭据写操作和「更多」全部隐藏。
+ * 「固件」（V0.4-C）由 DeviceFirmwarePanel 展示当前固件版本、进行中的升级与升级记录，能否升级 / 取消取行权限 device.command。
+ * 信息卡右侧「更多 → 退役」（device.manage）打开 RetireDeviceDialog；已退役设备顶部常驻提示条，编辑、调整归属、下发、影子、凭据与固件写操作和「更多」全部隐藏。
  * 最新值每 5 秒轮询，交给 LatestValuesPanel 以卡片或表格展示；点击卡片切到历史标签并只选中该测点（?tab=history&props=Ua）。
  * HistoryPanel 只在历史标签激活时挂载，从 ?props= 读取初始选中。CommandPanel（下发指令与指令记录）只在控制标签激活时挂载，
  * 离开标签即卸载，其轮询随之停止；能否下发取设备行权限 device.command，没有行权限时回退到 usePermission().can('device.command')。设备名称写入面包屑与浏览器标题；
@@ -32,6 +33,7 @@ import HistoryPanel from '@/components/HistoryPanel.vue'
 import CommandPanel from '@/components/CommandPanel.vue'
 import ShadowPanel from '@/components/ShadowPanel.vue'
 import CredentialPanel from '@/components/CredentialPanel.vue'
+import DeviceFirmwarePanel from '@/components/DeviceFirmwarePanel.vue'
 import RetireDeviceDialog from '@/components/RetireDeviceDialog.vue'
 import { ArrowDown } from '@element-plus/icons-vue'
 
@@ -225,8 +227,8 @@ function onRetired(updated: DeviceView) {
   device.value = updated
 }
 
-/** 凭据标签重读了设备视图：更新信息卡；「最后上报」取两者中较新的（最新值轮询可能已推进它） */
-function onCredentialUpdated(updated: DeviceView) {
+/** 凭据 / 固件标签重读了设备视图：更新信息卡；「最后上报」取两者中较新的（最新值轮询可能已推进它） */
+function onPanelUpdated(updated: DeviceView) {
   if (updated.deviceKey !== props.deviceKey) return
   const shown = device.value?.lastReportAt ?? null
   const lastReportAt = shown !== null && (updated.lastReportAt ?? 0) < shown ? shown : updated.lastReportAt
@@ -336,7 +338,15 @@ usePolling(loadLatest, 5000)
             v-if="activeTab === 'credential'"
             :device="device"
             :can-rotate="canRotate"
-            @updated="onCredentialUpdated"
+            @updated="onPanelUpdated"
+          />
+        </el-tab-pane>
+        <el-tab-pane label="固件" name="firmware">
+          <DeviceFirmwarePanel
+            v-if="activeTab === 'firmware'"
+            :device="device"
+            :can-command="canCommand"
+            @updated="onPanelUpdated"
           />
         </el-tab-pane>
       </el-tabs>

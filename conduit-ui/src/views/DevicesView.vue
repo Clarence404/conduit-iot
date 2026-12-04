@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 设备列表页：筛选栏（主行：关键字、产品、在线状态、启用状态；「更多筛选」：最后上报、创建时间；回车即查询）+ 服务端分页（useTable，默认每页 10 条）；在线状态用圆点，启用状态用标签，
- * 最后上报显示相对时间。支持新建设备、批量导入（V0.4-B，DeviceImportDialog）、启用/禁用、删除（只读身份看不到这些操作），行内可跳到设备详情与所属产品。
+ * 最后上报显示相对时间，「固件版本」列显示设备最近上报的固件版本（V0.4-C，未上报为「—」）。支持新建设备、批量导入（V0.4-B，DeviceImportDialog）、启用/禁用、删除（只读身份看不到这些操作），行内可跳到设备详情与所属产品。
  * 「重置密钥」已移到设备详情的「凭据」标签。已退役设备显示灰色「已退役」标签、不显示启用/禁用（退役不可逆），仍可删除；状态筛选含「已退役」。
  * 创建设备的响应里有密钥明文，通过 SecretDialog 只展示一次。首次加载显示骨架屏，没有设备时引导新建，加载失败时改为「加载失败，点击重试」。
  * 查询只使用「已应用」的筛选条件（点查询/回车时才从输入框复制）：翻页、刷新、新建默认产品、空态判断都以它为准，不受尚未提交的输入影响。
@@ -359,6 +359,9 @@ onMounted(() => {
           </el-table-column>
           <el-table-column label="最后上报" width="120">
             <template #default="{ row }"><RelativeTime :value="row.lastReportAt" /></template>
+          </el-table-column>
+          <el-table-column label="固件版本" width="120">
+            <template #default="{ row }"><span data-test="firmware-cell">{{ row.firmwareVersion ?? '—' }}</span></template>
           </el-table-column>
           <el-table-column label="操作" width="180">
             <template #default="{ row }">

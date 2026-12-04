@@ -19,6 +19,7 @@ export const JOB_TYPE_LABELS: Record<BatchJobType, string> = {
   SET_DESIRED: '设期望值',
   INVOKE_SERVICE: '调用服务',
   ROTATE_SECRET: '轮换密钥',
+  UPGRADE_FIRMWARE: '升级固件',
 }
 
 /** 任务状态的中文与标签颜色（CREATED 只是数据库瞬态，按运行中显示） */
@@ -42,6 +43,7 @@ const PAUSE_SHORT: Record<BatchPauseReason, string> = {
   CANARY: '灰度',
   THRESHOLD: '失败率超阈值',
   PERMISSION: '执行身份无权限',
+  PACKAGE_DELETED: '固件包已删除',
 }
 
 /** 任务是否已进入终态（不再轮询、不可操作） */
@@ -107,6 +109,10 @@ const ITEM_REASONS: Record<string, string> = {
   DISPATCH_FAILED: '下发失败',
   EXPIRED: '过期未完成',
   NO_ACK: '设备未确认新密钥',
+  // V0.4-C 批量升级固件（NO_ACK 等含义与轮换不同的原因见 UPGRADE_REASONS）
+  ALREADY_AT_VERSION: '已是目标版本',
+  OTA_NOT_CONFIGURED: '未配置固件下载地址',
+  PACKAGE_DELETED: '固件包已删除',
 }
 
 /**
@@ -132,10 +138,36 @@ const ROTATION_DETAIL: Record<string, string> = {
 }
 
 /**
+ * 批量升级固件（UPGRADE_FIRMWARE）的原因：结果取自升级记录（服务端 BatchResultTracker.mapUpgrade）。
+ * NO_ACK 是最终结果、不被之后的成功改写，说明里写明去设备固件记录看后续结果；TIMED_OUT 的说明是升级原因码（NO_RESULT），
+ * 被取消的升级原因为升级的结束原因、说明为升级状态 CANCELLED。
+ */
+const UPGRADE_REASONS: Record<string, string> = {
+  DEVICE_FAILED: '设备报告失败',
+  NO_ACK: '设备未响应升级（设备未在 2 分钟内响应，之后的结果见设备固件记录）',
+  TIMED_OUT: '结果未知',
+  CANCELLED: '升级已被取消',
+  SUPERSEDED: '升级已被新的升级取代',
+  RETIRED: '升级因设备退役取消',
+  DISABLED: '升级因设备停用取消',
+}
+/** 升级原因码作为说明时的中文；升级状态码 CANCELLED 作为说明时不重复显示 */
+const UPGRADE_DETAIL: Record<string, string> = {
+  NO_RESULT: '有效期内没有结果',
+}
+
+/**
  * 设备原因的显示文本；有设备回传的说明时附在后面；两者都没有为「—」。
- * @param type 任务类型：ROTATE_SECRET 的部分原因码含义不同（如 REJECTED 是设备拒绝新密钥），说明里的轮换状态 / 原因码也译成中文
+ * @param type 任务类型：ROTATE_SECRET / UPGRADE_FIRMWARE 的部分原因码含义不同（如 REJECTED 是设备拒绝新密钥、NO_ACK 是设备未响应升级），
+ *             说明里的轮换 / 升级状态与原因码也译成中文
  */
 export function itemReasonText(reason: string | null, detail?: string | null, type?: BatchJobType): string {
+  if (type === 'UPGRADE_FIRMWARE') {
+    if (!reason) return detail ?? '—'
+    const text = UPGRADE_REASONS[reason] ?? ITEM_REASONS[reason] ?? reason
+    if (!detail || detail === 'CANCELLED') return text
+    return `${text}（${UPGRADE_DETAIL[detail] ?? detail}）`
+  }
   if (type === 'ROTATE_SECRET') {
     if (!reason) return detail ?? '—'
     const text = ROTATE_REASONS[reason] ?? ITEM_REASONS[reason] ?? reason
@@ -158,6 +190,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   SHADOW_TOO_LARGE: '期望值文档过大，请减少属性数量',
   TOO_MANY_PROPERTIES: '一次设置的属性过多，请减少属性数量',
   INVALID_PAYLOAD: '任务内容不合格，请检查参数',
+  PACKAGE_NOT_FOUND: '所选固件包不存在、已被删除或不属于该产品',
+  OTA_NOT_CONFIGURED: '平台未配置固件下载地址，暂时不能升级固件，请联系运维设置 CONDUIT_OTA_DOWNLOAD_BASE_URL',
 }
 
 /** 把接口错误码转为中文说明；未映射的码返回 null */
@@ -240,15 +274,24 @@ export function pauseExplain(job: BatchJobView): string {
       return thresholdPauseText(job)
     case 'PERMISSION':
       return '执行身份已无权限，请由有权限的人继续'
+    case 'PACKAGE_DELETED':
+      return '固件包已删除，无法继续升级剩余设备；可取消任务后用新的固件包另建任务，已下发的设备结果继续跟踪'
     default:
       return '已手动暂停，点击「继续」后恢复执行'
   }
 }
 
-/** 任务内容摘要：设期望值「属性 = 值」，调用服务「服务（参数）」，轮换密钥为固定说明（载荷为空） */
-export function payloadSummary(job: Pick<BatchJobView, 'type' | 'payload'>): string {
+/**
+ * 任务内容摘要：设期望值「属性 = 值」，调用服务「服务（参数）」，轮换密钥为固定说明（载荷为空），
+ * 升级固件「升级到 目标版本（单台有效期 N 分钟）」，固件包已删除（targetVersion 为 null）时为「固件包已删除」
+ */
+export function payloadSummary(job: Pick<BatchJobView, 'type' | 'payload' | 'targetVersion'>): string {
   const p = job.payload ?? {}
   if (job.type === 'ROTATE_SECRET') return '生成新密钥并经 MQTT 加密下发'
+  if (job.type === 'UPGRADE_FIRMWARE') {
+    if (!job.targetVersion) return '固件包已删除'
+    return `升级到 ${job.targetVersion}（单台有效期 ${p.timeoutMinutes ?? 60} 分钟）`
+  }
   if (job.type === 'SET_DESIRED') {
     const entries = Object.entries(p.desired ?? {})
     return entries.length ? entries.map(([k, v]) => `${k} = ${String(v)}`).join('，') : '—'
@@ -282,7 +325,7 @@ export function defaultJobName(type: BatchJobType, content: string, scope: strin
   return name.length > 64 ? `${name.slice(0, 63)}…` : name
 }
 
-/** 设备明细里 refId 列的标题：影子版本 / 指令 id / 轮换 id（按类型分派，新增类型须在此登记） */
+/** 设备明细里 refId 列的标题：影子版本 / 指令 id / 轮换 id / 升级 id（按类型分派，新增类型须在此登记） */
 export function refColumnLabel(type: BatchJobType): string {
   switch (type) {
     case 'SET_DESIRED':
@@ -291,11 +334,13 @@ export function refColumnLabel(type: BatchJobType): string {
       return '指令 id'
     case 'ROTATE_SECRET':
       return '轮换 id'
+    case 'UPGRADE_FIRMWARE':
+      return '升级 id'
   }
 }
 
-/** 设备链到详情的哪个标签：设期望值看影子，调用服务看控制，轮换密钥看凭据 */
-export function deviceTabForJob(type: BatchJobType): 'shadow' | 'control' | 'credential' {
+/** 设备链到详情的哪个标签：设期望值看影子，调用服务看控制，轮换密钥看凭据，升级固件看固件 */
+export function deviceTabForJob(type: BatchJobType): 'shadow' | 'control' | 'credential' | 'firmware' {
   switch (type) {
     case 'SET_DESIRED':
       return 'shadow'
@@ -303,6 +348,8 @@ export function deviceTabForJob(type: BatchJobType): 'shadow' | 'control' | 'cre
       return 'control'
     case 'ROTATE_SECRET':
       return 'credential'
+    case 'UPGRADE_FIRMWARE':
+      return 'firmware'
   }
 }
 

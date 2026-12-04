@@ -131,6 +131,22 @@ describe('DevicesView', () => {
     wrapper.unmount()
   })
 
+  it('shows a firmware version column with — for devices that never reported one (V0.4-C)', async () => {
+    vi.mocked(deviceApi.list).mockResolvedValue({
+      items: [device({ firmwareVersion: '1.1.0' }), device({ deviceKey: 'dk2', name: '2号电表', firmwareVersion: null })],
+      total: 2,
+      page: 1,
+      size: 10,
+    })
+    const { wrapper } = await mountView()
+
+    const headers = wrapper.findAll('.el-table__header th').map((th) => th.text())
+    expect(headers).toContain('固件版本')
+    const cells = wrapper.findAll('[data-test="firmware-cell"]').map((c) => c.text())
+    expect(cells).toEqual(['1.1.0', '—'])
+    wrapper.unmount()
+  })
+
   it('disables a device from the action column', async () => {
     vi.mocked(deviceApi.update).mockResolvedValue(device({ status: 'DISABLED' }))
     const { wrapper } = await mountView()

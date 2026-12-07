@@ -1,6 +1,9 @@
 /**
- * FirmwareUploadDialog 组件测试（V0.4-C spec 7）：版本号前端校验、签名与算法成对、选择文件后上传并显示进度条、
- * 上传成功发出 uploaded 并关闭、CHECKSUM_MISMATCH / PACKAGE_VERSION_EXISTS 显示中文提示且保留对话框。
+ * FirmwareUploadDialog 组件测试（V0.4-C spec 7；2026-12-07 选中即上传）：选中文件即上传并在文件行显示进度（首个进度前为「正在准备上传」）、
+ * 移除已上传的文件 / 取消上传、
+ * 服务器校验中与完成后的大小 / SHA-256、上传失败重试、换文件中止并删除旧暂存、文件未传完时「保存」置灰并说明原因、
+ * 保存只提交元数据、填写的 SHA-256 与上传结果不一致就地提示、关闭对话框删除暂存、版本号与签名前端校验、
+ * PACKAGE_VERSION_EXISTS / STAGING_NOT_FOUND 显示中文。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
@@ -8,22 +11,30 @@ import ElementPlus from 'element-plus'
 import { AxiosError, AxiosHeaders } from 'axios'
 import FirmwareUploadDialog from './FirmwareUploadDialog.vue'
 import { firmwareApi } from '@/api/ota'
-import type { FirmwarePackageView } from '@/api/types'
+import type { FirmwarePackageView, FirmwareStagingView } from '@/api/types'
 import { settle } from '@/test/viewTestUtils'
 
-vi.mock('@/api/ota', () => ({ firmwareApi: { list: vi.fn(), upload: vi.fn(), remove: vi.fn() } }))
+vi.mock('@/api/ota', () => ({
+  firmwareApi: { list: vi.fn(), stage: vi.fn(), discardStaging: vi.fn(), create: vi.fn(), remove: vi.fn() },
+}))
+
+const SHA = 'ab12cd34ef56'.padEnd(64, '0')
 
 const pkg: FirmwarePackageView = {
   id: 3,
   version: '1.1.0',
   fileName: 'meter-1.1.0.bin',
-  size: 262144,
-  sha256: 'a'.repeat(64),
+  size: 2 * 1024 * 1024,
+  sha256: SHA,
   sign: null,
   signAlg: null,
   description: null,
   createdByName: 'admin',
   createdAt: '2026-12-04T08:00:00Z',
+}
+
+function staged(id = 3, size = 2 * 1024 * 1024): FirmwareStagingView {
+  return { id, fileName: 'meter-1.1.0.bin', size, sha256: SHA }
 }
 
 function apiError(status: number, code: string, detail: string) {
@@ -40,6 +51,17 @@ interface Vm {
   form: { version: string; sha256: string; sign: string; signAlg: string; description: string }
 }
 
+/** 手动控制的上传：report 报进度，finish / fail 结束 */
+function controlledStage() {
+  const calls: { report: (p: number) => void; finish: (v: FirmwareStagingView) => void; fail: (e: unknown) => void; signal?: AbortSignal }[] = []
+  vi.mocked(firmwareApi.stage).mockImplementation((_pk, _file, onProgress, signal) => {
+    return new Promise((resolve, reject) => {
+      calls.push({ report: (p) => onProgress?.(p), finish: resolve, fail: reject, signal })
+    })
+  })
+  return calls
+}
+
 async function mountDialog() {
   const wrapper = mount(FirmwareUploadDialog, {
     props: { modelValue: true, productKey: 'pk1' },
@@ -50,154 +72,251 @@ async function mountDialog() {
   return { wrapper, vm: wrapper.vm as unknown as Vm }
 }
 
-async function chooseFile(wrapper: VueWrapper, size = 16) {
+async function chooseFile(wrapper: VueWrapper, size = 2 * 1024 * 1024, name = 'meter-1.1.0.bin') {
   const input = wrapper.find('input[type="file"]')
-  const file = new File([new Uint8Array(size)], 'meter-1.1.0.bin', { type: 'application/octet-stream' })
+  const file = new File([new Uint8Array(Math.min(size, 16))], name, { type: 'application/octet-stream' })
+  Object.defineProperty(file, 'size', { value: size })
   Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
   await input.trigger('change')
   await settle()
   return file
 }
 
-function submit(wrapper: VueWrapper) {
-  return wrapper.find('[data-test="upload-submit"]')
-}
+const saveBtn = (w: VueWrapper) => w.find('[data-test="upload-submit"]')
+const status = (w: VueWrapper) => w.find('[data-test="upload-status"]')
+const hint = (w: VueWrapper) => w.find('[data-test="submit-hint"]')
 
 describe('FirmwareUploadDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(firmwareApi.discardStaging).mockResolvedValue(undefined)
   })
   afterEach(() => {
     document.body.innerHTML = ''
   })
 
-  it('validates the version format before uploading', async () => {
+  it('starts uploading as soon as a file is chosen and shows progress next to the file', async () => {
+    const calls = controlledStage()
+    const { wrapper } = await mountDialog()
+    const file = await chooseFile(wrapper)
+
+    expect(firmwareApi.stage).toHaveBeenCalledWith('pk1', file, expect.any(Function), expect.any(AbortSignal))
+    // 浏览器报出第一个进度之前：立刻显示滚动的进度条与「正在准备上传」，不让界面看起来没反应
+    expect(status(wrapper).text()).toContain('正在准备上传（2.0 MiB）')
+    expect(wrapper.find('[data-test="upload-progress"] .el-progress-bar__inner').classes()).toContain('el-progress-bar__inner--indeterminate')
+
+    calls[0]!.report(50)
+    await settle()
+    expect(status(wrapper).text()).toContain('已传 1.0 MiB / 2.0 MiB')
+    expect(wrapper.find('[data-test="upload-progress"]').text()).toContain('50%')
+
+    calls[0]!.report(100)
+    await settle()
+    expect(status(wrapper).text()).toContain('服务器校验中')
+
+    calls[0]!.finish(staged())
+    await settle()
+    expect(status(wrapper).text()).toContain('已上传 · 2.0 MiB · SHA-256 ab12cd34ef56')
+    expect(wrapper.find('[data-test="upload-progress"]').exists()).toBe(false)
+  })
+
+  it('keeps save disabled with a reason until the file is uploaded and the version is filled', async () => {
+    const calls = controlledStage()
+    const { wrapper, vm } = await mountDialog()
+    expect(hint(wrapper).text()).toContain('请先选择固件文件')
+
+    await chooseFile(wrapper)
+    vm.form.version = '1.1.0'
+    await settle()
+    expect(saveBtn(wrapper).attributes('disabled')).toBeDefined()
+    expect(hint(wrapper).text()).toContain('文件上传完成后才能保存')
+
+    calls[0]!.finish(staged())
+    vm.form.version = ''
+    await settle()
+    expect(hint(wrapper).text()).toContain('请先填写版本号')
+
+    vm.form.version = '1.1.0'
+    await settle()
+    expect(hint(wrapper).exists()).toBe(false)
+    expect(saveBtn(wrapper).attributes('disabled')).toBeUndefined()
+  })
+
+  it('saves only the metadata with the staging id, emits uploaded and closes', async () => {
+    vi.mocked(firmwareApi.stage).mockResolvedValue(staged(7))
+    vi.mocked(firmwareApi.create).mockResolvedValue(pkg)
+    const { wrapper, vm } = await mountDialog()
+    await chooseFile(wrapper)
+    vm.form.version = '1.1.0'
+    vm.form.description = '修复计量漂移'
+    await settle()
+
+    await saveBtn(wrapper).trigger('click')
+    await settle()
+
+    expect(firmwareApi.create).toHaveBeenCalledWith('pk1', 7, {
+      version: '1.1.0',
+      sha256: '',
+      sign: '',
+      signAlg: '',
+      description: '修复计量漂移',
+    })
+    expect(wrapper.emitted('uploaded')![0]).toEqual([pkg])
+    expect(wrapper.emitted('update:modelValue')![0]).toEqual([false])
+    // 已保存的暂存不能被删除
+    await wrapper.setProps({ modelValue: false })
+    await settle()
+    expect(firmwareApi.discardStaging).not.toHaveBeenCalled()
+  })
+
+  it('aborts the running upload and discards the previous staging when the file is changed', async () => {
+    const calls = controlledStage()
+    const { wrapper } = await mountDialog()
+    await chooseFile(wrapper, 1024, 'a.bin')
+    calls[0]!.finish(staged(11, 1024))
+    await settle()
+
+    await chooseFile(wrapper, 2048, 'b.bin')
+    expect(firmwareApi.discardStaging).toHaveBeenCalledWith('pk1', 11)
+    await chooseFile(wrapper, 4096, 'c.bin')
+    expect(calls[1]!.signal!.aborted).toBe(true)
+    expect(firmwareApi.stage).toHaveBeenCalledTimes(3)
+
+    // 被换掉的上传如果仍然完成了，结果到达后立即删除，不影响当前文件
+    calls[1]!.finish(staged(12, 2048))
+    await settle()
+    expect(firmwareApi.discardStaging).toHaveBeenCalledWith('pk1', 12)
+    expect(status(wrapper).text()).toContain('正在准备上传（4.0 KiB）')
+  })
+
+  it('shows the failure with a retry button and uploads the same file again', async () => {
+    const calls = controlledStage()
+    const { wrapper } = await mountDialog()
+    const file = await chooseFile(wrapper)
+    calls[0]!.fail(apiError(400, 'FILE_TOO_LARGE', 'too large'))
+    await settle()
+    expect(status(wrapper).text()).toContain('上传失败：固件文件不能超过 64 MiB')
+    expect(hint(wrapper).text()).toContain('文件上传失败')
+
+    await wrapper.find('[data-test="upload-retry"]').trigger('click')
+    await settle()
+    expect(firmwareApi.stage).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(firmwareApi.stage).mock.calls[1]![1]).toBe(file)
+  })
+
+  it('discards the staging when the dialog is closed, including a running upload', async () => {
+    const calls = controlledStage()
+    const { wrapper } = await mountDialog()
+    await chooseFile(wrapper)
+    calls[0]!.finish(staged(21))
+    await settle()
+
+    await wrapper.findAll('button').find((b) => b.text() === '取消')!.trigger('click')
+    await settle()
+    expect(firmwareApi.discardStaging).toHaveBeenCalledWith('pk1', 21)
+
+    // 上传中关闭：中止请求
+    const second = await mountDialog()
+    await chooseFile(second.wrapper)
+    await second.wrapper.setProps({ modelValue: false })
+    await settle()
+    expect(calls[1]!.signal!.aborted).toBe(true)
+  })
+
+  it('removes an uploaded file: discards the staging and lets the user choose again', async () => {
+    const calls = controlledStage()
+    const { wrapper } = await mountDialog()
+    await chooseFile(wrapper)
+    expect(wrapper.find('[data-test="upload-remove"]').text()).toBe('取消上传')
+    calls[0]!.finish(staged(31))
+    await settle()
+    expect(wrapper.find('[data-test="upload-remove"]').text()).toBe('移除')
+
+    await wrapper.find('[data-test="upload-remove"]').trigger('click')
+    await settle()
+    expect(firmwareApi.discardStaging).toHaveBeenCalledWith('pk1', 31)
+    expect(status(wrapper).exists()).toBe(false)
+    expect((wrapper.find('input[type="file"]').element as HTMLInputElement).value).toBe('')
+    expect(hint(wrapper).text()).toContain('请先选择固件文件')
+  })
+
+  it('cancels a running upload from the file row', async () => {
+    const calls = controlledStage()
+    const { wrapper } = await mountDialog()
+    await chooseFile(wrapper)
+    await wrapper.find('[data-test="upload-remove"]').trigger('click')
+    await settle()
+    expect(calls[0]!.signal!.aborted).toBe(true)
+    expect(status(wrapper).exists()).toBe(false)
+  })
+
+  it('rejects a file over 64 MiB without uploading', async () => {
+    const { wrapper } = await mountDialog()
+    await chooseFile(wrapper, 64 * 1024 * 1024 + 1)
+    expect(wrapper.find('[data-test="file-error"]').text()).toContain('64 MiB')
+    expect(firmwareApi.stage).not.toHaveBeenCalled()
+    expect(saveBtn(wrapper).attributes('disabled')).toBeDefined()
+  })
+
+  it('validates the version format and the signature algorithm', async () => {
+    vi.mocked(firmwareApi.stage).mockResolvedValue(staged())
     const { wrapper, vm } = await mountDialog()
     await chooseFile(wrapper)
     vm.form.version = '.bad version'
     await settle()
     expect(wrapper.find('[data-test="version-error"]').text()).toContain('字母或数字开头')
-    expect(submit(wrapper).attributes('disabled')).toBeDefined()
+    expect(saveBtn(wrapper).attributes('disabled')).toBeDefined()
 
-    vm.form.version = '1.1.0'
-    await settle()
-    expect(wrapper.find('[data-test="version-error"]').exists()).toBe(false)
-    expect(submit(wrapper).attributes('disabled')).toBeUndefined()
-  })
-
-  it('requires the algorithm when a signature is given and checks the SHA-256 format', async () => {
-    const { wrapper, vm } = await mountDialog()
-    await chooseFile(wrapper)
     vm.form.version = '1.1.0'
     vm.form.sign = 'MEUCIQ'
     await settle()
     expect(wrapper.find('[data-test="sign-alg-error"]').exists()).toBe(true)
-    expect(submit(wrapper).attributes('disabled')).toBeDefined()
-    vm.form.signAlg = 'ECDSA-SHA256'
-    vm.form.sha256 = 'xyz'
-    await settle()
-    expect(wrapper.find('[data-test="sha-error"]').exists()).toBe(true)
-    expect(submit(wrapper).attributes('disabled')).toBeDefined()
+    expect(saveBtn(wrapper).attributes('disabled')).toBeDefined()
   })
 
-  it('rejects a file over 64 MiB without uploading', async () => {
-    const { wrapper, vm } = await mountDialog()
-    const input = wrapper.find('input[type="file"]')
-    const big = new File(['x'], 'big.bin')
-    Object.defineProperty(big, 'size', { value: 64 * 1024 * 1024 + 1 })
-    Object.defineProperty(input.element, 'files', { value: [big], configurable: true })
-    await input.trigger('change')
-    vm.form.version = '1.1.0'
-    await settle()
-    expect(wrapper.find('[data-test="file-error"]').text()).toContain('64 MiB')
-    expect(submit(wrapper).attributes('disabled')).toBeDefined()
-  })
-
-  it('uploads with a progress bar, emits uploaded and closes', async () => {
-    let finish: (v: FirmwarePackageView) => void = () => {}
-    vi.mocked(firmwareApi.upload).mockImplementation((_pk, _fields, _file, onProgress) => {
-      onProgress?.(42)
-      return new Promise((resolve) => (finish = resolve))
-    })
-    const { wrapper, vm } = await mountDialog()
-    const file = await chooseFile(wrapper)
-    vm.form.version = '1.1.0'
-    vm.form.description = '修复计量漂移'
-    await settle()
-    await submit(wrapper).trigger('click')
-    await settle()
-
-    expect(firmwareApi.upload).toHaveBeenCalledWith(
-      'pk1',
-      { version: '1.1.0', sha256: '', sign: '', signAlg: '', description: '修复计量漂移' },
-      file,
-      expect.any(Function),
-    )
-    expect(wrapper.find('[data-test="upload-progress"]').text()).toContain('42%')
-
-    finish(pkg)
-    await settle()
-    expect(wrapper.emitted('uploaded')![0]).toEqual([pkg])
-    expect(wrapper.emitted('update:modelValue')![0]).toEqual([false])
-  })
-
-  it('shows the uploaded bytes while sending and a saving hint once the file is fully sent', async () => {
-    let report: (p: number) => void = () => {}
-    vi.mocked(firmwareApi.upload).mockImplementation((_pk, _fields, _file, onProgress) => {
-      report = (p) => onProgress?.(p)
-      return new Promise(() => {})
-    })
-    const { wrapper, vm } = await mountDialog()
-    await chooseFile(wrapper, 2 * 1024 * 1024)
-    vm.form.version = '1.1.0'
-    await settle()
-    await submit(wrapper).trigger('click')
-    await settle()
-    // 刚点上传、还没有进度事件：立刻出现状态，而不是什么都不显示
-    expect(wrapper.find('[data-test="upload-status"]').text()).toContain('正在上传')
-
-    report(50)
-    await settle()
-    expect(wrapper.find('[data-test="upload-status"]').text()).toContain('1.0 MiB / 2.0 MiB')
-
-    report(100)
-    await settle()
-    expect(wrapper.find('[data-test="upload-status"]').text()).toContain('服务器正在保存')
-    expect(submit(wrapper).text()).toContain('保存中')
-  })
-
-  it('explains why upload is disabled when a file is chosen but the version is empty', async () => {
-    const { wrapper, vm } = await mountDialog()
-    await chooseFile(wrapper)
-    await settle()
-    expect(wrapper.find('[data-test="submit-hint"]').text()).toContain('请先填写版本号')
-    vm.form.version = '1.1.0'
-    await settle()
-    expect(wrapper.find('[data-test="submit-hint"]').exists()).toBe(false)
-  })
-
-  it('shows CHECKSUM_MISMATCH in Chinese and keeps the dialog open', async () => {
-    vi.mocked(firmwareApi.upload).mockRejectedValue(apiError(400, 'CHECKSUM_MISMATCH', 'checksum mismatch'))
+  it('flags a SHA-256 that does not match the uploaded file', async () => {
+    vi.mocked(firmwareApi.stage).mockResolvedValue(staged())
     const { wrapper, vm } = await mountDialog()
     await chooseFile(wrapper)
     vm.form.version = '1.1.0'
-    vm.form.sha256 = 'b'.repeat(64)
+    vm.form.sha256 = 'f'.repeat(64)
     await settle()
-    await submit(wrapper).trigger('click')
+    expect(wrapper.find('[data-test="sha-error"]').text()).toContain('不一致')
+    expect(saveBtn(wrapper).attributes('disabled')).toBeDefined()
+
+    vm.form.sha256 = SHA.toUpperCase()
     await settle()
-    expect(wrapper.find('[data-test="upload-error"]').text()).toContain('SHA-256 与填写的校验值不一致')
-    expect(wrapper.emitted('uploaded')).toBeUndefined()
-    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(wrapper.find('[data-test="sha-error"]').exists()).toBe(false)
+    expect(saveBtn(wrapper).attributes('disabled')).toBeUndefined()
   })
 
-  it('shows PACKAGE_VERSION_EXISTS in Chinese', async () => {
-    vi.mocked(firmwareApi.upload).mockRejectedValue(apiError(409, 'PACKAGE_VERSION_EXISTS', 'exists'))
+  it('shows PACKAGE_VERSION_EXISTS in Chinese and keeps the dialog open', async () => {
+    vi.mocked(firmwareApi.stage).mockResolvedValue(staged())
+    vi.mocked(firmwareApi.create).mockRejectedValue(apiError(409, 'PACKAGE_VERSION_EXISTS', 'exists'))
     const { wrapper, vm } = await mountDialog()
     await chooseFile(wrapper)
     vm.form.version = '1.1.0'
     await settle()
-    await submit(wrapper).trigger('click')
+    await saveBtn(wrapper).trigger('click')
     await settle()
     expect(wrapper.find('[data-test="upload-error"]').text()).toContain('已有同版本的固件包')
+    expect(wrapper.emitted('uploaded')).toBeUndefined()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    // 换个版本号即可再次保存，不用重新上传
+    expect(status(wrapper).text()).toContain('已上传')
+  })
+
+  it('asks to choose the file again when the staging has expired', async () => {
+    vi.mocked(firmwareApi.stage).mockResolvedValue(staged())
+    vi.mocked(firmwareApi.create).mockRejectedValue(apiError(404, 'STAGING_NOT_FOUND', 'gone'))
+    const { wrapper, vm } = await mountDialog()
+    await chooseFile(wrapper)
+    vm.form.version = '1.1.0'
+    await settle()
+    await saveBtn(wrapper).trigger('click')
+    await settle()
+    expect(wrapper.find('[data-test="upload-error"]').text()).toContain('请重新选择文件')
+    expect(status(wrapper).exists()).toBe(false)
+    expect(hint(wrapper).text()).toContain('请先选择固件文件')
   })
 })

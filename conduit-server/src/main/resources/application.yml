@@ -136,6 +136,8 @@ conduit:
     retention: 90d
     # 固件包大小上限（字节，64 MiB）；调大时须同步调大上面的 multipart 上限与 web 镜像 nginx 的 client_max_body_size
     max-package-bytes: 67108864
+    # 选中即上传的暂存固件包保留时长：超过仍未保存由超时清扫删除
+    staging-ttl: 24h
   # 批量任务（V0.4-A3 spec 5）：任务存 PostgreSQL，各实例以租约认领执行；任一项非法（非正数、心跳不小于租约）时启动失败。
   batch:
     # 单个任务的目标设备上限、每租户进行中（含暂停）任务上限

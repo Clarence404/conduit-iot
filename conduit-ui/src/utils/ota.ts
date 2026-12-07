@@ -111,6 +111,7 @@ const ERRORS: Record<string, string> = {
   PACKAGE_VERSION_EXISTS: '该产品已有同版本的固件包，请换一个版本号',
   FILE_TOO_LARGE: '固件文件不能超过 64 MiB',
   EMPTY_FILE: '固件文件不能为空',
+  STAGING_NOT_FOUND: '上传的文件已过期或不存在，请重新选择文件',
   PACKAGE_IN_USE: '该固件包正被进行中的升级使用，升级结束（或取消）后才能删除',
   PACKAGE_NOT_FOUND: '固件包不存在或已被删除',
   ALREADY_AT_VERSION: '设备已是此版本，无需升级',

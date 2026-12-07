@@ -16,6 +16,7 @@ import java.time.Duration;
  * @param sweepBatch      每轮清扫最多处理的到期升级数
  * @param retention       终态记录保留时长（按创建时间每天清理）
  * @param maxPackageBytes 固件包大小上限（字节，缺省 64 MiB）
+ * @param stagingTtl      选中即上传的暂存包保留时长，超过仍未保存由清扫删除（缺省 24 小时）
  */
 @ConfigurationProperties("conduit.ota")
 public record OtaProperties(@DefaultValue("") String downloadBaseUrl,
@@ -23,7 +24,8 @@ public record OtaProperties(@DefaultValue("") String downloadBaseUrl,
                             @DefaultValue("10s") Duration sweepInterval,
                             @DefaultValue("500") int sweepBatch,
                             @DefaultValue("90d") Duration retention,
-                            @DefaultValue("67108864") long maxPackageBytes) {
+                            @DefaultValue("67108864") long maxPackageBytes,
+                            @DefaultValue("24h") Duration stagingTtl) {
 
     /** 缺省的固件包上限 64 MiB。 */
     public static final long DEFAULT_MAX_PACKAGE_BYTES = 64L * 1024 * 1024;
@@ -31,9 +33,9 @@ public record OtaProperties(@DefaultValue("") String downloadBaseUrl,
     /** 时长与数值必须为正数，否则启动失败；下载地址去掉首尾空白，null 规整为空串。 */
     public OtaProperties {
         if (!positive(ackTimeout) || !positive(sweepInterval) || sweepBatch <= 0 || !positive(retention)
-                || maxPackageBytes <= 0) {
+                || maxPackageBytes <= 0 || !positive(stagingTtl)) {
             throw new IllegalArgumentException("conduit.ota 的 ack-timeout / sweep-interval / sweep-batch / "
-                    + "retention / max-package-bytes 必须为正数");
+                    + "retention / max-package-bytes / staging-ttl 必须为正数");
         }
         downloadBaseUrl = downloadBaseUrl == null ? "" : downloadBaseUrl.strip();
     }
@@ -41,7 +43,7 @@ public record OtaProperties(@DefaultValue("") String downloadBaseUrl,
     /** 缺省配置（与 application.yml 一致，下载地址未配置），供不经 Spring 装配的测试使用。 */
     public static OtaProperties defaults() {
         return new OtaProperties("", Duration.ofMinutes(2), Duration.ofSeconds(10), 500, Duration.ofDays(90),
-                DEFAULT_MAX_PACKAGE_BYTES);
+                DEFAULT_MAX_PACKAGE_BYTES, Duration.ofHours(24));
     }
 
     /** 是否已配置下载地址（未配置时不能发起升级）。 */

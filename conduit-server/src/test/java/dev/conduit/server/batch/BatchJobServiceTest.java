@@ -84,7 +84,7 @@ class BatchJobServiceTest {
     /** 已配置下载地址的 OTA 配置。 */
     private static final OtaProperties CONFIGURED_OTA = new OtaProperties("http://localhost:8090",
             Duration.ofMinutes(2), Duration.ofSeconds(10), 500, Duration.ofDays(90),
-            OtaProperties.DEFAULT_MAX_PACKAGE_BYTES);
+            OtaProperties.DEFAULT_MAX_PACKAGE_BYTES, Duration.ofHours(24));
 
     @AfterEach
     void clear() {

@@ -48,6 +48,30 @@ public interface OtaPackageMapper extends BaseMapper<OtaPackage> {
     @Select("select data from ota_package_chunk where package_id = #{packageId} and seq = #{seq}")
     java.util.List<byte[]> selectChunk(@Param("packageId") long packageId, @Param("seq") int seq);
 
+    /**
+     * 在事务中锁定本产品的暂存包（保存与删除暂存时使用）。与清扫的删除互斥：保存提交后行已是 READY，清扫按条件不再删除。
+     *
+     * @return 包 id；不存在、已保存、属于其他产品或其他租户时为 null
+     */
+    @Select("select id from ota_package where id = #{id} and product_id = #{productId} and state = 'STAGED' for update")
+    Long lockStaged(@Param("id") long id, @Param("productId") long productId);
+
+    /**
+     * 把已锁定的暂存包保存为正式包：写版本、签名、说明与上传人，上传时刻改为保存时刻。版本重复由唯一约束抛
+     * {@code DuplicateKeyException}。
+     *
+     * @return 更新行数（行已不是 STAGED 时为 0）
+     */
+    @Update("""
+            update ota_package
+               set state = 'READY', version = #{version}, sign = #{sign}, sign_alg = #{signAlg},
+                   description = #{description}, created_by_name = #{createdByName}, created_at = now()
+             where id = #{id} and state = 'STAGED'
+            """)
+    int promote(@Param("id") long id, @Param("version") String version, @Param("sign") String sign,
+                @Param("signAlg") String signAlg, @Param("description") String description,
+                @Param("createdByName") String createdByName);
+
     /** 上传写完全部块后回填大小与 SHA-256（同一事务内，事务外看不到占位值）。 */
     @Update("update ota_package set size_bytes = #{size}, sha256 = #{sha256} where id = #{id}")
     int finishUpload(@Param("id") long id, @Param("size") long size, @Param("sha256") String sha256);

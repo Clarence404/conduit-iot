@@ -15,9 +15,9 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
-    # 固件包上传：业务上限 64 MiB，网关放宽到 70m，超限时由 server 返回中文错误而不是网关 413；
+    # 固件包上传（含选中即上传的 /staging）：业务上限 64 MiB，网关放宽到 70m，超限时由 server 返回中文错误而不是网关 413；
     # 关闭请求缓冲，大文件直接流给 server，不在网关落盘
-    location ~ ^/api/v1/products/[^/]+/firmware$ {
+    location ~ ^/api/v1/products/[^/]+/firmware(/staging)?$ {
         client_max_body_size 70m;
         proxy_request_buffering off;
         set $upstream ${CONDUIT_API_UPSTREAM};

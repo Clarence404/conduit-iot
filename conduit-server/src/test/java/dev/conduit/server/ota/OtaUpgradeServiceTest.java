@@ -129,7 +129,7 @@ class OtaUpgradeServiceTest {
 
     private OtaUpgradeService service(String baseUrl) {
         OtaProperties props = new OtaProperties(baseUrl, Duration.ofMinutes(2), Duration.ofSeconds(10), 500,
-                Duration.ofDays(90), OtaProperties.DEFAULT_MAX_PACKAGE_BYTES);
+                Duration.ofDays(90), OtaProperties.DEFAULT_MAX_PACKAGE_BYTES, Duration.ofHours(24));
         return new OtaUpgradeService(deviceService, deviceMapper, productMapper, presence, packageService, packages,
                 upgrades, activeUpgrades, downlink, tx, JSON, Clock.fixed(NOW, ZoneOffset.UTC), props, fence);
     }

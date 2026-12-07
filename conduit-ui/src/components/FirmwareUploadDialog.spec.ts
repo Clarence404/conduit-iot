@@ -1,5 +1,6 @@
 /**
- * FirmwareUploadDialog 组件测试（V0.4-C spec 7；2026-12-07 选中即上传）：选中文件即上传并在文件行显示进度、
+ * FirmwareUploadDialog 组件测试（V0.4-C spec 7；2026-12-07 选中即上传）：选中文件即上传并在文件行显示进度（首个进度前为「正在准备上传」）、
+ * 移除已上传的文件 / 取消上传、
  * 服务器校验中与完成后的大小 / SHA-256、上传失败重试、换文件中止并删除旧暂存、文件未传完时「保存」置灰并说明原因、
  * 保存只提交元数据、填写的 SHA-256 与上传结果不一致就地提示、关闭对话框删除暂存、版本号与签名前端校验、
  * PACKAGE_VERSION_EXISTS / STAGING_NOT_FOUND 显示中文。
@@ -100,8 +101,9 @@ describe('FirmwareUploadDialog', () => {
     const file = await chooseFile(wrapper)
 
     expect(firmwareApi.stage).toHaveBeenCalledWith('pk1', file, expect.any(Function), expect.any(AbortSignal))
-    expect(status(wrapper).text()).toContain('正在上传：已传 0 B / 2.0 MiB')
-    expect(wrapper.find('[data-test="upload-progress"]').exists()).toBe(true)
+    // 浏览器报出第一个进度之前：立刻显示滚动的进度条与「正在准备上传」，不让界面看起来没反应
+    expect(status(wrapper).text()).toContain('正在准备上传（2.0 MiB）')
+    expect(wrapper.find('[data-test="upload-progress"] .el-progress-bar__inner').classes()).toContain('el-progress-bar__inner--indeterminate')
 
     calls[0]!.report(50)
     await settle()
@@ -184,7 +186,7 @@ describe('FirmwareUploadDialog', () => {
     calls[1]!.finish(staged(12, 2048))
     await settle()
     expect(firmwareApi.discardStaging).toHaveBeenCalledWith('pk1', 12)
-    expect(status(wrapper).text()).toContain('正在上传')
+    expect(status(wrapper).text()).toContain('正在准备上传（4.0 KiB）')
   })
 
   it('shows the failure with a retry button and uploads the same file again', async () => {
@@ -219,6 +221,33 @@ describe('FirmwareUploadDialog', () => {
     await second.wrapper.setProps({ modelValue: false })
     await settle()
     expect(calls[1]!.signal!.aborted).toBe(true)
+  })
+
+  it('removes an uploaded file: discards the staging and lets the user choose again', async () => {
+    const calls = controlledStage()
+    const { wrapper } = await mountDialog()
+    await chooseFile(wrapper)
+    expect(wrapper.find('[data-test="upload-remove"]').text()).toBe('取消上传')
+    calls[0]!.finish(staged(31))
+    await settle()
+    expect(wrapper.find('[data-test="upload-remove"]').text()).toBe('移除')
+
+    await wrapper.find('[data-test="upload-remove"]').trigger('click')
+    await settle()
+    expect(firmwareApi.discardStaging).toHaveBeenCalledWith('pk1', 31)
+    expect(status(wrapper).exists()).toBe(false)
+    expect((wrapper.find('input[type="file"]').element as HTMLInputElement).value).toBe('')
+    expect(hint(wrapper).text()).toContain('请先选择固件文件')
+  })
+
+  it('cancels a running upload from the file row', async () => {
+    const calls = controlledStage()
+    const { wrapper } = await mountDialog()
+    await chooseFile(wrapper)
+    await wrapper.find('[data-test="upload-remove"]').trigger('click')
+    await settle()
+    expect(calls[0]!.signal!.aborted).toBe(true)
+    expect(status(wrapper).exists()).toBe(false)
   })
 
   it('rejects a file over 64 MiB without uploading', async () => {

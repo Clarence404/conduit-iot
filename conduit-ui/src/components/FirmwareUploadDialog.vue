@@ -4,6 +4,9 @@
  * - 选中文件立即开始上传（POST …/firmware/staging），进度条就在文件那一行下面：「正在上传：已传 X / Y」；
  *   文件发完后服务端还要逐块写库并计算 SHA-256，此时进度条转为不确定样式并提示「服务器校验中」；
  *   完成后显示「已上传 · 大小 · SHA-256 前 12 位」，失败显示原因与「重试」。上传期间可以照常填写版本等字段。
+ *   选中后到浏览器报出第一个进度之间（浏览器读文件、终端安全软件扫描等，可能有一两秒），进度条以不确定样式滚动并提示
+ *   「正在准备上传」，不让界面看起来没反应。
+ * - 文件行有「移除」（上传中为「取消上传」）：中止上传、删除服务端暂存并清空所选文件，可重新选择。
  * - 上传中换文件：中止进行中的请求、删除上一份暂存，再上传新文件。取消 / 关闭对话框：中止上传并删除暂存（尽力而为，
  *   漏删的由服务端清扫在 24 小时后删除）。
  * - 「保存」只提交版本、校验值、签名、说明与暂存 id，服务端改一行即完成；文件未上传完成、版本为空或字段标红时
@@ -26,6 +29,8 @@ interface Upload {
   status: 'uploading' | 'done' | 'error'
   /** 0～100 */
   progress: number
+  /** 浏览器已报出进度事件（之前处于「准备上传」） */
+  sending: boolean
   result: FirmwareStagingView | null
   error: string
   controller: AbortController | null
@@ -60,6 +65,8 @@ const signAlgError = computed(() => (form.sign.trim() && !form.signAlg.trim() ? 
 
 /** 文件已发完、在等服务端写库与校验 */
 const verifying = computed(() => upload.value?.status === 'uploading' && upload.value.progress >= 100)
+/** 已选中、浏览器还没报出任何进度 */
+const preparing = computed(() => upload.value?.status === 'uploading' && !upload.value.sending)
 /** 文件行下方的状态文字 */
 const uploadText = computed(() => {
   const u = upload.value
@@ -69,6 +76,7 @@ const uploadText = computed(() => {
   }
   if (u.status === 'error') return `上传失败：${u.error}`
   if (verifying.value) return `文件已发送（${formatBytes(u.file.size)}），服务器校验中…`
+  if (preparing.value) return `正在准备上传（${formatBytes(u.file.size)}）…`
   const sent = Math.round((u.file.size * u.progress) / 100)
   return `正在上传：已传 ${formatBytes(sent)} / ${formatBytes(u.file.size)}`
 })
@@ -108,10 +116,13 @@ function abandon() {
 
 /** 开始上传 file：进度写入同一个 Upload 对象；上传期间被换掉（upload 已不是它）时，结果到达后立即删除 */
 async function start(f: File) {
-  const u: Upload = reactive({ file: f, status: 'uploading', progress: 0, result: null, error: '', controller: new AbortController() })
+  const u: Upload = reactive({ file: f, status: 'uploading', progress: 0, sending: false, result: null, error: '', controller: new AbortController() })
   upload.value = u
   try {
-    const result = await firmwareApi.stage(props.productKey, f, (p) => (u.progress = p), u.controller!.signal)
+    const result = await firmwareApi.stage(props.productKey, f, (p) => {
+      u.sending = true
+      u.progress = p
+    }, u.controller!.signal)
     if (upload.value !== u) {
       firmwareApi.discardStaging(props.productKey, result.id).catch(() => undefined)
       return
@@ -132,6 +143,14 @@ function onFileChange(event: Event) {
   error.value = ''
   file.value = (event.target as HTMLInputElement).files?.[0] ?? null
   if (file.value && !fileError.value) void start(file.value)
+}
+
+/** 移除所选文件：中止上传、删除暂存、清空文件选择 */
+function removeFile() {
+  abandon()
+  file.value = null
+  error.value = ''
+  if (fileInput.value) fileInput.value.value = ''
 }
 
 /** 重试上传同一个文件 */
@@ -208,8 +227,8 @@ function beforeClose(done: () => void) {
           <el-progress
             v-if="upload.status === 'uploading'"
             data-test="upload-progress"
-            :percentage="verifying ? 100 : upload.progress"
-            :indeterminate="verifying"
+            :percentage="verifying || preparing ? 100 : upload.progress"
+            :indeterminate="verifying || preparing"
             :duration="2"
             :stroke-width="8"
           />
@@ -221,6 +240,9 @@ function beforeClose(done: () => void) {
             {{ uploadText }}
             <el-button v-if="upload.status === 'error'" data-test="upload-retry" link type="primary" @click="retry">
               重试
+            </el-button>
+            <el-button data-test="upload-remove" link type="danger" :disabled="saving" @click="removeFile">
+              {{ upload.status === 'uploading' ? '取消上传' : '移除' }}
             </el-button>
           </div>
         </div>

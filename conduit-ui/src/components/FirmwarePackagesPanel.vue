@@ -4,6 +4,7 @@
  * - 列表：useTable 服务端分页（每页 10 条，按上传时间倒序），列为版本、文件名、大小、SHA-256 前 12 位（可复制全文）、签名有无、上传人、上传时间。
  * - 写操作（canWrite 即 product.manage 时才渲染，只读身份隐藏而不是禁用）：「上传固件」打开 FirmwareUploadDialog，成功后重新加载；
  *   删除先确认，被进行中的升级引用时服务端返回 409 PACKAGE_IN_USE，显示中文提示。
+ *   「操作」列固定在表格右侧：列多、窗口窄时不必横向滚动才能找到「删除」。
  * - 删除已结束升级引用的包照常进行，升级记录保留目标版本。
  */
 import { onMounted, ref } from 'vue'
@@ -102,7 +103,7 @@ function onUploaded() {
         <el-table-column label="上传时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column v-if="canWrite" label="操作" width="90">
+        <el-table-column v-if="canWrite" label="操作" width="90" fixed="right">
           <template #default="{ row }">
             <el-button link type="danger" data-test="delete-package" :loading="deleting === row.id" @click="remove(row)">删除</el-button>
           </template>

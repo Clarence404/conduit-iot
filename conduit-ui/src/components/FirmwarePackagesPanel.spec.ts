@@ -102,6 +102,12 @@ describe('FirmwarePackagesPanel', () => {
     expect(copyText).toHaveBeenCalledWith(SHA)
   })
 
+  it('pins the action column to the right so delete stays visible in a narrow window', async () => {
+    const wrapper = await mountPanel()
+    const btn = wrapper.findAll('[data-test="delete-package"]')[0]!
+    expect(btn.element.closest('td')!.className).toContain('el-table-fixed-column--right')
+  })
+
   it('deletes a package after confirmation and reloads', async () => {
     vi.mocked(firmwareApi.remove).mockResolvedValue(undefined)
     const wrapper = await mountPanel()

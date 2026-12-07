@@ -197,7 +197,18 @@ export interface FirmwarePackageView {
   createdAt: string
 }
 
-/** 上传固件包的表单字段（空串视为未填） */
+/** 选中即上传的暂存结果：文件已在服务端，尚未保存为固件包 */
+export interface FirmwareStagingView {
+  /** 暂存 id，保存时作为 stagingId 提交 */
+  id: number
+  fileName: string
+  /** 字节数 */
+  size: number
+  /** 服务端计算的 SHA-256（小写十六进制） */
+  sha256: string
+}
+
+/** 保存固件包的表单字段（空串视为未填） */
 export interface FirmwareUploadFields {
   version: string
   sha256: string

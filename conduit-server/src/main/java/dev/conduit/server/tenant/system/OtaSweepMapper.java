@@ -12,7 +12,7 @@ import java.time.OffsetDateTime;
  * 系统模式下跨租户的 OTA 升级超时清扫与保留期清理（OtaUpgradeSweeper 专用，须经
  * {@code TenantContext.callAsSystemQuietly("ota-sweep", …)} 调用）。每条超时语句都是带源状态条件的单条 UPDATE，
  * 子查询以 {@code limit} 限定每轮条数并 {@code for update skip locked}，多个 server 实例并行执行时每条只改一次、互不等待。
- * 只改升级行、不碰设备行，不涉及「设备行 → 升级行」的锁顺序。
+ * 只改升级行、不碰设备行，不涉及「设备行 → 升级行」的锁顺序。另删除过期未保存的暂存固件包（只锁包行）。
  */
 @Mapper
 public interface OtaSweepMapper {
@@ -68,4 +68,22 @@ public interface OtaSweepMapper {
              where created_at < #{cutoff} and state in ('SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT')
             """)
     int purgeTerminalBefore(@Param("cutoff") OffsetDateTime cutoff);
+
+    /**
+     * 删除创建早于 cutoff 仍未保存的暂存固件包（选中即上传后没有保存），最多 limit 个，块级联删除。
+     * 正在被保存的行已被锁住并改为 READY：删除等锁后按条件重新判断，不会删掉刚保存的包；skip locked 让清扫不等待。
+     *
+     * @return 删除的包数
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Delete("""
+            delete from ota_package
+             where state = 'STAGED'
+               and id in (select id from ota_package
+                           where state = 'STAGED' and created_at < #{cutoff}
+                           order by created_at
+                           limit #{limit}
+                           for update skip locked)
+            """)
+    int purgeStagedBefore(@Param("cutoff") OffsetDateTime cutoff, @Param("limit") int limit);
 }

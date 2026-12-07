@@ -23,6 +23,36 @@ public final class OtaDtos {
     }
 
     /**
+     * 保存暂存包的请求体（{@code POST /api/v1/products/{productKey}/firmware}，JSON）。其余字段规则同 {@link UploadRequest}。
+     *
+     * @param stagingId 选中文件时 {@code POST …/firmware/staging} 返回的暂存 id（必填）
+     */
+    public record CreateRequest(Long stagingId, String version, String sha256, String sign, String signAlg,
+                                String description) {
+
+        /** 元数据部分，与一次性上传共用校验。 */
+        UploadRequest fields() {
+            return new UploadRequest(version, sha256, sign, signAlg, description);
+        }
+    }
+
+    /**
+     * 暂存上传的响应：文件已写入，尚未保存为正式包。
+     *
+     * @param id       暂存 id（保存时作为 stagingId 提交）
+     * @param fileName 上传文件名
+     * @param size     字节数
+     * @param sha256   SHA-256 小写十六进制
+     */
+    public record StagingView(long id, String fileName, long size, String sha256) {
+
+        /** 由暂存包实体构建视图。 */
+        public static StagingView of(OtaPackage p) {
+            return new StagingView(p.getId(), p.getFileName(), p.getSizeBytes(), p.getSha256());
+        }
+    }
+
+    /**
      * 固件包视图（上传响应与列表项）。
      *
      * @param id            包 id

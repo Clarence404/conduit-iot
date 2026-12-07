@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 升级超时清扫（V0.4-C spec 4.3）：NOTIFIED 超过确认超时 → TIMED_OUT(NO_ACK)；NOTIFIED / IN_PROGRESS 已过有效期 →
- * TIMED_OUT(NO_RESULT)；两个清扫实例并行时每条只改一次；保留期清理只删旧的终态记录。每个用例用新建的清扫实例直接调用
+ * TIMED_OUT(NO_RESULT)；两个清扫实例并行时每条只改一次；保留期清理只删旧的终态记录；过期暂存固件包被删、未过期与正式包保留。每个用例用新建的清扫实例直接调用
  * runOnce（后台线程已停）。
  */
 class OtaUpgradeSweeperIT extends IntegrationTestBase {
@@ -177,5 +177,40 @@ class OtaUpgradeSweeperIT extends IntegrationTestBase {
         assertThat(exists(oldActive)).isTrue();
         // 每天一次：同一实例紧接着的下一轮不再清理
         assertThat(fresh.runOnce().purged()).isZero();
+    }
+
+    /** 直接写库预置一个固件包（带一块内容）：给定状态与创建时刻；暂存包无版本。 */
+    private long pkg(TestDevice d, String state, Instant createdAt) {
+        Long id = jdbc.queryForObject("""
+                insert into ota_package (tenant_id, product_id, version, file_name, size_bytes, sha256, state, created_at)
+                select tenant_id, product_id, ?, 'fw.bin', 1, repeat('a', 64), ?, ? from device where device_key = ?
+                returning id
+                """, Long.class, "READY".equals(state) ? unique("v") : null,
+                state, Timestamp.from(createdAt), d.deviceKey());
+        jdbc.update("insert into ota_package_chunk (tenant_id, package_id, seq, data) values (?, ?, 0, ?)",
+                d.tenantId(), id, new byte[]{1});
+        return id;
+    }
+
+    private boolean pkgExists(long id) {
+        return jdbc.queryForObject("select count(*) from ota_package where id = ?", Integer.class, id) == 1;
+    }
+
+    @Test
+    void purgesExpiredStagingOnly() {
+        Instant now = Instant.now();
+        TestDevice device = newDevice();
+        long expired = pkg(device, "STAGED", now.minusSeconds(25L * 3_600));
+        long fresh = pkg(device, "STAGED", now.minusSeconds(23L * 3_600));
+        long oldReady = pkg(device, "READY", now.minusSeconds(30L * 86_400));
+
+        OtaUpgradeSweeper.Result result = newSweeper().runOnce();
+
+        assertThat(result.stagingPurged()).isGreaterThanOrEqualTo(1);
+        assertThat(pkgExists(expired)).isFalse();
+        assertThat(jdbc.queryForObject("select count(*) from ota_package_chunk where package_id = ?", Integer.class,
+                expired)).isZero();
+        assertThat(pkgExists(fresh)).isTrue();
+        assertThat(pkgExists(oldReady)).isTrue();
     }
 }

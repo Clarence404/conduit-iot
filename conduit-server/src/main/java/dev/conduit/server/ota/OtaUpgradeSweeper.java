@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
  * TIMED_OUT(NO_RESULT)。两者都写 finished_at。TIMED_OUT 是暂定终态：之后设备上报目标版本仍可改写为 SUCCEEDED（见 {@link OtaInformHandler}）。
  * 条件更新保证多个 server 实例并行时每条只改一次。超时后令牌随之失效（下载只接受进行中的升级）。
  * <p>每 24 小时（启动后首轮即执行一次）删除创建早于 {@code retention} 的终态记录。
+ * <p>每轮另删除创建早于 {@code staging-ttl}（默认 24 小时）仍未保存的暂存固件包（选中即上传后没有保存，最多 {@code sweep-batch} 个）。
  * <p>日志：进入系统模式只记 DEBUG（{@code callAsSystemQuietly} 的第五个使用者）；一轮确有改动时记一行 INFO（条数），否则 DEBUG。
  */
 @Component
@@ -44,8 +45,9 @@ public class OtaUpgradeSweeper implements SmartLifecycle {
      * @param noAck    本轮记为 TIMED_OUT(NO_ACK) 的条数
      * @param noResult 本轮记为 TIMED_OUT(NO_RESULT) 的条数
      * @param purged   本轮删除的终态记录数（未到清理时间为 0）
+     * @param stagingPurged 本轮删除的过期暂存固件包数
      */
-    record Result(int noAck, int noResult, int purged) {
+    record Result(int noAck, int noResult, int purged, int stagingPurged) {
     }
 
     private final OtaSweepMapper mapper;
@@ -106,7 +108,7 @@ public class OtaUpgradeSweeper implements SmartLifecycle {
     }
 
     /**
-     * 执行一轮：两条超时 UPDATE；距上次清理满 24 小时（或从未清理）时另做保留期清理。
+     * 执行一轮：两条超时 UPDATE、一条过期暂存包 DELETE；距上次清理满 24 小时（或从未清理）时另做保留期清理。
      * 任一语句失败整轮抛出（由 {@link #runQuietly} 记 WARN），已执行的语句各自已提交；清理失败时不更新上次清理时刻，下一轮重试。
      */
     synchronized Result runOnce() {
@@ -116,18 +118,21 @@ public class OtaUpgradeSweeper implements SmartLifecycle {
                 () -> mapper.timeOutNoAck(odt(now.minus(props.ackTimeout())), at, props.sweepBatch()));
         int noResult = TenantContext.callAsSystemQuietly(PURPOSE,
                 () -> mapper.timeOutNoResult(at, props.sweepBatch()));
+        int stagingPurged = TenantContext.callAsSystemQuietly(PURPOSE,
+                () -> mapper.purgeStagedBefore(odt(now.minus(props.stagingTtl())), props.sweepBatch()));
         int purged = 0;
         if (lastPurge == null || !now.isBefore(lastPurge.plus(PURGE_INTERVAL))) {
             purged = TenantContext.callAsSystemQuietly(PURPOSE,
                     () -> mapper.purgeTerminalBefore(odt(now.minus(props.retention()))));
             lastPurge = now;
         }
-        if (noAck > 0 || noResult > 0 || purged > 0) {
-            log.info("OTA upgrade sweep: timedOutNoAck={} timedOutNoResult={} purged={}", noAck, noResult, purged);
+        if (noAck > 0 || noResult > 0 || purged > 0 || stagingPurged > 0) {
+            log.info("OTA upgrade sweep: timedOutNoAck={} timedOutNoResult={} purged={} stagingPurged={}", noAck,
+                    noResult, purged, stagingPurged);
         } else {
             log.debug("OTA upgrade sweep: nothing changed");
         }
-        return new Result(noAck, noResult, purged);
+        return new Result(noAck, noResult, purged, stagingPurged);
     }
 
     private static OffsetDateTime odt(Instant instant) {

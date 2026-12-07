@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * V18 表结构的约束测试：每台设备至多一个进行中的升级、块随包级联删除、删除包把升级引用置空（保留租户）、
+ * V18 / V20 表结构的约束测试：只有暂存包可以没有版本、每台设备至多一个进行中的升级、块随包级联删除、删除包把升级引用置空（保留租户）、
  * 批量任务接受 UPGRADE_FIRMWARE 类型与 PACKAGE_DELETED 暂停原因、块的租户必须与包一致。
  */
 class OtaSchemaIT extends IntegrationTestBase {
@@ -106,6 +106,27 @@ class OtaSchemaIT extends IntegrationTestBase {
 
         assertThatThrownBy(() -> insertPackage(device, "1.0.0"))
                 .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+    }
+
+    /** V20：已有包默认 READY；只有 STAGED 包可以没有版本，状态只能是两种之一。 */
+    @Test
+    void onlyStagedPackageMayLackVersion() {
+        TestDevice device = createDevice(defaultTenantId(), "ENABLED");
+        long ready = insertPackage(device, "1.0.0");
+        assertThat(jdbc.queryForObject("select state from ota_package where id = ?", String.class, ready))
+                .isEqualTo("READY");
+
+        assertThatThrownBy(() -> insertPackage(device, null)).isInstanceOf(DataIntegrityViolationException.class);
+        jdbc.update("""
+                insert into ota_package (tenant_id, product_id, file_name, size_bytes, sha256, state)
+                select tenant_id, id, 'a.bin', 1, repeat('a', 64), 'STAGED' from product where product_key = ?
+                """, device.productKey());
+        jdbc.update("""
+                insert into ota_package (tenant_id, product_id, file_name, size_bytes, sha256, state)
+                select tenant_id, id, 'b.bin', 1, repeat('a', 64), 'STAGED' from product where product_key = ?
+                """, device.productKey());
+        assertThatThrownBy(() -> jdbc.update("update ota_package set state = 'OTHER' where id = ?", ready))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test

@@ -141,6 +141,41 @@ describe('FirmwareUploadDialog', () => {
     expect(wrapper.emitted('update:modelValue')![0]).toEqual([false])
   })
 
+  it('shows the uploaded bytes while sending and a saving hint once the file is fully sent', async () => {
+    let report: (p: number) => void = () => {}
+    vi.mocked(firmwareApi.upload).mockImplementation((_pk, _fields, _file, onProgress) => {
+      report = (p) => onProgress?.(p)
+      return new Promise(() => {})
+    })
+    const { wrapper, vm } = await mountDialog()
+    await chooseFile(wrapper, 2 * 1024 * 1024)
+    vm.form.version = '1.1.0'
+    await settle()
+    await submit(wrapper).trigger('click')
+    await settle()
+    // 刚点上传、还没有进度事件：立刻出现状态，而不是什么都不显示
+    expect(wrapper.find('[data-test="upload-status"]').text()).toContain('正在上传')
+
+    report(50)
+    await settle()
+    expect(wrapper.find('[data-test="upload-status"]').text()).toContain('1.0 MiB / 2.0 MiB')
+
+    report(100)
+    await settle()
+    expect(wrapper.find('[data-test="upload-status"]').text()).toContain('服务器正在保存')
+    expect(submit(wrapper).text()).toContain('保存中')
+  })
+
+  it('explains why upload is disabled when a file is chosen but the version is empty', async () => {
+    const { wrapper, vm } = await mountDialog()
+    await chooseFile(wrapper)
+    await settle()
+    expect(wrapper.find('[data-test="submit-hint"]').text()).toContain('请先填写版本号')
+    vm.form.version = '1.1.0'
+    await settle()
+    expect(wrapper.find('[data-test="submit-hint"]').exists()).toBe(false)
+  })
+
   it('shows CHECKSUM_MISMATCH in Chinese and keeps the dialog open', async () => {
     vi.mocked(firmwareApi.upload).mockRejectedValue(apiError(400, 'CHECKSUM_MISMATCH', 'checksum mismatch'))
     const { wrapper, vm } = await mountDialog()

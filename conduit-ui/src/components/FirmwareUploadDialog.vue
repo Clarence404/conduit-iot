@@ -2,7 +2,10 @@
 /**
  * 上传固件包对话框（V0.4-C spec 7，产品详情「固件」标签）：版本号、固件文件，可选 SHA-256 校验值、厂商签名与算法、说明。
  * - 前端先按服务端同一规则校验：版本号格式、文件 1 字节～64 MiB、校验值为 64 位十六进制、有签名时必须填算法；不合规时「上传」禁用并就地提示。
- * - 上传时显示进度条；上传中不能关闭（关闭不会中止已发出的请求，避免误以为已取消）。
+ * - 上传时显示进度条与「已传 / 总大小」；文件发完后（100 %）服务端还要逐块写库并计算 SHA-256，大文件需数秒，
+ *   此时进度条转为不确定样式并提示「服务器正在保存」，按钮显示「保存中」，避免停在 100 % 像卡住。
+ *   上传中不能关闭（关闭不会中止已发出的请求，避免误以为已取消）。
+ * - 选了文件但还不能上传时，在按钮旁说明原因（如「请先填写版本号」），而不是只把按钮置灰。
  * - 成功后发出 uploaded（包视图）并关闭；失败按错误码显示中文（CHECKSUM_MISMATCH、PACKAGE_VERSION_EXISTS 等），保留已填内容。
  */
 import { computed, reactive, ref, watch } from 'vue'
@@ -43,6 +46,24 @@ const canSubmit = computed(
     !shaError.value &&
     !signAlgError.value,
 )
+
+/** 已发出的字节数（按进度百分比折算，用于「已传 / 总大小」） */
+const sentBytes = computed(() => (file.value ? Math.round((file.value.size * progress.value) / 100) : 0))
+/** 文件已全部发出、在等服务端写库与校验 */
+const saving = computed(() => uploading.value && progress.value >= 100)
+/** 上传中的状态文字 */
+const statusText = computed(() => {
+  if (!uploading.value || !file.value) return ''
+  if (saving.value) return `文件已发送（${formatBytes(file.value.size)}），服务器正在保存并计算校验值，请稍候…`
+  return `正在上传：已传 ${formatBytes(sentBytes.value)} / ${formatBytes(file.value.size)}`
+})
+/** 已选文件但上传按钮不可用时的原因；校验错误已在字段下提示，这里只补「缺什么」 */
+const submitHint = computed(() => {
+  if (uploading.value || !file.value || fileError.value) return ''
+  if (!form.version.trim()) return '请先填写版本号'
+  if (versionError.value || shaError.value || signAlgError.value) return '请先修正上面标红的字段'
+  return ''
+})
 
 /** 回到初始状态（打开时调用） */
 function reset() {
@@ -124,12 +145,24 @@ function beforeClose(done: () => void) {
       </el-form-item>
     </el-form>
     <p class="cd-muted note">文件不超过 64 MiB；平台计算并保存 SHA-256，随升级通知下发给设备校验。</p>
-    <el-progress v-if="uploading" data-test="upload-progress" :percentage="progress" :stroke-width="10" class="progress" />
+    <div v-if="uploading" class="progress">
+      <el-progress
+        data-test="upload-progress"
+        :percentage="saving ? 100 : progress"
+        :indeterminate="saving"
+        :duration="2"
+        :stroke-width="10"
+      />
+      <div data-test="upload-status" class="cd-muted status">{{ statusText }}</div>
+    </div>
     <el-alert v-if="error" data-test="upload-error" type="error" show-icon :closable="false" :title="error" />
 
     <template #footer>
+      <span v-if="submitHint" data-test="submit-hint" class="cd-muted submit-hint">{{ submitHint }}</span>
       <el-button :disabled="uploading" @click="visible = false">取消</el-button>
-      <el-button data-test="upload-submit" type="primary" :loading="uploading" :disabled="!canSubmit" @click="submit">上传</el-button>
+      <el-button data-test="upload-submit" type="primary" :loading="uploading" :disabled="!canSubmit" @click="submit">
+        {{ saving ? '保存中' : uploading ? '上传中' : '上传' }}
+      </el-button>
     </template>
   </el-dialog>
 </template>
@@ -149,5 +182,13 @@ function beforeClose(done: () => void) {
 }
 .progress {
   margin-bottom: var(--cd-space-2);
+}
+.status {
+  margin-top: var(--cd-space-1);
+  font-size: 12px;
+}
+.submit-hint {
+  margin-right: var(--cd-space-2);
+  font-size: 12px;
 }
 </style>

@@ -58,6 +58,7 @@ public final class SlotState {
     private String appliedId;
     private boolean dirty;
     private int droppedOnDecode;
+    private int encodedSize;
 
     public SlotState(int slot) {
         this.slot = slot;
@@ -88,6 +89,20 @@ public final class SlotState {
     /** 存档成功后由持有者调用。 */
     public void markClean() {
         dirty = false;
+    }
+
+    /** 最近一次存档编码（或从存档加载）的字节数，供状态规模指标使用；从未编码为 0。 */
+    public int encodedSize() {
+        return encodedSize;
+    }
+
+    void encodedSize(int bytes) {
+        this.encodedSize = bytes;
+    }
+
+    /** 是否没有任何设备状态与定时器（空槽）。 */
+    public boolean isEmpty() {
+        return devices.isEmpty() && timers.isEmpty();
     }
 
     /** 解码时因处理器 id 未知而丢弃的条目（状态与定时器）数。 */

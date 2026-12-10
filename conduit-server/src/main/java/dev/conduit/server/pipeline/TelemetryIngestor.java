@@ -63,7 +63,8 @@ public class TelemetryIngestor {
      * 取产品物模型与 codec 并解码，再逐测点校验。被剔除的测点计入 conduit.pipeline.rejected_fields 指标（带 source 标签）。
      *
      * @param traceId 仅用于日志关联：流水线传投递 id，重放传流条目 id
-     * @param source  调用来源，作为 rejected_fields 指标的 source 标签，使重放不污染实时计数
+     * @param source  调用来源，作为 rejected_fields 指标的 source 标签，使重放不污染实时计数；
+     *                {@link IngestSource#RULES} 不记校验日志、不计该指标
      * @throws DecodeException UNKNOWN_DEVICE / TENANT_DISABLED / DEVICE_DISABLED / PRODUCT_MISMATCH / UNKNOWN_CODEC、
      *                         解码失败，或全部测点被拒绝（FIELD_REJECTED，details 含被拒详情）
      */
@@ -97,12 +98,15 @@ public class TelemetryIngestor {
         DecodedPayload decoded = decoder.decode(
                 new DecodeContext(identity.productKey(), identity.deviceKey(), message.receivedAt()),
                 message.payload());
-        log.debug("Decoded {}: productKey={} deviceKey={} codec={} fields={} ts={}", traceId,
-                identity.productKey(), identity.deviceKey(), profile.codec(), decoded.values().size(), decoded.ts());
         FieldValidation validation = FieldValidator.validate(profile.properties(), decoded.values());
-        logValidation(traceId, identity.deviceKey(), validation);
-        validation.rejected().forEach(r ->
-                meters.counter("conduit.pipeline.rejected_fields", "reason", r.reason().name(), "source", source.tag()).increment());
+        // 规则运行时与入库各解码同一条消息一次：校验日志与被拒测点指标只由入库与重放记录
+        if (source != IngestSource.RULES) {
+            log.debug("Decoded {}: productKey={} deviceKey={} codec={} fields={} ts={}", traceId,
+                    identity.productKey(), identity.deviceKey(), profile.codec(), decoded.values().size(), decoded.ts());
+            logValidation(traceId, identity.deviceKey(), validation);
+            validation.rejected().forEach(r -> meters.counter("conduit.pipeline.rejected_fields",
+                    "reason", r.reason().name(), "source", source.tag()).increment());
+        }
         if (validation.accepted().isEmpty()) {
             throw new DecodeException(DeadReason.FIELD_REJECTED, "all fields rejected",
                     RejectedFields.details(validation.rejected()));

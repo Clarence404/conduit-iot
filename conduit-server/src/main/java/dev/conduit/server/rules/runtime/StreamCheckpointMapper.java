@@ -8,8 +8,8 @@ import org.apache.ibatis.annotations.Select;
 import java.util.List;
 
 /**
- * 流存档点表 {@code rule_stream_checkpoint} 的 Mapper（平台级表）。本任务只读「已交接」标志，
- * 存档的写入与交接由后续的流处理任务加入。
+ * 流存档点表 {@code rule_stream_checkpoint} 的 Mapper（平台级表），分配器用它读「已交接」标志；
+ * 存档的写入与交接在 {@link CheckpointStore}（带租约栅栏的事务）。
  */
 @Mapper
 public interface StreamCheckpointMapper {

@@ -118,4 +118,17 @@ class TelemetryIngestorTest {
                 .tag("reason", "UNDEFINED").tag("source", "replay").counter().count()).isEqualTo(1.0);
         assertThat(meters.find("conduit.pipeline.rejected_fields").tag("source", "live").counter()).isNull();
     }
+
+    @Test
+    void rulesSourceStillRejectsFieldsButDoesNotCountThem() {
+        useModel(new PropertySpec("Ua", "Ua", DataType.DOUBLE, null, null, null, null, Map.of()));
+        when(decoder.decode(any(), any())).thenReturn(
+                new DecodedPayload(1760400000000L, Map.of("Ua", 1.0, "Zz", 2L)));
+
+        TelemetryIngestor.Prepared prepared = ingestor.prepare("1-0", message("d1"), IngestSource.RULES);
+
+        assertThat(prepared.point().fields()).containsOnlyKeys("Ua");
+        assertThat(prepared.rejected()).hasSize(1);
+        assertThat(meters.find("conduit.pipeline.rejected_fields").counters()).isEmpty();
+    }
 }

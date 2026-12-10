@@ -236,7 +236,7 @@
 - 删除旧流：封口、入库消费组无待确认与未读、满 `prev-retention`（24 小时），且（prevEpoch ≥ 1、有存活运行时成员时）旧流全部已交接 → **先清 `prevEpoch` / `prevStreams`，再删旧流**，之后约 10 秒内补删按过期布局重建出来的空旧流（仍可能残留一个空键，无害）。
 - 扩容 `POST /api/v1/platform/bus/layout {"streams": 2S}`（平台管理员）：400 `INVALID_STREAM_COUNT`（不是当前 S 的 2 倍或 > 1024）、409 `LAYOUT_SWITCH_IN_PROGRESS`（有 prevEpoch）、409 `LAYOUT_NOT_READY`（还没有布局）、409 `RUNTIME_NOT_READY`（有存活运行时成员时任一当前流无持有者或积压比例 > 10 %；全部实例关了运行时则不检查）。不支持缩小 S。
 - 配置 `conduit.bus.*`：`initial-streams` 16、`max-len` 1000000（总量）、`seal-grace` 30s、`prev-retention` 24h；`conduit.bus.layout.*`（server）：`enabled` true（关闭只用于测试与模拟旧版）、`interval` 2s、`lag-interval` 10s（入库积压仪表 `conduit.pipeline.lag{stream}`）。
-- 升级顺序：**先 server，后 transport**；新旧 transport 可混跑（写不同的流）；回滚须先停 transport、等新流积压为 0（见部署包 `UPGRADING.md`）。
+- 升级顺序：**先 server，后 transport**；新旧 transport 可混跑（写不同的流）。回滚：停 transport → 等全部上行流 `pending`、`lag` 为 0（`lag` 为 nil 不算排空）→ 回滚 server → 回滚 transport → 删除全部 `conduit:bus:layout*`；再次升级前清空 V21 运行时表与残留新流（见部署包 `UPGRADING.md`）。规则运行时开关经部署包 `.env` 的 `CONDUIT_RULES_RUNTIME_ENABLED` 传入。
 
 *复制确认 `conduit.bus.replica-acks`*（2026-12-03，默认 0 = 不等待，独立与拆分部署不变；分布式部署设 1）
 - 大于 0 时，批量写入在同一 pipeline 末尾追加 `WAIT <n> <超时>`（`replica-ack-timeout`，默认 1 秒）；单条发布（含下行流 `conduit:stream:down`）也经 pipeline 专用连接发 XADD + WAIT，不占共享连接。

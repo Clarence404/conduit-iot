@@ -211,6 +211,12 @@ def self_test():
           and got[1] == (0, None))
     failed += 0 if ok else 1
     print("%s 解析上行流批量输出" % ("PASS" if ok else "FAIL"))
+    r = summarize_streams(["a", "b"], got)
+    ok = r["unknown_lag"] == [("a", 2)] and not r["drained"] and r["lag"] == 0
+    r0 = summarize_streams(["a"], [(3, [{"name": STREAM_GROUP, "pending": "0", "lag": "0"}])])
+    ok = ok and r0["drained"]
+    failed += 0 if ok else 1
+    print("%s lag 未知不算排空" % ("PASS" if ok else "FAIL"))
     return 1 if failed else 0
 
 
@@ -429,32 +435,53 @@ def check_stream(env, dh):
     blocks = parse_stream_blocks(out)
     if len(blocks) != len(keys):
         return unavailable("上行流查询结果条数 %d 与流数 %d 不符" % (len(blocks), len(keys)))
-    total_len = total_pending = total_lag = 0
-    missing, no_group, busiest = 0, 0, []
+    r = summarize_streams(keys, blocks)
+    print("  上行流 %d 条：长度合计 %d，入库消费组 %s pending 合计 %d、lag 合计 %d%s" %
+          (len(keys), r["length"], STREAM_GROUP, r["pending"], r["lag"],
+           "（另有 %d 条流 lag 未知）" % len(r["unknown_lag"]) if r["unknown_lag"] else ""))
+    if r["missing"]:
+        print("  其中 %d 条尚不存在（还没有写入或读取，属正常）" % r["missing"])
+    if r["no_group"]:
+        print("  其中 %d 条还没有消费组 %s（server 尚未读到这条流）" % (r["no_group"], STREAM_GROUP))
+    for key, pending in r["unknown_lag"]:
+        print("    %s：pending %d，lag 未知" % (key, pending))
+    for backlog, key, pending, lag in r["busiest"][:5]:
+        print("    %s：pending %d，lag %d" % (key, pending, lag))
+    print("  入库已排空（回滚判据：pending、lag 均为 0 且没有 lag 未知的流）：%s" % ("是" if r["drained"] else "否"))
+    if r["unknown_lag"]:
+        print("  lag 未知时比较该流 XINFO STREAM 的 last-generated-id 与消费组的 last-delivered-id，相同才算读完")
+
+
+def summarize_streams(keys, blocks):
+    """汇总各上行流的长度与入库消费组积压。
+
+    lag 为 nil（Redis 无法计算，如有条目被删除或裁剪）时记为「未知」，不计入合计，也不算排空：
+    排空是回滚与删除旧流的判据，把未知当 0 会误判。返回 dict：length / pending / lag 合计、missing、no_group、
+    unknown_lag [(流, pending)]、busiest [(积压, 流, pending, lag)]（仅积压 > 0、按积压降序）、drained。
+    """
+    r = {"length": 0, "pending": 0, "lag": 0, "missing": 0, "no_group": 0, "unknown_lag": [], "busiest": []}
     for key, (length, groups) in zip(keys, blocks):
-        total_len += length
+        r["length"] += length
         if groups is None:
-            missing += 1
+            r["missing"] += 1
             continue
         g = next((x for x in groups if x.get("name") == STREAM_GROUP), None)
         if g is None:
-            no_group += 1
+            r["no_group"] += 1
             continue
         pending = int(g.get("pending") or 0)
-        lag = int(g["lag"]) if (g.get("lag") or "").isdigit() else 0
-        total_pending += pending
-        total_lag += lag
-        busiest.append((pending + lag, key, pending, lag, g.get("consumers", "?")))
-    print("  上行流 %d 条：长度合计 %d，入库消费组 %s pending 合计 %d、lag 合计 %d" %
-          (len(keys), total_len, STREAM_GROUP, total_pending, total_lag))
-    if missing:
-        print("  其中 %d 条尚不存在（还没有写入或读取，属正常）" % missing)
-    if no_group:
-        print("  其中 %d 条还没有消费组 %s（server 尚未读到这条流）" % (no_group, STREAM_GROUP))
-    busiest.sort(reverse=True)
-    for backlog, key, pending, lag, consumers in busiest[:5]:
-        if backlog > 0:
-            print("    %s：pending %d，lag %d，消费者 %s" % (key, pending, lag, consumers))
+        r["pending"] += pending
+        raw_lag = (g.get("lag") or "").strip()
+        if not raw_lag.isdigit():
+            r["unknown_lag"].append((key, pending))
+            continue
+        lag = int(raw_lag)
+        r["lag"] += lag
+        if pending + lag > 0:
+            r["busiest"].append((pending + lag, key, pending, lag))
+    r["busiest"].sort(reverse=True)
+    r["drained"] = r["pending"] == 0 and r["lag"] == 0 and not r["unknown_lag"]
+    return r
 
 
 def main():

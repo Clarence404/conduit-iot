@@ -25,22 +25,29 @@ docker compose up -d --build
 验证：平台管理员打开「系统管理 → 规则运行时」，布局为 epoch 1、16 条流，切换状态由「进行中」变为「已封口」，16 条流都有持有实例、积压接近 0；任选一台模拟设备查「设备自检」，计数随刷新增长。
 
 - 若先升级了 transport：没有布局时它继续写旧单流（每分钟一条 WARN），不丢数据；升级 server 后按上面第 2 步切换。
-- 规则运行时可用 `CONDUIT_RULES_RUNTIME_ENABLED=false` 在某个 server 上关闭（不领流，入库与接口照常）。
+- 规则运行时可在 `.env` 设 `CONDUIT_RULES_RUNTIME_ENABLED=false` 后 `docker compose up -d conduit-server` 关闭（不领流，入库与接口照常，缺省开启）。
 - 观测栈（profile `metrics`）的 redis-exporter 改为按模式检查 `conduit:stream:up:*`，Grafana「Redis 总线」面板按全部流求和并可按流展开；已部署的观测栈执行 `docker compose --profile metrics up -d` 重建即可。
 
 **回滚到 V0.5-A 之前的版本**：只能在旧单流尚未删除时做（封口后 24 小时内）。新流里的条目旧版 server 读不到，必须先由新版排空：
 
 1. 停全部 transport：`docker compose stop conduit-transport conduit-transport-2`（设备消息排在 EMQX 会话队列里）；
-2. 等新版 server 把入库积压读完：下面命令列出的每条上行流，消费组 `conduit-server` 的 `pending` 与 `lag` 都为 0；
+2. 等新版 server 把入库积压读完：下面命令列出的每条上行流都要 `pending=0` 且 `lag=0`；
    ```bash
    for k in $(docker exec conduit-redis redis-cli --scan --pattern 'conduit:stream:up*'); do
-     echo "$k"; docker exec conduit-redis redis-cli XINFO GROUPS "$k" | grep -A1 -xE 'pending|lag'
+     g=$(docker exec conduit-redis redis-cli XINFO STREAM "$k" | grep -A1 -x last-generated-id | tail -1)
+     docker exec conduit-redis redis-cli XINFO GROUPS "$k" | awk -v k="$k" -v g="$g" '
+       prev == "pending" { p = $0 }
+       prev == "lag" { l = ($0 == "" ? "未知" : $0) }
+       prev == "last-delivered-id" { d = $0 }
+       { prev = $0 }
+       END { if (l == "") l = "未知"; print k, "pending=" p, "lag=" l, "last-delivered-id=" d, "last-generated-id=" g }'
    done
    ```
+   `lag=未知` 表示 Redis 算不出未读条数（流里有条目被删除或裁剪过，或该流还没有消费组 `conduit-server`），**不能当作 0**：要等 `last-delivered-id` 与 `last-generated-id` 相同（全部条目都已读出）且 `pending=0` 才算排空；没有消费组的流先确认它确实没有新写入。
 3. 回滚 server，再回滚 transport（旧包 `docker compose up -d --build`）；
 4. 删除布局键 `conduit:bus:layout` 及其切换 / 封口记录：`docker exec conduit-redis sh -c "redis-cli --scan --pattern 'conduit:bus:layout*' | xargs -r redis-cli DEL"`（旧版不读它们；不删的话之后重新升级时会沿用过期的布局与封口记录）。
 
-已排空的新流 `conduit:stream:up:e*` 与 V21 的表留着无害。之后再次升级前，建议清空规则运行时的表（`truncate rule_runtime_member, rule_stream_lease, rule_stream_checkpoint, rule_slot_state, rule_runtime_probe_effect`）并删除残留的新流，否则规则运行时会从过期的存档位置续读，可能报一次 `gap`。
+已排空的新流 `conduit:stream:up:e*` 与 V21 的表在旧版下留着无害。**之后再次升级前**，必须清空规则运行时的表（`truncate rule_runtime_member, rule_stream_lease, rule_stream_checkpoint, rule_slot_state, rule_runtime_probe_effect`）并删除残留的（已排空的）新流 `conduit:stream:up:e*`，否则规则运行时会从过期的存档位置续读，可能报 `gap`。
 
 ## 升级到 OTA 固件升级（V0.4-C，2026-12-04）
 

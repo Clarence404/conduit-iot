@@ -104,6 +104,10 @@ Redis 中的值不是正整数（写错）时 transport 记 ERROR 并保持当�
 - **`CONDUIT_OTA_DOWNLOAD_BASE_URL`** 是写进升级通知的下载地址前缀，必须是**设备能访问到的 web 入口**（如 `http://<主机>:8090`），下载地址为它 + `/api/v1/ota/download/<升级 id>`。拆分部署中 web 入口在**应用主机**，不是 EMQX 主机：设备要能访问应用主机的 web 端口。**部署包不兜底**：未设置时发起升级返回 503 `OTA_NOT_CONFIGURED`，批量升级在创建与预览时同样返回 503（不建任务）；若任务创建后去掉了该配置，之后开始的设备记 FAILED(`OTA_NOT_CONFIGURED`)。演示模拟器在容器内经 `http://conduit-web` 下载，但发起升级同样需要设置此值。
 - 固件包上传经 web 镜像的 nginx（该路径 `client_max_body_size 70m`、关闭请求缓冲），server 侧上限 64 MiB；固件文件存 PostgreSQL，备份体积随之增大。
 
+## 规则运行时配置（V0.5-A）
+
+- **`CONDUIT_RULES_RUNTIME_ENABLED`**（缺省 `true`）：server 内的规则运行时开关。设为 `false` 时该实例不领上行流、不做规则处理，入库与接口照常；所有实例都关闭时，扩容 S 不检查运行时积压。查看与扩容在平台管理员的「系统管理 → 规则运行时」。
+
 ## 可选：Linux 宿主机网络对照
 
 `emqx/docker-compose.host.yml` 提供去掉 Docker 桥接与 DNAT 的可选模式，目标是降低收包路径开销。

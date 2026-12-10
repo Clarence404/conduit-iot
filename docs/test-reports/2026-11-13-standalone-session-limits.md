@@ -111,7 +111,7 @@ python ladder.py run --devices 1000 --rate-plan <速率> --hold 300 --out result
 - 处理：
   - 3 个空文件移到 129 的 `/root/influx-wal-empty-20261113/`；
   - 用 `XGROUP SETID … ENTRIESREAD` 把已读计数校正到累计写入数，消费位置不变。
-- 暴露的问题（所有者决定记入 backlog，见 `docs/backlog-v0.2.md`「2026-11-13 断电恢复与积压监控遗留」）：
+- 暴露的问题（所有者决定记入 backlog，见 `docs/backlog.md`「2026-11-13 断电恢复与积压监控遗留」）：
   - InfluxDB 在断电后不能自愈；
   - 健康检查与告警都没指出 InfluxDB 在循环重启；
   - 总线截断后，积压指标失真。

@@ -2,7 +2,7 @@
 
 - 日期：2026-10-27（Asia/Shanghai）
 - 分支：`main`
-- 对应计划：`docs/superpowers/plans/2026-10-26-history-query-limits.md`（第一、二阶段）
+- 对应计划：`docs/superpowers/plans/2026-10-26-conduit-history-query-limits.md`（第一、二阶段）
 - 范围：根因定位与参数实测、compose 参数固化、后端错误分类、前端失败状态；第三阶段（分段查询）未实施。
 
 ## 1. 根因（已确认，非推测）

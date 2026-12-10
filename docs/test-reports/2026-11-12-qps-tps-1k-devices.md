@@ -2,7 +2,7 @@
 
 - 日期：2026-11-12 19:13～19:34
 - 测试类型：**容量测试**：找积压不增长、无掉线、时延达标、无过载告警的最大稳态速率。
-- 计划：[`2026-10-30-qps-tps-1k-devices-test-plan.md`](../superpowers/plans/2026-10-30-qps-tps-1k-devices-test-plan.md)。本次为该计划的首次执行。
+- 计划：[`2026-10-30-conduit-qps-tps-1k-devices-test-plan.md`](../superpowers/plans/2026-10-30-conduit-qps-tps-1k-devices-test-plan.md)。本次为该计划的首次执行。
 - 代码与部署：应用 VM 上运行的是已部署镜像，自 2026-11-02 起未升级；EMQX 为 bridge 网络（默认）。
 
 ## 1. 结论

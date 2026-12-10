@@ -62,7 +62,7 @@
 - [x] `README.md` transport 一节
 - [x] `docs/images/architecture.svg`（实测文字包围盒无压线）
 - [x] 测试报告 [`../../test-reports/2026-10-29-vm-max-throughput.md`](../../test-reports/2026-10-29-vm-max-throughput.md)
-- [x] 后续事项写入 `docs/backlog-v0.2.md`
+- [x] 后续事项写入 `docs/backlog.md`
 
 ## 未做（见 backlog）
 

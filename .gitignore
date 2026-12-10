@@ -48,3 +48,4 @@ docs/script/loadtest/.tb-count.cql
 .hive/
 docs/script/loadtest/results/
 docs/script/loadtest/results-*/
+docs/script/loadtest/results-*.log

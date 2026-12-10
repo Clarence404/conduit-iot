@@ -2,8 +2,8 @@
 
 - 日期：2026-11-12（计划，所有者要求在当前 8,000 条/秒重跑完成后再定执行顺序）
 - 前序计划：
-  - [`2026-10-30-qps-tps-1k-devices-test-plan.md`](2026-10-30-qps-tps-1k-devices-test-plan.md)：对应本文的测法一
-  - [`2026-10-30-device-ladder-1s-test-plan.md`](2026-10-30-device-ladder-1s-test-plan.md)：对应本文的测法二
+  - [`2026-10-30-conduit-qps-tps-1k-devices-test-plan.md`](2026-10-30-conduit-qps-tps-1k-devices-test-plan.md)：对应本文的测法一
+  - [`2026-10-30-conduit-device-ladder-1s-test-plan.md`](2026-10-30-conduit-device-ladder-1s-test-plan.md)：对应本文的测法二
 - 工具：`docs/script/loadtest/ladder.py`、`loadgen.py`；判据见同目录 README 的 7 条（守恒、无掉线、p99、积压、EMQX 失效日志、结果可信）
 
 ## 1. 为什么要分四种

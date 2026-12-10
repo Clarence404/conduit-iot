@@ -21,9 +21,9 @@
 - 最新实现：分支 `codex/emqx-host-network`，基于 `b19cd27`，尚未提交。新增 `deploy/split/emqx/docker-compose.host.yml` 和 `docs/script/loadtest/verify_host_network.py`；4 组真实 Compose 合并检查通过。报告见 [`2026-11-02-emqx-host-network.md`](../test-reports/2026-11-02-emqx-host-network.md)。
 - 实时核对：应用 VM 的 Docker Compose 为 v5.6.1；EMQX 仍运行于 bridge 网络，实际部署目录与本文第 6 节旧的「两台同路径」假设不符。接手者从 `docker inspect` 的 `com.docker.compose.project.working_dir` 重新取得目录，勿直接把仓库文件上传到假定位置。未切换服务、未发压、未停其他容器。
 - 最新报告：[`2026-11-01-ladder-1s-higher.md`](../test-reports/2026-11-01-ladder-1s-higher.md)
-- 相关计划：[`2026-10-30-device-ladder-1s-test-plan.md`](../superpowers/plans/2026-10-30-device-ladder-1s-test-plan.md)（N 台 × 每秒 1 条）、
-  [`2026-10-30-qps-tps-1k-devices-test-plan.md`](../superpowers/plans/2026-10-30-qps-tps-1k-devices-test-plan.md)（1,000 台逐档提速，**未执行**）
-- 待办总表：`docs/backlog-v0.2.md` 的「2026-10-30 拆分部署压测遗留 / 待所有者拍板」第 4 条
+- 相关计划：[`2026-10-30-conduit-device-ladder-1s-test-plan.md`](../superpowers/plans/2026-10-30-conduit-device-ladder-1s-test-plan.md)（N 台 × 每秒 1 条）、
+  [`2026-10-30-conduit-qps-tps-1k-devices-test-plan.md`](../superpowers/plans/2026-10-30-conduit-qps-tps-1k-devices-test-plan.md)（1,000 台逐档提速，**未执行**）
+- 待办总表：`docs/backlog.md` 的「2026-10-30 拆分部署压测遗留 / 待所有者拍板」第 4 条
 
 ## 1. 目标与授权范围
 

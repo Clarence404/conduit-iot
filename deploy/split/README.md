@@ -292,7 +292,7 @@ docker inspect conduit-emqx --format '{{.HostConfig.NetworkMode}}'
 配置回归检查：`python docs/script/loadtest/verify_host_network.py`，在仓库根运行；
 依赖已有实验室 SSH 配置，仅向应用 VM 上传模板及虚构凭据做解析，不启动容器、不读取运行中的 `.env`。
 实验顺序、验收与演示复现见
-[`2026-11-02-emqx-host-network-design.md`](../../docs/superpowers/specs/2026-11-02-emqx-host-network-design.md)。
+[`2026-11-02-conduit-emqx-host-network-design.md`](../../docs/superpowers/specs/2026-11-02-conduit-emqx-host-network-design.md)。
 
 ## 容量参数
 

@@ -1,7 +1,7 @@
 # 验证报告：EMQX 直写 Kafka 能否替代 transport（2026-11-17）
 
 **测试类型**：技术验证（spike），包含故障注入的压力测试，以及与 transport 方案的回归对比。
-**计划**：[`2026-11-17-emqx-kafka-sink-spike.md`](../superpowers/plans/2026-11-17-emqx-kafka-sink-spike.md)
+**计划**：[`2026-11-17-emqx-kafka-sink-spike.md`](../superpowers/plans/2026-11-17-conduit-emqx-kafka-sink-spike.md)
 
 ## 结论
 

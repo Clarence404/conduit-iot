@@ -118,7 +118,7 @@ Tests (`src/test/java/dev/conduit/server/…`): `device/DeviceStatsTest`, `produ
 | `views/DeviceDetailView.vue` (rewrite), `components/HistoryPanel.vue` (`initialProps`) | Device detail | 6 |
 | `api/overview.ts`, `utils/overview.ts`, `views/HomeView.vue` (new); `views/LoginView.vue` (rewrite); `utils/redirect.ts` (fallback `/home`) | Home and login | 7 |
 
-**docs:** `README.md`, `CLAUDE.md`, `docs/backlog-v0.2.md`, the spec (status and acceptance record) (Task 8).
+**docs:** `README.md`, `CLAUDE.md`, `docs/backlog.md`, the spec (status and acceptance record) (Task 8).
 
 **Task order and dependencies:** 1 → 2 (backend); 3 → 4 → 5 → 6 → 7 (frontend; 5 needs the Task 1 JSON shape, 7 needs the Task 2 shape, only as TS types); 8 last. Run them in numeric order.
 
@@ -1293,7 +1293,7 @@ import java.util.stream.Collectors;
  * 首页总览：按当前租户统计产品、属性、设备（启用/禁用/在线）、最近上报的设备、各产品设备数与最近 1 小时死信。
  * 产品、属性与设备计数来自 PostgreSQL（租户拦截器过滤）；在线数、最后上报时间与死信来自 Redis，
  * 这三项各自容错：Redis 不可用时对应字段为 null（最近上报列表为空），其余照常返回。
- * 本期把租户设备全部读出再统计，设备到万级时改为增量计数（见 docs/backlog-v0.2.md）。
+ * 本期把租户设备全部读出再统计，设备到万级时改为增量计数（见 docs/backlog.md）。
  */
 @Service
 public class OverviewService {
@@ -7977,7 +7977,7 @@ git commit -m "feat(ui): home overview as the default page and a redesigned logi
 **Files:**
 - Modify: `README.md`
 - Modify: `CLAUDE.md` (§1.1 table, §1.2, §2.2, §4)
-- Modify: `docs/backlog-v0.2.md`
+- Modify: `docs/backlog.md`
 - Modify: `docs/superpowers/specs/2026-10-15-conduit-ui-refresh-design.md` (status line, acceptance record)
 
 **Interfaces:**
@@ -8031,7 +8031,7 @@ CLAUDE.md's maintenance rule requires every upgrade to sync its decision-type co
 
 - [ ] **Step 3: Record the deferred items in the backlog**
 
-Append to `docs/backlog-v0.2.md`:
+Append to `docs/backlog.md`:
 
 ```markdown
 
@@ -8087,7 +8087,7 @@ Expected: `comment check OK`. Fix every reported file by adding the Chinese head
 ```bash
 mvn -B verify
 cd conduit-ui && npm test && npm run build ; cd ..
-git add README.md CLAUDE.md docs/backlog-v0.2.md
+git add README.md CLAUDE.md docs/backlog.md
 git commit -m "docs: describe the frontend refresh and sync its decisions into CLAUDE.md"
 ```
 

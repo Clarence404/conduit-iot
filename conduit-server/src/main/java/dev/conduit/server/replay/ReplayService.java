@@ -1,5 +1,6 @@
 package dev.conduit.server.replay;
 
+import dev.conduit.common.bus.BusLayout;
 import dev.conduit.common.bus.Delivery;
 import dev.conduit.common.bus.MessageBus;
 import dev.conduit.common.message.MessageType;
@@ -128,10 +129,18 @@ public class ReplayService {
     /**
      * 从 startId（含）起读取一批，最多 {@link #BATCH_SIZE} 条；可恢复错误原地退避重试，超限后抛出最后一次异常。
      *
+     * 暂时只读一条流：总线尚无布局时即旧单流（V0.5-A Task 5 改为对窗口覆盖的每条流分别推进游标）。
+     *
      * @return 本批条目，空表示已读完整个区间
      */
     List<Delivery> readBatch(String startId, String endId) {
-        return backoff.run("replay range", () -> bus.range(startId, endId, BATCH_SIZE));
+        return backoff.run("replay range", () -> bus.range(replayStreamKey(), startId, endId, BATCH_SIZE));
+    }
+
+    /** 重放读取的流：总线可读流中的第一条（尚无布局时为旧单流）；拿不到时退回 {@link BusLayout#LEGACY_KEY}。 */
+    private String replayStreamKey() {
+        List<String> keys = bus.readableKeys();
+        return keys == null || keys.isEmpty() ? BusLayout.LEGACY_KEY : keys.getFirst();
     }
 
     /**

@@ -662,7 +662,7 @@ class DownlinkDispatcherTest {
         }
 
         @Override
-        public void ack(String group, List<String> ids) {
+        public void ack(String group, List<Delivery> deliveries) {
             throw new UnsupportedOperationException();
         }
 
@@ -677,7 +677,12 @@ class DownlinkDispatcherTest {
         }
 
         @Override
-        public List<Delivery> range(String startId, String endId, int count) {
+        public List<Delivery> range(String streamKey, String startId, String endId, int count) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<String> readableKeys() {
             throw new UnsupportedOperationException();
         }
     }

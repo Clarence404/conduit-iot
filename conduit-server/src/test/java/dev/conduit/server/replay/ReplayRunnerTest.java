@@ -1,5 +1,6 @@
 package dev.conduit.server.replay;
 
+import dev.conduit.common.bus.BusLayout;
 import dev.conduit.common.bus.MessageBus;
 import dev.conduit.server.pipeline.Backoff;
 import dev.conduit.server.pipeline.TelemetryIngestor;
@@ -68,7 +69,7 @@ class ReplayRunnerTest {
                 .thenReturn(true);
         when(store.renew(anyLong(), anyString(), any(), any())).thenReturn(true);
         when(store.finish(anyLong(), anyString(), any(), any(), any())).thenReturn(true);
-        when(bus.range(anyString(), anyString(), anyInt())).thenReturn(List.of());
+        when(bus.range(anyString(), anyString(), anyString(), anyInt())).thenReturn(List.of());
         when(ingestor.write(anyList())).thenReturn(WriteResult.ok());
         when(ingestor.prepare(anyString(), any(), any()))
                 .thenReturn(new TelemetryIngestor.Prepared(point("d1"), List.of()));
@@ -79,7 +80,7 @@ class ReplayRunnerTest {
         when(store.claim(eq(OWNER), any(), any())).thenReturn(Optional.empty());
 
         assertThat(runner().pollOnce()).isFalse();
-        verify(bus, never()).range(anyString(), anyString(), anyInt());
+        verify(bus, never()).range(anyString(), anyString(), anyString(), anyInt());
     }
 
     @Test
@@ -96,20 +97,20 @@ class ReplayRunnerTest {
         assertThat(runner().pollOnce()).isTrue();
 
         verify(store).finish(7L, OWNER, ReplayState.CANCELLED, null, Instant.ofEpochMilli(NOW));
-        verify(bus, never()).range(anyString(), anyString(), anyInt());
+        verify(bus, never()).range(anyString(), anyString(), anyString(), anyInt());
     }
 
     @Test
     void savesProgressPerBatchAndFinishesSucceeded() {
-        when(bus.range(anyString(), anyString(), anyInt()))
+        when(bus.range(anyString(), anyString(), anyString(), anyInt()))
                 .thenReturn(List.of(property("1760400000000-6", "d1"), property("1760400000000-7", "d1")))
                 .thenReturn(List.of());
 
         runner().pollOnce();
 
-        verify(bus).range("1760400000000-0", END, 500);
+        verify(bus).range(BusLayout.LEGACY_KEY, "1760400000000-0", END, 500);
         verify(store).saveProgress(7L, OWNER, "1760400000000-7", 2, 2, 0, 0);
-        verify(bus).range("1760400000000-8", END, 500);
+        verify(bus).range(BusLayout.LEGACY_KEY, "1760400000000-8", END, 500);
         verify(store).finish(7L, OWNER, ReplayState.SUCCEEDED, null, Instant.ofEpochMilli(NOW));
     }
 
@@ -121,26 +122,26 @@ class ReplayRunnerTest {
 
         runner().pollOnce();
 
-        verify(bus).range("1760400000500-4", END, 500);
-        verify(bus, never()).range(eq("1760400000000-0"), anyString(), anyInt());
+        verify(bus).range(BusLayout.LEGACY_KEY, "1760400000500-4", END, 500);
+        verify(bus, never()).range(anyString(), eq("1760400000000-0"), anyString(), anyInt());
     }
 
     @Test
     void stopsWithoutFinishingWhenTheLeaseIsLost() {
-        when(bus.range(anyString(), anyString(), anyInt()))
+        when(bus.range(anyString(), anyString(), anyString(), anyInt()))
                 .thenReturn(List.of(property("1760400000000-0", "d1")));
         when(store.saveProgress(anyLong(), anyString(), anyString(), anyLong(), anyLong(), anyLong(), anyLong()))
                 .thenReturn(false);
 
         runner().pollOnce();
 
-        verify(bus).range(anyString(), anyString(), anyInt());
+        verify(bus).range(anyString(), anyString(), anyString(), anyInt());
         verify(store, never()).finish(anyLong(), anyString(), any(), any(), any());
     }
 
     @Test
     void failsWithAReasonWhenTheWriteKeepsFailing() {
-        when(bus.range(anyString(), anyString(), anyInt())).thenReturn(List.of(property("1760400000000-0", "d1")));
+        when(bus.range(anyString(), anyString(), anyString(), anyInt())).thenReturn(List.of(property("1760400000000-0", "d1")));
         when(ingestor.write(anyList()))
                 .thenThrow(new TelemetryUnavailableException(new RuntimeException("influx down")));
 
@@ -152,7 +153,7 @@ class ReplayRunnerTest {
 
     @Test
     void anErrorFromTheIngestPathLeavesTheJobFailedNotRunning() {
-        when(bus.range(anyString(), anyString(), anyInt())).thenReturn(List.of(property("1760400000000-0", "d1")));
+        when(bus.range(anyString(), anyString(), anyString(), anyInt())).thenReturn(List.of(property("1760400000000-0", "d1")));
         when(ingestor.prepare(anyString(), any(), any())).thenThrow(new OutOfMemoryError("boom"));
 
         assertThatThrownBy(() -> runner().pollOnce()).isInstanceOf(OutOfMemoryError.class);
@@ -163,7 +164,7 @@ class ReplayRunnerTest {
 
     @Test
     void aRecoverableStoreFailureLeavesTheJobForTheNextClaimer() {
-        when(bus.range(anyString(), anyString(), anyInt())).thenReturn(List.of(property("1760400000000-0", "d1")));
+        when(bus.range(anyString(), anyString(), anyString(), anyInt())).thenReturn(List.of(property("1760400000000-0", "d1")));
         when(store.saveProgress(anyLong(), anyString(), anyString(), anyLong(), anyLong(), anyLong(), anyLong()))
                 .thenThrow(new DataAccessResourceFailureException("pg down"));
 
@@ -174,7 +175,7 @@ class ReplayRunnerTest {
 
     @Test
     void aFailedRenewAbortsTheJobEvenInsideABackoffWithoutFinishing() {
-        when(bus.range(anyString(), anyString(), anyInt())).thenReturn(List.of(property("1760400000000-0", "d1")));
+        when(bus.range(anyString(), anyString(), anyString(), anyInt())).thenReturn(List.of(property("1760400000000-0", "d1")));
         when(ingestor.write(anyList()))
                 .thenThrow(new TelemetryUnavailableException(new RuntimeException("influx down")));
         when(store.renew(anyLong(), anyString(), any(), any())).thenReturn(false);

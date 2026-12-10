@@ -227,7 +227,7 @@ public class PipelineProcessor {
         batchSize.record(batch.size());
         log.debug("Processing batch of {} deliveries", batch.size());
         // 上下线与指令消息：逐条处理成功后在批末一次 ACK
-        List<String> immediateAcks = new ArrayList<>();
+        List<Delivery> immediateAcks = new ArrayList<>();
         List<PendingProperty> properties = new ArrayList<>();
         List<PendingCommand> commandMessages = new ArrayList<>();
         Set<String> connected = new LinkedHashSet<>();
@@ -257,7 +257,7 @@ public class PipelineProcessor {
                             presenceHandler.handle(message);
                             return null;
                         });
-                        immediateAcks.add(delivery.id());
+                        immediateAcks.add(delivery);
                         meters.counter("conduit.pipeline.processed", "type", "presence").increment();
                         if (message.type() == MessageType.PRESENCE_CONNECTED) {
                             connected.add(message.deviceKey());
@@ -378,7 +378,7 @@ public class PipelineProcessor {
                 lookupEach = true;
             }
         }
-        List<String> acks = new ArrayList<>();
+        List<Delivery> acks = new ArrayList<>();
         List<PendingInform> informs = new ArrayList<>();
         int deferred = 0;
         RuntimeException lastRecoverable = lookupFailure;
@@ -419,7 +419,7 @@ public class PipelineProcessor {
                     handleDispatch(message, identities);
                     type = "command_dispatch";
                 }
-                acks.add(delivery.id());
+                acks.add(delivery);
                 meters.counter("conduit.pipeline.processed", "type", type).increment();
             } catch (DecodeException e) {
                 log.debug("Dead-lettering {}: {} {}", delivery.id(), e.reason(), e.getMessage());
@@ -439,7 +439,7 @@ public class PipelineProcessor {
         if (!informs.isEmpty()) {
             try {
                 otaInforms.applyAll(informs.stream().map(PendingInform::item).toList());
-                informs.forEach(i -> acks.add(i.delivery().id()));
+                informs.forEach(i -> acks.add(i.delivery()));
                 meters.counter("conduit.pipeline.processed", "type", "ota_inform").increment(informs.size());
             } catch (ProcessingAbortedException e) {
                 throw e;
@@ -700,7 +700,7 @@ public class PipelineProcessor {
         // 阶段二：最新值一次 pipeline 提交；批量失败（不可恢复）时退回逐条，使失败只影响出错的那一条
         List<PendingProperty> updated = timed("latest", () -> updateLatest(candidates));
 
-        List<String> acks = new ArrayList<>();
+        List<Delivery> acks = new ArrayList<>();
         Map<String, Long> reportedAt = new LinkedHashMap<>();
         for (PendingProperty item : updated) {
             TelemetryPoint p = item.prepared().point();
@@ -715,7 +715,7 @@ public class PipelineProcessor {
                         return null;
                     });
                 }
-                acks.add(item.delivery().id());
+                acks.add(item.delivery());
                 long receivedAt = item.delivery().message().receivedAt();
                 recordIngestLatency(receivedAt);
                 reportedAt.merge(p.deviceKey(), receivedAt, Math::max);
@@ -817,16 +817,16 @@ public class PipelineProcessor {
         }
     }
 
-    /** 批量 ACK（空列表直接返回），暂时性故障原地重试。 */
-    private void ack(List<String> ids) {
-        if (ids.isEmpty()) {
+    /** 批量 ACK（空列表直接返回；总线按各投递所在的流分组确认），暂时性故障原地重试。 */
+    private void ack(List<Delivery> deliveries) {
+        if (deliveries.isEmpty()) {
             return;
         }
         backoff.run("ack", () -> {
-            bus.ack(props.group(), ids);
+            bus.ack(props.group(), deliveries);
             return null;
         });
-        log.debug("Acked {} deliveries", ids.size());
+        log.debug("Acked {} deliveries", deliveries.size());
     }
 
     /**
@@ -847,7 +847,7 @@ public class PipelineProcessor {
             bus.recordDead(delivery, reason.name(), details);
             return null;
         });
-        ack(List.of(delivery.id()));
+        ack(List.of(delivery));
         meters.counter("conduit.pipeline.dead", "reason", reason.name()).increment();
     }
 }

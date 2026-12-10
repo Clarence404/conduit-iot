@@ -70,6 +70,7 @@ import static org.mockito.Mockito.when;
 class PipelineProcessorTest {
 
     private static final String GROUP = "g";
+    private static final String STREAM = "test:up";
 
     MessageBus bus = mock(MessageBus.class);
     DeviceIdentityLookup identities = mock(DeviceIdentityLookup.class);
@@ -128,7 +129,7 @@ class PipelineProcessorTest {
     private void verifyDeadLettered(Delivery d, String reason) {
         InOrder order = inOrder(bus);
         order.verify(bus).recordDead(d, reason, Map.of());
-        order.verify(bus).ack(GROUP, List.of(d.id()));
+        order.verify(bus).ack(eq(GROUP), acked(d.id()));
     }
 
     private double counter(String name, String reason) {
@@ -142,13 +143,13 @@ class PipelineProcessorTest {
 
     private Delivery delivery(String id, String dk) {
         RawMessage m = new RawMessage("pk", dk, MessageType.PROPERTY, "{}".getBytes(StandardCharsets.UTF_8), 1L, Map.of());
-        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+        return new Delivery(STREAM, id, RawMessageCodec.toFields(m), 1);
     }
 
     private Delivery deliveryAt(String id, String dk, long receivedAt) {
         RawMessage m = new RawMessage("pk", dk, MessageType.PROPERTY, "{}".getBytes(StandardCharsets.UTF_8),
                 receivedAt, Map.of());
-        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+        return new Delivery(STREAM, id, RawMessageCodec.toFields(m), 1);
     }
 
     @Test
@@ -169,7 +170,7 @@ class PipelineProcessorTest {
         processor.process(List.of(deliveryAt("1-0", "d1", 100)));
 
         InOrder order = inOrder(bus, presence);
-        order.verify(bus).ack(GROUP, List.of("1-0"));
+        order.verify(bus).ack(eq(GROUP), acked("1-0"));
         order.verify(presence).applyDataBatch(Map.of("d1", 100L));
     }
 
@@ -189,7 +190,7 @@ class PipelineProcessorTest {
 
         processor.process(List.of(deliveryAt("1-0", "d1", 100)));
 
-        verify(bus, times(1)).ack(GROUP, List.of("1-0"));
+        verify(bus, times(1)).ack(eq(GROUP), acked("1-0"));
         verify(presence, times(1)).applyDataBatch(any());
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
@@ -205,7 +206,7 @@ class PipelineProcessorTest {
         processor.process(List.of(delivery("1-0", "d1")));
 
         verify(writer, times(3)).write(anyList());
-        verify(bus, times(1)).ack(GROUP, List.of("1-0"));
+        verify(bus, times(1)).ack(eq(GROUP), acked("1-0"));
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
 
@@ -218,7 +219,7 @@ class PipelineProcessorTest {
 
         verify(latest, times(2)).updateBatch(anyList());
         verify(writer, times(1)).write(anyList());
-        verify(bus, times(1)).ack(GROUP, List.of("1-0"));
+        verify(bus, times(1)).ack(eq(GROUP), acked("1-0"));
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
 
@@ -235,7 +236,7 @@ class PipelineProcessorTest {
         verifyDeadLettered(bad, "PROCESSING_ERROR");
         verify(bus, times(1)).recordDead(any(), anyString(), anyMap());
         verify(writer, times(1)).write(anyList());
-        verify(bus).ack(GROUP, List.of("1-0", "3-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0", "3-0"));
     }
 
     @Test
@@ -268,7 +269,7 @@ class PipelineProcessorTest {
         verify(identities, times(2)).find("bad");
         verifyDeadLettered(bad, "PROCESSING_ERROR");
         verify(bus, times(1)).recordDead(any(), anyString(), anyMap());
-        verify(bus).ack(GROUP, List.of("1-0", "3-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0", "3-0"));
     }
 
     @Test
@@ -285,7 +286,7 @@ class PipelineProcessorTest {
 
         verify(latest, times(1)).update(eq("bad"), anyLong(), any());
         verifyDeadLettered(bad, "PROCESSING_ERROR");
-        verify(bus).ack(GROUP, List.of("1-0", "3-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0", "3-0"));
     }
 
     @Test
@@ -354,7 +355,7 @@ class PipelineProcessorTest {
         processor.process(List.of(delivery("1-0", "d1")));
 
         verify(writer).write(argThat(points -> points.getFirst().fields().equals(Map.of("Ua", 220.0))));
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0"));
     }
 
     @Test
@@ -372,7 +373,7 @@ class PipelineProcessorTest {
                 && l.getFirst().params().equals(Map.of("Ua", 1.0))));
         order.verify(bus).recordDead(eq(d), eq("FIELD_REJECTED"),
                 argThat(m -> m.get("rejected").contains("\"field\":\"Zz\"") && m.get("rejected").contains("UNDEFINED")));
-        order.verify(bus).ack(GROUP, List.of("1-0"));
+        order.verify(bus).ack(eq(GROUP), acked("1-0"));
         verify(bus, times(1)).recordDead(any(), anyString(), anyMap());
         assertThat(counter("conduit.pipeline.rejected_fields", "UNDEFINED")).isEqualTo(1.0);
         assertThat(counter("conduit.pipeline.dead", "FIELD_REJECTED")).isZero();
@@ -388,7 +389,7 @@ class PipelineProcessorTest {
         processor.process(List.of(d));
 
         verify(bus).recordDead(eq(d), eq("FIELD_REJECTED"), argThat(m -> m.get("rejected").contains("TYPE_MISMATCH")));
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0"));
         verify(writer, never()).write(anyList());
         assertThat(counter("conduit.pipeline.rejected_fields", "TYPE_MISMATCH")).isEqualTo(1.0);
         assertThat(counter("conduit.pipeline.dead", "FIELD_REJECTED")).isEqualTo(1.0);
@@ -404,7 +405,7 @@ class PipelineProcessorTest {
         processor.process(List.of(delivery("1-0", "d1")));
 
         verify(thingModels, times(2)).find("pk");
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0"));
     }
 
     @Test
@@ -419,7 +420,7 @@ class PipelineProcessorTest {
 
         verify(thingModels, times(2)).find("pk");
         verify(writer).write(anyList());
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0"));
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
         verify(bus, never()).deadLetter(anyString(), any(), anyString());
     }
@@ -428,12 +429,12 @@ class PipelineProcessorTest {
     void transientAckFailureAfterDeadRecordDoesNotDuplicateTheRecord() {
         Delivery d = delivery("1-0", "ghost");
         when(identities.find("ghost")).thenReturn(Optional.empty());
-        doThrow(new RedisConnectionFailureException("down")).doNothing().when(bus).ack(GROUP, List.of("1-0"));
+        doThrow(new RedisConnectionFailureException("down")).doNothing().when(bus).ack(eq(GROUP), acked("1-0"));
 
         processor.process(List.of(d));
 
         verify(bus, times(1)).recordDead(d, "UNKNOWN_DEVICE", Map.of());
-        verify(bus, times(2)).ack(GROUP, List.of("1-0"));
+        verify(bus, times(2)).ack(eq(GROUP), acked("1-0"));
     }
 
     @Test
@@ -450,7 +451,7 @@ class PipelineProcessorTest {
                 && l.get(0).deviceKey().equals("d2") && l.get(1).deviceKey().equals("d1")));
         verify(latest, never()).update(anyString(), anyLong(), any());
         // 被合并掉的 1-0 仍然要 ACK：它已写入 InfluxDB，最新值贡献已被 3-0 覆盖
-        verify(bus).ack(GROUP, List.of("1-0", "2-0", "3-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0", "2-0", "3-0"));
     }
 
     @Test
@@ -469,7 +470,7 @@ class PipelineProcessorTest {
         verifyDeadLettered(reserved, "PROCESSING_ERROR");
         verify(latest, times(1)).updateBatch(argThat(l -> l.size() == 2
                 && l.get(0).deviceKey().equals("d1") && l.get(1).deviceKey().equals("d3")));
-        verify(bus).ack(GROUP, List.of("1-0", "3-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0", "3-0"));
         verify(bus, times(1)).recordDead(any(), anyString(), anyMap());
     }
 
@@ -484,7 +485,7 @@ class PipelineProcessorTest {
         verifyDeadLettered(ghost, "UNKNOWN_DEVICE");
         // d1 的两条 ts 与测点相同，合并为一次最新值调用；两条仍都 ACK
         verify(latest, times(1)).updateBatch(argThat(l -> l.size() == 1));
-        verify(bus).ack(GROUP, List.of("1-0", "3-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0", "3-0"));
     }
 
     // ---- 入库端到端延迟 conduit.pipeline.ingest.latency ----
@@ -552,12 +553,12 @@ class PipelineProcessorTest {
     private Delivery reply(String id, String dk, String payload) {
         RawMessage m = new RawMessage("pk", dk, MessageType.COMMAND_REPLY, payload.getBytes(StandardCharsets.UTF_8),
                 1L, Map.of());
-        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+        return new Delivery(STREAM, id, RawMessageCodec.toFields(m), 1);
     }
 
     private Delivery dispatch(String id, String dk, CommandDispatch.Outcome outcome, String reason, long at) {
         RawMessage m = CommandDispatch.toMessage("pk", dk, "c-1", outcome, reason, at);
-        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+        return new Delivery(STREAM, id, RawMessageCodec.toFields(m), 1);
     }
 
     private double processed(String type) {
@@ -574,7 +575,7 @@ class PipelineProcessorTest {
         processor.process(List.of(reply("1-0", "d1", "{\"id\":\"c-1\",\"code\":0,\"message\":\"ok\"}")));
 
         verify(commands).applyReply(7L, "d1", new CommandReplyParser.Reply("c-1", 0, "ok", null));
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0"));
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
         assertThat(processed("command_reply")).isEqualTo(1.0);
     }
@@ -645,7 +646,7 @@ class PipelineProcessorTest {
 
         // 属性照常写库并 ack；指令消息各只尝试一次，既不 ack 也不进死信
         verify(writer, times(1)).write(argThat(l -> l.size() == 1));
-        verify(bus).ack(GROUP, List.of("2-0"));
+        verify(bus).ack(eq(GROUP), acked("2-0"));
         verify(bus, times(1)).ack(anyString(), anyList());
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
         verify(commands, times(1)).applyReply(anyLong(), anyString(), any());
@@ -663,9 +664,9 @@ class PipelineProcessorTest {
 
         InOrder order = inOrder(writer, bus, commands);
         order.verify(writer).write(anyList());
-        order.verify(bus).ack(GROUP, List.of("2-0"));
+        order.verify(bus).ack(eq(GROUP), acked("2-0"));
         order.verify(commands).applyReply(anyLong(), anyString(), any());
-        order.verify(bus).ack(GROUP, List.of("1-0"));
+        order.verify(bus).ack(eq(GROUP), acked("1-0"));
     }
 
     @Test
@@ -679,7 +680,7 @@ class PipelineProcessorTest {
                 delivery("1-0", "d1"),
                 reply("2-0", "d9", "{\"id\":\"c-1\",\"code\":0}")));
 
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0"));
         verify(bus, times(1)).ack(anyString(), anyList());
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
         verify(commands, never()).applyReply(anyLong(), anyString(), any());
@@ -694,7 +695,7 @@ class PipelineProcessorTest {
 
         verify(commands).applyDispatch(1L, "d1",
                 new CommandDispatch.Parsed("c-1", CommandDispatch.Outcome.NOT_SENT, "NO_SUBSCRIBER", 123L));
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0"));
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
         assertThat(processed("command_dispatch")).isEqualTo(1.0);
     }
@@ -715,7 +716,7 @@ class PipelineProcessorTest {
         when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
         RawMessage m = new RawMessage("pk", "d1", MessageType.COMMAND_DISPATCH, null, 1L,
                 Map.of("commandId", "c-1", "outcome", "MAYBE", "at", "1"));
-        Delivery d = new Delivery("1-0", RawMessageCodec.toFields(m), 1);
+        Delivery d = new Delivery(STREAM, "1-0", RawMessageCodec.toFields(m), 1);
 
         processor.process(List.of(d));
 
@@ -746,9 +747,9 @@ class PipelineProcessorTest {
         Delivery first = dispatch("1-0", "d1", CommandDispatch.Outcome.SENT, null, 1L);
 
         processor.process(List.of(first));
-        processor.process(List.of(new Delivery("1-0", first.fields(), 2)));
+        processor.process(List.of(new Delivery(STREAM, "1-0", first.fields(), 2)));
 
-        verify(bus, times(1)).ack(GROUP, List.of("1-0"));
+        verify(bus, times(1)).ack(eq(GROUP), acked("1-0"));
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
 
@@ -769,8 +770,8 @@ class PipelineProcessorTest {
         verify(identities, times(1)).findAll(argThat(keys -> keys.size() == 2 && keys.containsAll(List.of("d1", "d3"))));
         verify(identities, times(1)).findAll(argThat(keys -> keys.size() == 2 && keys.containsAll(List.of("d2", "d4"))));
         InOrder order = inOrder(bus);
-        order.verify(bus).ack(GROUP, List.of("1-0", "3-0"));
-        order.verify(bus).ack(GROUP, List.of("2-0", "4-0"));
+        order.verify(bus).ack(eq(GROUP), acked("1-0", "3-0"));
+        order.verify(bus).ack(eq(GROUP), acked("2-0", "4-0"));
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
 
@@ -803,13 +804,13 @@ class PipelineProcessorTest {
     private Delivery shadowMsg(String id, String dk, String payload) {
         RawMessage m = new RawMessage("pk", dk, MessageType.SHADOW, payload.getBytes(StandardCharsets.UTF_8), 1L,
                 Map.of());
-        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+        return new Delivery(STREAM, id, RawMessageCodec.toFields(m), 1);
     }
 
     private Delivery connectedEvent(String id, String dk) {
         RawMessage m = new RawMessage("pk", dk, MessageType.PRESENCE_CONNECTED,
                 "{\"connected_at\":1}".getBytes(StandardCharsets.UTF_8), 1L, Map.of());
-        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+        return new Delivery(STREAM, id, RawMessageCodec.toFields(m), 1);
     }
 
     @Test
@@ -824,10 +825,10 @@ class PipelineProcessorTest {
 
         InOrder order = inOrder(writer, bus, shadows);
         order.verify(writer).write(anyList());
-        order.verify(bus).ack(GROUP, List.of("2-0"));
+        order.verify(bus).ack(eq(GROUP), acked("2-0"));
         order.verify(shadows).handle(7L, "pk-real", "d1",
                 new ShadowMessage(ShadowMessage.Method.ACK, 3, 0, null, null));
-        order.verify(bus).ack(GROUP, List.of("1-0"));
+        order.verify(bus).ack(eq(GROUP), acked("1-0"));
         assertThat(processed("shadow")).isEqualTo(1.0);
     }
 
@@ -888,7 +889,7 @@ class PipelineProcessorTest {
         processor.process(List.of(bad, good));
 
         verifyDeadLettered(bad, "INVALID_SHADOW");
-        verify(bus, never()).ack(GROUP, List.of("2-0"));
+        verify(bus, never()).ack(eq(GROUP), acked("2-0"));
         verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any());
     }
 
@@ -897,7 +898,7 @@ class PipelineProcessorTest {
         // 旧 server 不认识的类型在信封层面就无法解析为 MessageType，进 MALFORMED_ENVELOPE；EVENT 等已知但不支持的类型进 UNSUPPORTED_TYPE
         RawMessage m = new RawMessage("pk", "d1", MessageType.EVENT, "{}".getBytes(StandardCharsets.UTF_8), 1L,
                 Map.of());
-        Delivery d = new Delivery("1-0", RawMessageCodec.toFields(m), 1);
+        Delivery d = new Delivery(STREAM, "1-0", RawMessageCodec.toFields(m), 1);
 
         processor.process(List.of(d));
 
@@ -913,7 +914,7 @@ class PipelineProcessorTest {
 
         InOrder order = inOrder(presenceHandler, bus, shadows);
         order.verify(presenceHandler).handle(any());
-        order.verify(bus).ack(GROUP, List.of("1-0"));
+        order.verify(bus).ack(eq(GROUP), acked("1-0"));
         order.verify(shadows).onConnected(7L, Map.of("d1", "pk-real"));
     }
 
@@ -945,7 +946,7 @@ class PipelineProcessorTest {
 
         verify(shadows).handle(7L, "pk-real", "d1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null));
         verify(shadows).onConnected(7L, Map.of("d1", "pk-real"));
-        verify(bus).ack(GROUP, List.of("2-0"));
+        verify(bus).ack(eq(GROUP), acked("2-0"));
     }
 
     @Test
@@ -970,7 +971,7 @@ class PipelineProcessorTest {
         processor.process(List.of(connectedEvent("1-0", "d1"), connectedEvent("2-0", "d2")));
 
         verify(shadows, never()).onConnected(anyLong(), anyMap());
-        verify(bus).ack(GROUP, List.of("1-0", "2-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0", "2-0"));
     }
 
     @Test
@@ -981,7 +982,7 @@ class PipelineProcessorTest {
         processor.process(List.of(connectedEvent("1-0", "d1")));
 
         verify(presenceHandler).handle(any());
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0"));
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
 
@@ -991,7 +992,7 @@ class PipelineProcessorTest {
 
         processor.process(List.of(connectedEvent("1-0", "d1")));
 
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0"));
         verify(shadows, never()).onConnected(anyLong(), anyMap());
     }
 
@@ -1001,7 +1002,7 @@ class PipelineProcessorTest {
         RawMessage m = new RawMessage("pk", "d1", MessageType.PRESENCE_DISCONNECTED,
                 "{\"disconnected_at\":1}".getBytes(StandardCharsets.UTF_8), 1L, Map.of());
 
-        processor.process(List.of(new Delivery("1-0", RawMessageCodec.toFields(m), 1)));
+        processor.process(List.of(new Delivery(STREAM, "1-0", RawMessageCodec.toFields(m), 1)));
 
         verify(shadows, never()).onConnected(anyLong(), anyMap());
     }
@@ -1011,7 +1012,7 @@ class PipelineProcessorTest {
     private Delivery credentialAck(String id, String dk, String payload) {
         RawMessage m = new RawMessage("pk", dk, MessageType.CREDENTIAL_ACK, payload.getBytes(StandardCharsets.UTF_8),
                 1L, Map.of());
-        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+        return new Delivery(STREAM, id, RawMessageCodec.toFields(m), 1);
     }
 
     @Test
@@ -1027,9 +1028,9 @@ class PipelineProcessorTest {
 
         InOrder order = inOrder(writer, bus, credentials);
         order.verify(writer).write(anyList());
-        order.verify(bus).ack(GROUP, List.of("2-0"));
+        order.verify(bus).ack(eq(GROUP), acked("2-0"));
         order.verify(credentials).apply(7L, "d1", new CredentialAckParser.CredentialAck("r-1", 0, null));
-        order.verify(bus).ack(GROUP, List.of("1-0"));
+        order.verify(bus).ack(eq(GROUP), acked("1-0"));
         assertThat(processed("credential_ack")).isEqualTo(1.0);
     }
 
@@ -1042,7 +1043,7 @@ class PipelineProcessorTest {
         processor.process(List.of(d));
 
         verify(bus).recordDead(d, "UNKNOWN_ROTATION", Map.of());
-        verify(bus).ack(GROUP, List.of("1-0"));
+        verify(bus).ack(eq(GROUP), acked("1-0"));
     }
 
     @Test
@@ -1054,7 +1055,7 @@ class PipelineProcessorTest {
         processor.process(List.of(bad, good));
 
         verifyDeadLettered(bad, "INVALID_CREDENTIAL_ACK");
-        verify(bus, never()).ack(GROUP, List.of("2-0"));
+        verify(bus, never()).ack(eq(GROUP), acked("2-0"));
         verify(credentials, never()).apply(anyLong(), anyString(), any());
     }
 
@@ -1074,7 +1075,7 @@ class PipelineProcessorTest {
 
     private Delivery ota(String id, String dk, String payload) {
         RawMessage m = new RawMessage("pk", dk, MessageType.OTA, payload.getBytes(StandardCharsets.UTF_8), 1L, Map.of());
-        return new Delivery(id, RawMessageCodec.toFields(m), 1);
+        return new Delivery(STREAM, id, RawMessageCodec.toFields(m), 1);
     }
 
     /** 带设备 id 的可信身份（inform 按设备 id 批量更新）。 */
@@ -1097,12 +1098,12 @@ class PipelineProcessorTest {
 
         InOrder order = inOrder(writer, bus, otaProgress, otaInforms);
         order.verify(writer).write(anyList());
-        order.verify(bus).ack(GROUP, List.of("2-0"));
+        order.verify(bus).ack(eq(GROUP), acked("2-0"));
         order.verify(otaProgress).apply(7L, "d1", new OtaMessage.Progress("u-1", "DOWNLOADING", 5, null, null));
         // inform 在逐条循环之后按批一次处理
         order.verify(otaInforms).applyAll(List.of(new InformItem(8L, 13L, "d3", "1.2.0"),
                 new InformItem(7L, 11L, "d1", "1.0.0")));
-        order.verify(bus).ack(GROUP, List.of("1-0", "3-0", "4-0"));
+        order.verify(bus).ack(eq(GROUP), acked("1-0", "3-0", "4-0"));
         verify(otaInforms, times(1)).applyAll(anyList());
         assertThat(processed("ota_progress")).isEqualTo(1.0);
         assertThat(processed("ota_inform")).isEqualTo(2.0);
@@ -1119,9 +1120,9 @@ class PipelineProcessorTest {
                 ota("2-0", "d1", "{\"method\":\"progress\",\"id\":\"u-1\",\"step\":\"INSTALLING\"}")));
 
         verify(otaInforms, times(1)).applyAll(anyList());
-        verify(bus).ack(GROUP, List.of("2-0"));
-        verify(bus, never()).ack(GROUP, List.of("1-0"));
-        verify(bus, never()).ack(eq(GROUP), argThat(ids -> ids.contains("1-0")));
+        verify(bus).ack(eq(GROUP), acked("2-0"));
+        verify(bus, never()).ack(eq(GROUP), acked("1-0"));
+        verify(bus, never()).ack(eq(GROUP), argThat(ds -> ds.stream().anyMatch(d -> d.id().equals("1-0"))));
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
 
@@ -1158,7 +1159,7 @@ class PipelineProcessorTest {
         processor.process(List.of(bad, good));
 
         verifyDeadLettered(bad, "INVALID_OTA");
-        verify(bus, never()).ack(GROUP, List.of("2-0"));
+        verify(bus, never()).ack(eq(GROUP), acked("2-0"));
         verify(otaInforms, never()).applyAll(anyList());
     }
 
@@ -1173,5 +1174,11 @@ class PipelineProcessorTest {
         verify(otaProgress, times(1)).apply(anyLong(), anyString(), any());
         verify(bus, never()).ack(anyString(), anyList());
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
+    }
+
+    /** 匹配按给定 id 顺序确认的那批投递（总线按投递确认，测试只关心 id）。 */
+    private static List<Delivery> acked(String... ids) {
+        List<String> expected = List.of(ids);
+        return argThat(ds -> ds != null && ds.stream().map(Delivery::id).toList().equals(expected));
     }
 }

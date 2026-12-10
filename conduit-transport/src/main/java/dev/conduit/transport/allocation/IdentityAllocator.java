@@ -1,5 +1,6 @@
 package dev.conduit.transport.allocation;
 
+import dev.conduit.common.lease.Shares;
 import dev.conduit.transport.adapter.ProtocolAdapter;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
@@ -31,7 +32,7 @@ import java.util.function.IntFunction;
  * 本实例只为自己持有的身份运行协议适配器。
  *
  * <p>每次检查（tick，默认每 2 秒）：写心跳读存活成员列表与 K → 按本实例在成员列表（字典序）中的位置计算精确配额
- * （{@link IdentityShares#quota}，各实例配额合计恰为 K、相差不超过 1）→ 续期全部持有的身份（失败立即停适配器）
+ * （{@link Shares#quota}，各实例配额合计恰为 K、相差不超过 1）→ 续期全部持有的身份（失败立即停适配器）
  * → 检查断线或启动失败的适配器（续期确认仍持有后重连 / 到期重试）→ 不足配额时按偏好序抢占 → 超出配额且成员列表已稳定
  * rebalance-stable 时按偏好序从后往前让出一个。另有 renewTick 每 renew-interval 单独续期一次。
  *
@@ -299,7 +300,7 @@ public class IdentityAllocator implements SmartLifecycle {
         updatePoolSize(k);
         alertIfPoolTooSmall(now);
 
-        int quota = IdentityShares.quota(poolSize, memberList, store.instanceId());
+        int quota = Shares.quota(poolSize, memberList, store.instanceId());
         boolean renewOk = renewAll();
         superviseAdapters();
         if (!renewOk) {
@@ -410,7 +411,7 @@ public class IdentityAllocator implements SmartLifecycle {
                 log.info("Identity pool size grew from {} to {}", current, k);
             }
             poolSize = k;
-            preference = IdentityShares.preference(store.instanceId(), k);
+            preference = Shares.preference(store.instanceId(), k);
             ignoredPoolSize = -1;
         } else if (k < current && k != ignoredPoolSize) {
             ignoredPoolSize = k;
@@ -421,7 +422,7 @@ public class IdentityAllocator implements SmartLifecycle {
 
     /** 存活实例数超过 K × pool-alert-ratio 时 WARN，最多每 10 分钟一次，提示调大 K。 */
     private void alertIfPoolTooSmall(Instant now) {
-        if (!IdentityShares.shouldAlert(members, poolSize, props.poolAlertRatio())) {
+        if (!Shares.shouldAlert(members, poolSize, props.poolAlertRatio())) {
             return;
         }
         if (lastPoolAlert == null || !now.isBefore(lastPoolAlert.plus(POOL_ALERT_INTERVAL))) {

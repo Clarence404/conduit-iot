@@ -1,5 +1,6 @@
 package dev.conduit.transport.allocation;
 
+import dev.conduit.common.lease.Shares;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -101,7 +102,7 @@ class IdentityAllocatorTest {
 
         allocator.tick();
 
-        List<Integer> preferred = IdentityShares.preference("me", 4).subList(0, 2);
+        List<Integer> preferred = Shares.preference("me", 4).subList(0, 2);
         assertThat(allocator.held()).containsExactlyInAnyOrderElementsOf(preferred);
         assertThat(store.owners).containsOnlyKeys(preferred);
         assertThat(adapters.keySet()).containsExactlyInAnyOrderElementsOf(preferred);
@@ -119,7 +120,7 @@ class IdentityAllocatorTest {
         assertThat(allocator.held()).hasSize(4);
 
         clock.advance(Duration.ofSeconds(10));
-        List<Integer> preference = IdentityShares.preference("me", 4);
+        List<Integer> preference = Shares.preference("me", 4);
         allocator.tick();
         assertThat(allocator.held()).hasSize(3).doesNotContain(preference.get(3));
         allocator.tick();
@@ -729,7 +730,7 @@ class IdentityAllocatorTest {
                 IntStream.range(0, pool).boxed().toList());
         List<String> sorted = new ArrayList<>(live.keySet());
         live.forEach((id, a) -> assertThat(a.held()).as("holdings of %s", id)
-                .hasSize(IdentityShares.quota(pool, sorted, id)));
+                .hasSize(Shares.quota(pool, sorted, id)));
     }
 
     /** 各存活实例的持有数，按实例 id 升序。 */

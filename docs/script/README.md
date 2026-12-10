@@ -7,6 +7,7 @@
 | [`loadtest/`](loadtest/) | **压测**：容量测试、压力测试、改造前后回归对比 | 见 [`loadtest/README.md`](loadtest/README.md) |
 | [`durability/`](durability/) | **持久性验证**：Redis AOF 与 EMQX 的故障注入实验，以及 `appendfsync` 的 `everysec` / `always` 对照 | 用法见 [`../durability-validation.md`](../durability-validation.md)，原始结果 `durability/2026-10-19-durability-results.json` |
 | [`demo/`](demo/) | **演示数据**：生成「缺测 / 零值」历史，支撑 [`../telemetry-value-semantics.md`](../telemetry-value-semantics.md) 的语义演示 | `python3 docs/script/demo/seed-null-zero.py` |
+| [`bus/`](bus/) | **总线分区**：`bus_slot.py` 按 `BusSlots` 同算法算设备槽号（MurmurHash3 x86_32 取模 1024） | `python3 docs/script/bus/bus_slot.py <deviceKey>...`；`--self-test` 自检 |
 
 ## 凭据
 

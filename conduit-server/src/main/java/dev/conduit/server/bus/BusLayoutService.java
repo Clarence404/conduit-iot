@@ -115,10 +115,16 @@ public class BusLayoutService implements SmartLifecycle {
     private final MeterRegistry meters;
     private final Duration runtimeMemberTtl;
 
-    /** 本进程最近读到的布局；只增不退（与持有者一致）。 */
-    private volatile BusLayout layout;
-    /** 最近一轮看到的上一 epoch 封口时刻。 */
-    private volatile Long sealedAt;
+    /**
+     * 布局与「它的上一 epoch」封口时刻的不可变快照，两者总是一起发布：调用方不会看到新布局配旧的封口时刻。
+     * sealedAt 只属于 {@code layout.prevEpoch()}；布局的 epoch 或 prevEpoch 一变，封口时刻随之清空，重新从 store 读。
+     */
+    private record Snapshot(BusLayout layout, Long sealedAt) {
+    }
+
+    /** 本进程最近的快照；布局只增不退（与持有者一致）。只在持有 snapshotLock 时替换。 */
+    private volatile Snapshot snapshot = new Snapshot(null, null);
+    private final Object snapshotLock = new Object();
     private final AtomicLong lateEntries = new AtomicLong();
     /** 旧流键 → 已计入迟到的最后一条 id，避免同一条每轮重复计数。 */
     private final Map<String, String> lateSeen = new ConcurrentHashMap<>();
@@ -150,18 +156,19 @@ public class BusLayoutService implements SmartLifecycle {
 
     /** 当前布局；尚未读到（Redis 不可用或尚未初始化）时为空。 */
     public Optional<BusLayout> layout() {
-        return Optional.ofNullable(layout);
+        return Optional.ofNullable(snapshot.layout());
     }
 
     /** 布局是否已就绪：入库流水线在此之前不读取，避免用 MKSTREAM 建出旧单流、使全新安装被误判为升级。 */
     public boolean layoutReady() {
-        return layout != null;
+        return snapshot.layout() != null;
     }
 
     /** 布局与切换状态的快照。 */
     public LayoutState state() {
-        BusLayout l = layout;
-        Long sealed = l == null || l.prevEpoch() == null ? null : sealedAt;
+        Snapshot snap = snapshot;
+        BusLayout l = snap.layout();
+        Long sealed = l == null || l.prevEpoch() == null ? null : snap.sealedAt();
         Long deleteAfter = sealed == null ? null : sealed + busProps.prevRetention().toMillis();
         return new LayoutState(l, sealed, deleteAfter, lateEntries.get());
     }
@@ -181,17 +188,22 @@ public class BusLayoutService implements SmartLifecycle {
 
     /**
      * 指定 epoch 的流是否已封口（不会再有新条目）。早于上一 epoch 的一律视为已封口（切换早已完成）；
-     * 当前及更新的 epoch 未封口；上一 epoch 以 store 中的封口记录为准。
+     * 当前及更新的 epoch 未封口；上一 epoch 先看同一快照里属于它的封口时刻，没有再查 store 中的封口记录。
+     * 布局与封口时刻取自同一个快照，缓存的封口时刻只回答它所属的那个 epoch。
      */
     public boolean isSealed(long epoch) {
-        BusLayout l = layout;
+        Snapshot snap = snapshot;
+        BusLayout l = snap.layout();
         if (l == null || epoch >= l.epoch()) {
             return false;
         }
         if (l.prevEpoch() == null || epoch < l.prevEpoch()) {
             return true;
         }
-        if (sealedAt != null) {
+        if (epoch != l.prevEpoch()) {
+            return false;
+        }
+        if (snap.sealedAt() != null) {
             return true;
         }
         return store.sealedAt(epoch).isPresent();
@@ -279,7 +291,6 @@ public class BusLayoutService implements SmartLifecycle {
         }
         l = publish(l);
         if (l.prevEpoch() == null) {
-            sealedAt = null;
             redeleteRecent();
             return;
         }
@@ -288,7 +299,7 @@ public class BusLayoutService implements SmartLifecycle {
         if (sealed == null) {
             sealed = trySeal(l);
         }
-        sealedAt = sealed;
+        recordSeal(l, sealed);
         if (sealed != null) {
             if (prev >= 1) {
                 detectLate(l);
@@ -316,12 +327,34 @@ public class BusLayoutService implements SmartLifecycle {
         }
     }
 
-    /** 交给持有者并更新本地缓存；持有者忽略更旧的 epoch，本地缓存同样不回退。返回实际生效的布局。 */
+    /**
+     * 交给持有者并原子替换快照；持有者忽略更旧的 epoch，快照同样不回退。同一次切换（epoch 与 prevEpoch 都不变）
+     * 保留已知的封口时刻，否则清空（不会把旧 epoch 的封口当成新 prevEpoch 的）。返回实际生效的布局。
+     */
     private BusLayout publish(BusLayout l) {
         holder.apply(l);
         BusLayout effective = holder.current().orElse(l);
-        layout = effective;
+        synchronized (snapshotLock) {
+            Snapshot old = snapshot;
+            Long keep = old.layout() != null && sameSwitch(old.layout(), effective) ? old.sealedAt() : null;
+            snapshot = new Snapshot(effective, keep);
+        }
         return effective;
+    }
+
+    /** 记录布局 l 的上一 epoch 的封口时刻；快照已换成别的切换（并发的 switchTo）时丢弃，不张冠李戴。 */
+    private void recordSeal(BusLayout l, Long sealed) {
+        synchronized (snapshotLock) {
+            Snapshot cur = snapshot;
+            if (cur.layout() != null && sameSwitch(cur.layout(), l)) {
+                snapshot = new Snapshot(cur.layout(), sealed);
+            }
+        }
+    }
+
+    /** 两个布局属于同一次切换：epoch 与 prevEpoch 都相同。 */
+    private static boolean sameSwitch(BusLayout a, BusLayout b) {
+        return a.epoch() == b.epoch() && java.util.Objects.equals(a.prevEpoch(), b.prevEpoch());
     }
 
     /** 封口判据（Redis 时钟）：超过 grace，且存活 transport 全部已切换（没有存活实例也要等满 grace）。返回封口时刻或 null。 */
@@ -401,7 +434,6 @@ public class BusLayoutService implements SmartLifecycle {
             lateSeen.remove(key);
             removeLagGauge(key);
         }
-        sealedAt = null;
         log.info("Deleted bus epoch {} streams ({} stream(s)) after retention", l.prevEpoch(), prevKeys.size());
     }
 
@@ -437,7 +469,7 @@ public class BusLayoutService implements SmartLifecycle {
      * 采集入库积压仪表：对当前与上一 epoch 的每条流读一次消费组的 lag（未知为 NaN），不再可读的流移除仪表。测试直接调用。
      */
     void collectLag() {
-        BusLayout l = layout;
+        BusLayout l = snapshot.layout();
         if (l == null) {
             return;
         }

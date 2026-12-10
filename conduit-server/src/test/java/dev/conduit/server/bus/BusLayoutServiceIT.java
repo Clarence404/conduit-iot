@@ -275,6 +275,33 @@ class BusLayoutServiceIT extends IntegrationTestBase {
         assertThat(bus.readableKeys()).doesNotContain(BusLayout.LEGACY_KEY);
     }
 
+    /** 实例 A 删完旧流、清掉 prevEpoch 后，实例 B 在刷新前被调用切换：B 不能把 epoch 0 的封口当成新的 epoch 1 的。 */
+    @Test
+    void switchOnAnotherServerRightAfterCleanupIsNotSealed() {
+        redis.opsForStream().add(BusLayout.LEGACY_KEY, Map.of("k", "v"));
+        BusLayoutService a = service();
+        BusLayoutService b = new BusLayoutService(store, new BusLayoutHolder(store), redis, jdbc,
+                busProps(Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                new BusLayoutProperties(true, Duration.ofMillis(200), Duration.ofSeconds(10)), pipelineProps,
+                new SimpleMeterRegistry(), Duration.ofSeconds(15));
+        services.add(b);
+        a.runOnce();
+        drain();
+        sleep(1_200);
+        a.runOnce();
+        b.runOnce();
+        assertThat(b.isSealed(0)).isTrue();
+        sleep(1_200);
+        a.runOnce();
+        assertThat(store.read().orElseThrow().prevEpoch()).as("A 已删除旧流").isNull();
+
+        BusLayout switched = b.switchTo(8);
+
+        assertThat(switched.prevEpoch()).isEqualTo(1);
+        assertThat(b.isSealed(1)).isFalse();
+        assertThat(b.state().sealedAt()).isNull();
+    }
+
     @Test
     void keepsPrevWhilePending() {
         TestDevice d = createDevice(defaultTenantId(), "ENABLED");

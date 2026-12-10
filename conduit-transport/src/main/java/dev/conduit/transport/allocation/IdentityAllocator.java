@@ -138,7 +138,7 @@ public class IdentityAllocator implements SmartLifecycle {
         this(store, adapterFactory, props, clock, registry, null, null);
     }
 
-    /** 带总线布局持有者的构造：每轮检查末尾调用 {@code layoutHolder.refresh(instanceId)}。 */
+    /** 带总线布局持有者的构造：每轮检查开头先调用 {@code layoutHolder.refresh(instanceId)}，首次读布局成功前不抢身份。 */
     public IdentityAllocator(IdentityLeaseStore store, IntFunction<ProtocolAdapter> adapterFactory,
                              AllocationProperties props, Clock clock, MeterRegistry registry,
                              BusLayoutHolder layoutHolder) {

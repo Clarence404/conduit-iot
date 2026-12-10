@@ -52,8 +52,9 @@
 
 **上行链路**
 1. 设备经 MQTT 接入 EMQX，EMQX 同步回调 `conduit-server` 鉴权。
-2. `conduit-transport` 各实例同时工作，持有身份的连接收到上报后组装为 `RawMessage`，实例内合批写入 Redis Streams `conduit:stream:up`。
-3. server 以消费组拉取，解码、校验后写入 InfluxDB 3 的 `property` 表和 Redis 最新值。
+2. `conduit-transport` 各实例同时工作，持有身份的连接收到上报后组装为 `RawMessage`，实例内合批写入 Redis Streams：按设备分区（V0.5-A），设备 → 1024 个固定槽 → 当前布局的 S 条上行流 `conduit:stream:up:e{epoch}:{i}`，同一批按流分组、一个 pipeline 提交。
+3. server 以消费组拉取全部上行流（当前 epoch 与切换中的上一 epoch），解码、校验后写入 InfluxDB 3 的 `property` 表和 Redis 最新值。
+4. 规则运行时（V0.5-A，server 进程内的旁路）按 PostgreSQL 流租约独占各条流，不经消费组顺序读取同一份上行数据，按槽保存设备状态并带栅栏存档；不写时序库，不影响入库。
 
 **下行链路**（设备指令，V0.4-A1）
 1. REST 接口写指令记录（PENDING），事务提交后写 Redis 下行流 `conduit:stream:down`。
@@ -76,20 +77,20 @@
 3. 设备的进度与版本上报 `up/ota` 沿上行链路回到流水线：进度改升级状态，`inform` 的版本等于目标版本即成功；无响应或超期由清扫记为结果未知。
 
 **存储与前端**
-- Redis 还存在线状态与设备身份缓存（只存密钥校验值，见「设备开通与凭据」）。
-- PostgreSQL 存租户、用户、组织、产品（含物模型属性、可写标记与服务）、设备（含待生效密钥与固件版本）、设备指令、设备影子、密钥轮换记录、退役设备 Key 保留表、固件包（1 MiB 分块）与升级记录、批量任务与设备执行记录、邀请、会话。
+- Redis 还存在线状态、设备身份缓存（只存密钥校验值，见「设备开通与凭据」）与总线布局 `conduit:bus:layout`。
+- PostgreSQL 存租户、用户、组织、产品（含物模型属性、可写标记与服务）、设备（含待生效密钥与固件版本）、设备指令、设备影子、密钥轮换记录、退役设备 Key 保留表、固件包（1 MiB 分块）与升级记录、批量任务与设备执行记录、邀请、会话，以及规则运行时的成员、流租约、流存档与槽状态（V0.5-A）。
 - Vue 前端调用同一 server 的 REST 接口。邀请邮件经 `InvitationNotificationChannel` 发往 SMTP，演示环境由 Mailpit 收取。
 
 ![Conduit 租户内组织模型与设备归属](docs/images/organization-model.svg)
 
 | 模块 | 职责 |
 |---|---|
-| `conduit-common` | `MessageBus` 接口与 Redis Streams 实现、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子 / 凭据 / OTA 四种条目）与发送报告 `CommandDispatch` |
-| `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批写入总线；消费下行流、经已连接的身份发布设备指令、影子文档、加密的新密钥（`down/credential`）与升级通知（`down/ota`），识别轮换确认 `up/credential` 与固件版本 / 升级进度 `up/ota`；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
-| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级） |
+| `conduit-common` | `MessageBus` 接口与 Redis Streams 实现（按设备分流写入、多流读取与按流确认）、槽哈希 `BusSlots`、总线布局 `BusLayout` / `BusLayoutHolder`、租约配额 `Shares`、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子 / 凭据 / OTA 四种条目）与发送报告 `CommandDispatch` |
+| `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批、按布局分流写入总线，每 2 秒刷新布局并登记已切换；消费下行流、经已连接的身份发布设备指令、影子文档、加密的新密钥（`down/credential`）与升级通知（`down/ota`），识别轮换确认 `up/credential` 与固件版本 / 升级进度 `up/ota`；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
+| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口） |
 | `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）、设备影子（按版本应用）、在线轮换密钥（解密、确认、新密钥重连、失败回退）与 OTA 升级（连上即上报版本、HTTP 下载校验、报进度、重连上报新版本）；间歇在线设备演示离线补发 |
-| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts |
-| `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，3 个 transport，13 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级）不丢数据、指令不重复执行 |
+| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则运行时」（布局、扩容、流与实例、设备自检） |
+| `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，2 个 server、3 个 transport，16 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、规则流换主、S 翻倍、从旧单流升级）不丢数据、指令不重复执行、规则计数守恒 |
 | `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`distributed/` 三节点分布式部署、`demo/` 演示初始化脚本、`package.sh` 打包 |
 
 ### 1.2 关键设计决定
@@ -100,7 +101,7 @@
 
 *租户过滤*
 - `product`、`device`、`product_property` 等业务表带 `tenant_id`，由 MyBatis-Plus 租户拦截器按令牌中的租户自动过滤。
-- `tenant`、`app_user`、`telemetry_replay_job`（平台级重放任务）、`device_key_tombstone`（退役设备 Key 保留表，V0.4-B）列入 `TENANT_FREE_TABLES`，不过滤；按租户查用户必须显式带 `tenant_id`。
+- `tenant`、`app_user`、`telemetry_replay_job`（平台级重放任务）、`device_key_tombstone`（退役设备 Key 保留表，V0.4-B）与规则运行时的 5 张表（`rule_runtime_member`、`rule_stream_lease`、`rule_stream_checkpoint`、`rule_slot_state`、`rule_runtime_probe_effect`，V0.5-A；槽状态含多个租户的设备，只由运行时访问、不经接口暴露原始内容）列入 `TENANT_FREE_TABLES`，不过滤；按租户查用户必须显式带 `tenant_id`。
 - 关联表用 `(tenant_id, …)` 组合外键，数据库层拒绝跨租户关联。
 
 *跨租户访问*
@@ -212,19 +213,30 @@
 - ECharts 6.1.0 经 `echarts/core` 按需引入；每测点一张联动小图，框选缩放后重新查询。
 
 **遥测重放**（V0.2-R3，平台管理员；2026-12-03 任务改存 PostgreSQL）
-- 接口：`POST` / `GET` / `DELETE` `/api/v1/platform/telemetry/replay`，用于 InfluxDB 丢数后从 Redis 上行流恢复。**任意 server 实例都能提交、查询、取消**。
+- 接口：`POST` / `GET` / `DELETE` `/api/v1/platform/telemetry/replay`，用于 InfluxDB 丢数后从 Redis 上行流（全部流）恢复。**任意 server 实例都能提交、查询、取消**。
 - 参数 `{from, to}`：毫秒、左闭右开，跨度不超过 6 小时，否则 400。
 - 任务存表 `telemetry_replay_job`（Flyway V13，平台级、无 `tenant_id`，列入 `TENANT_FREE_TABLES`）：部分唯一索引保证同时只有一个 RUNNING，再次提交返回 409；查询返回最近一次任务；取消只置 `cancel_requested`，状态仍为 RUNNING，执行者在批间读到后改为 CANCELLED，没有存活执行者时由下一个认领者直接结束为 CANCELLED。
-- 执行（`ReplayRunner`，守护线程 + SmartLifecycle）：每个实例每 2 秒（`conduit.replay.poll`）尝试以带条件的 UPDATE 认领「RUNNING 且租约为空或已过期」的任务，租约 30 秒（`lease`），由独立心跳每 10 秒（`heartbeat`）续期，与批处理解耦（一批内退避最长约 90 秒，期间租约不能过期）。每批成功后写回四个计数与断点 `cursor_id`，续跑从断点之后继续。续期失败或失去租约立即中止且不收尾；停止实例不收尾，租约过期后由其他实例续跑。参数非正或心跳 ≥ 租约时启动失败；各实例按本机时钟比较租约，三台须时钟同步。
-- 批量：按流条目 id 区间 `XRANGE`，每批 500 条，批间检查取消；可恢复错误最多重试 8 次（约 90 秒）。
+- 执行（`ReplayRunner`，守护线程 + SmartLifecycle）：每个实例每 2 秒（`conduit.replay.poll`）尝试以带条件的 UPDATE 认领「RUNNING 且租约为空或已过期」的任务，租约 30 秒（`lease`），由独立心跳每 10 秒（`heartbeat`）续期，与批处理解耦（一批内退避最长约 90 秒，期间租约不能过期）。每批成功后写回四个计数与各流断点 `cursors`（jsonb，流键 → 断点 id；V21 之前的任务只有 `cursor_id`，视为旧单流的断点），续跑从断点之后继续。续期失败或失去租约立即中止且不收尾；停止实例不收尾，租约过期后由其他实例续跑。参数非正或心跳 ≥ 租约时启动失败；各实例按本机时钟比较租约，三台须时钟同步。
+- 批量：对窗口覆盖到的每个 epoch 的每条流分别按条目 id 区间 `XRANGE`，每批 500 条，批间检查取消；已删除的旧流读不到，与超过 `MAXLEN` 同一性质；可恢复错误最多重试 8 次（约 90 秒）。
 - **不更新在线状态，不写死信**；写入幂等，可与正常消费并行，重复处理一段不产生重复数据。
-- 条目 id 取 Redis 服务端时钟，运维选窗口时两端各多留约 1 分钟。可回溯范围约为流 `MAXLEN` 100 万条。
+- 条目 id 取 Redis 服务端时钟，运维选窗口时两端各多留约 1 分钟。可回溯范围约为全部上行流合计 `MAXLEN` 100 万条（每条流约 `MAXLEN ÷ S`，设备分布不均时个别流更短）。
 - 实现：共用 `TelemetryIngestor`（来源 `LIVE` / `REPLAY`，指标带 `source` 标签）与 `Backoff`；`MessageBus.range` 只读，不进消费组。认领、完成、失败各记一行 INFO。
 - 前端入口：「系统管理 → 数据重放」。
 
 #### 消息链路与可靠性
 
 **消息总线**：经 `MessageBus` 接口，当前实现为 Redis Streams（消费组、`XPENDING` 认领、死信流 `conduit:stream:dead`）。将来换 RabbitMQ / Kafka 时只换实现。
+
+*按设备分区*（V0.5-A，2026-12-10，`2026-12-10-conduit-v0.5a-device-partitioning-design.md`）
+- 三层映射：`slot = murmur3_x86_32(deviceKey UTF-8, seed 0)` 按无符号数 `mod 1024`（槽数写死为常量，不做配置，Java 与 `docs/script/bus/bus_slot.py` 共用测试向量）→ `stream = slot mod S`（S 为 2 的幂，1～1024）→ 规则运行时实例。没有 deviceKey 的条目写流 0。
+- 布局：Redis hash `conduit:bus:layout`（`epoch`、`streams`，切换中另有 `prevEpoch` / `prevStreams` / `switchedAt`）；流键 `conduit:stream:up:e{epoch}:{i}`；旧单流 `conduit:stream:up` 视为 epoch 0、S = 1。每条流 `MAXLEN ~ ceil(max-len / S)`，总保留量不变。
+- 初始化：首个 server 在键不存在时原子写入 `epoch=1, S=conduit.bus.initial-streams`（16）；旧单流存在或 `conduit:transport:members` 非空时同时写 `prevEpoch=0`（升级），否则视为全新安装。没有布局时 server 流水线只等待（避免 MKSTREAM 建出旧单流误判为升级），transport 写旧单流并每分钟一条 WARN。
+- 写入：`BusLayoutHolder` 每次调用取一次布局，批量发布与单条发布（发送报告）共用；transport 每 2 秒（分配器同一轮）读布局，读到新 epoch 时先切换、等按旧布局开始的调用全部返回，再把 instanceId 写入 `conduit:bus:layout:switched:{epoch}`（TTL 7 天）。epoch 只增不退，读到更旧的记 WARN 并忽略；读失败沿用上次的布局。失败重试按重试时刻的布局写。
+- 封口（`BusLayoutService`，server，每 2 秒）：全部存活 transport 都已登记切换且距 `switchedAt` 超过 `seal-grace`（30 秒）→ 写 `conduit:bus:layout:sealed:{prevEpoch}`。封口后仍写入旧流的迟到条目入库照常，规则运行时跳过并计 `late_epoch`。
+- 删除旧流：封口、入库消费组无待确认与未读、满 `prev-retention`（24 小时），且（prevEpoch ≥ 1、有存活运行时成员时）旧流全部已交接 → **先清 `prevEpoch` / `prevStreams`，再删旧流**，之后约 10 秒内补删按过期布局重建出来的空旧流（仍可能残留一个空键，无害）。
+- 扩容 `POST /api/v1/platform/bus/layout {"streams": 2S}`（平台管理员）：400 `INVALID_STREAM_COUNT`（不是当前 S 的 2 倍或 > 1024）、409 `LAYOUT_SWITCH_IN_PROGRESS`（有 prevEpoch）、409 `LAYOUT_NOT_READY`（还没有布局）、409 `RUNTIME_NOT_READY`（有存活运行时成员时任一当前流无持有者或积压比例 > 10 %；全部实例关了运行时则不检查）。不支持缩小 S。
+- 配置 `conduit.bus.*`：`initial-streams` 16、`max-len` 1000000（总量）、`seal-grace` 30s、`prev-retention` 24h；`conduit.bus.layout.*`（server）：`enabled` true（关闭只用于测试与模拟旧版）、`interval` 2s、`lag-interval` 10s（入库积压仪表 `conduit.pipeline.lag{stream}`）。
+- 升级顺序：**先 server，后 transport**；新旧 transport 可混跑（写不同的流）；回滚须先停 transport、等新流积压为 0（见部署包 `UPGRADING.md`）。
 
 *复制确认 `conduit.bus.replica-acks`*（2026-12-03，默认 0 = 不等待，独立与拆分部署不变；分布式部署设 1）
 - 大于 0 时，批量写入在同一 pipeline 末尾追加 `WAIT <n> <超时>`（`replica-ack-timeout`，默认 1 秒）；单条发布（含下行流 `conduit:stream:down`）也经 pipeline 专用连接发 XADD + WAIT，不占共享连接。
@@ -318,7 +330,7 @@
 
 *已知限制*
 - Broker 自身崩溃仍可能丢失已确认消息，见 `docs/durability-validation.md`。
-- 缩小 K、总线按 `hash(deviceKey)` 分区尚未实施，见 `docs/roadmap-saas.md` 第 2 节。
+- 缩小 K、缩小 S 尚未实施，见 `docs/roadmap-saas.md` 第 2 节。
 
 **transport 微批与会话监控**（10-28；实例内合批 11-19）
 
@@ -347,24 +359,26 @@
 
 *环境*
 - Testcontainers 临时环境，EMQX 使用内存持久会话，宿主机端口取 20000～29999 间的随机固定值，容器重启后端口不变。
-- 本地以 jar 启动 1 个 server 和 3 个 transport，初始 K = 16（与部署默认相同）；口令每次随机生成。
+- 本地以 jar 启动 2 个 server（都开规则运行时与副作用探针 `probe-effects`）和 3 个 transport，初始 K = 16（与部署默认相同）；口令每次随机生成，另建随机口令的平台管理员。
 
-*场景*（13 个）
+*场景*（16 个）
 - 设备连内部监听器被拒。
 - 故障：杀 server、杀任一 transport、杀全部 transport、重启 EMQX、可靠上报途中强杀 EMQX，各发 500 条。重启 EMQX 的两个场景使用带 `id` 的设备。
 - 扩缩容：负载下从 1 个实例扩到 3 个、从 3 个缩到 1 个、同时杀 2 个、把 K 从 16 调到 32。
 - 指令往返：对一台会回执的设备下发 20 条（服务超时 60 秒），第 6～10 条集中下发后立即强杀一个 transport。
 - 在线轮换（V0.4-B）：对一台会处理轮换的可靠上报设备发起轮换后强杀一个 transport，断言轮换 COMPLETED、设备确认的轮换 id 不重复、旧密钥被拒、新密钥可连、上报计数守恒。
 - OTA 升级（V0.4-C）：上传随机 3 MiB 固件包，对一台会处理升级的可靠上报设备发起升级，设备收到通知后立即强杀一个 transport，断言升级 SUCCEEDED、设备只收到这一个升级 id、下载内容的 SHA-256 等于包的值、设备上报新版本、上报计数守恒。server 设 `CONDUIT_OTA_DOWNLOAD_BASE_URL` 指向本地端口。
-- 断言：计数恰好、无死信、无待确认；最终全部身份都有存活实例持有，各实例持有数相差不超过 1。指令全部 SUCCEEDED，设备对每个 id 只执行一次。
+- 规则运行时（V0.5-A）：负载下强杀持有规则流较多的 server 再重启（约 31 秒接手）；负载下把 S 从 16 扩到 32（2 分钟内封口、32 条新流有持有者、16 条旧流全部交接，实测约 32～36 秒）；从旧单流升级（旧版 server 与 transport 写旧单流，换新版 server、逐个重启 transport，等旧单流封口）。三者都断言入库守恒、自检计数之和等于 InfluxDB 点数、副作用探针键无重复无遗漏。升级场景中新旧 transport 只混跑约 2 秒（没有暂不读布局的开关）；旧单流数据的「只入一次」按全部入库、无多余、无待确认、无死信判定。
+- 断言：计数恰好、无死信、全部上行流无待确认；最终全部身份都有存活实例持有，各实例持有数相差不超过 1。指令全部 SUCCEEDED，设备对每个 id 只执行一次。
 
 *运行*
-- 需设置 `E2E_DEV_HOST`。先执行 `mvn -B -DskipTests install`，再执行 `mvn -B verify -Pe2e -pl conduit-e2e`。
+- 需设置 `E2E_DEV_HOST`。先执行 `mvn -B -DskipTests install`，再执行 `mvn -B verify -Pe2e -pl conduit-e2e`。全量约 30 分钟（2026-12-10：16/16，1809 秒）。
 
 **服务端流水线吞吐**
 
 *消费者*
 - `PipelineWorker` 启动 `conduit.pipeline.workers` 条（默认 4）虚拟线程，每条是消费组中的一个消费者（`consumer-序号`）。
+- 一次 `XREADGROUP` 带当前与上一 epoch 的全部流键，每流 `COUNT = ceil(批大小 / 当前 S)`；每条流首次读或认领时补建消费组（`MKSTREAM`）；`XAUTOCLAIM` 逐流轮转；`Delivery` 带所在流，按流分组确认；死信记录加 `stream` 字段。
 - 下游都不依赖顺序：最新值按测点比较 ts，InfluxDB 按（序列, ts）幂等，在线状态有 `since` 守护。
 
 *批与 WAL*
@@ -443,6 +457,52 @@
 - 按物模型规则生成，满足上下限与小数位；日曲线按系统时区。
 - 光伏模型（含 eday / etotal / pv / solar / 辐照度等测点）：功率按日照曲线，夜间为 0，并累加成日发电量。
 - 有多个功率测点时取最大的一个，不求和。
+
+#### 规则运行时
+
+**规则运行时**（V0.5-A，`2026-12-10-conduit-v0.5a-device-partitioning-design.md`；包 `dev.conduit.server.rules.runtime`，规则与告警本身在 V0.5-B）
+
+*归属*
+- server 进程内的组件，`conduit.rules.runtime.enabled`（缺省 true）；关掉的实例不注册成员、不领流，入库与接口照常。
+- 成员表 `rule_runtime_member` 每 `heartbeat`（5 秒）心跳，超过 `member-ttl`（15 秒）视为下线；流租约 `rule_stream_lease`（`epoch`、`stream_index`、`owner`、`lease_token`、`lease_until`），每次认领 `lease_token + 1` 作为栅栏号。时间一律取 PostgreSQL `now()`；分配器另记本地截止时刻 = 认领 / 续期时刻 + `lease − max(heartbeat, lease/5)`，过了即当作已丢失。
+- 每 `poll`（2 秒）续期全部持有的租约，按与 transport 相同的配额（字典序位置、rendezvous 偏好，`common.lease.Shares`）抢占或让出；续期失败立即停止该流、丢弃内存状态、不写存档。
+- 参与分配：当前 epoch 的 S 条流；上一 epoch（≥ 1）未交接的流。**epoch 0（旧单流）不经规则处理**。
+
+*处理*
+- 每条持有的流一个虚拟线程，从存档位置之后用**不阻塞的 `XREAD`**（每批 `batch` 2000 条，读空休眠 200 毫秒）读取：阻塞读会长期占住共享 Redis 连接池（server 16 条），持有流多时饿死入库。每批读与每次存档前确认栅栏号仍被持有。
+- 解码复用入库的身份缓存、解码器与物模型缓存（来源 `RULES`，不计 `rejected_fields`），**不写死信**，跳过的计 `skipped{reason}`。
+- 状态按槽：`SlotState` = 槽内「设备 × 处理器 × 实例键」的状态、定时器队列与 `applied_id`；处理器接口 `KeyedProcessor`（`id`、`instanceKeys`、`onMessage`、`onTimer`、`configVersion`、`onConfigChanged`、`encode` / `decode`），配置版本变化时在该设备下一条消息前调用 `onConfigChanged`。时间以数据 ts 为准，ts 不大于已处理最大值的标 `outOfOrder`；定时器 `fireAt` 必须由事件数据算出。V0.5-B 上线前允许改接口与存档格式。
+- 处理器 `onMessage` 抛异常只跳过这一条（`skipped{PROCESSOR_ERROR}`），`onTimer` 抛异常只跳过这个定时器。
+
+*存档与副作用*
+- 每 `checkpoint-interval`（5 秒）或 `checkpoint-messages`（5 万条）一个事务：锁租约行校验 `owner` 与 `lease_token` → upsert 有变化的槽到 `rule_slot_state`（条件 `epoch <= 本流 epoch`）→ upsert `rule_stream_checkpoint`（`resume_id` = 各槽 `applied_id` 最小值）。恢复时从 `resume_id` 之后读，每条只应用到 `applied_id` 更小的槽。
+- 副作用经 `Effects` 在独立事务中立即写库，同样先校验租约；**第一条写入必须是以 effectKey 唯一的那一行**，cause 链上任何位置出现 `DuplicateKeyException` 即视为已做过（重放去重 = 效果恰好一次）。副作用写库失败不跳过：该流从上次存档重放。
+- 截断：`resume_id` 早于流首条目时记 ERROR 与 `gap`，从最早条目继续。
+
+*换主与交接*
+- 换主：新持有者读存档与槽状态、恢复定时器，从 `resume_id` 之后继续，上一持有者存档后处理过的消息重放一次。
+- S 翻倍（epoch e → e+1）：旧流持有者在封口后读到封口时刻的流尾，最后存档并在同一事务把本流全部槽（含空槽）改为 epoch e+1、`applied_id = 0-0`，置 `handed_over`、释放租约；新流持有者每 `poll` 检查本流全部槽都到 e+1 后才从 `0` 开读（`handoff.waiting` 计数），不缓存消息。被重新领到的已交接旧流立即释放。
+
+*积压、告警与界面*
+- 积压按时间：`lagMs` = 流尾 id 毫秒 − 已应用位置毫秒，`windowMs` = Redis 当前毫秒 − 流首 id 毫秒，比例 = 两者之比（等价于占 MAXLEN 的比例）。
+- 指标前缀 `conduit.rules.runtime.`：`streams.held`、`lag{stream}`、`lag.ratio{stream}`、`checkpoint.age{stream}`、`checkpoint.duration`、`state.bytes`、`gap`、`late_epoch`、`skipped{reason}`、`handoff.waiting`。健康组件 `rulesRuntime` 恒为 UP（规则出问题不摘入库实例）。
+- 告警（每 10 秒检查本实例持有的流，同类 WARN 每 10 分钟最多一条）：积压比例 ≥ 50 %、存档超过 60 秒未成功、`gap` / `late_epoch` 增加。
+- 接口（平台管理员）：`GET /api/v1/platform/rules-runtime`（布局、流、实例，只读数据库与 Redis 布局）、`POST /api/v1/platform/bus/layout`（扩容，错误码见「消息总线」）、`GET /api/v1/platform/rules-runtime/devices/{deviceKey}/counter`（自检计数；没有数据 404，本实例关了运行时 503 `RUNTIME_DISABLED`）。
+- 界面「系统管理 → 规则运行时」（`/platform/rules-runtime`）：布局卡（epoch、S、无切换 / 进行中 / 已封口与旧流最早删除时间）与「扩容」（确认框写明实例上限变化与切换期间规则延迟约 30～60 秒；切换中隐藏）、流表格（每页 20 条，积压显示秒与比例，≥ 50 % 警示色）、实例表格、设备自检查询；可见时每 5 秒轮询。
+
+*内置处理器*
+- `builtin.device-counter`（总是注册）：按设备累计消息条数、按（设备，ts）去重的属性条数、最大 ts、上下线次数与未去重原始条数；**计数只存在存档里**，查询按槽读存档解码，最多落后一个存档间隔。去重窗口为数据时间 10 分钟（最多 4096 个 ts），晚到 10 分钟以上的重复会再计一次。
+- `builtin.effect-probe`（`conduit.rules.runtime.probe-effects=true` 才注册，缺省关）：每台设备每 100 条去重属性消息写一行 `rule_runtime_probe_effect`（确定性键），只给 e2e 验收副作用去重用。
+
+*配置* `conduit.rules.runtime.*`：`enabled` true、`poll` 2s、`heartbeat` 5s、`member-ttl` 15s、`lease` 30s、`batch` 2000、`checkpoint-interval` 5s、`checkpoint-messages` 50000、`probe-effects` false；数值非正或不满足 `heartbeat < member-ttl < lease` 启动失败。
+
+*部署与演示*
+- Flyway V21：运行时 5 张平台级表与 `telemetry_replay_job.cursors`。无需新演示数据：模拟器的上报即可看到 16 条流被持有、积压接近 0、自检计数增长；扩容到 32 约 1 分钟内封口；停一个 server 约 30 秒内其流转移。
+- 观测：redis-exporter `--check-streams=conduit:stream:up:*` 另加单独检查旧单流与死信流；Grafana「Redis 总线」按全部流求和并有按流展开的面板；`deploy/distributed/check.py` 汇总全部流并显示封口状态；`ladder.py` 按正则求和。
+
+*已知限制*
+- 规则运行时与入库各解码一次；单槽过热无法再分；跨设备关联规则需另一层分区；切换期间规则延迟约 1 分钟；S 只增不减。
+- 拆分部署压测（入库 TPS / p99 对比基线、存档写库量）待执行。
 
 #### 设备控制
 
@@ -869,7 +929,7 @@
 
 当前路线见 `docs/roadmap-saas.md`：V0.3 SaaS 基座与安全边界 → V0.4 设备生命周期与控制 → V0.5 规则引擎与告警 → V0.6 资产与仪表盘 → V0.7 开放平台 → V0.8 云原生与高可用 → V0.9 商业化 → V1.0 SaaS GA。
 
-V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog.md`。
+V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）。V0.5 拆为 V0.5-A 按设备分区与规则运行时（2026-12-10 已实施，压测待执行）与 V0.5-B 规则与告警。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog.md`。
 
 ### 1.4 SaaS 升级约束（规划）
 
@@ -976,6 +1036,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-04 V0.4-C：OTA 固件升级。固件包按 1 MiB 分块存 PostgreSQL（不存 server 本地卷，分布式三台 server 都能下载，单包 ≤ 64 MiB，对象存储留到 V0.8）；升级通知经下行流 OTA 条目发 `down/ota`，带一次性令牌（只存哈希、放 `Authorization` 头，不进 URL），设备经 web 入口 HTTP 下载（Range 续传、同步写响应）；进度与版本走 `up/ota`，以 `inform` 的版本等于目标版本判成功，`inform` 按批按租户每批两条语句；不比较版本大小，已是目标版本单台 409、批量跳过；取消不撤回设备上已开始的安装；2 分钟无响应 TIMED_OUT(`NO_ACK`)，单台结果未知可被之后的目标版本改写为成功，批量 FAILED(`NO_ACK`) 不改写；平台只转发签名不验签；A3 第四种类型 `UPGRADE_FIRMWARE`，包删除暂停 `PACKAGE_DELETED`；`callAsSystemQuietly` 使用者增至五处（`ota-sweep`），下载为 `callAsSystem("ota-download")` 每请求一行 INFO；multipart 上限 65MB / 66MB、nginx 固件路径 70m；不新增权限点；V18 只含表结构、演示数据在 V19；e2e 增至 13 个场景；先升级 transport 再升级 server（`2026-12-04-conduit-v0.4c-ota-design.md`、`docs/test-reports/2026-12-04-v0.4c-ota.md`）。
 - 2026-12-07：固件包上传改为「选中即上传」：选中文件即传到服务端暂存（`STAGED` 包，按块写入），文件行显示进度；「保存」只提交版本等元数据、把暂存行改为正式包，不复制内容；暂存对业务查询不可见，24 小时未保存由 OTA 清扫删除（`staging-ttl`）；一次性 multipart 上传保留；V20 只含表结构。原因：所有者实测时以为选完文件就在上传，界面不动被认为卡住（`2026-12-07-conduit-ota-staged-upload-design.md`、`docs/test-reports/2026-12-04-v0.4c-ota.md` 第 5 节）。
 - 2026-12-04 V0.4-C 终审修复：部署包的下载地址不再兜底（未设置即 503 `OTA_NOT_CONFIGURED`），批量升级在创建 / 预览时就 503；`inform` 只改写设备最新一次升级的 TIMED_OUT；下载另要求租户 ACTIVE，写出中途的任何意外错误中断连接；因 `PACKAGE_DELETED` 暂停的任务「继续」409 `PACKAGE_DELETED`；明确下行流条目含明文令牌（spec 第 14 节、测试报告「终审修复」一节）。
+- 2026-12-10 V0.5-A：按设备分区与规则运行时。上行总线按设备 → 1024 个固定槽（murmur3）→ S 条带 epoch 的流（起步 16，布局存 Redis，只能翻倍），transport 每 2 秒刷新布局并登记切换，server 判封口（全部存活 transport 已切换 + 30 秒）、先清 prev 再删旧流（入库确认完毕后保留 24 小时）；入库读全部流、语义不变；server 内规则运行时用 PostgreSQL 流租约（栅栏号、数据库时钟）独占各流，非阻塞 XREAD，按槽状态每 5 秒带栅栏存档、换主重放、副作用以唯一键去重，S 翻倍时逐槽交接；积压按时间度量，有运行时成员时积压 > 10 % 拒绝扩容；平台接口与「系统管理 → 规则运行时」页；Flyway V21；e2e 增至 2 个 server、16 个场景；升级先 server 后 transport（`2026-12-10-conduit-v0.5a-device-partitioning-design.md`、`docs/test-reports/2026-12-10-v0.5a-device-partitioning.md`）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

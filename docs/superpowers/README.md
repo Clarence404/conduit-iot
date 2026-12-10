@@ -74,4 +74,4 @@
 
 | 日期 | 主题 | 设计 | 计划 | 状态 | 测试报告 |
 |---|---|---|---|---|---|
-| 12-10 | V0.5-A 按设备分区与规则运行时 | [设计](specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md) | [计划](plans/2026-12-10-conduit-v0.5a-device-partitioning.md) | 设计已批准，待实施 | — |
+| 12-10 | V0.5-A 按设备分区与规则运行时 | [设计](specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md) | [计划](plans/2026-12-10-conduit-v0.5a-device-partitioning.md) | 已实施（2026-12-10），压测待执行 | [v0.5a-device-partitioning](../test-reports/2026-12-10-v0.5a-device-partitioning.md) |

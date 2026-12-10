@@ -29,7 +29,9 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 `conduit-server` 只有一个进程，但有两个入口：
 
 - **① 鉴权回调（控制面）**：设备建立 MQTT 连接时，EMQX 同步调用它，拿到 allow / deny 才放行。频率低，每次连接一次。server 不可用时新设备连不上，已连接的设备不受影响。
-- **② 数据流水线（数据面）**：设备每条上报都先经 transport 写入 Redis Streams，server 以消费组身份异步拉取、处理、入库后再确认。server 重启期间消息在 Redis 中排队，恢复后继续处理，不丢数据。
+- **② 数据流水线（数据面）**：设备每条上报都先经 transport 写入 Redis Streams（按设备分成 S 条上行流，见下文「按设备分区与规则运行时」），server 以消费组身份异步拉取全部上行流、处理、入库后再确认。server 重启期间消息在 Redis 中排队，恢复后继续处理，不丢数据。
+
+另有一个后台组件 **③ 规则运行时**（V0.5-A），作为旁路读同一份上行数据，不在入库路径上。
 
 设备数据从不直连 server，所以 server 重启或变慢不会堵住 EMQX；新增协议也只需在 transport 侧加适配器。完整接入流程见[设备接入指南](docs/device-integration.md)。
 
@@ -42,6 +44,14 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 **在线轮换密钥（V0.4-B）**：发起时在设备行写入待生效密钥（只存哈希）与 PENDING 轮换记录，提交后先清身份缓存，再把用「当前密钥哈希」派生的密钥以 AES-256-GCM 加密的新密钥写入同一下行流（条目种类 CREDENTIAL）；transport 发布到 `down/credential` 后直接 ack。设备保存后经 `up/credential` 确认（沿上行链路回到流水线），再用新密钥重连；鉴权回调第一次看到待生效密钥匹配时锁库复核、提升为当前密钥，旧密钥随之失效。未确认（2 分钟）或有效期内未重连的由清扫记为过期。Redis 的身份缓存（`conduit:auth:v2:`）只存密钥的校验值，只拿到 Redis 解不开下发的密文。在线轮换不能用于已泄露的密钥，怀疑泄露请用「重置密钥」。批量导入走 `POST /api/v1/device-imports`（先预览后整批创建）；退役设备拒绝接入、不参与批量任务，删除后 Key 永不复用。升级时先 transport 后 server；全部 server 升级完成并再等约 5 分钟（身份缓存 TTL）后才发起轮换；回滚到 V16 之前须先取消进行中的轮换或执行清理 SQL，且回滚窗口内不要在旧版上操作已退役设备（详见 spec 第 12 节）。
 
 **OTA 固件升级（V0.4-C）**：固件包（≤ 64 MiB，版本号、SHA-256、可选厂商签名）存 PostgreSQL，产品内版本唯一。发起升级时插入升级记录（NOTIFIED）并生成一次性下载令牌（只存哈希），提交后把升级通知写入同一下行流（条目种类 OTA）；transport 发布到 `down/ota` 后直接 ack，不写发送报告。设备经 web 入口（`CONDUIT_OTA_DOWNLOAD_BASE_URL`）以 `GET /api/v1/ota/download/{id}` + `Authorization: Bearer <令牌>` 下载，支持单段 `Range` 续传；令牌在升级结束、取消、被取代或过期时失效（一律 404）。设备按步骤把进度发到 `up/ota`，重启后以 `inform` 上报当前版本，沿上行链路回到流水线：版本等于目标版本即成功，2 分钟内没有响应或有效期内没有结果记为结果未知（之后上报目标版本仍改写为成功，仅限该设备最新一次升级）。平台不比较版本大小、不验签、不撤回已开始的安装。批量升级是批量任务的第四种类型 `UPGRADE_FIRMWARE`，已是目标版本的设备跳过、固件包被删除时任务暂停且不能继续（须取消后用新包重建）。`CONDUIT_OTA_DOWNLOAD_BASE_URL` 未设置时单台与批量升级都返回 503（部署包不兜底）。升级时先 transport 后 server（详见 spec 第 12 节）。
+
+**按设备分区与规则运行时（V0.5-A）**：上行总线按设备分区。设备按 `murmur3(deviceKey) mod 1024` 落到固定的 1024 个槽之一（永不改变），槽再按 `槽 mod S` 落到 S 条上行流 `conduit:stream:up:e{epoch}:{i}`（S 起步 16，取 2 的幂）。布局存在 Redis `conduit:bus:layout`（`epoch`、`streams`，切换中另有上一布局）。transport 同一批按流分组、在一个 pipeline 中写入，每 2 秒刷新一次布局；入库流水线读当前与上一 epoch 的全部流，处理逻辑与 ack 语义不变；全部流的 `MAXLEN` 合计仍为 100 万条。规则运行时在每个 server 进程内（`CONDUIT_RULES_RUNTIME_ENABLED`，缺省开启）：
+- 按 PostgreSQL 中的流租约（带栅栏号，时间取数据库 `now()`）把流分给存活的 server，每条流只由一个实例不经消费组顺序读取；
+- 按槽保存「设备 × 处理器 × 实例」的状态，每 5 秒或 5 万条带租约栅栏存档到 PostgreSQL；换主后从存档恢复并重放，副作用以确定性键去重；
+- 平台管理员在「系统管理 → 规则运行时」把 S 翻倍（`POST /api/v1/platform/bus/layout`）。新布局立即生效；全部存活 transport 切换且满 30 秒后旧流封口，旧流读完后逐槽交接给新流，入库确认完毕并再保留 24 小时后删除。切换期间规则延迟约 30～60 秒，入库不受影响。
+- 本步只有内置自检处理器（按设备去重计数，可在平台页按 deviceKey 查询），用于验收与演示；规则与告警在 V0.5-B。
+
+升级时**先升级 server，再升级 transport**（与 V0.4 各版本相反），新旧 transport 可以混跑。步骤与回滚见各部署包的 `UPGRADING.md`，设计见 [spec](docs/superpowers/specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md)。
 
 ### transport 身份池多活、共享订阅与内存持久会话
 
@@ -67,7 +77,8 @@ conduit/
 ├── pom.xml                          Maven 父工程（JDK 21，Spring Boot 3.5），聚合下列 conduit-* Java 模块
 ├── conduit-common/                  dev.conduit.common
 │   ├── message/                     RawMessage：协议无关的统一消息，及其与 Stream 字段的编解码
-│   ├── bus/                         MessageBus 接口和 Redis Streams 实现（投递、消费组、认领、死信）
+│   ├── bus/                         MessageBus 接口和 Redis Streams 实现（按设备分流写入、多流读取、消费组、认领、死信）；槽哈希 BusSlots、总线布局与持有者
+│   ├── lease/  redis/               租约配额计算（transport 身份池与规则运行时共用）；Lua 脚本加载
 │   └── command/                     下行流 DownlinkBus 与 Redis 实现（指令 / 影子 / 凭据三种条目）、发送报告消息
 ├── conduit-transport/               dev.conduit.transport（端口 8081）
 │   ├── adapter/                     ProtocolAdapter 接口；新增协议就是新增一个实现
@@ -85,7 +96,10 @@ conduit/
 │   ├── product/  device/            产品、设备的增删改查和接口；device/imports 为 CSV 批量导入；退役与 Key 保留表
 │   ├── credential/                  在线轮换密钥：发起 / 取消 / 查询接口、加密下发、确认处理、鉴权提升协作、过期清扫
 │   ├── mqttauth/                    EMQX 鉴权回调
-│   ├── pipeline/                    数据流水线：消费总线、按物模型逐测点校验、重试、死信
+│   ├── pipeline/                    数据流水线：消费总线（全部上行流）、按物模型逐测点校验、重试、死信
+│   ├── bus/                         总线布局服务：初始化、封口、删除旧流、入库积压仪表
+│   ├── rules/runtime/               规则运行时：流租约分配、逐流读取与按槽状态、存档与交接、内置自检处理器、平台接口（/api/v1/platform/rules-runtime）
+│   ├── replay/                      遥测重放任务（PostgreSQL 存任务，按流推进断点）
 │   │   └── codec/                   可插拔解码器（标准 JSON、扁平 JSON）
 │   ├── thingmodel/                  物模型：属性增删改查、导入导出、按产品缓存；服务定义增删改查
 │   ├── command/                     设备指令：下发接口、参数校验、状态改写、回执解析、超时清扫
@@ -98,7 +112,7 @@ conduit/
 │   ├── security/  bootstrap/        密钥生成与哈希；启动时创建默认租户、租户管理员与平台管理员
 │   └── config/  web/                框架配置；统一错误响应、分页
 ├── conduit-simulator/               dev.conduit.simulator：演示产品 + 各租户的物模型产品，按周期上报，响应平台指令、设备影子、在线轮换密钥与 OTA 升级（真实下载、校验、断点续传、新版本重连），演示间歇在线
-├── conduit-e2e/                     端到端测试（-Pe2e 时才参与构建）：临时环境中 3 个 transport 的 13 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级）
+├── conduit-e2e/                     端到端测试（-Pe2e 时才参与构建）：临时环境中 2 个 server、3 个 transport 的 16 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、规则运行时换主 / 扩容 / 升级）
 ├── conduit-ui/                      Vue 3 + TypeScript + Element Plus（独立 npm 工程）
 │   └── src/  api/  stores/  router/  layouts/  views/  components/  composables/  utils/  styles/
 ├── deploy/
@@ -425,7 +439,7 @@ cd conduit-ui && npm install && npm test && npm run dev
 
 ## 端到端测试：故障场景不丢数据
 
-`conduit-e2e`（`-Pe2e` 时才参与构建）在完全独立的临时环境中验证故障与 transport 扩缩容下数据不丢。Testcontainers 在 Docker 宿主机上起 PostgreSQL 16.8、Redis 7.4.2、InfluxDB 3.12.0-core，以及 EMQX 5.10.5（端口随机，与 `conduit` 开发环境互不影响）；测试机本地以 jar 启动 1 个 server 与 3 个 transport，3 个 transport 按身份池多活同时工作（初始 K = 16，与部署默认一致）。场景 1～9 新建产品「e2e 场景 N 电表」与 10 台设备，每台发送 50 条（场景 6 为 200 条），发送中途注入故障；场景 10 验证设备指令：
+`conduit-e2e`（`-Pe2e` 时才参与构建）在完全独立的临时环境中验证故障与 transport 扩缩容下数据不丢。Testcontainers 在 Docker 宿主机上起 PostgreSQL 16.8、Redis 7.4.2、InfluxDB 3.12.0-core，以及 EMQX 5.10.5（端口随机，与 `conduit` 开发环境互不影响）；测试机本地以 jar 启动 2 个 server（都开规则运行时与副作用探针）与 3 个 transport，3 个 transport 按身份池多活同时工作（初始 K = 16，与部署默认一致）。场景 1～9 新建产品「e2e 场景 N 电表」与 10 台设备，每台发送 50 条（场景 6 为 200 条），发送中途注入故障；场景 10 验证设备指令：
 
 | 场景 | 故障 | 验证的机制 |
 |---|---|---|
@@ -440,8 +454,11 @@ cd conduit-ui && npm install && npm test && npm run dev
 | 8 | 同时强制结束 2 个 transport | 剩下的实例接手全部身份 |
 | 9 | 负载下把 K 从 16 调到 32 | 各实例抢占新身份，新会话自动加入共享组 |
 | 10 | 对 1 台会回执的设备下发 20 条指令（服务超时 60 秒），第 6～10 条集中下发后立即强制结束一个 transport | 未确认的下行条目空闲 30 秒后被其他实例认领重发，设备按 `id` 去重 |
+| 14 | 负载下强制结束持有规则流较多的 server，再重启 | 流租约过期后另一个 server 接手全部流；自检计数之和等于入库点数，副作用探针无重复、无遗漏 |
+| 15 | 负载下把上行流数 S 从 16 扩到 32 | 2 分钟内封口、32 条新流都有持有者、16 条旧流全部交接；入库与自检计数守恒 |
+| 16 | 从旧单流升级：旧版 server 与 transport 写旧单流，换新版 server 后逐个重启 transport | 布局以 prevEpoch 0 初始化，旧单流封口，旧数据恰好入库一次；之后的数据自检计数守恒 |
 
-场景 1～9 断言 InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 `conduit-server` 没有待确认消息，最后全部身份都有存活实例持有、各实例持有数相差不超过 1；场景 10 断言 20 条指令全部 SUCCEEDED、设备对每个 `id` 只执行一次，结束时重启被结束的 transport；结束时删除所建产品与设备。口令与 token 每次运行随机生成。
+场景 1～9 断言 InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 `conduit-server` 在全部上行流上都没有待确认消息，最后全部身份都有存活实例持有、各实例持有数相差不超过 1；场景 10 断言 20 条指令全部 SUCCEEDED、设备对每个 `id` 只执行一次，结束时重启被结束的 transport；结束时删除所建产品与设备。口令与 token 每次运行随机生成。
 
 ```bash
 mvn -B -DskipTests install                                    # 先打包 server / transport jar 并安装模拟器
@@ -450,11 +467,11 @@ E2E_DEV_HOST=<dev-host> mvn -B verify -Pe2e -pl conduit-e2e
 
 - `E2E_DEV_HOST`（必填）：Docker 宿主机访问测试机的地址。EMQX 的鉴权回调打到测试机上本地运行的 server，未设置时测试直接失败并说明原因；测试机防火墙需允许该 JDK 的 java 接受入站连接。
 - 其余沿用 `DOCKER_HOST` / `TESTCONTAINERS_HOST_OVERRIDE`。
-- 耗时约 6～10 分钟，不进默认构建。进程日志在 `conduit-e2e/target/e2e-logs/<时间>/`（`server`、`transport-a`、`transport-b` 各一个目录），失败时先看这里。
+- 全量约 30 分钟（2026-12-10 实测 16 个场景 1809 秒），不进默认构建。进程日志在 `conduit-e2e/target/e2e-logs/<时间>/`（每个 server 与 transport 各一个目录），失败时先看这里。
 
 ## 运维：InfluxDB 断电后恢复
 
-InfluxDB 3 Core 的写入响应不代表数据已落盘（`object_store` 的本地文件实现没有 `sync_all`），所以非正常断电会丢掉内核回写窗口内（Linux 默认约 30 秒）的时序数据。这些数据并没有真正消失：上行报文仍留在 Redis 流 `conduit:stream:up` 中，直到被 `MAXLEN` 裁剪。该流约保留 `MAXLEN` 条（默认 100 万条），可回溯的时长是有限的，并随流量变化：按当前演示负载约 16 小时，流量更大则更短，不是固定的小时数。超出保留范围的数据无法通过重放找回，所以断电后应尽快恢复。
+InfluxDB 3 Core 的写入响应不代表数据已落盘（`object_store` 的本地文件实现没有 `sync_all`），所以非正常断电会丢掉内核回写窗口内（Linux 默认约 30 秒）的时序数据。这些数据并没有真正消失：上行报文仍留在 Redis 上行流（`conduit:stream:up:e{epoch}:{i}`，按设备分成 S 条）中，直到被 `MAXLEN` 裁剪。全部上行流合计约保留 `MAXLEN` 条（默认 100 万条，每条流约 `MAXLEN ÷ S`），可回溯的时长是有限的，并随流量变化：按当前演示负载约 16 小时，流量更大则更短，不是固定的小时数。超出保留范围的数据无法通过重放找回，所以断电后应尽快恢复。
 
 重放只能找回仍在总线里的数据，不能让 InfluxDB 的写入变得持久。
 
@@ -467,7 +484,7 @@ InfluxDB 3 Core 的写入响应不代表数据已落盘（`object_store` 的本�
 
 重放是幂等的：同设备同时间戳的数据点会被覆盖为相同值，最新值按时间戳比较、旧值不会盖掉新值。重放不更新在线状态，也不重复写死信，因此不会影响首页的在线数与死信统计；重放中被物模型拒绝的测点只计入 `conduit.pipeline.rejected_fields` 指标，并带 `source=replay` 标签（实时上报为 `source=live`），与实时上报的拒绝区分开；加上该标签会把原有的 `conduit.pipeline.rejected_fields` 序列一分为二，实时看板请固定 `source="live"`。不确定丢了哪一段时，直接重放最近一段即可，重复重放无害。
 
-接口为 `POST` / `GET` / `DELETE` `/api/v1/platform/telemetry/replay`，仅平台管理员可用，同一时刻只允许一个任务（已有任务运行中再次提交返回 409）。任务存在 PostgreSQL 表 `telemetry_replay_job` 中，任意 server 实例都能提交、查询、取消；某个 server 每 2 秒认领一次待执行的任务，执行者宕机或重启后，租约（30 秒）过期即由其他实例或重启后的自己从断点继续。提交后最多约 2 秒开始执行。
+接口为 `POST` / `GET` / `DELETE` `/api/v1/platform/telemetry/replay`，仅平台管理员可用，同一时刻只允许一个任务（已有任务运行中再次提交返回 409）。任务存在 PostgreSQL 表 `telemetry_replay_job` 中，任意 server 实例都能提交、查询、取消；某个 server 每 2 秒认领一次待执行的任务，执行者宕机或重启后，租约（30 秒）过期即由其他实例或重启后的自己从断点继续。提交后最多约 2 秒开始执行。上行按设备分成多条流后，重放对窗口覆盖到的每个布局（epoch）的每条流分别 `XRANGE` 并各自记断点（`telemetry_replay_job.cursors`）；已删除的旧流读不到，与超过 `MAXLEN` 被裁剪同一性质。
 
 ## 已知限制
 

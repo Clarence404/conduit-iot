@@ -129,9 +129,9 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 4. 哨兵认定的 Redis 主库、从库数与健康度、已知哨兵数；
 5. `conduit:transport:id:*` 身份租约按持有实例统计，对照身份池大小 K；
 6. HAProxy 各后端 UP / DOWN 与当前连接数；
-7. 上行流 `conduit:stream:up` 长度，以及消费组 `conduit-server` 的 pending 与 lag。
+7. 上行总线布局（epoch、流数 S、切换与封口状态），全部上行流（`conduit:stream:up:e{epoch}:{i}`，切换中含上一 epoch 的流或升级前的旧单流 `conduit:stream:up`）的长度合计与消费组 `conduit-server` 的 pending / lag 合计，并列出积压最多的几条流。
 
-某一项取不到（容器没起、命令失败）时会打印原因并继续；有取不到的项或发现异常时退出码为 1。**本节点挂了时，请到另一台上运行**。`python check.py --self-test` 只跑解析函数自检（含 EMQX 真实输出样例），不访问 Docker。
+某一项取不到（容器没起、命令失败）时会打印原因并继续；有取不到的项或发现异常时退出码为 1。**本节点挂了时，请到另一台上运行**。`python check.py --self-test` 只跑解析函数自检（含 EMQX 真实输出样例与上行流批量输出），不访问 Docker。
 
 ## 5. 演练
 
@@ -193,7 +193,7 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 
 **可用性边界**
 - 多数派：etcd、哨兵、EMQX 都要过半数存活才能选主，挂一台仍可用，**挂两台不保证可用**（三节点的上限）。
-- InfluxDB 只在节点 1，没有高可用。节点 1 失效期间入库暂停、数据积压在 Redis 上行流，恢复后补写；超出 `MAXLEN` 的部分被截断。
+- InfluxDB 只在节点 1，没有高可用。节点 1 失效期间入库暂停、数据积压在 Redis 各上行流，恢复后补写；超出 `MAXLEN` 的部分被截断。
 - 所有设备流量都经 VIP 所在那台的 HAProxy。TCP 转发开销小，试用足够；需要更高吞吐时，设备改为配置三个 EMQX 地址（或 DNS 轮询）。
 - 经 HAProxy 的设备连接，EMQX 看到的客户端地址是 HAProxy 所在节点的地址，在线状态里的 `clientIp` 也是它（没有启用 PROXY protocol，因为吞吐对比要求设备能直连 EMQX 监听器）。
 - 设备 keepalive 必须小于 10 分钟：HAProxy MQTT 空闲上限 15 分钟。
@@ -204,6 +204,13 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 - **先升级 transport，再升级 server**：滚动期间旧 transport 对不认识的 OTA 下行条目记 ERROR 后 ack 跳过，旧 server 把 `up/ota` 按 `MALFORMED_ENVELOPE` 进死信，只影响升级窗口内发起的升级（2 分钟后记为结果未知，重新发起即可）。全部 server 升级完成之前不要发起升级或创建批量升级任务。
 - 回滚到 V18 之前的 server：先取消全部进行中的升级；一旦创建过批量升级任务（`UPGRADE_FIRMWARE`）不得回滚（旧版不认识该类型）。
 - 下载经 VIP 所在节点的 HAProxy 转发；大量设备同时下载大固件的带宽未测。
+
+**按设备分区与规则运行时（V0.5-A）**
+- 上行总线按设备分成 S 条流 `conduit:stream:up:e{epoch}:{i}`（起步 16，可在「系统管理 → 规则运行时」翻倍扩容）；三台 server 都运行规则运行时，按 PostgreSQL 中的流租约分摊各流，某台失效后约 30 秒内由其他 server 接手。Redis `maxmemory` 无需调整：全部流的 `MAXLEN` 合计仍为 100 万条。
+- **升级顺序：先三台 server，再三台 transport**（与 V0.4 各版本相反）。逐台执行 `docker compose up -d --build --no-deps conduit-server`，三台都健康后再逐台 `docker compose up -d --build --no-deps conduit-transport`，最后 `docker compose [--profile node1] up -d --build`。新 server 执行 Flyway V21，因旧单流存在而把布局初始化为 `epoch=1, S=16, prevEpoch=0`，入库同时读旧单流与新流；旧 transport 继续写旧单流，新 transport 每 2 秒读布局、改写新流，新旧可以混跑。全部存活 transport 都切换且满 30 秒后旧单流封口，入库确认完毕再过 24 小时自动删除（`check.py` 第 7 项可看封口状态）。
+- 先升级了 transport 也不丢数据：没有布局时它继续写旧单流（每分钟一条 WARN）。
+- **回滚**（只能在旧单流尚未删除时）：停三台 transport → 等全部上行流的入库积压为 0（`check.py` 第 7 项 pending、lag 合计为 0）→ 回滚三台 server → 回滚 transport → 在 Redis 主库删除 `conduit:bus:layout*`（布局与切换 / 封口记录）。之后再次升级前清空 V21 的规则运行时表（`rule_runtime_member`、`rule_stream_lease`、`rule_stream_checkpoint`、`rule_slot_state`、`rule_runtime_probe_effect`）与残留的新流，否则运行时会从过期存档续读、可能报一次 `gap`。完整说明见 `deploy/standalone/UPGRADING.md`「升级到按设备分区」与 spec 第 9 节。
+- 观测：redis-exporter 改为按模式检查 `conduit:stream:up:*`（另单独检查旧单流与死信流），Grafana「Redis 总线」面板按全部流求和并可按流展开。
 
 **EMQX**
 - 开源版的内存持久会话**不跨节点复制**。失效节点上的 transport 会话及其排队消息丢失：带 `id` 的设备收不到回执会重发，不丢；不带 `id` 的设备丢这一小段。

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 880" role="img" aria-labelledby="title desc">
   <title id="title">Conduit 分布式部署（三节点）</title>
-  <desc id="desc">三台主机运行同一份编排。设备与浏览器经 keepalived 持有的虚拟 IP 访问 HAProxy，HAProxy 把 MQTT 分发到三个 EMQX 节点、把 Web 与 API 分发到三个 web 与 server。三个 EMQX 组成集群；每台的 transport 连本机 EMQX 的内部监听器，共同分摊 16 个身份，写 Redis 上行流时等待至少一个从库确认。Redis 一主两从、三个哨兵；PostgreSQL 由 Patroni 与 etcd 管理，一主两从同步复制。三个 server 以消费组处理上行流，经 JDBC 多主机地址连当前主库，写入只在节点 1 运行的 InfluxDB（单点，不做高可用）。节点 1 另运行 Mailpit、模拟器与观测栈。该部署形态已实现，尚未做三机部署与故障演练。</desc>
+  <desc id="desc">三台主机运行同一份编排。设备与浏览器经 keepalived 持有的虚拟 IP 访问 HAProxy，HAProxy 把 MQTT 分发到三个 EMQX 节点、把 Web 与 API 分发到三个 web 与 server。三个 EMQX 组成集群；每台的 transport 连本机 EMQX 的内部监听器，共同分摊 16 个身份，写 Redis 上行流（按设备分成 S 条）时等待至少一个从库确认。Redis 一主两从、三个哨兵；PostgreSQL 由 Patroni 与 etcd 管理，一主两从同步复制。三个 server 以消费组处理全部上行流，并以 PostgreSQL 中的流租约分摊规则运行时的各条流，经 JDBC 多主机地址连当前主库，写入只在节点 1 运行的 InfluxDB（单点，不做高可用）。节点 1 另运行 Mailpit、模拟器与观测栈。该部署形态已实现，尚未做三机部署与故障演练。</desc>
   <style>
     :root {
       --fg:#1a1a2e; --muted:#6b7280; --bg:#f8f9fc; --card:#ffffff; --border:#e2e8f0;

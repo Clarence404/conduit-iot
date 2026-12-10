@@ -98,6 +98,12 @@ export const ROUTE_META = {
     scope: 'platform',
     breadcrumb: [{ label: '系统管理' }, { label: '数据重放' }],
   },
+  'rules-runtime': {
+    title: '规则运行时',
+    menu: '/rules-runtime',
+    scope: 'platform',
+    breadcrumb: [{ label: '系统管理' }, { label: '规则运行时' }],
+  },
   users: {
     title: '用户',
     menu: '/users',

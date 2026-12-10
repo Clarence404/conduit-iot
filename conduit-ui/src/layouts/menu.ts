@@ -41,6 +41,7 @@ export function menuGroupsFor(p: Permissions, canReadBatch = false): MenuGroup[]
         items: [
           { path: '/tenants', label: '租户', icon: OfficeBuilding },
           { path: '/telemetry-replay', label: '数据重放', icon: RefreshRight },
+          { path: '/rules-runtime', label: '规则运行时', icon: Cpu },
         ],
       },
     ]

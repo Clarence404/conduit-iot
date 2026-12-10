@@ -53,6 +53,7 @@ export function createTestRouter(): Router {
         component: Empty,
         meta: ROUTE_META['telemetry-replay'],
       },
+      { path: '/rules-runtime', name: 'rules-runtime', component: Empty, meta: ROUTE_META['rules-runtime'] },
       { path: '/users', name: 'users', component: Empty, meta: ROUTE_META.users },
       { path: '/:pathMatch(.*)*', name: 'not-found', component: Empty, meta: ROUTE_META['not-found'] },
     ],

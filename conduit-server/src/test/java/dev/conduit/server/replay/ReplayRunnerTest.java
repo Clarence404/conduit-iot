@@ -86,6 +86,16 @@ class ReplayRunnerTest {
     }
 
     @Test
+    void doesNotClaimBeforeTheBusLayoutIsReady() {
+        ReplayRunner notReady = new ReplayRunner(store, new ReplayService(store, bus, ingestor, clock,
+                new Backoff(Duration.ofMillis(1), Duration.ofMillis(2), 3)), props, clock, OWNER, () -> false);
+
+        assertThat(notReady.pollOnce()).as("布局未就绪时可读流只有旧单流，认领了会什么都不重放就 SUCCEEDED").isFalse();
+        verify(store, never()).claim(anyString(), any(), any());
+        verify(bus, never()).range(anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
     void claimsWithTheConfiguredLease() {
         runner().pollOnce();
 

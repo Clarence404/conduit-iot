@@ -8,6 +8,7 @@ import dev.conduit.server.rules.runtime.ProcessorRegistry;
 import dev.conduit.server.rules.runtime.StreamAllocator;
 import dev.conduit.server.rules.runtime.StreamWorkerManager;
 import dev.conduit.server.support.IntegrationTestBase;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
@@ -15,6 +16,7 @@ import org.springframework.test.context.TestPropertySource;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,6 +51,35 @@ class RulesRuntimeWiringIT extends IntegrationTestBase {
     MessageBus bus;
     @Autowired
     DeviceCounterQuery query;
+
+    /**
+     * 类结束时清理：先停掉本上下文里的处理线程、分配器与布局服务（它们在上下文关闭前仍会写表 / 写键），
+     * 再清运行时的表与 Redis 键，保证与其他测试类的执行顺序无关。
+     */
+    @AfterAll
+    static void cleanAfter(@Autowired StreamWorkerManager workers, @Autowired StreamAllocator allocator,
+                           @Autowired BusLayoutService layout,
+                           @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc,
+                           @Autowired org.springframework.data.redis.core.StringRedisTemplate redis) {
+        workers.stop();
+        allocator.stop();
+        layout.stop();
+        cleanRuntimeState(jdbc, redis);
+    }
+
+    private static void cleanRuntimeState(org.springframework.jdbc.core.JdbcTemplate jdbc,
+                                          org.springframework.data.redis.core.StringRedisTemplate redis) {
+        for (String pattern : new String[]{"conduit:bus:layout*", "conduit:stream:up*"}) {
+            Set<String> keys = redis.keys(pattern);
+            if (keys != null && !keys.isEmpty()) {
+                redis.delete(keys);
+            }
+        }
+        for (String table : new String[]{"rule_slot_state", "rule_stream_checkpoint", "rule_stream_lease",
+                "rule_runtime_member"}) {
+            jdbc.update("delete from " + table);
+        }
+    }
 
     @Test
     void runtimeStartsAndCountsDedupedTelemetry() {

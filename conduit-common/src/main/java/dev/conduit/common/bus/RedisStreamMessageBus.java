@@ -41,7 +41,8 @@ import java.util.function.LongSupplier;
  *
  * <p>按设备分流（V0.5-A）：每次发布调用开始时从 {@link BusLayoutHolder} 取一次布局，按 deviceKey 落到当前 epoch 的流
  * （无 deviceKey 的条目写流 0），每条流按 {@code ceil(maxLen / S)} 近似裁剪，总保留量不变；尚无布局时写旧单流
- * （{@code conduit.bus.stream-key}，按 maxLen 裁剪）并每分钟最多记一条 WARN。读与认领覆盖当前与上一 epoch 的全部流，
+ * （{@code conduit.bus.stream-key}，按 maxLen 裁剪）并每分钟最多记一条 WARN；持有者要求先读布局（transport）而从未读成功时，
+ * 发布直接失败（单条抛出、批量逐条失败），不写任何流。读与认领覆盖当前与上一 epoch 的全部流，
  * 每条流的消费组在首次使用前建立并记住，不每次轮询都重发。
  */
 public class RedisStreamMessageBus implements MessageBus {
@@ -94,6 +95,9 @@ public class RedisStreamMessageBus implements MessageBus {
     @Override
     public String publish(RawMessage message) {
         try (BusLayoutHolder.Lease lease = holder.begin()) {
+            if (!lease.ready()) {
+                throw notReady();
+            }
             BusLayout layout = layoutOrWarn(lease);
             return xadd(keyFor(layout, message), RawMessageCodec.toFields(message), maxLenFor(layout),
                     props.replicaAcks());
@@ -113,6 +117,14 @@ public class RedisStreamMessageBus implements MessageBus {
             return List.of();
         }
         try (BusLayoutHolder.Lease lease = holder.begin()) {
+            if (!lease.ready()) {
+                IllegalStateException failure = notReady();
+                List<PublishResult> failed = new ArrayList<>(messages.size());
+                for (int i = 0; i < messages.size(); i++) {
+                    failed.add(PublishResult.failed(failure));
+                }
+                return failed;
+            }
             BusLayout layout = layoutOrWarn(lease);
             return publishBatch(messages, layout);
         }
@@ -175,7 +187,21 @@ public class RedisStreamMessageBus implements MessageBus {
         return null;
     }
 
-    /** 取本次调用的布局；尚无布局时按限频记 WARN 并返回 null（写旧单流）。 */
+    /**
+     * 持有者从未读成功布局时的发布失败：不能按「尚无布局」写旧单流（升级完成后没人读它，确认后的消息会丢），
+     * 让上游不 PUBACK、稍后重试。按限频记 WARN（与「尚无布局」共用限频）。
+     */
+    private IllegalStateException notReady() {
+        long now = clockMillis.getAsLong();
+        long last = lastNoLayoutWarn.get();
+        if ((last == Long.MIN_VALUE || now - last >= NO_LAYOUT_WARN_INTERVAL_MILLIS)
+                && lastNoLayoutWarn.compareAndSet(last, now)) {
+            log.warn("Bus layout has not been read yet, refusing to publish (messages are retried, not acknowledged)");
+        }
+        return new IllegalStateException("Bus layout has not been read yet");
+    }
+
+    /** 取本次调用的布局；确认尚无布局时按限频记 WARN 并返回 null（写旧单流）。 */
     private BusLayout layoutOrWarn(BusLayoutHolder.Lease lease) {
         BusLayout layout = lease.layout().orElse(null);
         if (layout == null) {

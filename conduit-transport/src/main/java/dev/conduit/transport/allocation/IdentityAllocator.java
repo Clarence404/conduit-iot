@@ -78,7 +78,10 @@ public class IdentityAllocator implements SmartLifecycle {
     private final Clock clock;
     /** 测试注入的执行器；为 null 时由 start() 创建自有的单线程执行器。 */
     private final Executor injectedExecutor;
-    /** 上行总线布局持有者；每轮检查末尾刷新并上报本实例已切换（spec 3.2）。为 null 时不刷新。 */
+    /**
+     * 上行总线布局持有者；每轮检查开头刷新并上报本实例已切换（spec 3.2）。为 null 时不刷新。
+     * 构造时把它设为「必须先读到」：第一次读布局成功之前不抢身份，发布也会失败（见 {@link #tick()}）。
+     */
     private final BusLayoutHolder layoutHolder;
 
     /** 持有的身份 → 本次持有的任期号。任期在每次抢到时重新分配，旧任期的启动循环据此放弃。 */
@@ -116,6 +119,8 @@ public class IdentityAllocator implements SmartLifecycle {
     private int ignoredPoolSize = -1;
     /** 上一次拒绝的非法 K 原始值：同一个值只 ERROR 一次，读到合法值后清空。 */
     private String rejectedPoolSize;
+    /** 上一次因「尚未读到总线布局」记 WARN 的时刻。 */
+    private Instant lastLayoutWaitAlert;
     /** 上一次因旧版选主键记 ERROR 的时刻。 */
     private Instant lastLegacyAlert;
     /** Redis 是否处于失败状态：只在状态切换时打 WARN / INFO，其余失败降为 DEBUG。 */
@@ -156,6 +161,9 @@ public class IdentityAllocator implements SmartLifecycle {
         this.clock = clock;
         this.injectedExecutor = adapterExecutor;
         this.layoutHolder = layoutHolder;
+        if (layoutHolder != null) {
+            layoutHolder.requireInitialRead();
+        }
         Gauge.builder("conduit.transport.identities.held", held, Map::size)
                 .description("本实例持有的 MQTT 身份数").register(registry);
         Gauge.builder("conduit.transport.pool.size", this, a -> a.poolSize)
@@ -300,17 +308,31 @@ public class IdentityAllocator implements SmartLifecycle {
      * 一次检查，按 spec 3.3 的五步执行。
      * 心跳或读取 K 出错时：按失败状态记日志，仍执行续期（让续期失败的身份停掉适配器），本轮不抢占、不让出。
      * 续期或抢占中出现 Redis 错误时同样跳过后续的抢占与让出，避免在 Redis 不稳定时迁移身份。
+     * <p>
+     * 每轮<b>先</b>刷新总线布局再做分配：持有者第一次读布局成功（读到布局或确认布局键不存在）之前，本轮不心跳、不抢身份。
+     * 原因：升级并清除旧单流之后，没读到布局的实例若先连上 EMQX，会话里积压的消息会按「尚无布局」写进已没有 server 读取的
+     * 旧单流并被 PUBACK，静默丢失；不连就留在 EMQX 会话里，读到布局后再接手。读到过一次之后不再回退。
      */
     public void tick() {
-        try {
-            checkRound();
-        } finally {
-            refreshLayout();
+        refreshLayout();
+        if (layoutHolder != null && !layoutHolder.ready()) {
+            alertLayoutNotRead();
+            return;
+        }
+        checkRound();
+    }
+
+    /** 尚未读到布局时的 WARN，每分钟最多一条。 */
+    private void alertLayoutNotRead() {
+        Instant now = clock.instant();
+        if (lastLayoutWaitAlert == null || !now.isBefore(lastLayoutWaitAlert.plus(LEGACY_ALERT_INTERVAL))) {
+            lastLayoutWaitAlert = now;
+            log.warn("Bus layout has not been read yet on instance {}, not acquiring identities", store.instanceId());
         }
     }
 
     /**
-     * 每轮检查末尾刷新上行总线布局并在旧 epoch 的发布全部返回后上报本实例已切换。
+     * 每轮检查开头刷新上行总线布局并在旧 epoch 的发布全部返回后上报本实例已切换。
      * 与分配无关，任何异常只记 DEBUG、绝不影响分配；Redis 故障时也照样尝试（holder 内部自带限频 WARN）。
      */
     private void refreshLayout() {

@@ -248,4 +248,58 @@ class BusLayoutHolderTest {
         holder.apply(cleared);
         assertThat(holder.current()).contains(cleared);
     }
+
+    @Test
+    void defaultHolderIsReadyWithoutAnyRead() {
+        assertThat(holder.ready()).isTrue();
+        try (BusLayoutHolder.Lease lease = holder.begin()) {
+            assertThat(lease.ready()).isTrue();
+            assertThat(lease.layout()).isEmpty();
+        }
+    }
+
+    @Test
+    void strictHolderIsNotReadyUntilFirstSuccessfulRead() {
+        holder.requireInitialRead();
+        try (BusLayoutHolder.Lease lease = holder.begin()) {
+            assertThat(lease.ready()).as("从未读到：不得按「尚无布局」写旧单流").isFalse();
+        }
+        assertThat(holder.ready()).isFalse();
+
+        store.readFailure = new IllegalStateException("redis down");
+        holder.refresh("t1");
+        assertThat(holder.ready()).as("读失败不算读到").isFalse();
+
+        store.readFailure = null;
+        holder.refresh("t1");
+        assertThat(holder.ready()).as("确认布局键不存在").isTrue();
+        try (BusLayoutHolder.Lease lease = holder.begin()) {
+            assertThat(lease.ready()).isTrue();
+            assertThat(lease.layout()).isEmpty();
+        }
+        assertThat(store.marks).isEmpty();
+    }
+
+    @Test
+    void strictHolderReadyAfterReadingLayoutOrApply() {
+        holder.requireInitialRead();
+        store.layout = E1;
+        holder.refresh("t1");
+        assertThat(holder.ready()).isTrue();
+
+        BusLayoutHolder other = new BusLayoutHolder(store);
+        other.requireInitialRead();
+        other.apply(E2);
+        assertThat(other.ready()).isTrue();
+    }
+
+    @Test
+    void strictLeaseBeforeFirstReadDoesNotBlockReport() {
+        holder.requireInitialRead();
+        BusLayoutHolder.Lease neverRead = holder.begin();
+        store.layout = E1;
+        holder.refresh("t1");
+        assertThat(store.marks).as("未就绪的调用不会写任何流，不挡报告").containsExactly("1:t1");
+        neverRead.close();
+    }
 }

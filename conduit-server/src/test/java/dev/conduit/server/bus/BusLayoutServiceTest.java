@@ -57,7 +57,7 @@ class BusLayoutServiceTest {
 
     /** 用 mock 的 store 构造服务：封口等待 30 秒、保留期 24 小时（本组用例不会走到删除）。 */
     private static BusLayoutService service(BusLayoutStore store) {
-        MessageBusProperties busProps = new MessageBusProperties("test:up", "test:dead", 1000, 1000, 0,
+        MessageBusProperties busProps = new MessageBusProperties("conduit:stream:up", "test:dead", 1000, 1000, 0,
                 Duration.ofSeconds(1), 4, Duration.ofSeconds(30), Duration.ofHours(24));
         PipelineProperties pipeline = new PipelineProperties(true, "conduit-server", "c", 100, Duration.ofMillis(10),
                 Duration.ofSeconds(60), Duration.ofSeconds(10), 5, 1);

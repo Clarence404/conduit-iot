@@ -37,7 +37,6 @@ class TransportApplicationIT {
 
     static final String CLIENT_ID = "conduit-transport-app-it-" + UUID.randomUUID();
     static final String SHARED_GROUP = "app-it-" + UUID.randomUUID();
-    static final String STREAM_KEY = "it:app:up:" + UUID.randomUUID();
 
     /**
      * 分配状态的 Redis 键是固定名（不随配置变化），上下文加载前清掉其他测试可能留下的值：
@@ -57,7 +56,6 @@ class TransportApplicationIT {
         registry.add("conduit.transport.mqtt.port", TestBroker::emqxPort);
         registry.add("conduit.transport.mqtt.client-id", () -> CLIENT_ID);
         registry.add("conduit.transport.mqtt.shared-group", () -> SHARED_GROUP);
-        registry.add("conduit.bus.stream-key", () -> STREAM_KEY);
     }
 
     @Autowired

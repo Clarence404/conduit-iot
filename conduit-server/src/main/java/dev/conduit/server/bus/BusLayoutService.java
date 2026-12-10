@@ -143,6 +143,8 @@ public class BusLayoutService implements SmartLifecycle {
                             MessageBusProperties busProps, BusLayoutProperties props, PipelineProperties pipelineProps,
                             MeterRegistry meters,
                             @Value("${conduit.rules.runtime.member-ttl:15s}") Duration runtimeMemberTtl) {
+        // 布局的 epoch 0 固定为缺省旧单流键；自定义 stream-key 时升级、封口与清理会指错流，启动即失败
+        busProps.requireLegacyStreamKey();
         this.store = store;
         this.holder = holder;
         this.redis = redis;

@@ -9,7 +9,8 @@ import java.time.Duration;
 /**
  * 消息总线配置（前缀 conduit.bus）。
  *
- * @param streamKey  上行消息流的 Redis key
+ * @param streamKey  尚无布局时的旧单流 Redis key；只允许测试改为其他值：参与分流（transport、启用布局服务的 server）
+ *                   时必须保持缺省 {@code conduit:stream:up}，见 {@link #requireLegacyStreamKey()}
  * @param deadKey    死信流的 Redis key
  * @param maxLen     上行流的近似最大长度（超出后旧消息被裁剪）
  * @param deadMaxLen 死信流的近似最大长度
@@ -61,6 +62,20 @@ public record MessageBusProperties(
         }
         if (prevRetention == null || prevRetention.isNegative()) {
             throw new IllegalArgumentException("conduit.bus.prev-retention 不能为负数（实际 " + prevRetention + "）");
+        }
+    }
+
+    /**
+     * 参与分流的进程在启动时调用：要求 stream-key 为缺省的旧单流键 {@link BusLayout#LEGACY_KEY}，否则启动失败。
+     * 原因：布局里的 epoch 0（升级时的 prevEpoch）固定指向 {@link BusLayout#LEGACY_KEY}，封口、清理、重放与平台接口都按它处理；
+     * 改了 stream-key 时，升级前写进自定义键的数据没人排空、也不会被清理。该属性只供测试隔离使用，部署包从不设置。
+     *
+     * @throws IllegalStateException stream-key 不是缺省值
+     */
+    public void requireLegacyStreamKey() {
+        if (!BusLayout.LEGACY_KEY.equals(streamKey)) {
+            throw new IllegalStateException("conduit.bus.stream-key 必须为缺省值 " + BusLayout.LEGACY_KEY
+                    + "（实际 " + streamKey + "）：按设备分流后旧单流固定为 epoch 0，不支持自定义");
         }
     }
 }

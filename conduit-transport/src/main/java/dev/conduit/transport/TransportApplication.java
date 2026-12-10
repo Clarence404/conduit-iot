@@ -1,6 +1,7 @@
 package dev.conduit.transport;
 
 import dev.conduit.common.bus.BusLayoutHolder;
+import dev.conduit.common.bus.MessageBusProperties;
 import dev.conduit.common.bus.MessageBus;
 import dev.conduit.common.bus.MessageBusConfiguration;
 import dev.conduit.common.redis.RedisDeadPeerConfiguration;
@@ -107,8 +108,11 @@ public class TransportApplication {
     @Bean
     IdentityAllocator identityAllocator(IdentityLeaseStore store, MqttTransportProperties mqtt,
                                         AllocationProperties allocation, SharedBatcher batcher,
-                                        MeterRegistry registry, BusLayoutHolder layoutHolder) {
+                                        MeterRegistry registry, BusLayoutHolder layoutHolder,
+                                        MessageBusProperties busProps) {
         requireConsistentPoolSize(mqtt, allocation);
+        // transport 总是按布局写，旧单流（epoch 0）固定为缺省键
+        busProps.requireLegacyStreamKey();
         return new IdentityAllocator(store, i -> new MqttProtocolAdapter(mqtt, batcher, Clock.systemUTC(), i),
                 allocation, Clock.systemUTC(), registry, layoutHolder);
     }

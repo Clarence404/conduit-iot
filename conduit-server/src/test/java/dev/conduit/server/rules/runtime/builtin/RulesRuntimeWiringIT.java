@@ -35,6 +35,7 @@ import static org.awaitility.Awaitility.await;
         "conduit.rules.runtime.poll=200ms",
         "conduit.rules.runtime.checkpoint-interval=500ms",
         "conduit.bus.layout.enabled=true",
+        "conduit.bus.stream-key=conduit:stream:up",
         "conduit.bus.initial-streams=4"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class RulesRuntimeWiringIT extends IntegrationTestBase {

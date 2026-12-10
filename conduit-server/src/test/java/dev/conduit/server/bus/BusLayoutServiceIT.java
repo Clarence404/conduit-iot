@@ -99,7 +99,7 @@ class BusLayoutServiceIT extends IntegrationTestBase {
     }
 
     private static MessageBusProperties busProps(Duration sealGrace, Duration prevRetention) {
-        return new MessageBusProperties("test:up", "test:dead", 1_000_000, 100_000, 0, Duration.ofSeconds(1),
+        return new MessageBusProperties("conduit:stream:up", "test:dead", 1_000_000, 100_000, 0, Duration.ofSeconds(1),
                 4, sealGrace, prevRetention);
     }
 

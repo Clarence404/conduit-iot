@@ -50,4 +50,13 @@ class MessageBusPropertiesTest {
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("initial-streams");
         }
     }
+
+    @Test
+    void layoutRequiresDefaultStreamKey() {
+        assertThatCode(() -> new MessageBusProperties(BusLayout.LEGACY_KEY, "dead", 1000, 1000, 0, Duration.ofSeconds(1))
+                .requireLegacyStreamKey()).doesNotThrowAnyException();
+        assertThatThrownBy(() -> props(0, Duration.ofSeconds(1)).requireLegacyStreamKey())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("conduit.bus.stream-key");
+    }
 }

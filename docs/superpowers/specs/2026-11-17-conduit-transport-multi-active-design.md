@@ -148,7 +148,7 @@
 - **混跑保护**：新版检测到旧选主键 `conduit:transport:leader` 存在（旧实例仍在运行或其锁未过期）时不抢身份，已持有的照常续期，每分钟最多记一次 ERROR；直到旧实例全部停止且该键过期（TTL 15 秒）。
 - **身份数从 8 变为 64**：原有 8 个会话被接管后，队列上限仍是旧值，需要按 `deploy/split/README.md` 的做法丢弃一次旧会话；新增的 56 个身份直接按新参数创建。分发策略的改动需要重建 EMQX 才生效。zone 队列长度只对新建会话生效；独立部署保留的 `.env` 若仍是旧的 10 万，必须改为 1.5 万（10 万 × 64 会话约 12～35 GB）。
 - **回退到 K = 1 或旧版**：身份 1～K−1 的会话是共享组的持久成员（保留 24 小时），离线后 EMQX 不改派。K = 1 时它们各排满 1.5 万条后丢弃（K = 64 时约 1.8～5.1 GB）；回退到旧版时身份 8～63 分走 56/64 的上行、不入库。所以回退必须：停全部新版 transport → 重建 EMQX 或 kick 目标 K 以上的全部身份（排队消息随之丢弃，流量低时做）→ K = 1 或回旧版时删除 `conduit:transport:pool-size` → 再启动 K = 1 或旧版。缩小 K 不支持。
-- 部署文档写明以上步骤（`deploy/split/README.md` 第 5、7 节，`deploy/standalone/README.md`）。
+- 部署文档写明以上步骤（`deploy/split/UPGRADING.md`、`deploy/standalone/UPGRADING.md`；2026-12-10 由各包 README 拆出）。
 
 ## 9. 验收
 

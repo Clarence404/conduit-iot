@@ -53,7 +53,7 @@ public interface MessageBus {
 
     /**
      * 以消费者身份一次读取 {@link #readableKeys()} 全部流的新消息，最长阻塞 block；无新消息返回空列表。
-     * count 均分到各流，合计约不超过 count（向上取整，最多多出「流数 − 1」条）。
+     * count 按当前布局的流数均分到每条流（向上取整），上一 epoch 的流用同样的每流 COUNT（只剩排空余量，不缩小当前流的批）。
      */
     List<Delivery> read(String group, String consumer, int count, Duration block);
 

@@ -206,7 +206,11 @@ public class RedisStreamMessageBus implements MessageBus {
     /** 当前布局的全部流 + 上一布局的全部流；尚无布局时只有旧单流。 */
     @Override
     public List<String> readableKeys() {
-        BusLayout layout = holder.current().orElse(null);
+        return keysOf(holder.current().orElse(null));
+    }
+
+    /** 给定布局下的可读流：当前流在前、上一 epoch 的流在后；布局为 null 时只有旧单流。 */
+    private List<String> keysOf(BusLayout layout) {
         if (layout == null) {
             return List.of(props.streamKey());
         }
@@ -255,18 +259,23 @@ public class RedisStreamMessageBus implements MessageBus {
 
     /**
      * 一次 XREADGROUP 读取全部可读流中组内尚未投递的新消息（lastConsumed），deliveryCount 固定为 1。
-     * count 均分到各流，合计最多 count 条（多条流时向上取整，最多多出「流数 − 1」条）；count 非正数表示不限。
+     * count 按<b>当前布局</b>的流数均分（向上取整），上一 epoch 的流用同样的每流 COUNT：旧流只剩排空的余量，
+     * 不能因为它们把当前流的批变小（spec 4：批大小不变）。因此合计最多约 count + 每流 COUNT × 旧流数条，
+     * 只在切换期间出现。count 非正数表示不限。
      */
     @Override
     public List<Delivery> read(String group, String consumer, int count, Duration block) {
-        List<String> keys = readableKeys();
+        // 同一次读只用一个布局快照，键与每流 COUNT 一致
+        BusLayout layout = holder.current().orElse(null);
+        List<String> keys = keysOf(layout);
         ensureKnownGroups(group, keys);
         @SuppressWarnings("unchecked")
         StreamOffset<String>[] offsets = keys.stream()
                 .map(k -> StreamOffset.create(k, ReadOffset.lastConsumed()))
                 .toArray(StreamOffset[]::new);
-        // XREADGROUP 的 COUNT 按每条流计：均分到各流（向上取整），一次读合计约不超过 count，批大小与单流时同量级
-        int perStream = count > 0 ? (int) Math.ceilDiv(count, (long) keys.size()) : count;
+        // XREADGROUP 的 COUNT 按每条流计：按当前流数均分（向上取整），当前流合计约不超过 count，批大小与单流时同量级
+        int currentStreams = layout == null ? 1 : layout.streams();
+        int perStream = count > 0 ? (int) Math.ceilDiv(count, (long) currentStreams) : count;
         List<MapRecord<String, Object, Object>> records = redis.opsForStream().read(
                 Consumer.from(group, consumer), readOptions(perStream, block), offsets);
         if (records == null) {

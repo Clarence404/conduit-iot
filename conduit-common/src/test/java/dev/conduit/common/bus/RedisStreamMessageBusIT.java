@@ -430,6 +430,36 @@ class RedisStreamMessageBusIT {
         assertThat(b.read(GROUP, "c1", -1, Duration.ofMillis(200))).hasSize(4);
     }
 
+    /** 上一 epoch 的流只剩排空的余量，不参与均分：当前流的每流 COUNT 仍为 ceil(count / 当前 S)。 */
+    @Test
+    void prevStreamsDoNotShrinkCurrentStreamBatch() {
+        BusLayout old = new BusLayout(1, 2, null, null, 1L);
+        BusLayoutHolder holder = new BusLayoutHolder(new RedisBusLayoutStore(redis));
+        holder.apply(old);
+        MessageBus b = new RedisStreamMessageBus(redis,
+                new MessageBusProperties("test:up", "test:dead", 1000, 1000, 0, Duration.ofSeconds(1)), holder);
+        List<RawMessage> oldMessages = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            oldMessages.add(message(deviceOnStream(old, 0)));
+            oldMessages.add(message(deviceOnStream(old, 1)));
+        }
+        b.publish(oldMessages);
+        BusLayout current = new BusLayout(2, 2, 1L, 2, 2L);
+        holder.apply(current);
+        List<RawMessage> newMessages = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            newMessages.add(message(deviceOnStream(current, 0)));
+            newMessages.add(message(deviceOnStream(current, 1)));
+        }
+        b.publish(newMessages);
+
+        List<Delivery> got = b.read(GROUP, "c1", 4, Duration.ofMillis(200));
+
+        // 每流 COUNT = ceil(4 / 2) = 2：两条当前流合计 4 条，不因为多了两条旧流而减半
+        assertThat(got).filteredOn(d -> current.currentKeys().contains(d.stream())).hasSize(4);
+        assertThat(got).filteredOn(d -> current.prevKeys().contains(d.stream())).hasSize(4);
+    }
+
     @Test
     void readWithPrevEpochZeroIncludesLegacyStream() {
         BusLayoutHolder holder = new BusLayoutHolder(new RedisBusLayoutStore(redis));

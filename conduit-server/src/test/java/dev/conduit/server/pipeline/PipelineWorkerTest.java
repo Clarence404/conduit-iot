@@ -58,4 +58,28 @@ class PipelineWorkerTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("workers");
     }
+
+    @Test
+    void 布局就绪之前不读取也不认领() throws Exception {
+        PipelineRunner runner = mock(PipelineRunner.class);
+        CountDownLatch polled = new CountDownLatch(1);
+        when(runner.pollOnce(anyString())).thenAnswer(inv -> {
+            polled.countDown();
+            Thread.sleep(5);
+            return 0;
+        });
+        when(runner.claimOnce(anyString())).thenReturn(0);
+        java.util.concurrent.atomic.AtomicBoolean ready = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        PipelineWorker worker = new PipelineWorker(runner, props(1), Clock.systemUTC(), ready::get);
+        worker.start();
+        try {
+            assertThat(polled.await(1200, TimeUnit.MILLISECONDS)).as("布局未就绪时不读").isFalse();
+            org.mockito.Mockito.verifyNoInteractions(runner);
+            ready.set(true);
+            assertThat(polled.await(5, TimeUnit.SECONDS)).as("就绪后开始读取").isTrue();
+        } finally {
+            worker.stop();
+        }
+    }
 }

@@ -110,4 +110,28 @@ class SlotEngineTest {
         s.markClean();
         assertThat(s.dirty()).isFalse();
     }
+
+    @Test
+    void multiKeyReplayIndependentOfSetOrder() {
+        var a = new TestProcessors.Recorder("p", new java.util.LinkedHashSet<>(List.of("r3", "r1", "r2")));
+        var b = new TestProcessors.Recorder("p", new java.util.LinkedHashSet<>(List.of("r2", "r3", "r1")));
+        a.timerDelay = 10;
+        b.timerDelay = 10;
+        InMemoryEffects fa = new InMemoryEffects();
+        InMemoryEffects fb = new InMemoryEffects();
+        var ra = TestProcessors.registry(a);
+        var rb = TestProcessors.registry(b);
+        SlotEngine ea = new SlotEngine(ra, fa);
+        SlotEngine eb = new SlotEngine(rb, fb);
+        SlotState sa = new SlotState(1);
+        SlotState sb = new SlotState(1);
+        for (DeviceEvent x : List.of(ev("1-0", "d2", 5), ev("2-0", "d1", 6), ev("3-0", "d2", 7))) {
+            ea.apply(sa, x);
+            eb.apply(sb, x);
+        }
+        ea.fireDue(sa, 1000);
+        eb.fireDue(sb, 1000);
+        assertThat(fa.effectKeys()).isEqualTo(fb.effectKeys()).hasSizeGreaterThan(6);
+        assertThat(SlotStateCodec.encode(sa, ra)).isEqualTo(SlotStateCodec.encode(sb, rb));
+    }
 }

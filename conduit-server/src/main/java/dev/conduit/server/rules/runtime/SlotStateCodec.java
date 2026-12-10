@@ -26,7 +26,7 @@ public final class SlotStateCodec {
     private SlotStateCodec() {
     }
 
-    /** 编码；不修改 state。 */
+    /** 编码；不修改 state。设备与实例按键排序写出，字节与插入历史无关。 */
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static byte[] encode(SlotState state, ProcessorRegistry registry) {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -38,11 +38,15 @@ public final class SlotStateCodec {
                 out.writeUTF(state.appliedId());
             }
             out.writeInt(state.devices().size());
-            for (var de : state.devices().entrySet()) {
+            for (var de : new java.util.TreeMap<>(state.devices()).entrySet()) {
                 out.writeUTF(de.getKey());
                 out.writeLong(de.getValue().maxTs);
                 out.writeInt(de.getValue().entries.size());
-                for (var en : de.getValue().entries.entrySet()) {
+                for (var en : de.getValue().entries.entrySet().stream()
+                        .sorted(java.util.Map.Entry.comparingByKey(java.util.Comparator
+                                .comparing(SlotState.InstanceKey::processorId)
+                                .thenComparing(SlotState.InstanceKey::instanceKey)))
+                        .toList()) {
                     String pid = en.getKey().processorId();
                     KeyedProcessor p = registry.get(pid);
                     if (p == null) {

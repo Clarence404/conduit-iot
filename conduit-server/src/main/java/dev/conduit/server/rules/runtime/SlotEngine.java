@@ -35,7 +35,8 @@ public final class SlotEngine {
                 }
             }
             Effects fx = effects.create(state, dk, p.id());
-            for (String ik : keys) {
+            // 处理器返回的 Set 顺序不确定（Set.of 每个 JVM 加盐），排序后才能让副作用键序列与状态跨实例一致
+            for (String ik : new java.util.TreeSet<>(keys)) {
                 SlotState.Entry cur = state.entry(dk, p.id(), ik);
                 long cv = p.configVersion(ik);
                 Object st = cur == null ? null : cur.state();

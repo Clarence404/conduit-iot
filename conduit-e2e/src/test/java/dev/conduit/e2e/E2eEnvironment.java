@@ -663,7 +663,9 @@ final class E2eEnvironment implements AutoCloseable {
     /**
      * 消费组 conduit-server 中待确认的条目数，对全部可读的上行流求和：旧单流 conduit:stream:up 与各 epoch 的
      * conduit:stream:up:e*:*（V0.5-A 按设备分流后入库读多条流）。流键经 SCAN 枚举（测试代码，键很少）；
-     * 某条流上还没有该消费组（从未被读过）时按 0 计。
+     * 某条流上还没有该消费组（从未被读过，回复含 NOGROUP）时按 0 计。
+     *
+     * @throws IllegalStateException 其他非数字回复（redis-cli 出错等），不把错误当成「没有待确认」
      */
     long pendingCount() throws Exception {
         long sum = 0;
@@ -673,10 +675,32 @@ final class E2eEnvironment implements AutoCloseable {
             try {
                 sum += Long.parseLong(first);
             } catch (NumberFormatException e) {
-                log.debug("No pending summary for {}: {}", key, first);
+                if (!out.contains("NOGROUP")) {
+                    throw new IllegalStateException("Unexpected XPENDING reply for " + key + ": " + out, e);
+                }
+                log.debug("Stream {} has no group conduit-server yet", key);
             }
         }
         return sum;
+    }
+
+    /**
+     * 存活的 transport 成员：conduit:transport:members 中分值（Redis 毫秒）在最近 15 秒内的，
+     * 与 server 封口判据（RedisBusLayoutStore.liveTransportMembers）同一口径。
+     */
+    Set<String> liveTransportMembers() throws Exception {
+        List<String> time = redis.execInContainer("redis-cli", "TIME").getStdout().lines().map(String::trim)
+                .filter(l -> !l.isEmpty()).toList();
+        long nowMillis = Long.parseLong(time.get(0)) * 1000 + Long.parseLong(time.get(1)) / 1000;
+        return new HashSet<>(redis.execInContainer("redis-cli", "ZRANGEBYSCORE", "conduit:transport:members",
+                        String.valueOf(nowMillis - 15_000), "+inf").getStdout().lines().map(String::trim)
+                .filter(l -> !l.isEmpty()).toList());
+    }
+
+    /** 集合键的全部成员（SMEMBERS）。 */
+    Set<String> setMembers(String key) throws Exception {
+        return new HashSet<>(redis.execInContainer("redis-cli", "SMEMBERS", key).getStdout().lines()
+                .map(String::trim).filter(l -> !l.isEmpty()).toList());
     }
 
     /** 现存的全部上行流键（旧单流与按 epoch 分流的流），按名排序。 */

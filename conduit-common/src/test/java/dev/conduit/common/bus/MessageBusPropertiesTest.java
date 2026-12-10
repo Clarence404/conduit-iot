@@ -37,4 +37,17 @@ class MessageBusPropertiesTest {
         assertThatThrownBy(() -> props(1, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void layoutDefaultsAndValidation() {
+        MessageBusProperties p = props(0, Duration.ofSeconds(1));
+        org.assertj.core.api.Assertions.assertThat(p.initialStreams()).isEqualTo(16);
+        org.assertj.core.api.Assertions.assertThat(p.sealGrace()).isEqualTo(Duration.ofSeconds(30));
+        org.assertj.core.api.Assertions.assertThat(p.prevRetention()).isEqualTo(Duration.ofHours(24));
+        for (int bad : new int[]{0, 3, 12, 2048, -4}) {
+            assertThatThrownBy(() -> new MessageBusProperties("up", "dead", 1000, 1000, 0, Duration.ofSeconds(1),
+                    bad, Duration.ofSeconds(30), Duration.ofHours(24)))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("initial-streams");
+        }
+    }
 }

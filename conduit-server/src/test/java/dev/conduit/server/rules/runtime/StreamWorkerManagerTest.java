@@ -9,6 +9,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,7 +26,11 @@ class StreamWorkerManagerTest {
     final List<StreamAllocator.Listener> registered = new ArrayList<>();
 
     private StreamWorkerManager manager() {
-        RuleRuntimeProperties props = new RuleRuntimeProperties(true, Duration.ofMillis(50), Duration.ofSeconds(5),
+        return manager(Duration.ofMillis(50));
+    }
+
+    private StreamWorkerManager manager(Duration poll) {
+        RuleRuntimeProperties props = new RuleRuntimeProperties(true, poll, Duration.ofSeconds(5),
                 Duration.ofSeconds(15), Duration.ofSeconds(30), 10, Duration.ofSeconds(5), 100);
         StreamWorker.LeaseView view = new StreamWorker.LeaseView() {
             @Override
@@ -75,5 +81,30 @@ class StreamWorkerManagerTest {
         await().atMost(Duration.ofSeconds(5)).until(() -> m.activeStreams().isEmpty());
         m.stop();
         assertThat(m.isRunning()).isFalse();
+    }
+
+    /**
+     * 大量空闲处理线程（虚拟线程）停在等待里时，不能占住载体线程：JDK 21 上 synchronized + Object.wait 会钉住载体，
+     * 等待的线程数超过调度器上限（256）后，其他虚拟线程（如入库流水线）得不到载体。
+     * 这里让 400 条流都停在 30 秒的就绪等待里，另起一个虚拟线程必须在 2 秒内跑完；停止也必须及时唤醒全部等待。
+     */
+    @Test
+    void idleWorkersDoNotPinCarrierThreads() throws InterruptedException {
+        StreamWorkerManager m = manager(Duration.ofSeconds(30));
+        m.start();
+        for (int i = 0; i < 400; i++) {
+            m.acquired(new StreamRef(1, i), 1);
+        }
+        Thread.sleep(500);
+        CountDownLatch ran = new CountDownLatch(1);
+        Thread.ofVirtual().start(ran::countDown);
+        boolean progressed = ran.await(2, TimeUnit.SECONDS);
+        long stopStarted = System.nanoTime();
+        m.stop();
+        holding.set(false);
+        assertThat(progressed).as("空闲处理线程不应占住全部载体线程").isTrue();
+        await().atMost(Duration.ofSeconds(5)).until(() -> m.activeStreams().isEmpty());
+        assertThat(Duration.ofNanos(System.nanoTime() - stopStarted)).as("停止唤醒等待，不等满 30 秒")
+                .isLessThan(Duration.ofSeconds(10));
     }
 }

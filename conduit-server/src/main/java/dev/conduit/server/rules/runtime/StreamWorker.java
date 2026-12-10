@@ -15,6 +15,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongPredicate;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -87,7 +90,13 @@ final class StreamWorker implements Runnable {
     private final Context ctx;
     private final String key;
     private final Runnable onExit;
-    private final Object signal = new Object();
+    /**
+     * 等待与唤醒用 ReentrantLock + Condition，不用 synchronized + Object.wait：处理线程是虚拟线程，
+     * JDK 21 上在 synchronized 块里 wait 会钉住载体线程，流多（S 最多 1024、切换期间再加旧流）时空闲的处理线程
+     * 会占满调度器，入库流水线的虚拟线程随之停摆。Condition.await 会让虚拟线程卸载。
+     */
+    private final ReentrantLock signalLock = new ReentrantLock();
+    private final Condition signal = signalLock.newCondition();
     private volatile boolean stopRequested;
     private volatile boolean discard;
     private volatile boolean finished;
@@ -142,8 +151,11 @@ final class StreamWorker implements Runnable {
             discard = true;
         }
         stopRequested = true;
-        synchronized (signal) {
-            signal.notifyAll();
+        signalLock.lock();
+        try {
+            signal.signalAll();
+        } finally {
+            signalLock.unlock();
         }
     }
 
@@ -560,17 +572,18 @@ final class StreamWorker implements Runnable {
         if (millis <= 0) {
             return;
         }
-        synchronized (signal) {
+        signalLock.lock();
+        try {
             if (stopRequested) {
                 return;
             }
-            try {
-                signal.wait(millis);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                stopRequested = true;
-                discard = true;
-            }
+            signal.await(millis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            stopRequested = true;
+            discard = true;
+        } finally {
+            signalLock.unlock();
         }
     }
 

@@ -11,6 +11,11 @@ public interface Effects {
     /** 取消该（设备，实例）的定时器；不存在时无操作。 */
     void cancelTimers(String deviceKey, String instanceKey);
 
-    /** 发出带确定性键的副作用，重放时键必须相同。 */
+    /**
+     * 发出带确定性键的副作用，重放时键必须相同。
+     * <p>幂等约定：动作在同一事务里写一行以 effectKey 唯一的记录（最好第一步就写）。换主重放时撞唯一约束
+     * （{@code DuplicateKeyException}）视为已做过、不报错；用 {@code ON CONFLICT DO NOTHING} 写键行也可以。
+     * 副作用未生效（数据库不可用等）时抛出异常，运行时从存档重放这段消息，不会把它当作已处理。
+     */
     void sideEffect(String effectKey, SideEffect action);
 }

@@ -11,15 +11,19 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 集成测试用的计数处理器：按设备记录已见过的属性消息 ts 集合（按（设备，ts）去重），实例键固定 {@code c}。
  * <ul>
  *   <li>属性里带 {@code timerDelay} 时登记定时器 {@code fireAt = ts + timerDelay}，到期发副作用 {@code t:<设备>:<fireAt>}；</li>
  *   <li>{@code effects} 为真时每个新 ts 发副作用 {@code p:<设备>:<ts>}；</li>
- *   <li>属性里带 {@code boom} 时抛异常（模拟处理器缺陷）。</li>
+ *   <li>属性里带 {@code boom} 时抛异常（模拟处理器缺陷）；{@link #boomTimers} 中的 fireAt 在 onTimer 里抛异常；</li>
+ *   <li>{@link #failEffects} 大于 0 时副作用动作抛 {@code CannotCreateTransactionException}（模拟数据库不可用）并减一。</li>
  * </ul>
- * 副作用插入 {@code rule_runtime_probe_effect}（{@code on conflict do nothing}），用来验证栅栏与「效果恰好一次」。
+ * 副作用以普通 INSERT 写 {@code rule_runtime_probe_effect}（effect_key 主键，不带 on conflict）：重放撞唯一约束
+ * 由运行时视为已做过，用来验证栅栏与「效果恰好一次」。
  */
 final class CountingProcessor implements KeyedProcessor<TreeSet<Long>> {
 
@@ -27,6 +31,10 @@ final class CountingProcessor implements KeyedProcessor<TreeSet<Long>> {
 
     private final JdbcTemplate jdbc;
     private final boolean effects;
+    /** onTimer 时抛异常的 fireAt。 */
+    final Set<Long> boomTimers = ConcurrentHashMap.newKeySet();
+    /** 还要失败的副作用次数。 */
+    final AtomicInteger failEffects = new AtomicInteger();
 
     CountingProcessor(JdbcTemplate jdbc, boolean effects) {
         this.jdbc = jdbc;
@@ -65,13 +73,20 @@ final class CountingProcessor implements KeyedProcessor<TreeSet<Long>> {
 
     @Override
     public TreeSet<Long> onTimer(DeviceTimer t, String instanceKey, TreeSet<Long> state, Effects fx) {
+        if (boomTimers.contains(t.fireAt())) {
+            throw new IllegalStateException("test timer failure");
+        }
         insert(fx, "t:" + t.deviceKey() + ":" + t.fireAt(), t.deviceKey());
         return state;
     }
 
     private void insert(Effects fx, String key, String deviceKey) {
-        fx.sideEffect(key, () -> jdbc.update("insert into rule_runtime_probe_effect (effect_key, device_key) "
-                + "values (?, ?) on conflict do nothing", key, deviceKey));
+        fx.sideEffect(key, () -> {
+            jdbc.update("insert into rule_runtime_probe_effect (effect_key, device_key) values (?, ?)", key, deviceKey);
+            if (failEffects.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+                throw new org.springframework.transaction.CannotCreateTransactionException("test: database unreachable");
+            }
+        });
     }
 
     @Override

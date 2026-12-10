@@ -53,6 +53,7 @@ class StreamWorkerIT extends IntegrationTestBase {
     ObjectMapper objectMapper;
 
     SimpleMeterRegistry meters;
+    CountingProcessor counter;
     RuleRuntimeMetrics metrics;
     ProcessorRegistry registry;
     StreamReader reader;
@@ -70,7 +71,8 @@ class StreamWorkerIT extends IntegrationTestBase {
         clean();
         meters = new SimpleMeterRegistry();
         metrics = new RuleRuntimeMetrics(meters);
-        registry = new ProcessorRegistry(List.of(new CountingProcessor(jdbc, true)));
+        counter = new CountingProcessor(jdbc, true);
+        registry = new ProcessorRegistry(List.of(counter));
         reader = new StreamReader(redis);
         decoder = new RuntimeDecoder(ingestor, metrics, objectMapper);
         tenant = createTenant("rt");
@@ -99,9 +101,9 @@ class StreamWorkerIT extends IntegrationTestBase {
 
     // ------------------------------------------------------------------ 构造
 
-    private static RuleRuntimeProperties props(Duration checkpointInterval) {
+    private static RuleRuntimeProperties props(Duration checkpointInterval, int checkpointMessages) {
         return new RuleRuntimeProperties(true, Duration.ofMillis(100), Duration.ofSeconds(5), Duration.ofSeconds(15),
-                Duration.ofSeconds(30), 50, checkpointInterval, 50_000);
+                Duration.ofSeconds(30), 50, checkpointInterval, checkpointMessages);
     }
 
     /** 以数据库为准的租约视图：每次查询本实例是否仍以该号持有。 */
@@ -135,8 +137,13 @@ class StreamWorkerIT extends IntegrationTestBase {
 
     private StreamWorker start(String owner, StreamRef ref, long token, StreamWorker.LeaseView view,
                                Duration checkpointInterval) {
+        return start(owner, ref, token, view, checkpointInterval, 50_000);
+    }
+
+    private StreamWorker start(String owner, StreamRef ref, long token, StreamWorker.LeaseView view,
+                               Duration checkpointInterval, int checkpointMessages) {
         CheckpointStore store = new CheckpointStore(jdbc, txManager, leases, registry, owner);
-        StreamWorker.Context ctx = new StreamWorker.Context(props(checkpointInterval), reader, decoder, store, registry,
+        StreamWorker.Context ctx = new StreamWorker.Context(props(checkpointInterval, checkpointMessages), reader, decoder, store, registry,
                 () -> Optional.ofNullable(layout), sealed::contains, view, metrics, System::currentTimeMillis,
                 Duration.ofMillis(50));
         StreamWorker w = new StreamWorker(ref, token, ctx, null);
@@ -244,31 +251,85 @@ class StreamWorkerIT extends IntegrationTestBase {
         StreamRef ref = new StreamRef(1, 0);
         String key = BusLayout.key(1, 0);
         List<TestDevice> devices = List.of(device(0, 1), device(0, 1), device(0, 1));
-        StreamWorker a = start("a", ref, claim("a", ref));
+        // A 只按条数存档（每 32 条一次、不按时间）：之后处理的消息与它们的副作用都在最后一次存档之后
+        StreamWorker a = start("a", ref, claim("a", ref), dbLeases("a"), Duration.ofHours(1), 32);
 
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < 30; i++) {
+            ids.add(add(key, devices.get(i % 3)));
+        }
+        // 至少一次投递产生的重复条目（同设备同 ts），不产生新计数与副作用
+        ids.add(add(key, devices.get(0).productKey(), devices.get(0).deviceKey(), tsBase, null));
+        ids.add(add(key, devices.get(1).productKey(), devices.get(1).deviceKey(), tsBase + 1000, null));
+        for (int i = 0; i < 30; i++) {
+            ids.add(add(key, devices.get(i % 3)));
+        }
+        // A 已应用全部 62 条（60 个副作用已提交），但最后一次存档停在中途
+        await().atMost(Duration.ofSeconds(20)).until(() -> effects("p:") == 60);
+        await().pollDelay(Duration.ofMillis(300)).atMost(Duration.ofSeconds(2)).until(() -> true);
+        String checkpointA = resumeId(ref);
+        assertThat(checkpointA).isNotNull();
+        int afterCheckpoint = ids.size() - 1 - ids.indexOf(checkpointA);
+        assertThat(afterCheckpoint).as("entries applied by A after its last checkpoint").isPositive();
+
+        long tokenB = takeOver("b", ref);
+        await().atMost(Duration.ofSeconds(10)).until(a::finished);
+        assertThat(resumeId(ref)).isEqualTo(checkpointA);
+        start("b", ref, tokenB);
         String last = null;
         for (int i = 0; i < 30; i++) {
             last = add(key, devices.get(i % 3));
         }
-        // 至少一次投递产生的重复条目（同设备同 ts）
-        add(key, devices.get(0).productKey(), devices.get(0).deviceKey(), tsBase, null);
-        last = add(key, devices.get(1).productKey(), devices.get(1).deviceKey(), tsBase + 1000, null);
-        awaitResume(ref, last);
-        for (int i = 0; i < 30; i++) {
-            last = add(key, devices.get(i % 3));
-        }
-
-        long tokenB = takeOver("b", ref);
-        await().atMost(Duration.ofSeconds(10)).until(a::finished);
-        start("b", ref, tokenB);
-        for (int i = 0; i < 30; i++) {
-            last = add(key, devices.get(i % 3));
-        }
         awaitResume(ref, last);
 
+        // B 从 A 的存档重放：A 存档之后的条目再次应用，其副作用按重复键视为已做过
+        assertThat(counter("conduit.rules.runtime.effects", "result", "duplicate")).isPositive()
+                .isLessThanOrEqualTo(afterCheckpoint);
+        assertThat(counter("conduit.rules.runtime.effects", "result", "applied")).isEqualTo(90.0);
         assertThat(total()).isEqualTo(90);
         assertThat(counts().values()).containsOnly(30);
         assertThat(effects("p:")).isEqualTo(90);
+    }
+
+    @Test
+    void failedSideEffectReplaysEntryInsteadOfSkipping() {
+        layout = new BusLayout(1, 1, null, null, 0L);
+        StreamRef ref = new StreamRef(1, 0);
+        String key = BusLayout.key(1, 0);
+        TestDevice d = device(0, 1);
+        // 第一次副作用事务失败（数据库不可用）：不能把这条当作已处理
+        counter.failEffects.set(1);
+        long ts = tsBase + 5000;
+        String id = add(key, d.productKey(), d.deviceKey(), ts, null);
+
+        start("a", ref, claim("a", ref));
+        await().atMost(Duration.ofSeconds(20)).until(() -> id.equals(resumeId(ref)));
+
+        assertThat(effects("p:" + d.deviceKey() + ":" + ts)).isEqualTo(1);
+        assertThat(counter("conduit.rules.runtime.skipped", "reason", "PROCESSOR_ERROR")).isZero();
+        assertThat(counts()).containsEntry(d.deviceKey(), 1);
+    }
+
+    @Test
+    void timerErrorIsSkippedAndStreamContinues() {
+        layout = new BusLayout(1, 1, null, null, 0L);
+        StreamRef ref = new StreamRef(1, 0);
+        String key = BusLayout.key(1, 0);
+        TestDevice d = device(0, 1);
+        long ts = System.currentTimeMillis() - 5000;
+        counter.boomTimers.add(ts + 7);
+        add(key, d.productKey(), d.deviceKey(), ts, "\"timerDelay\":7");
+
+        start("a", ref, claim("a", ref));
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> counter("conduit.rules.runtime.skipped", "reason", "PROCESSOR_ERROR") == 1.0);
+        String last = add(key, d);
+        awaitResume(ref, last);
+        // 出错的定时器不会每轮再触发，后续消息照常处理
+        await().pollDelay(Duration.ofMillis(500)).atMost(Duration.ofSeconds(2)).until(() -> true);
+        assertThat(counter("conduit.rules.runtime.skipped", "reason", "PROCESSOR_ERROR")).isEqualTo(1.0);
+        assertThat(counts()).containsEntry(d.deviceKey(), 2);
+        assertThat(effects("t:")).isZero();
     }
 
     @Test

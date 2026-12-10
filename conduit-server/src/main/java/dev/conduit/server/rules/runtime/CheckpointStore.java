@@ -99,8 +99,8 @@ public class CheckpointStore {
     }
 
     /** 为一条持有的流创建带栅栏的副作用工厂。 */
-    public FencedEffects effects(StreamRef ref, long token) {
-        return new FencedEffects(tx, leases, owner, ref, token);
+    public FencedEffects effects(StreamRef ref, long token, RuleRuntimeMetrics metrics) {
+        return new FencedEffects(tx, leases, owner, ref, token, metrics);
     }
 
     /** 流（序号 index，流数 streams）包含的槽号，升序。 */

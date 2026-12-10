@@ -27,7 +27,8 @@ import java.util.function.LongSupplier;
  *   <li>{@code lag{stream}}（毫秒）、{@code lag.ratio{stream}}、{@code checkpoint.age{stream}}（毫秒）：每条持有的流一组，
  *       不再持有即移除。积压按时间度量：流尾条目 id 的毫秒 − 已处理位置的毫秒；比例 = 积压 ÷ 保留窗口（当前时间 − 流首条目的毫秒）；</li>
  *   <li>{@code checkpoint.duration}（计时器）、{@code state.bytes}（本实例全部持有流的状态字节合计）；</li>
- *   <li>{@code gap{stream}}：存档位置早于流首（被 MAXLEN 裁剪）的次数；{@code skipped{reason}}：解码时跳过的条数。</li>
+ *   <li>{@code gap{stream}}：存档位置早于流首（被 MAXLEN 裁剪）的次数；{@code skipped{reason}}：跳过的条数
+ *       （解码跳过，以及处理器缺陷 {@code PROCESSOR_ERROR}）；{@code effects{result}}：副作用 applied / duplicate。</li>
  * </ul>
  * {@code late_epoch} 由 {@link dev.conduit.server.bus.BusLayoutService} 统一计数（已交接旧流在存档位置之后的条目），
  * 运行时不再重复计数。
@@ -153,6 +154,12 @@ public class RuleRuntimeMetrics {
         Counter.builder(PREFIX + "skipped").tag("reason", reason)
                 .description("Bus entries skipped by the rules runtime (already dead-lettered by ingest)")
                 .register(meters).increment();
+    }
+
+    /** 副作用的结果：applied（已执行）或 duplicate（键已存在，视为已做过）。 */
+    void effect(String result) {
+        Counter.builder(PREFIX + "effects").tag("result", result)
+                .description("Rule side effects by result").register(meters).increment();
     }
 
     /** 记录一次截断：存档位置之后的条目已被裁剪，对规则不可见。 */

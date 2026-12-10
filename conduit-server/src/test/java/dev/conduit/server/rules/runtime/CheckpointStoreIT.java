@@ -27,6 +27,8 @@ class CheckpointStoreIT extends IntegrationTestBase {
     StreamLeaseMapper leases;
 
     ProcessorRegistry registry;
+    io.micrometer.core.instrument.simple.SimpleMeterRegistry meters =
+            new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
 
     @BeforeEach
     void setUp() {
@@ -98,11 +100,45 @@ class CheckpointStoreIT extends IntegrationTestBase {
         long tokenA = leases.claim(1, 0, "a", 30);
         expire(ref);
         leases.claim(1, 0, "b", 30);
-        FencedEffects fx = store("a").effects(ref, tokenA);
+        FencedEffects fx = store("a").effects(ref, tokenA, new RuleRuntimeMetrics(meters));
         Effects e = fx.create(new SlotState(0), "d", CountingProcessor.ID);
         assertThatThrownBy(() -> e.sideEffect("k", () -> jdbc.update(
                 "insert into rule_runtime_probe_effect (effect_key, device_key) values ('k', 'd')")))
                 .isInstanceOf(LeaseLostException.class);
+        assertThat(jdbc.queryForObject("select count(*) from rule_runtime_probe_effect", Integer.class)).isZero();
+    }
+
+    @Test
+    void duplicateEffectKeyIsTreatedAsAlreadyDone() {
+        StreamRef ref = new StreamRef(1, 0);
+        long token = leases.claim(1, 0, "a", 30);
+        Effects e = store("a").effects(ref, token, new RuleRuntimeMetrics(meters))
+                .create(new SlotState(0), "d", CountingProcessor.ID);
+        // 普通 INSERT（无 on conflict）+ 同事务的第二步写入：重放时整个动作视为已做过
+        SideEffect action = () -> {
+            jdbc.update("insert into rule_runtime_probe_effect (effect_key, device_key) values ('k1', 'd')");
+            jdbc.update("insert into rule_runtime_probe_effect (effect_key, device_key) values ('k1-extra', 'd')");
+        };
+        e.sideEffect("k1", action);
+        e.sideEffect("k1", action);
+
+        assertThat(jdbc.queryForObject("select count(*) from rule_runtime_probe_effect", Integer.class)).isEqualTo(2);
+        assertThat(meters.get("conduit.rules.runtime.effects").tag("result", "applied").counter().count())
+                .isEqualTo(1.0);
+        assertThat(meters.get("conduit.rules.runtime.effects").tag("result", "duplicate").counter().count())
+                .isEqualTo(1.0);
+    }
+
+    @Test
+    void failedSideEffectTransactionIsReportedNotSwallowed() {
+        StreamRef ref = new StreamRef(1, 0);
+        long token = leases.claim(1, 0, "a", 30);
+        Effects e = store("a").effects(ref, token, new RuleRuntimeMetrics(meters))
+                .create(new SlotState(0), "d", CountingProcessor.ID);
+        assertThatThrownBy(() -> e.sideEffect("k2", () -> {
+            jdbc.update("insert into rule_runtime_probe_effect (effect_key, device_key) values ('k2', 'd')");
+            throw new org.springframework.transaction.CannotCreateTransactionException("db down");
+        })).isInstanceOf(SideEffectFailedException.class);
         assertThat(jdbc.queryForObject("select count(*) from rule_runtime_probe_effect", Integer.class)).isZero();
     }
 

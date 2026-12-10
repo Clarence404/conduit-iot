@@ -7,6 +7,7 @@ import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.data.redis.connection.stream.MapRecord;
 
 import java.time.Duration;
@@ -40,7 +41,8 @@ import java.util.function.Supplier;
  * {@code lockAndCheck}）是最终保障，栅栏失败同样停止。
  *
  * <p>其他错误（Redis / 数据库不可用、副作用写库失败）：丢弃内存状态、不写存档，按 1 秒起翻倍、最多 30 秒退避后从存档重新开始
- * （等同于自己接手自己）。处理器自身抛出的非基础设施异常是确定性的（重放还会失败），只跳过这一条（ERROR 每分钟最多一条，
+ * （等同于自己接手自己）；副作用事务的任何失败都以 {@link SideEffectFailedException} 走这条路，副作用不会丢。
+ * 处理器代码（副作用动作之外）抛出的异常是确定性的（重放还会失败），只跳过这一条消息或这一个定时器（ERROR 每分钟最多一条，
  * 计 {@code skipped{reason=PROCESSOR_ERROR}}），不让一条消息永久卡住整条流。每次存档时也做截断检查（处理中积压超过 MAXLEN）。停止：{@code lost} 时立即退出不写存档；正常停止时处理完当前批、尝试最后一次（带栅栏的）存档再退出。
  */
 final class StreamWorker implements Runnable {
@@ -52,6 +54,8 @@ final class StreamWorker implements Runnable {
     private static final long WARN_INTERVAL_MILLIS = 60_000;
     /** 处理器抛出非基础设施异常时的跳过原因（指标标签）。 */
     static final String PROCESSOR_ERROR = "PROCESSOR_ERROR";
+    /** 一轮里一个槽最多容忍的定时器回调错误数。 */
+    static final int MAX_TIMER_ERRORS_PER_ROUND = 100;
 
     /** 本实例对流租约的视图。 */
     interface LeaseView {
@@ -186,7 +190,7 @@ final class StreamWorker implements Runnable {
             return Outcome.EXIT;
         }
         slots = loaded.slots();
-        engine = new SlotEngine(ctx.registry(), ctx.store().effects(ref, token));
+        engine = new SlotEngine(ctx.registry(), ctx.store().effects(ref, token, ctx.metrics()));
         position = loaded.resumeId() == null ? StreamIds.ZERO : loaded.resumeId();
         StreamReader.Info info = ctx.reader().info(key);
         gapCheckedAt = null;
@@ -361,14 +365,15 @@ final class StreamWorker implements Runnable {
             }
             try {
                 engine.apply(st, d.event());
-            } catch (LeaseLostException | DataAccessException e) {
-                throw e;
             } catch (RuntimeException e) {
+                if (isInfrastructure(e)) {
+                    throw e;
+                }
                 // 处理器自身的错误是确定性的（重放同一条还会失败）：跳过这一条，不让一条消息永久卡住整条流
                 st.appliedId(d.id());
                 st.markDirty();
                 ctx.metrics().skipped(PROCESSOR_ERROR);
-                processorError(d, e);
+                processorError("entry " + d.id() + " (deviceKey=" + d.deviceKey() + ")", e);
             }
         }
         String end = records.get(records.size() - 1).getId().getValue();
@@ -381,12 +386,42 @@ final class StreamWorker implements Runnable {
         messagesSinceCheckpoint += records.size();
     }
 
-    /** 触发全部槽中已到期的定时器（服务器时间 ≥ fireAt）。 */
+    /**
+     * 触发全部槽中已到期的定时器（服务器时间 ≥ fireAt）。处理器在 onTimer 中的缺陷按定时器跳过：
+     * 出错的定时器在回调前已从槽中取出，槽标脏后存档里也不再有它，不会每次恢复都再触发；
+     * 基础设施错误（副作用失败、栅栏、数据库）照常上抛、从存档重放。一轮里一个槽最多容忍
+     * {@value #MAX_TIMER_ERRORS_PER_ROUND} 次错误（防止回调反复登记已到期的定时器再出错），余下的下一轮再触发。
+     */
     private void fireTimers() {
         long now = ctx.clock().getAsLong();
         for (SlotState st : slots.values()) {
-            engine.fireDue(st, now);
+            int errors = 0;
+            while (true) {
+                try {
+                    engine.fireDue(st, now);
+                    break;
+                } catch (RuntimeException e) {
+                    if (isInfrastructure(e)) {
+                        throw e;
+                    }
+                    st.markDirty();
+                    ctx.metrics().skipped(PROCESSOR_ERROR);
+                    processorError("timer in slot " + st.slot(), e);
+                    if (++errors >= MAX_TIMER_ERRORS_PER_ROUND) {
+                        break;
+                    }
+                }
+            }
         }
+    }
+
+    /**
+     * 是否基础设施或租约错误（须从存档重放或放弃流），而不是处理器自身的确定性缺陷。
+     * 副作用事务里的任何失败都已包装为 {@link SideEffectFailedException}。
+     */
+    private static boolean isInfrastructure(RuntimeException e) {
+        return e instanceof LeaseLostException || e instanceof SideEffectFailedException
+                || e instanceof DataAccessException || e instanceof TransactionException;
     }
 
     private void maybeCheckpoint() {
@@ -447,14 +482,13 @@ final class StreamWorker implements Runnable {
     }
 
     /** 记录一次处理器错误：ERROR 每分钟最多一条（带堆栈），其余 DEBUG。 */
-    private void processorError(RuntimeDecoder.DecodedOrSkip d, RuntimeException e) {
+    private void processorError(String what, RuntimeException e) {
         long now = System.currentTimeMillis();
         if (now - lastProcessorErrorAt >= WARN_INTERVAL_MILLIS) {
             lastProcessorErrorAt = now;
-            log.error("Rule processor failed on stream {} entry {} (deviceKey={}), entry skipped", key, d.id(),
-                    d.deviceKey(), e);
+            log.error("Rule processor failed on stream {} at {}, skipped", key, what, e);
         } else {
-            log.debug("Rule processor failed on stream {} entry {}: {}", key, d.id(), e.toString());
+            log.debug("Rule processor failed on stream {} at {}: {}", key, what, e.toString());
         }
     }
 

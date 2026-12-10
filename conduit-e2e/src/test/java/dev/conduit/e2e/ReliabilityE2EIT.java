@@ -797,7 +797,8 @@ class ReliabilityE2EIT {
      * 封口之后另一组设备 B（每台 250 条）上报，断言入库、自检计数、探针副作用三项守恒（规则运行时不处理旧单流，
      * 封口前的数据不在计数口径内），最终 16 条流都有持有者。
      * <p>封口的判据另行核对（spec 3.3）：封口时全部存活 transport 都在 {@code switched:1} 集合里，
-     * {@code sealedAt − switchedAt ≥ seal-grace}（e2e 用缺省 30 秒），且封口之后旧单流不再增加条目（XLEN 不变）。
+     * {@code sealedAt − switchedAt ≥ seal-grace}（e2e 用缺省 30 秒），且封口之后旧单流没有写入（最后条目 id 的毫秒 ≤ 封口时刻）。
+     * 成员与已切换集合取自后台采样器第一次看到封口的那次原子采样（每 300 毫秒一次，从 server 升级前开始）。
      * <p>局限：transport 没有「不读布局」的开关，每 2 秒检查时就会读到 server 初始化的布局并切过去，
      * 所以本场景中新旧 transport 共存只有约 2 秒，之后的逐个重启只验证重启期间写入正常。
      * 旧单流（epoch 0）数据的「只入一次」指：全部入库、没有多出的点、无待确认、无死信
@@ -836,6 +837,27 @@ class ReliabilityE2EIT {
                 log.info("Scenario 16: {} messages acknowledged on the legacy stream, upgrading the servers",
                         fleet.acked());
 
+                // 封口采样器：从 server 升级前开始，每 300 毫秒原子读一次「封口键 / 存活 transport / switched:1」，
+                // 记下第一次看到封口的那一份——封口判据要对照封口时刻的成员，而不是重启之后的成员
+                AtomicReference<E2eEnvironment.SealSample> firstSealed = new AtomicReference<>();
+                AtomicReference<Throwable> samplerError = new AtomicReference<>();
+                Thread sampler = Thread.ofPlatform().name("e2e-seal-sampler").daemon().start(() -> {
+                    try {
+                        while (firstSealed.get() == null && !Thread.currentThread().isInterrupted()) {
+                            E2eEnvironment.SealSample s = env.sampleSeal(0, 1);
+                            if (s.sealedAt() != null) {
+                                firstSealed.set(s);
+                                return;
+                            }
+                            Thread.sleep(300);
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } catch (Throwable t) {
+                        samplerError.set(t);
+                    }
+                });
+
                 env.killServer(0);
                 env.startServer();
                 JsonNode layout = env.platformApi().status().path("layout");
@@ -850,25 +872,29 @@ class ReliabilityE2EIT {
                 }
                 assertThat(sending.isDone()).as("devices must still be sending after the rolling restart "
                         + "(%d of %d acknowledged)", fleet.acked(), fleet.total()).isFalse();
-                AtomicReference<JsonNode> sealedLayout = new AtomicReference<>();
-                await().atMost(RUNTIME_TIMEOUT).pollInterval(Duration.ofSeconds(1)).untilAsserted(() -> {
-                    JsonNode l = env.platformApi().status().path("layout");
-                    assertThat(l.path("sealedAt").isNumber()).as("legacy stream sealed").isTrue();
-                    sealedLayout.set(l);
-                });
-                // 封口判据（spec 3.3）：全部存活 transport 都已切换到 epoch 1，且距切换已过 seal-grace
-                Set<String> live = env.liveTransportMembers();
-                assertThat(live).as("live transport members").hasSize(E2eEnvironment.TRANSPORT_NAMES.size());
-                assertThat(env.setMembers("conduit:bus:layout:switched:1")).as("transports switched to epoch 1")
-                        .containsAll(live);
-                long sealedAt = sealedLayout.get().path("sealedAt").asLong();
-                long switchedAt = sealedLayout.get().path("switchedAt").asLong();
+                E2eEnvironment.SealSample seal;
+                try {
+                    await().atMost(RUNTIME_TIMEOUT).pollInterval(Duration.ofMillis(300)).until(() -> {
+                        if (samplerError.get() != null) {
+                            throw new IllegalStateException("seal sampler failed", samplerError.get());
+                        }
+                        return firstSealed.get() != null;
+                    });
+                    seal = firstSealed.get();
+                } finally {
+                    sampler.interrupt();
+                }
+                // 封口判据（spec 3.3）：封口那一刻的每个存活 transport 都已在 switched:1 中，且距切换已过 seal-grace
+                assertThat(seal.live()).as("live transport members when the seal became visible").isNotEmpty();
+                assertThat(seal.switched()).as("switched:1 when the seal became visible (live = %s)", seal.live())
+                        .containsAll(seal.live());
+                long sealedAt = seal.sealedAt();
+                long switchedAt = env.platformApi().status().path("layout").path("switchedAt").asLong();
                 assertThat(sealedAt - switchedAt).as("sealedAt - switchedAt (ms)")
                         .isGreaterThanOrEqualTo(SEAL_GRACE.toMillis());
-                long legacyLenAtSeal = Long.parseLong(env.redisCli("XLEN", "conduit:stream:up"));
-                log.info("Scenario 16: the legacy stream is sealed {} ms after the switch with {} entries "
-                        + "({} of {} acknowledged)", sealedAt - switchedAt, legacyLenAtSeal, fleet.acked(),
-                        fleet.total());
+                log.info("Scenario 16: the legacy stream is sealed {} ms after the switch; at the seal live={} "
+                        + "switched={} ({} of {} acknowledged)", sealedAt - switchedAt, seal.live(), seal.switched(),
+                        fleet.acked(), fleet.total());
 
                 sending.get(5, TimeUnit.MINUTES);
                 await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(3))
@@ -880,9 +906,12 @@ class ReliabilityE2EIT {
                                 .as("pending entries in group conduit-server").isZero());
                 assertThat(env.influxCount(productKey)).as("every entry ingested exactly once")
                         .isEqualTo(fleet.total());
-                assertThat(Long.parseLong(env.redisCli("XLEN", "conduit:stream:up")))
-                        .as("entries of the legacy stream after the drain (nothing written after sealing)")
-                        .isEqualTo(legacyLenAtSeal);
+                // 封口之后旧单流没有任何写入：最后生成的条目 id 的毫秒（Redis 时钟）不晚于封口时刻（同为 Redis 时钟）
+                assertThat(env.lastGeneratedMillis("conduit:stream:up"))
+                        .as("last entry id (ms) of the legacy stream vs sealedAt %d", sealedAt)
+                        .isLessThanOrEqualTo(sealedAt);
+                log.info("Scenario 16: legacy stream holds {} entries after the drain",
+                        env.redisCli("XLEN", "conduit:stream:up"));
             } finally {
                 if (started != null) {
                     started.stop();

@@ -685,22 +685,72 @@ final class E2eEnvironment implements AutoCloseable {
     }
 
     /**
-     * 存活的 transport 成员：conduit:transport:members 中分值（Redis 毫秒）在最近 15 秒内的，
-     * 与 server 封口判据（RedisBusLayoutStore.liveTransportMembers）同一口径。
+     * transport 成员的存活窗口（毫秒）：conduit:transport:members 中分值（Redis 毫秒）在此窗口内的视为存活。
+     * 必须与 server 封口判据 RedisBusLayoutStore.liveTransportMembers 所用的 MEMBER_TTL_MILLIS（15 秒）一致。
      */
-    Set<String> liveTransportMembers() throws Exception {
-        List<String> time = redis.execInContainer("redis-cli", "TIME").getStdout().lines().map(String::trim)
-                .filter(l -> !l.isEmpty()).toList();
-        long nowMillis = Long.parseLong(time.get(0)) * 1000 + Long.parseLong(time.get(1)) / 1000;
-        return new HashSet<>(redis.execInContainer("redis-cli", "ZRANGEBYSCORE", "conduit:transport:members",
-                        String.valueOf(nowMillis - 15_000), "+inf").getStdout().lines().map(String::trim)
-                .filter(l -> !l.isEmpty()).toList());
+    static final long TRANSPORT_MEMBER_TTL_MILLIS = 15_000;
+
+    /**
+     * 一次封口采样：同一次 Redis 往返（一个 Lua 脚本，原子）读到的封口时刻、存活 transport 成员与已切换集合。
+     *
+     * @param sealedAt 上一 epoch 的封口时刻（Redis 毫秒）；尚未封口为 null
+     * @param live     存活的 transport 成员（分值 ≥ Redis TIME − {@link #TRANSPORT_MEMBER_TTL_MILLIS}）
+     * @param switched {@code conduit:bus:layout:switched:{epoch}} 的成员
+     */
+    record SealSample(Long sealedAt, Set<String> live, Set<String> switched) {
     }
 
-    /** 集合键的全部成员（SMEMBERS）。 */
-    Set<String> setMembers(String key) throws Exception {
-        return new HashSet<>(redis.execInContainer("redis-cli", "SMEMBERS", key).getStdout().lines()
-                .map(String::trim).filter(l -> !l.isEmpty()).toList());
+    /** 原子读取封口键、存活成员与已切换集合；返回三行：封口值（空串 = 无）、逗号分隔的存活成员、逗号分隔的已切换成员。 */
+    private static final String SEAL_SAMPLE_LUA = """
+            local t = redis.call('TIME')
+            local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+            local sealed = redis.call('GET', KEYS[1]) or ''
+            local live = redis.call('ZRANGEBYSCORE', KEYS[2], now - tonumber(ARGV[1]), '+inf')
+            local switched = redis.call('SMEMBERS', KEYS[3])
+            return {sealed, table.concat(live, ','), table.concat(switched, ',')}
+            """;
+
+    /**
+     * 封口采样（升级与扩容场景核对 spec 3.3 判据用）：一次 EVAL 读 {@code conduit:bus:layout:sealed:{prevEpoch}}、
+     * 存活 transport 成员与 {@code switched:{epoch}}，三者取自同一时刻。
+     */
+    SealSample sampleSeal(long prevEpoch, long epoch) throws Exception {
+        ExecResult r = redis.execInContainer("redis-cli", "EVAL", SEAL_SAMPLE_LUA, "3",
+                "conduit:bus:layout:sealed:" + prevEpoch, "conduit:transport:members",
+                "conduit:bus:layout:switched:" + epoch, String.valueOf(TRANSPORT_MEMBER_TTL_MILLIS));
+        if (r.getExitCode() != 0 || r.getStdout().contains("ERR")) {
+            throw new IllegalStateException("seal sample failed: " + r.getStdout() + r.getStderr());
+        }
+        String[] lines = r.getStdout().split("\n", -1);
+        String sealed = lines.length > 0 ? lines[0].trim() : "";
+        return new SealSample(sealed.isEmpty() ? null : Long.parseLong(sealed),
+                csvSet(lines.length > 1 ? lines[1] : ""), csvSet(lines.length > 2 ? lines[2] : ""));
+    }
+
+    private static Set<String> csvSet(String csv) {
+        Set<String> out = new HashSet<>();
+        for (String s : csv.trim().split(",")) {
+            if (!s.isBlank()) {
+                out.add(s.trim());
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 流最后生成的条目 id 的毫秒部分（XINFO STREAM 的 last-generated-id）；可据此判断封口之后是否还有写入，
+     * 不受条目被删除或裁剪影响。
+     */
+    long lastGeneratedMillis(String streamKey) throws Exception {
+        List<String> lines = redis.execInContainer("redis-cli", "XINFO", "STREAM", streamKey).getStdout().lines()
+                .map(String::trim).toList();
+        for (int i = 0; i + 1 < lines.size(); i++) {
+            if (lines.get(i).equals("last-generated-id")) {
+                String id = lines.get(i + 1);
+                return Long.parseLong(id.substring(0, id.indexOf('-')));
+            }
+        }
+        throw new IllegalStateException("XINFO STREAM " + streamKey + " has no last-generated-id: " + lines);
     }
 
     /** 现存的全部上行流键（旧单流与按 epoch 分流的流），按名排序。 */

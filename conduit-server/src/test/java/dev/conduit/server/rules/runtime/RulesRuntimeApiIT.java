@@ -206,6 +206,28 @@ class RulesRuntimeApiIT extends IntegrationTestBase {
     }
 
     @Test
+    void scaleRejectsWhenHeldStreamCheckpointIsStale409() throws Exception {
+        allHeldAndHealthy();
+        // 积压为 0 但存档已 61 秒没更新：持有者可能卡住，旧的积压值不可信（按数据库时间判断）
+        jdbc.update("update rule_stream_checkpoint set updated_at = now() - interval '61 seconds' "
+                + "where epoch = 1 and stream_index = 1");
+        scale("{\"streams\":8}").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RUNTIME_NOT_READY"));
+        jdbc.update("update rule_stream_checkpoint set updated_at = now() - interval '50 seconds' "
+                + "where epoch = 1 and stream_index = 1");
+        scale("{\"streams\":8}").andExpect(status().isOk());
+    }
+
+    @Test
+    void scaleRejectsWhenHeldStreamHasNoCheckpoint409() throws Exception {
+        allHeldAndHealthy();
+        jdbc.update("delete from rule_stream_checkpoint where epoch = 1 and stream_index = 3");
+        scale("{\"streams\":8}").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RUNTIME_NOT_READY"));
+        assertThat(store.read().orElseThrow().epoch()).isEqualTo(1);
+    }
+
+    @Test
     void scaleAllowedWhenNoRuntimeMembers() throws Exception {
         scale("{\"streams\":8}").andExpect(status().isOk()).andExpect(jsonPath("$.epoch").value(2));
     }

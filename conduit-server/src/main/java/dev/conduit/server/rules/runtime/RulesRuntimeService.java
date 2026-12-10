@@ -43,8 +43,9 @@ import java.util.function.LongSupplier;
  * （包括本实例没有启用运行时的）都能回答；积压值是持有者最近一次存档时的测量，最多落后一个存档间隔。
  * 本类不依赖只在运行时启用时才存在的 bean（分配器、指标等用 {@link ObjectProvider} 可选取得）。
  *
- * <p><b>扩容</b>只接受当前 S 的 2 倍（且 ≤ 1024）、没有进行中的切换；有存活的运行时成员时，任一当前流无持有者
- * 或积压比例超过 10 % 都拒绝（切换后新流要在保留窗口内被接上）；没有存活成员则不检查。
+ * <p><b>扩容</b>只接受当前 S 的 2 倍（且 ≤ 1024）、没有进行中的切换；有存活的运行时成员时，任一当前流无持有者、
+ * 积压比例超过 10 %、或存档缺失 / 超过 60 秒未更新（按数据库时间）都拒绝（切换后新流要在保留窗口内被接上；
+ * 积压值来自最近一次存档，持有者卡住时旧存档的积压不可信）；没有存活成员则不检查。
  *
  * <p><b>告警</b>每 10 秒检查一次（本实例启用运行时时），只看本实例持有的流：积压比例 ≥ 50 %、存档超过 60 秒未成功、
  * gap / late_epoch 计数增加；同一类 WARN 每 10 分钟最多一条，不记 payload。
@@ -56,6 +57,8 @@ public class RulesRuntimeService implements SmartLifecycle {
 
     /** 扩容允许的最大积压比例（超过则拒绝）。 */
     static final double SCALE_MAX_LAG_RATIO = 0.10;
+    /** 扩容要求每条当前流的存档在这个时长内更新过（数据库时间）。 */
+    static final long SCALE_MAX_CHECKPOINT_AGE_MS = 60_000L;
     /** 告警的积压比例阈值。 */
     static final double ALARM_LAG_RATIO = 0.50;
     /** 存档超过该时长未成功即告警。 */
@@ -222,16 +225,26 @@ public class RulesRuntimeService implements SmartLifecycle {
         return new ApiException(HttpStatus.CONFLICT, "布局切换被拒绝：" + e.code(), e.code());
     }
 
-    /** 有存活成员时：每条当前流都有持有者，且积压比例不超过 10 %；没有存活成员则不检查。 */
+    /**
+     * 有存活成员时：每条当前流都有持有者、存档在 60 秒内更新过（存档时刻与「现在」都取数据库时间，不受应用时钟偏差影响），
+     * 且积压比例不超过 10 %；没有存活成员则不检查。处理线程空闲时也按存档间隔（缺省 5 秒）存档，正常持有的流不会超时。
+     */
     private void checkRuntimeReady(BusLayout l) {
         Boolean alive = jdbc.queryForObject("select exists(select 1 from rule_runtime_member "
                 + "where heartbeat_at > now() - (? * interval '1 millisecond'))", Boolean.class, memberTtlMs);
         if (!Boolean.TRUE.equals(alive)) {
             return;
         }
+        Set<Integer> fresh = new HashSet<>(jdbc.queryForList("select stream_index from rule_stream_checkpoint "
+                + "where epoch = ? and updated_at > now() - (? * interval '1 millisecond')", Integer.class,
+                l.epoch(), SCALE_MAX_CHECKPOINT_AGE_MS));
         for (StreamView s : streamsOf(l.epoch(), l.streams(), new HashMap<>())) {
             if (s.owner() == null) {
                 throw new ApiException(HttpStatus.CONFLICT, "流 " + s.index() + " 暂无持有者，请稍后再试", "RUNTIME_NOT_READY");
+            }
+            if (!fresh.contains(s.index())) {
+                throw new ApiException(HttpStatus.CONFLICT, "流 " + s.index() + " 的规则处理超过 60 秒没有存档，请待其恢复后再试",
+                        "RUNTIME_NOT_READY");
             }
             if (s.lagRatio() != null && s.lagRatio() > SCALE_MAX_LAG_RATIO) {
                 throw new ApiException(HttpStatus.CONFLICT, "流 " + s.index() + " 的规则处理积压超过保留窗口的 10 %，请待其追平后再试",

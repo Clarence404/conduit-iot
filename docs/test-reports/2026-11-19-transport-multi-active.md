@@ -3,7 +3,7 @@
 **测试类型**：单元测试；集成测试；e2e；回归对比（每秒 1 条档、画像档、分发策略对比）；压力测试（断网补传，已核对失效日志）；故障测试（负载下强杀一个 transport）。
 
 **被测范围**：
-- [transport 身份池多活设计](../superpowers/specs/2026-11-17-conduit-transport-multi-active-design.md) 与[实施计划](../superpowers/plans/2026-11-19-transport-multi-active.md)；
+- [transport 身份池多活设计](../superpowers/specs/2026-11-17-conduit-transport-multi-active-design.md) 与[实施计划](../superpowers/plans/2026-11-17-conduit-transport-multi-active.md)；
 - 所有 transport 实例同时工作，共享 K 个身份（默认 64），按 Redis 租约精确配额分配，各实例持有数相差不超过 1；
 - 实例内合批写总线（`SharedBatcher`），写成功后各连接分别回 PUBACK 与业务回执；
 - EMQX 共享订阅分发策略 `round_robin`，transport zone 单连接会话队列 1.5 万。

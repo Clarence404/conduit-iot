@@ -118,7 +118,7 @@ python ladder.py run --devices 1000 --rate-plan <速率> --hold 300 --out result
 
 ## 8. 第二、三轮：EMQX 会话改为有上限后复测（2026-11-12 23:00～11-13 00:35）
 
-所有者决定「改回有上限再复测」，第二轮结果出来后又决定「调小队列再复测」。设计见 [`2026-11-12-split-emqx-capped-session-design.md`](../superpowers/specs/2026-11-12-split-emqx-capped-session-design.md)。
+所有者决定「改回有上限再复测」，第二轮结果出来后又决定「调小队列再复测」。设计见 [`2026-11-12-conduit-split-emqx-capped-session-design.md`](../superpowers/specs/2026-11-12-conduit-split-emqx-capped-session-design.md)。
 
 ### 8.1 改动与回读
 

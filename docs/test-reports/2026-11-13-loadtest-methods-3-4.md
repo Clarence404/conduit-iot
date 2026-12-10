@@ -1,7 +1,7 @@
 # 测法三（连接形态对照）与测法四（真实设备画像）压测报告
 
 - 日期：2026-11-13
-- 计划：[`2026-11-12-loadtest-methods-plan.md`](../superpowers/plans/2026-11-12-loadtest-methods-plan.md)
+- 计划：[`2026-11-12-conduit-loadtest-methods-test-plan.md`](../superpowers/plans/2026-11-12-conduit-loadtest-methods-test-plan.md)
 - 测试类型：测法三为**回归对比**（同一总速率、不同连接形态）；测法四为**容量测试**（按设备画像长时间运行，含 2 小时浸泡）
 - 判据：`docs/script/loadtest/README.md` 的 7 条（计数守恒、无掉线、p99 ≤ 1 秒、积压 ≤ 5 秒流量、EMQX 无失效日志与过载告警、结果可信）
 

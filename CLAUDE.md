@@ -12,7 +12,7 @@
 - 生产就绪状态以阶段验收与测试报告为准。本文件记录整体设计与编码约定。
 
 **维护规则**
-- 每次升级都要写 `docs/superpowers/` 下的 spec / plan。
+- 每次升级都要写 `docs/superpowers/` 下的 spec / plan，命名与索引见 [`docs/superpowers/README.md`](docs/superpowers/README.md)：设计 `specs/YYYY-MM-DD-conduit-<主题>-design.md`、计划 `plans/` 下同日期同主题（测试计划加 `-test-plan`、技术验证加 `-spike`），开头写状态行并链接测试报告，新增或状态变化时同步索引。`docs/` 与 `deploy/` 的目录说明分别见 `docs/README.md`、`deploy/README.md`。
 - 决定性质的约定同步写进本文件对应章节：技术选型、模块职责、数据语义、接口、界面、部署。并在第 4 节追加一行。
 - 与新决定冲突的旧描述直接改掉，不留过期内容。
 - 讨论中确定的后续方向，即使暂不实施，也要当时写进 `docs/roadmap-saas.md` 或对应 spec。
@@ -294,7 +294,7 @@
 - **连 EMQX 的内部监听器 `tcp:internal`（容器内 1884，zone `transport`）**，设备连 `tcp:default`（1883）。该 zone 只放宽信箱（20 万）与单连接会话队列（6 万，16 个身份合计约 96 万条缓冲），堆上限与在途窗口沿用全局值。调大 K 时按 K × 单连接队列重估总缓冲。原因：断网补传洪峰把订阅连接信箱冲过 1 万被强杀、内存会话丢失（2026-11-16 实测）。
 - 内部监听器有自己的鉴权链，回调带 `X-Conduit-Listener: internal`，server 只放行 transport，设备一律拒绝（`device_on_internal_listener`）。
 - K 大于 1 时订阅共享订阅 `$share/conduit-transport/conduit/+/+/up/#`。原因：EMQX 每条连接是一个单核封顶的 Erlang 进程，单连接时全平台上行挤过同一进程，信箱持续增长直至 `mailbox_overflow` 被杀（recon 实测）。
-- **升级注意**：会话参数在创建时固定，接管旧会话不会换成新 zone 的队列上限。升级后对旧 clientId 执行一次 `emqx ctl clients kick`（丢弃旧会话，空闲时做），步骤见 `deploy/split/README.md`。
+- **升级注意**：会话参数在创建时固定，接管旧会话不会换成新 zone 的队列上限。升级后对旧 clientId 执行一次 `emqx ctl clients kick`（丢弃旧会话，空闲时做），步骤见 `deploy/split/UPGRADING.md`。
 
 *clientId*
 - 身份 0 为 `conduit-transport`，身份 i 为 `conduit-transport-i`。
@@ -308,7 +308,7 @@
 - 分发策略 `mqtt.shared_subscription_strategy = round_robin`，负载最均匀。下游不依赖顺序：最新值按测点比较 ts，InfluxDB 按（序列, ts）幂等，在线状态有 `since` 守护。**键在 `mqtt` 下**，写成 `broker` 下会被静默忽略。
 - K = 1 即回退开关：只有一个身份、普通订阅、不退订，由字典序最小的存活实例持有（id 更小的实例后加入时，成员稳定 10s 后交接一次）。此时忽略 Redis 中的其他值，也不支持从 1 调大。
 - **从 K = 1 改回多身份前，先删除 Redis 的 `conduit:transport:pool-size`**：K = 1 的实例会把它初始化为 1，而 K 只增不减。
-- **回退到 K = 1 或旧版不能只改配置重启**：身份 1～K−1 的会话是共享组的持久成员（保留 24 小时），离线后 EMQX 不改派，消息继续排进它们的队列。K = 1 时它们各排满 6 万条后丢弃（K = 16 时 15 个会话约占 EMQX 1.7～4.9 GB）；回退到旧版（8 个身份）时身份 8～15 分走 8/16 的上行、不入库。步骤：停全部新版 transport → 重建 EMQX，或对目标 K 以上的每个身份 `emqx ctl clients kick`（排队消息随之丢弃，流量低时做）→ 删除 `conduit:transport:pool-size` → 启动 K = 1 或旧版。详见 `deploy/split/README.md` 第 7 节与 `deploy/standalone/README.md`。
+- **回退到 K = 1 或旧版不能只改配置重启**：身份 1～K−1 的会话是共享组的持久成员（保留 24 小时），离线后 EMQX 不改派，消息继续排进它们的队列。K = 1 时它们各排满 6 万条后丢弃（K = 16 时 15 个会话约占 EMQX 1.7～4.9 GB）；回退到旧版（8 个身份）时身份 8～15 分走 8/16 的上行、不入库。步骤：停全部新版 transport → 重建 EMQX，或对目标 K 以上的每个身份 `emqx ctl clients kick`（排队消息随之丢弃，流量低时做）→ 删除 `conduit:transport:pool-size` → 启动 K = 1 或旧版。详见两个部署包的 `UPGRADING.md`「回退：K = 1 或旧版」。
 - 改 zone `transport` 的队列长度只对新建的会话生效，已有会话要 kick 或重建 EMQX 后才换成新值。
 
 *日志、健康检查与指标*
@@ -666,7 +666,7 @@
 - 在线轮换不能用于已泄露的密钥（持有旧密钥的人也能解出新密钥并抢先提升），只能重置密钥（立即吊销、线下交付）。
 - 提升或重置后，若另一个请求恰好在清缓存的同一时刻回填身份缓存，旧密钥最长可在一个缓存 TTL（5 分钟）内仍被接受；窗口极窄、需并发未命中，与原有重置密钥的模式相同。
 - 平台不保存新密钥明文，不自动重发；下发失败直接作废（503），网络抖动时需重新发起。设备保存新密钥后又丢失，只能等轮换过期或人工取消，期间旧密钥仍可用。
-- 退役不踢在线会话；单台新建设备时名称含 NUL 等控制字符返回不带错误码的 409（原有行为，导入已按行错误拒绝），记入 `docs/backlog-v0.2.md`。
+- 退役不踢在线会话；单台新建设备时名称含 NUL 等控制字符返回不带错误码的 409（原有行为，导入已按行错误拒绝），记入 `docs/backlog.md`。
 - V17 的批量轮换示例任务 `finished_at` 为迁移时刻减 2 天，与 V15 的示例任务一样约 88 天后被保留期清理，不会重建。
 
 *演示*
@@ -869,7 +869,7 @@
 
 当前路线见 `docs/roadmap-saas.md`：V0.3 SaaS 基座与安全边界 → V0.4 设备生命周期与控制 → V0.5 规则引擎与告警 → V0.6 资产与仪表盘 → V0.7 开放平台 → V0.8 云原生与高可用 → V0.9 商业化 → V1.0 SaaS GA。
 
-V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog-v0.2.md`。
+V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog.md`。
 
 ### 1.4 SaaS 升级约束（规划）
 
@@ -956,15 +956,15 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-10-29：`LatestCoalescer` 同批合并最新值，`latest` 阶段 1,856ms → 98ms（`141bdd6`）。
 - 2026-10-29：transport 会话监控加信箱长度与 reductions，只暴露，不参与健康判定。
 - 2026-10-30：MQTT 鉴权按原因计数；模拟器排除压测产品；EMQX `nofile` 1048576；Tomcat keep-alive 修复鉴权回调偶发失败（`69ac212`）；鉴权超时由 5 秒放宽到 10 秒（`de5a237`）。
-- 2026-11-12：拆分部署 EMQX 会话三项由最大值（窗口 65535、队列不限、关强杀）改回有上限（1024 / 5 万 / 开启强杀），因压测到崩溃时积压耗尽整机内存、EMQX 被 OOM 杀两次、约 932 万条已确认消息丢失；队列先试 10 万，连接被堆超限反复强杀，15,000 条/秒起即丢，改 5 万后零强杀，15,000 条/秒以内无损，超出部分按满丢弃并可计数；transport 增加积压绝对值与 EMQX 主机内存告警（`2026-11-12-split-emqx-capped-session-design.md`、`2026-11-12-stress-to-failure.md`）。
+- 2026-11-12：拆分部署 EMQX 会话三项由最大值（窗口 65535、队列不限、关强杀）改回有上限（1024 / 5 万 / 开启强杀），因压测到崩溃时积压耗尽整机内存、EMQX 被 OOM 杀两次、约 932 万条已确认消息丢失；队列先试 10 万，连接被堆超限反复强杀，15,000 条/秒起即丢，改 5 万后零强杀，15,000 条/秒以内无损，超出部分按满丢弃并可计数；transport 增加积压绝对值与 EMQX 主机内存告警（`2026-11-12-conduit-split-emqx-capped-session-design.md`、`2026-11-12-stress-to-failure.md`）。
 - 2026-11-13：会话上限推广到全部部署包（队列 5 万、信箱 10000、开启强杀、堆 256MB），信箱改由 dev 文件统一定义；依据是独立部署按旧默认（信箱 1000）每秒 8,000 条即被强杀，改后零强杀（`2026-11-13-standalone-session-limits.md`）。分布式部署放到 V0.8 单独压测；断电后 InfluxDB 循环重启、总线截断丢数据、积压计数虚高记入 backlog。
 - 2026-11-19：**transport 身份池多活**实施，取代单活多备：所有实例同时工作，经 Redis 租约分摊 K = 64 个身份，按字典序位置精确配额（各实例相差不超过 1）；共享订阅分发改为 `round_robin`；transport zone 单连接会话队列 1.5 万（合计约 96 万条）；实例内合批写总线；K 只增不减；不支持新旧版本混跑（`2026-11-17-conduit-transport-multi-active-design.md`、`docs/test-reports/2026-11-19-transport-multi-active.md`）。
-- 2026-11-19（终审修复）：合批线程捕获 `Throwable` 并计数，Java 镜像 `ExitOnOutOfMemoryError`；身份启动失败改为按身份退避、由检查重新提交；非法 K 保持当前值；检测到旧选主键时不抢身份；回退到 K = 1 或旧版必须先清掉多出的会话（spec 第 8 节、两个部署包 README）。
+- 2026-11-19（终审修复）：合批线程捕获 `Throwable` 并计数，Java 镜像 `ExitOnOutOfMemoryError`；身份启动失败改为按身份退避、由检查重新提交；非法 K 保持当前值；检测到旧选主键时不抢身份；回退到 K = 1 或旧版必须先清掉多出的会话（spec 第 8 节、两个部署包的 `UPGRADING.md`）。
 - 2026-11-25 V0.4-A1：单设备指令。物模型增加服务；下行走 server → 下行流 `conduit:stream:down` → transport → EMQX（方案 B，为以后的非 MQTT 适配器复用），回执沿上行链路；只有确定证据才判 NOT_SENT，其余为 TIMED_OUT（结果未知）且可被后到的证据改写；只对在线设备下发、不排队、不取消；授权跟随全局模式；清扫用 `callAsSystemQuietly`（跨租户 INFO 规则的例外，A2 影子重发清扫同样使用）。A2 影子、A3 批量另写 spec（`2026-11-25-conduit-v0.4a1-device-commands-design.md`、`docs/test-reports/2026-11-25-v0.4a1-device-commands.md`）。
 - 2026-11-25 V0.4-A1 终审修复：认领来的条目无订阅者报 UNKNOWN 而非 NOT_SENT；SENT 报告可推翻 NOT_SENT（记 WARN）；流水线先写属性再处理指令消息，指令更新遇可恢复错误不原地重试、等认领重投，PostgreSQL 故障不再阻塞遥测入库；下行认领空闲默认 30 秒（大于 PUBACK 等待 10 秒）（spec 5.3、6.3、6.5）。
 
 - 2026-12-02：Java 镜像显式 G1，server / transport 启用 Lettuce 连接池；8,000 条/秒由不合格变为合格。K 对照：K = 16 / 8 四轮全部合格且 CPU 更低，K = 64 三轮一轮因 EMQX 调度器过载掉线；默认 K 的决定见下一条（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md`）。
-- 2026-12-02：transport 默认 K 由 64 改为 16，zone `transport` 单连接队列由 1.5 万改为 6 万（总缓冲仍约 96 万条）；依据：拆分部署 8,000 台 × 1 条/秒，K = 16 两轮合格（p99 43 / 32 毫秒），K = 64 三轮一轮因 EMQX 调度器过载掉线 415 台；2.5 万台断网 5 分钟补传，K = 16 零丢弃、零掉线、p99 3,120 毫秒、重连 CONNACK p99 1,256 毫秒，K = 64 丢弃 4 条、掉线 12 台、p99 11,004 毫秒、CONNACK p99 28,119 毫秒，两者仍因 p99 > 1000 毫秒不合格；真实画像 2.5 万台 K = 16 合格。不取 K = 8：K = 16 给 transport 实例横向扩展留更多余量（每个实例至少要一个身份，存活实例数超过 K × 0.5 即告警）。已有部署的 Redis 键 `conduit:transport:pool-size` 优先且只增不减，保持 64 无害；改为 16 需重建 EMQX 并删除该键，步骤见两个部署包 README（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md` 第 10 节）。
+- 2026-12-02：transport 默认 K 由 64 改为 16，zone `transport` 单连接队列由 1.5 万改为 6 万（总缓冲仍约 96 万条）；依据：拆分部署 8,000 台 × 1 条/秒，K = 16 两轮合格（p99 43 / 32 毫秒），K = 64 三轮一轮因 EMQX 调度器过载掉线 415 台；2.5 万台断网 5 分钟补传，K = 16 零丢弃、零掉线、p99 3,120 毫秒、重连 CONNACK p99 1,256 毫秒，K = 64 丢弃 4 条、掉线 12 台、p99 11,004 毫秒、CONNACK p99 28,119 毫秒，两者仍因 p99 > 1000 毫秒不合格；真实画像 2.5 万台 K = 16 合格。不取 K = 8：K = 16 给 transport 实例横向扩展留更多余量（每个实例至少要一个身份，存活实例数超过 K × 0.5 即告警）。已有部署的 Redis 键 `conduit:transport:pool-size` 优先且只增不减，保持 64 无害；改为 16 需重建 EMQX 并删除该键，步骤见两个部署包的 `UPGRADING.md`（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md` 第 10 节）。
 - 2026-12-02：独立与拆分部署包的 InfluxDB 内存上限默认由 2g 改为 4g，因强制快照阈值为上限的一半，2g 时补传洪峰触发强制快照、写入超时并丢数；4g 下零次（报告第 9、10 节）。已部署环境需手动改 `.env` 并重建 influxdb。
 - 2026-12-02：JFR 剖析后两项 server 优化：Lua 脚本改文本型脚本源（server CPU 约降 63%），身份缓存未命中批量回源（同时过期那一批的身份阶段 9～19 秒 → 0.69 秒，积压峰值约降 88%）（`docs/test-reports/2026-12-02-perf-gc-redis-pool-k.md` 第 11 节）。
 - 2026-12-03：**分布式部署（三节点 Docker Compose 版）已实现、未演练**：keepalived + HAProxy VIP 入口、EMQX 静态集群、Patroni + etcd 同步复制、Redis 哨兵；总线可选复制确认 `conduit.bus.replica-acks`（确认不足按写失败，重试可能重复 XADD）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`（缺省均不启用）；重放任务存 PostgreSQL（V13，租约 30 秒 / 心跳 10 秒）、平台吞吐改全集群口径、管理员并发初始化容错；InfluxDB 高可用所有者决定不做（节点 1 单点）；EMQX 集群许可项目不处理，由使用者自行购买；Redis 复制积压缓冲缺省 512mb、从库输出缓冲 `1gb 512mb 120`，NOREPLICAS 会停掉全部 Redis 写入；平台吞吐实例汇总存单个 hash、经 Lua 原子发布（`2026-12-03-conduit-distributed-deployment-design.md`、`docs/test-reports/2026-12-03-distributed-deployment.md`）。
@@ -1006,6 +1006,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-11-14：明确三种部署形态：独立部署（1 台）、拆分部署（EMQX 单独 1 台）、分布式部署（多节点，V0.8）。定义写在 1.2「日志与部署」与 README（所有者要求）。
 - 2026-11-14：与 ThingsBoard 4.3 同机对照（8 vCPU，默认配置）：3 测点无损吞吐 Conduit 12,000 条/秒、ThingsBoard Kafka+Cassandra 3,000、默认部署 1,000。ThingsBoard 主队列默认超时跳过，过载会静默丢已确认数据。发压器补发同 ts 会被幂等覆盖而误判丢数，已改为同设备 ts 严格递增（`2026-11-14-thingsboard-comparison.md`）。
 - 2026-11-02：交接文件只放 `docs/handoffs/`，全局 `~/.codex/AGENTS.md` 已同步。
+- 2026-12-10：文档整理。spec / plan 统一为 `YYYY-MM-DD-conduit-<主题>`，计划与设计同日期同主题，测试计划 `-test-plan`、验证 `-spike`；`docs/superpowers/README.md` 为索引，每份设计开头有状态行；`docs/backlog-v0.2.md` 改名 `docs/backlog.md`；`docs/experiments/` 并入 `docs/script/durability/`；新增 `docs/README.md`、`deploy/README.md`、`deploy/demo/README.md`；部署文档仍留在 `deploy/`（离线包不含 `docs/`），`split` 与 `standalone` 的升级与回退步骤拆到各自的 `UPGRADING.md`，README 只讲部署与配置。
 
 **方法教训**
 - 2026-10-28：Redis `commandstats` 会把 Lua 内部调用一并计数；模型与实测不符时，先怀疑模型。
@@ -1020,7 +1021,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
   - 每 10 秒 1 条：2.5 万台无损（`2026-10-30-device-ladder-split.md`、`2026-10-30-ring-timeout-retest.md`）。
   - 早先的掉线源于宿主机 CPU 紧张导致虚拟网卡丢包，而非连接半开（`2026-10-30-auth-timeout-investigation.md`）。
   - 压测 VM 一律用 vmxnet3 网卡，接收环 4096（已持久化）。
-- 2026-11-12 拆分部署 1,000 台设备逐档提速：可靠无损入库 5,000 条/秒；8,000 条/秒共 3 次、2 过 1 不过（不过的一次仅因约 13 秒的 `runq_overload` 告警），均守恒、零掉线，属边缘，p99 在 37～766 毫秒间波动。四种压测方法（固定连接提速、固定频率加设备、同速率换连接形态、真实画像验收）见 `2026-11-12-loadtest-methods-plan.md`，对外容量以真实画像验收为准。另查明：旧报告的「发压机 CPU」实为宿主机整机 CPU，发压进程在 8,000 条/秒下只用约 2.2 个核；`ladder.py` 改为分别记录发压进程、整机与 VMware 的 CPU，可信度判据拆为「最忙发压进程 ≤ 单核 85%」与「整机平均 ≤ 85%」（`2026-11-12-qps-tps-1k-devices.md`）。
+- 2026-11-12 拆分部署 1,000 台设备逐档提速：可靠无损入库 5,000 条/秒；8,000 条/秒共 3 次、2 过 1 不过（不过的一次仅因约 13 秒的 `runq_overload` 告警），均守恒、零掉线，属边缘，p99 在 37～766 毫秒间波动。四种压测方法（固定连接提速、固定频率加设备、同速率换连接形态、真实画像验收）见 `2026-11-12-conduit-loadtest-methods-test-plan.md`，对外容量以真实画像验收为准。另查明：旧报告的「发压机 CPU」实为宿主机整机 CPU，发压进程在 8,000 条/秒下只用约 2.2 个核；`ladder.py` 改为分别记录发压进程、整机与 VMware 的 CPU，可信度判据拆为「最忙发压进程 ≤ 单核 85%」与「整机平均 ≤ 85%」（`2026-11-12-qps-tps-1k-devices.md`）。
 - 2026-11-12 压力测试（拆分部署，1,000 台逐档提速至崩溃）：队列不限时 25,000 条/秒起 EMQX 被 OOM 杀；改为队列 5 万后至 30,000 条/秒 EMQX 与连接均不被杀，无损上限 15,000 条/秒，拐点为 EMQX 主机 CPU（`2026-11-12-stress-to-failure.md`）。对外仍按 5,000 条/秒可靠。
 - 2026-11-13 独立部署（1 台 8 vCPU，all in one）压力测试：信箱 10000、队列 5 万时零强杀，无损上限 15,000 条/秒，瓶颈为 EMQX 与后端共用的 CPU（`2026-11-13-standalone-session-limits.md`）。
 - 2026-11-13 测法三、四（拆分部署）：同为 5,000 条/秒时连接数越多 EMQX CPU 与内存越高；真实画像（30 测点、混合间隔、半数可靠上报）2.5 万台 30 分钟与 1 万台 2 小时浸泡均无损，压测产品扩到 30 个测点（`2026-11-13-loadtest-methods-3-4.md`）。

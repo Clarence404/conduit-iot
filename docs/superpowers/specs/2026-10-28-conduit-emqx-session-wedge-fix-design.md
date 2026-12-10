@@ -1,7 +1,7 @@
 # EMQX 会话楔死修复设计（V0.2-R 修正）
 
 - 日期：2026-10-28
-- 状态：设计已确认，待实施
+- 状态：已实施（2026-10-28），验收见 [`2026-10-28-session-wedge-fix-verification.md`](../../test-reports/2026-10-28-session-wedge-fix-verification.md)
 - 实测依据：[`docs/test-reports/2026-10-28-emqx-durable-session-wedge.md`](../../test-reports/2026-10-28-emqx-durable-session-wedge.md)、[`docs/test-reports/2026-10-27-load-test-and-pipeline-ceiling.md`](../../test-reports/2026-10-27-load-test-and-pipeline-ceiling.md)
 
 ## 1. 问题

@@ -1,6 +1,7 @@
 # 拆分部署 EMQX 会话改回有上限，并补积压与内存告警
 
 - 日期：2026-11-12
+- 状态：已实施（2026-11-12），验收见 [`2026-11-12-stress-to-failure.md`](../../test-reports/2026-11-12-stress-to-failure.md)
 - 决定人：所有者（「改回有上限再复测；加告警；提交推送」）
 - 起因：[`2026-11-12-stress-to-failure.md`](../../test-reports/2026-11-12-stress-to-failure.md)
   - 拆分部署 EMQX 会话三项此前取最大值：窗口 65535、队列不限、关闭强杀。

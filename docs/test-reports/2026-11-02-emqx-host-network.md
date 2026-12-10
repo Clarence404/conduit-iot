@@ -122,7 +122,7 @@ VM启动前的历史数据完整性未核验，不能以恢复健康声称历史
 host 模式的额外内部监听端口需核对宿主机防火墙。未取得结果前保留现有容量结论。
 
 正式步骤与回退在 `deploy/split/README.md`，完整判据在
-`docs/superpowers/specs/2026-11-02-emqx-host-network-design.md`。
+`docs/superpowers/specs/2026-11-02-conduit-emqx-host-network-design.md`。
 当前任务未完成部分继续维护同一份 `docs/handoffs/2026-11-02-split-loadtest-ceiling.md`。
 
 ## 架构同步

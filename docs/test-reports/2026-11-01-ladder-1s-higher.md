@@ -2,7 +2,7 @@
 
 - 日期：2026-11-01
 - 测试类型：容量测试（找无掉线、p99 ≤ 1 秒、守恒的最大设备数）
-- 计划：[`2026-10-30-device-ladder-1s-test-plan.md`](../superpowers/plans/2026-10-30-device-ladder-1s-test-plan.md)；前序：[`2026-10-30-ring-timeout-retest.md`](2026-10-30-ring-timeout-retest.md)（5,000 台通过）
+- 计划：[`2026-10-30-conduit-device-ladder-1s-test-plan.md`](../superpowers/plans/2026-10-30-conduit-device-ladder-1s-test-plan.md)；前序：[`2026-10-30-ring-timeout-retest.md`](2026-10-30-ring-timeout-retest.md)（5,000 台通过）
 - 代码状态：`main` @ `49c69d5`（EMQX 鉴权超时 10 秒）
 
 ## 1. 环境与前置条件

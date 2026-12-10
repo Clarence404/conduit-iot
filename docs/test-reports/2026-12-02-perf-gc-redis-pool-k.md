@@ -126,7 +126,7 @@ K = 16 其余指标：断网期间积压 750,544 条；补完最长 150.8 秒；
 决定（所有者 2026-12-02 批准）：
 1. 默认 K 由 64 改为 16；zone `transport` 单连接会话队列由 1.5 万改为 6 万，总缓冲仍为 16 × 6 万 ≈ 96 万条。
 2. 不取 K = 8：虽然稳态略优，但 K = 16 给 transport 实例横向扩展留更多余量（每个实例至少持有一个身份，存活实例数超过 K × 0.5 即告警）。
-3. 已有部署保持 K = 64 无害（Redis 键优先、只增不减）；改为 16 的步骤见 `deploy/split/README.md` 第 8 节与 `deploy/standalone/README.md`。
+3. 已有部署保持 K = 64 无害（Redis 键优先、只增不减）；改为 16 的步骤见 `deploy/split/UPGRADING.md` 与 `deploy/standalone/UPGRADING.md`。
 4. 第 8 节「默认 K 暂不修改」与第 9 节「K = 16 同条件复跑未完成、环境停在 K = 16」已由本节解决。
 
 说明：InfluxDB 4 GB 起初只应用在压测主机的 `.env`；之后部署包默认 `INFLUX_MEM_LIMIT` 已改为 4g（`9e713df`，见第 11 节）。

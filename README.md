@@ -106,9 +106,10 @@ conduit/
 │   ├── standalone/                  独立部署包：extends 基础服务 + 应用服务，Dockerfile（预编译产物 / 源码两种来源）
 │   ├── split/                       拆分部署包：EMQX 主机与应用主机
 │   ├── distributed/                 三节点分布式部署包：VIP、EMQX 集群、Patroni、Redis 哨兵，check.py 状态脚本
+│   ├── demo/                        演示数据初始化脚本（经 API 创建账号、会话等）
 │   └── package.sh                   开发机打独立部署包 target/conduit-standalone-<短提交>.tar.gz
 ├── .dockerignore                    独立部署包镜像的构建上下文（仓库根目录）排除规则
-├── docs/                            设备接入指南、待办清单、设计文档与实现计划
+├── docs/                            文档，目录说明见 docs/README.md
 └── .run/                            IntelliJ IDEA 共享运行配置
 ```
 
@@ -128,7 +129,7 @@ conduit/
 
 ## 部署：开发环境包与独立部署包
 
-`deploy/` 下有两个可以直接放到 Linux 上用 Docker Compose（v2）启动的目录。两者项目名都是 `conduit`，数据卷相同（`conduit_pg-data` 等），同一台宿主机上二选一，切换时数据沿用。从一个包切换到另一个包时，先在旧包目录执行 `docker compose down`（不加 `-v`），并在新包的 `.env` 中沿用相同的共用口令与密钥（`POSTGRES_PASSWORD`、`INFLUX_TOKEN`、`INFLUX_EXPLORER_SESSION_KEY`、`CONDUIT_INTERNAL_TOKEN`、`EMQX_DASHBOARD_PASSWORD`）。
+`deploy/` 下各部署包的索引见 [`deploy/README.md`](deploy/README.md)。本节只讲开发环境包与独立部署包：两者项目名都是 `conduit`，数据卷相同（`conduit_pg-data` 等），同一台宿主机上二选一，切换时数据沿用。从一个包切换到另一个包时，先在旧包目录执行 `docker compose down`（不加 `-v`），并在新包的 `.env` 中沿用相同的共用口令与密钥（`POSTGRES_PASSWORD`、`INFLUX_TOKEN`、`INFLUX_EXPLORER_SESSION_KEY`、`CONDUIT_INTERNAL_TOKEN`、`EMQX_DASHBOARD_PASSWORD`）。
 
 
 | 目录 | 内容 | 用途 |

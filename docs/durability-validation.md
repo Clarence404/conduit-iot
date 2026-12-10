@@ -50,7 +50,7 @@
 
 将控制程序整理为仓库中的通用 CLI 后，额外运行一轮强杀验证：两种 Redis 均保留 2000 条；MQTT Session Present 为 true，500 条中取回 358 条，尾部 142 条未取回。该轮单列在 JSON 的 `cli_validation` 字段，不并入最初三轮。
 
-逐轮对账与基准原始数据见 [JSON 记录](experiments/2026-10-19-durability-results.json)。`target/ops/` 下另有开发机原始对账文件；服务器的基准 CSV 位于 `/opt/conduit/durability-results/redis-benchmark.csv`。
+逐轮对账与基准原始数据见 [JSON 记录](script/durability/2026-10-19-durability-results.json)。`target/ops/` 下另有开发机原始对账文件；服务器的基准 CSV 位于 `/opt/conduit/durability-results/redis-benchmark.csv`。
 
 **结论：Redis 改为 always 有明确依据；EMQX 5.10.5 仍不能保证 PUBACK 对应的消息已经持久化。** Broker 强杀时已经能复现尾部数据丢失，不必等到真正断电才能证伪这个保证。
 

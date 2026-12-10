@@ -31,7 +31,7 @@ import java.util.stream.Collectors;
  * 首页总览：按当前租户统计产品、属性、设备（启用/禁用/在线）、最近上报的设备、各产品设备数与最近 1 小时死信。
  * 产品、属性与设备计数来自 PostgreSQL（租户拦截器过滤）；在线数、最后上报时间与死信来自 Redis，
  * 这三项各自容错：Redis 不可用时对应字段为 null（最近上报列表为空），其余照常返回。
- * 本期把租户设备全部读出再统计，设备到万级时改为增量计数（见 docs/backlog-v0.2.md）。
+ * 本期把租户设备全部读出再统计，设备到万级时改为增量计数（见 docs/backlog.md）。
  */
 @Service
 public class OverviewService {

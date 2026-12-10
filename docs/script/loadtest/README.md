@@ -86,14 +86,14 @@ python ladder.py run --plan 2000,5000,8000,10000,12000,15000,18000,20000 --rate 
 ```
 
 另一种用法是**设备数固定、逐档提速**，专测消息吞吐（接入 QPS / 入库 TPS），计划见
-[`2026-10-30-qps-tps-1k-devices-test-plan.md`](../../superpowers/plans/2026-10-30-qps-tps-1k-devices-test-plan.md)：
+[`2026-10-30-conduit-qps-tps-1k-devices-test-plan.md`](../../superpowers/plans/2026-10-30-conduit-qps-tps-1k-devices-test-plan.md)：
 
 ```bash
 python ladder.py run --devices 1000 --rate-plan 2,5,8,10,12,15,18,20 --hold 300
 ```
 
 第三种用法是**按真实设备画像**长时间运行（对外承诺的容量以它为准，见
-[`2026-11-12-loadtest-methods-plan.md`](../../superpowers/plans/2026-11-12-loadtest-methods-plan.md) 测法四）：
+[`2026-11-12-conduit-loadtest-methods-test-plan.md`](../../superpowers/plans/2026-11-12-conduit-loadtest-methods-test-plan.md) 测法四）：
 
 ```bash
 python ladder.py run --plan 10000 --hold 1800 --mix 60:0.7,15:0.25,1:0.05 --points 30 --id-ratio 0.5 --per-process 2500

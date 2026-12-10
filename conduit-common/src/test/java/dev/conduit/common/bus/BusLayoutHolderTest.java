@@ -118,7 +118,8 @@ class BusLayoutHolderTest {
         assertThat(store.marks).containsExactly("1:t1", "2:t1");
 
         holder.refresh("t1");
-        assertThat(store.marks).as("报告成功后不重复").containsExactly("1:t1", "2:t1");
+        assertThat(store.marks).as("切换未封口（有 prevEpoch）期间每次刷新都续报，防集合过期")
+                .containsExactly("1:t1", "2:t1", "2:t1");
     }
 
     @Test
@@ -142,7 +143,7 @@ class BusLayoutHolderTest {
         try (BusLayoutHolder.Lease fresh = holder.begin()) {
             assertThat(fresh.layout()).contains(E2);
             holder.refresh("t1");
-            assertThat(store.marks).containsExactly("1:t1", "2:t1");
+            assertThat(store.marks).as("新 epoch 的调用不挡续报").containsExactly("1:t1", "2:t1", "2:t1");
         }
     }
 
@@ -238,7 +239,7 @@ class BusLayoutHolderTest {
 
         holder.apply(E1);
         assertThat(holder.current()).contains(E2);
-        assertThat(store.marks).containsExactly("2:t1");
+        assertThat(store.marks).as("E2 仍有 prevEpoch，第二次刷新续报").containsExactly("2:t1", "2:t1");
     }
 
     @Test
@@ -301,5 +302,26 @@ class BusLayoutHolderTest {
         holder.refresh("t1");
         assertThat(store.marks).as("未就绪的调用不会写任何流，不挡报告").containsExactly("1:t1");
         neverRead.close();
+    }
+
+    @Test
+    void reReportsWhileSwitchUnsealedOnly() {
+        store.layout = E1;
+        holder.refresh("t1");
+        holder.refresh("t1");
+        assertThat(store.marks).as("E1 没有 prevEpoch，报告一次即可").containsExactly("1:t1");
+
+        store.layout = E2;
+        holder.refresh("t1");
+        holder.refresh("t1");
+        holder.refresh("t1");
+        assertThat(store.marks).containsExactly("1:t1", "2:t1", "2:t1", "2:t1");
+
+        store.markFailure = new IllegalStateException("redis down");
+        holder.refresh("t1");
+        store.markFailure = null;
+        store.layout = new BusLayout(2, 4, null, null, 2L);
+        holder.refresh("t1");
+        assertThat(store.marks).as("上一布局清除后不再续报").hasSize(4);
     }
 }

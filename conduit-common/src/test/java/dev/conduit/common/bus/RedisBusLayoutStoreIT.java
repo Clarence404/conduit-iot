@@ -155,6 +155,16 @@ class RedisBusLayoutStoreIT {
     }
 
     @Test
+    void repeatedMarkRenewsTtl() {
+        store.markSwitched(3, "t1");
+        template.expire("conduit:bus:layout:switched:3", java.time.Duration.ofSeconds(100));
+        store.markSwitched(3, "t1");
+        Long ttl = template.getExpire("conduit:bus:layout:switched:3");
+        assertThat(ttl).as("重复报告把 TTL 续满").isGreaterThan(7L * 86400 - 60);
+        assertThat(store.switchedMembers(3)).containsExactly("t1");
+    }
+
+    @Test
     void sealIsRecordedOnceAndExistsWorks() {
         assertThat(store.sealedAt(1)).isEmpty();
         store.seal(1);

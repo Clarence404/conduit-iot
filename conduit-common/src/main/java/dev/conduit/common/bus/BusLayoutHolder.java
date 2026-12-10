@@ -15,6 +15,8 @@ import java.util.Optional;
  * 结束时关闭 {@link Lease}。{@link #refresh(String)}（transport 每 2 秒调用）读到新 epoch 时立即切换，
  * 之后开始的调用都写新流；等按其他 epoch（含「尚无布局」）开始的调用全部返回后，
  * 才向 store 报告本实例已切换（{@link BusLayoutStore#markSwitched}），报告失败下一次 refresh 补报。
+ * 布局仍带上一 epoch（切换尚未封口、旧流尚未清除）期间，每次 refresh 都续报一次（SADD + 续期 TTL），
+ * 防止切换窗口拖得比「已切换」集合的 7 天 TTL 还长时，各实例的报告过期、封口永远等不到。
  * <p>
  * 「从未读成功」与「确认没有布局」是两种状态：调用 {@link #requireInitialRead()} 后（transport），第一次读布局成功
  * （读到布局或确认布局键不存在）或 {@link #apply} 之前，{@link Lease#ready()} 为 false，总线据此让发布失败（不回 PUBACK，
@@ -43,6 +45,8 @@ public class BusLayoutHolder {
     private final Map<Long, Integer> inflight = new HashMap<>();
     /** 待报告「已切换」的 epoch；null 表示没有待报告的。 */
     private Long pendingReport;
+    /** 最近一次报告成功的 epoch；切换未封口期间据此续报。 */
+    private Long reportedEpoch;
     /** 是否要求第一次读成功之后才算就绪（transport）。 */
     private boolean requireInitialRead;
     /** 是否已读成功过（读到布局、确认布局键不存在，或被 apply 过）。 */
@@ -94,7 +98,7 @@ public class BusLayoutHolder {
     }
 
     /**
-     * 读一次布局并按需切换、补报。读失败或布局键缺失时沿用旧值（不停写），WARN 每分钟最多一条；
+     * 读一次布局并按需切换、补报、续报。读失败或布局键缺失时沿用旧值（不停写），WARN 每分钟最多一条；
      * 读成功（含确认布局键不存在）即记为已读到，读失败不算。
      *
      * @param reporterInstanceId 本实例 id；非 null 时在旧 epoch 的调用全部返回后报告已切换，null 时从不报告（server 侧）
@@ -152,24 +156,41 @@ public class BusLayoutHolder {
         }
     }
 
-    /** 待报告的 epoch 之外已没有进行中的调用时报告；报告失败保留待报告状态，下一次 refresh 再试。 */
+    /**
+     * 待报告的 epoch 之外已没有进行中的调用时报告；报告失败保留待报告状态，下一次 refresh 再试。
+     * 没有待报告、但当前布局仍带上一 epoch 且本实例已报告过当前 epoch 时续报（失败只记 DEBUG，下一次再续）。
+     */
     private void reportIfDrained(String instanceId) {
         Long epoch;
+        boolean renew = false;
         synchronized (lock) {
             epoch = pendingReport;
             if (epoch == null) {
-                return;
-            }
-            for (Map.Entry<Long, Integer> e : inflight.entrySet()) {
-                if (e.getKey() != epoch.longValue() && e.getValue() > 0) {
+                if (layout == null || layout.prevEpoch() == null || !Objects.equals(reportedEpoch, layout.epoch())) {
                     return;
+                }
+                epoch = reportedEpoch;
+                renew = true;
+            } else {
+                for (Map.Entry<Long, Integer> e : inflight.entrySet()) {
+                    if (e.getKey() != epoch.longValue() && e.getValue() > 0) {
+                        return;
+                    }
                 }
             }
         }
         try {
             store.markSwitched(epoch, instanceId);
         } catch (RuntimeException e) {
-            log.warn("Failed to report bus layout epoch {} switched (will retry): {}", epoch, e.toString());
+            if (renew) {
+                log.debug("Failed to renew bus layout epoch {} switched report (will retry): {}", epoch, e.toString());
+            } else {
+                log.warn("Failed to report bus layout epoch {} switched (will retry): {}", epoch, e.toString());
+            }
+            return;
+        }
+        if (renew) {
+            log.debug("Renewed bus layout epoch {} switched report for {}", epoch, instanceId);
             return;
         }
         synchronized (lock) {
@@ -177,6 +198,7 @@ public class BusLayoutHolder {
             if (Objects.equals(pendingReport, epoch)) {
                 pendingReport = null;
             }
+            reportedEpoch = epoch;
         }
         log.info("Reported bus layout epoch {} switched for {}", epoch, instanceId);
     }

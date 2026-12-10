@@ -29,7 +29,10 @@ public interface BusLayoutStore {
      */
     BusLayout switchTo(int newStreams);
 
-    /** 记录某 transport 实例已切到指定 epoch 且按旧布局开始的调用都已返回（集合带 7 天 TTL）。 */
+    /**
+     * 记录某 transport 实例已切到指定 epoch 且按旧布局开始的调用都已返回（集合带 7 天 TTL，每次调用都原子地续满）。
+     * transport 在切换未封口期间每次刷新都重复调用，切换窗口再长也不会因 TTL 过期而丢掉报告。
+     */
     void markSwitched(long epoch, String instanceId);
 
     /** 已切到指定 epoch 的 transport 实例 id。 */

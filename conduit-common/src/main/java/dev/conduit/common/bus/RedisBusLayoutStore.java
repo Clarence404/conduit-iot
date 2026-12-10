@@ -37,6 +37,7 @@ public class RedisBusLayoutStore implements BusLayoutStore {
     @SuppressWarnings("rawtypes")
     private static final RedisScript<List> SWITCH = LuaScripts.load("redis/bus-layout-switch.lua", List.class);
     private static final RedisScript<Long> CLEAR_PREV = LuaScripts.load("redis/bus-layout-clear-prev.lua", Long.class);
+    private static final RedisScript<Long> MARK_SWITCHED = LuaScripts.load("redis/bus-layout-mark-switched.lua", Long.class);
 
     private final StringRedisTemplate redis;
 
@@ -72,14 +73,11 @@ public class RedisBusLayoutStore implements BusLayoutStore {
         return BusLayout.parse(toMap(reply, 1));
     }
 
+    /** SADD 与续期 TTL 在同一个 Lua 脚本里原子执行：不会出现加入了成员却没有 TTL（或反之）的中间状态。 */
     @Override
     public void markSwitched(long epoch, String instanceId) {
-        String key = SWITCHED_PREFIX + epoch;
-        redis.executePipelined((RedisCallback<Object>) c -> {
-            c.setCommands().sAdd(raw(key), raw(instanceId));
-            c.keyCommands().expire(raw(key), SWITCHED_TTL.toSeconds());
-            return null;
-        });
+        redis.execute(MARK_SWITCHED, List.of(SWITCHED_PREFIX + epoch), instanceId,
+                String.valueOf(SWITCHED_TTL.toSeconds()));
     }
 
     @Override
@@ -123,10 +121,6 @@ public class RedisBusLayoutStore implements BusLayoutStore {
     @Override
     public boolean exists(String key) {
         return Boolean.TRUE.equals(redis.hasKey(key));
-    }
-
-    private static byte[] raw(String s) {
-        return s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 
     /** 把 HGETALL 的扁平列表（从 offset 起为 字段、值 交替）转成 Map。 */

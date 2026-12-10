@@ -21,10 +21,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -77,8 +79,16 @@ public class StreamAllocator implements SmartLifecycle {
     private final Duration rebalanceStable;
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
 
-    /** 持有的流 → 租约号。仅在 this 锁内读写。 */
-    private final Map<StreamRef, Long> held = new LinkedHashMap<>();
+    /** 一条持有的流：租约号与本地「最近一次认领 / 续期开始」的时刻（nanoTime，取调用数据库之前）。 */
+    private record Held(long token, long startNanos) {
+    }
+
+    /**
+     * 持有的流。写入只在分配线程（this 锁内）；{@link #held()} / {@link #heldTokens()} 不加锁直接读，
+     * 因此分配线程卡在数据库调用时，调用方仍能立刻读到并发现本地已过期。
+     */
+    private final Map<StreamRef, Held> held = new ConcurrentHashMap<>();
+    private final LongSupplier nanoClock;
     /** 上一轮读到的成员列表及其开始稳定的时刻（nanoTime）。仅在 this 锁内读写。 */
     private List<String> lastMembers = List.of();
     private long membersSinceNanos;
@@ -97,6 +107,14 @@ public class StreamAllocator implements SmartLifecycle {
     StreamAllocator(RuleRuntimeProperties props, RuntimeMemberMapper members, StreamLeaseMapper leases,
                     StreamCheckpointMapper checkpoints, Supplier<Optional<BusLayout>> layout, String instanceId,
                     Duration rebalanceStable) {
+        this(props, members, leases, checkpoints, layout, instanceId, rebalanceStable, System::nanoTime);
+    }
+
+    /** 同上，另可注入单调时钟（测试用）。 */
+    StreamAllocator(RuleRuntimeProperties props, RuntimeMemberMapper members, StreamLeaseMapper leases,
+                    StreamCheckpointMapper checkpoints, Supplier<Optional<BusLayout>> layout, String instanceId,
+                    Duration rebalanceStable, LongSupplier nanoClock) {
+        this.nanoClock = nanoClock;
         this.props = props;
         this.members = members;
         this.leases = leases;
@@ -116,14 +134,38 @@ public class StreamAllocator implements SmartLifecycle {
         return instanceId;
     }
 
-    /** 当前持有的流（快照）。 */
-    public synchronized Set<StreamRef> held() {
-        return new HashSet<>(held.keySet());
+    /**
+     * 本地有效期的余量：{@code max(heartbeat, lease/5)}。本地时钟只能保守判断，
+     * 在租约真正到期之前留出这段余量就把流视为已失去，避免与接手者重叠处理。
+     */
+    Duration localMargin() {
+        Duration fifth = props.lease().dividedBy(5);
+        return props.heartbeat().compareTo(fifth) > 0 ? props.heartbeat() : fifth;
     }
 
-    /** 当前持有流的租约号（快照），后续存档写入以此为栅栏。 */
-    public synchronized Map<StreamRef, Long> heldTokens() {
-        return new LinkedHashMap<>(held);
+    /** 该持有记录在本地是否已过期：距最近一次续期开始已满 {@code lease − margin}。 */
+    private boolean locallyExpired(Held h, long now) {
+        return now - h.startNanos() >= props.lease().toNanos() - localMargin().toNanos();
+    }
+
+    /**
+     * 当前持有且本地未过期的流（快照）。不加锁：分配线程卡在数据库调用（长 GC、连接挂死）时，
+     * 租约一过本地期限这里就不再返回该流，调用方须据此停止处理，不必等下一轮 {@link Listener#lost}。
+     */
+    public Set<StreamRef> held() {
+        return heldTokens().keySet();
+    }
+
+    /** 当前持有且本地未过期的流的租约号（快照），后续存档写入以此为栅栏。不加锁，见 {@link #held()}。 */
+    public Map<StreamRef, Long> heldTokens() {
+        long now = nanoClock.getAsLong();
+        Map<StreamRef, Long> out = new LinkedHashMap<>();
+        for (Map.Entry<StreamRef, Held> e : held.entrySet()) {
+            if (!locallyExpired(e.getValue(), now)) {
+                out.put(e.getKey(), e.getValue().token());
+            }
+        }
+        return out;
     }
 
     /** 存活成员的 instance id，按字典序升序；读取失败时抛出数据访问异常。 */
@@ -138,9 +180,9 @@ public class StreamAllocator implements SmartLifecycle {
      * 不通知 {@link Listener#lost}：调用方自己已停止处理；未持有时无操作。
      */
     public synchronized void release(StreamRef ref) {
-        Long token = held.remove(ref);
-        if (token != null) {
-            leases.release(ref.epoch(), ref.index(), instanceId, token);
+        Held h = held.remove(ref);
+        if (h != null) {
+            leases.release(ref.epoch(), ref.index(), instanceId, h.token());
             log.info("Rule stream {}:{} released by instance {}", ref.epoch(), ref.index(), instanceId);
         }
     }
@@ -203,11 +245,11 @@ public class StreamAllocator implements SmartLifecycle {
         if (!props.enabled()) {
             return;
         }
-        for (Map.Entry<StreamRef, Long> e : new ArrayList<>(held.entrySet())) {
+        for (Map.Entry<StreamRef, Held> e : new ArrayList<>(held.entrySet())) {
             StreamRef ref = e.getKey();
             notifyLost(ref);
             try {
-                leases.release(ref.epoch(), ref.index(), instanceId, e.getValue());
+                leases.release(ref.epoch(), ref.index(), instanceId, e.getValue().token());
             } catch (RuntimeException ex) {
                 log.warn("Could not release rule stream {}:{} on shutdown (it expires after {}): {}",
                         ref.epoch(), ref.index(), props.lease(), ex.getMessage());
@@ -294,9 +336,10 @@ public class StreamAllocator implements SmartLifecycle {
                 if (held.containsKey(ref)) {
                     continue;
                 }
+                long start = nanoClock.getAsLong();
                 Long token = leases.claim(ref.epoch(), ref.index(), instanceId, props.lease().toSeconds());
                 if (token != null) {
-                    held.put(ref, token);
+                    held.put(ref, new Held(token, start));
                     heldCount++;
                     log.info("Rule stream {}:{} acquired by instance {} (token {})",
                             ref.epoch(), ref.index(), instanceId, token);
@@ -322,11 +365,22 @@ public class StreamAllocator implements SmartLifecycle {
      * @return 本轮是否可继续（false = 数据库出错）
      */
     private boolean renewAll() {
-        for (Map.Entry<StreamRef, Long> e : new ArrayList<>(held.entrySet())) {
+        // 先处理本地已过期的流（上一轮卡住过久）：先于对它的任何数据库操作通知 lost，不再续期
+        long now = nanoClock.getAsLong();
+        for (Map.Entry<StreamRef, Held> e : new ArrayList<>(held.entrySet())) {
+            if (locallyExpired(e.getValue(), now)) {
+                held.remove(e.getKey());
+                log.warn("Rule stream {}:{} lost by instance {} (local lease deadline passed, allocator was stalled)",
+                        e.getKey().epoch(), e.getKey().index(), instanceId);
+                notifyLost(e.getKey());
+            }
+        }
+        for (Map.Entry<StreamRef, Held> e : new ArrayList<>(held.entrySet())) {
             StreamRef ref = e.getKey();
             boolean ok;
+            long start = nanoClock.getAsLong();
             try {
-                ok = leases.renew(ref.epoch(), ref.index(), instanceId, e.getValue(),
+                ok = leases.renew(ref.epoch(), ref.index(), instanceId, e.getValue().token(),
                         props.lease().toSeconds()) > 0;
             } catch (RuntimeException ex) {
                 log.warn("Rule stream lease renewal hit a database error, dropping all {} held streams: {}",
@@ -337,7 +391,9 @@ public class StreamAllocator implements SmartLifecycle {
                 }
                 return false;
             }
-            if (!ok) {
+            if (ok) {
+                held.put(ref, new Held(e.getValue().token(), start));
+            } else {
                 held.remove(ref);
                 log.warn("Rule stream {}:{} lost by instance {} (lease renewal rejected)",
                         ref.epoch(), ref.index(), instanceId);
@@ -363,13 +419,13 @@ public class StreamAllocator implements SmartLifecycle {
 
     /** 让出一条流：先通知 lost（停止处理），再释放租约。 */
     private void yieldStream(StreamRef ref) {
-        Long token = held.remove(ref);
-        if (token == null) {
+        Held h = held.remove(ref);
+        if (h == null) {
             return;
         }
         notifyLost(ref);
         try {
-            leases.release(ref.epoch(), ref.index(), instanceId, token);
+            leases.release(ref.epoch(), ref.index(), instanceId, h.token());
         } catch (RuntimeException ex) {
             log.warn("Could not release rule stream {}:{} (it expires after {}): {}",
                     ref.epoch(), ref.index(), props.lease(), ex.getMessage());

@@ -16,6 +16,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -262,5 +266,71 @@ class StreamAllocatorIT extends IntegrationTestBase {
                 + "or lease_until is not null", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("select count(*) from rule_runtime_member", Integer.class)).isZero();
         assertThat(rec.events.stream().filter(e -> e.startsWith("lost:")).count()).isEqualTo(16);
+    }
+
+    @Test
+    void stalledAllocatorDropsStreamsAfterLocalDeadlineAndFiresLostNextRound() {
+        // lease 30s、heartbeat 5s -> margin 6s，本地期限 24s
+        AtomicLong clock = new AtomicLong(0);
+        Recorder rec = new Recorder();
+        StreamAllocator a = new StreamAllocator(props(true), members, leases, checkpoints,
+                () -> Optional.of(layout), "a", Duration.ZERO, clock::get);
+        a.addListener(rec);
+        created.add(a);
+        round(a);
+        assertThat(a.held()).hasSize(16);
+
+        clock.set(TimeUnit.SECONDS.toNanos(23));
+        assertThat(a.held()).hasSize(16);
+        clock.set(TimeUnit.SECONDS.toNanos(24));
+        // 分配线程没有再跑：held() 也已不返回这些流
+        assertThat(a.held()).isEmpty();
+        assertThat(a.heldTokens()).isEmpty();
+        assertThat(rec.events.stream().filter(e -> e.startsWith("lost:"))).isEmpty();
+
+        // 下一轮：先于一切其他操作通知 lost（数据库里的租约仍有效，所以本轮不会立刻重新认领）
+        a.pollOnce();
+        assertThat(rec.events.stream().filter(e -> e.startsWith("lost:")).count()).isEqualTo(16);
+        assertThat(a.held()).isEmpty();
+    }
+
+    @Test
+    void heldDoesNotBlockWhileRoundIsInDatabaseCall() throws Exception {
+        CountDownLatch inRenew = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean block = new AtomicBoolean(false);
+        StreamLeaseMapper slow = (StreamLeaseMapper) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{StreamLeaseMapper.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("renew") && block.get()) {
+                        inRenew.countDown();
+                        release.await(30, TimeUnit.SECONDS);
+                    }
+                    if (method.isDefault()) {
+                        return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
+                    }
+                    try {
+                        return method.invoke(leases, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        StreamAllocator a = new StreamAllocator(props(true), members, slow, checkpoints,
+                () -> Optional.of(layout), "a", Duration.ZERO);
+        created.add(a);
+        round(a);
+        block.set(true);
+        Thread t = new Thread(a::pollOnce);
+        t.start();
+        try {
+            assertThat(inRenew.await(10, TimeUnit.SECONDS)).isTrue();
+            // 分配线程持有锁并卡在 renew 中：读取必须立刻返回
+            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
+                assertThat(a.held()).hasSize(16);
+                assertThat(a.heldTokens()).hasSize(16);
+            });
+        } finally {
+            release.countDown();
+            t.join(10_000);
+        }
     }
 }

@@ -45,7 +45,11 @@ public interface StreamLeaseMapper {
         return heldToken(epoch, index, owner);
     }
 
-    /** 续期：仅当仍是 owner、token 未变且租约尚未过期；返回 0 表示已失去租约。 */
+    /**
+     * 续期：仅当仍是 owner、token 未变且租约尚未过期；返回 0 表示已失去租约。
+     * 语句超时 5 秒（须短于租约，连接挂死时不让分配线程卡到租约之后；分配器另有本地期限兜底）。
+     */
+    @Options(timeout = 5)
     @Update("update rule_stream_lease set lease_until = now() + (#{leaseSeconds} * interval '1 second') "
             + "where epoch = #{epoch} and stream_index = #{index} and owner = #{owner} "
             + "and lease_token = #{token} and lease_until > now()")

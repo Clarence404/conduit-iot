@@ -69,3 +69,9 @@
 | 12-04 | V0.4-B 设备开通与凭据 | [设计](specs/2026-12-04-conduit-v0.4b-device-provisioning-design.md) | [计划](plans/2026-12-04-conduit-v0.4b-device-provisioning.md) | 已实施 | [v0.4b-device-provisioning](../test-reports/2026-12-04-v0.4b-device-provisioning.md) |
 | 12-04 | V0.4-C OTA 固件升级 | [设计](specs/2026-12-04-conduit-v0.4c-ota-design.md) | [计划](plans/2026-12-04-conduit-v0.4c-ota.md) | 已实施 | [v0.4c-ota](../test-reports/2026-12-04-v0.4c-ota.md) |
 | 12-07 | 固件包「选中即上传」 | [设计](specs/2026-12-07-conduit-ota-staged-upload-design.md) | [计划](plans/2026-12-07-conduit-ota-staged-upload.md) | 已实施 | [v0.4c-ota 第 5 节](../test-reports/2026-12-04-v0.4c-ota.md) |
+
+### V0.5：规则引擎与告警
+
+| 日期 | 主题 | 设计 | 计划 | 状态 | 测试报告 |
+|---|---|---|---|---|---|
+| 12-10 | V0.5-A 按设备分区与规则运行时 | [设计](specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md) | — | 设计已批准，待实施 | — |

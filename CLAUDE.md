@@ -1006,6 +1006,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-11-14：明确三种部署形态：独立部署（1 台）、拆分部署（EMQX 单独 1 台）、分布式部署（多节点，V0.8）。定义写在 1.2「日志与部署」与 README（所有者要求）。
 - 2026-11-14：与 ThingsBoard 4.3 同机对照（8 vCPU，默认配置）：3 测点无损吞吐 Conduit 12,000 条/秒、ThingsBoard Kafka+Cassandra 3,000、默认部署 1,000。ThingsBoard 主队列默认超时跳过，过载会静默丢已确认数据。发压器补发同 ts 会被幂等覆盖而误判丢数，已改为同设备 ts 严格递增（`2026-11-14-thingsboard-comparison.md`）。
 - 2026-11-02：交接文件只放 `docs/handoffs/`，全局 `~/.codex/AGENTS.md` 已同步。
+- 2026-12-10：规则引擎底座定为「分区旁路」三层映射：设备 → 1024 个固定槽 → S 条上行流（起步 16，翻倍扩容）→ 规则运行时实例；入库不变，规则引擎旁路读同一份数据，状态内存 + PostgreSQL 存档；V0.5 第一批规则为阈值持续、离线超时、按日累计 + 告警开启 / 恢复 / 确认与邮件通知。比较过定时查库、状态放 Redis、Flink 与 ThingsBoard（`roadmap-saas.md` 第 2 节与 V0.5）。
 - 2026-12-10：文档整理。spec / plan 统一为 `YYYY-MM-DD-conduit-<主题>`，计划与设计同日期同主题，测试计划 `-test-plan`、验证 `-spike`；`docs/superpowers/README.md` 为索引，每份设计开头有状态行；`docs/backlog-v0.2.md` 改名 `docs/backlog.md`；`docs/experiments/` 并入 `docs/script/durability/`；新增 `docs/README.md`、`deploy/README.md`、`deploy/demo/README.md`；部署文档仍留在 `deploy/`（离线包不含 `docs/`），`split` 与 `standalone` 的升级与回退步骤拆到各自的 `UPGRADING.md`，README 只讲部署与配置。
 
 **方法教训**

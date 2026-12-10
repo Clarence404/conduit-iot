@@ -311,6 +311,47 @@ class StreamWorkerIT extends IntegrationTestBase {
     }
 
     @Test
+    void wrappedSideEffectFailureReplaysEntryInsteadOfSkipping() {
+        layout = new BusLayout(1, 1, null, null, 0L);
+        StreamRef ref = new StreamRef(1, 0);
+        String key = BusLayout.key(1, 0);
+        TestDevice d = device(0, 1);
+        // 处理器捕获副作用失败、包装成 IllegalStateException 再抛：仍须重放，不能算处理器缺陷
+        counter.wrapEffectFailures = true;
+        counter.failEffects.set(1);
+        long ts = tsBase + 6000;
+        String id = add(key, d.productKey(), d.deviceKey(), ts, null);
+
+        start("a", ref, claim("a", ref));
+        await().atMost(Duration.ofSeconds(20)).until(() -> id.equals(resumeId(ref)));
+
+        assertThat(effects("p:" + d.deviceKey() + ":" + ts)).isEqualTo(1);
+        assertThat(counter("conduit.rules.runtime.skipped", "reason", "PROCESSOR_ERROR")).isZero();
+        assertThat(counts()).containsEntry(d.deviceKey(), 1);
+    }
+
+    @Test
+    void wrappedSideEffectFailureInTimerReplaysTimer() {
+        layout = new BusLayout(1, 1, null, null, 0L);
+        StreamRef ref = new StreamRef(1, 0);
+        String key = BusLayout.key(1, 0);
+        TestDevice d = device(0, 1);
+        counter.wrapEffectFailures = true;
+        counter.failTimerEffects.set(1);
+        long ts = System.currentTimeMillis() - 5000;
+        add(key, d.productKey(), d.deviceKey(), ts, "\"timerDelay\":9");
+
+        start("a", ref, claim("a", ref));
+        // 第一次定时器副作用失败 → 从存档重放（定时器随之恢复）→ 再次触发成功
+        await().atMost(Duration.ofSeconds(20)).until(() -> effects("t:" + d.deviceKey() + ":" + (ts + 9)) == 1);
+        String last = add(key, d);
+        awaitResume(ref, last);
+        assertThat(counter("conduit.rules.runtime.skipped", "reason", "PROCESSOR_ERROR")).isZero();
+        assertThat(counter.failTimerEffects.get()).isZero();
+        assertThat(counts()).containsEntry(d.deviceKey(), 2);
+    }
+
+    @Test
     void timerErrorIsSkippedAndStreamContinues() {
         layout = new BusLayout(1, 1, null, null, 0L);
         StreamRef ref = new StreamRef(1, 0);

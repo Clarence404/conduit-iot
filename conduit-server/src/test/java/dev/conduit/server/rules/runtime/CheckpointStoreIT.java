@@ -130,6 +130,27 @@ class CheckpointStoreIT extends IntegrationTestBase {
     }
 
     @Test
+    void wrappedDuplicateKeyIsTreatedAsAlreadyDone() {
+        StreamRef ref = new StreamRef(1, 0);
+        long token = leases.claim(1, 0, "a", 30);
+        Effects e = store("a").effects(ref, token, new RuleRuntimeMetrics(meters))
+                .create(new SlotState(0), "d", CountingProcessor.ID);
+        SideEffect action = () -> {
+            try {
+                jdbc.update("insert into rule_runtime_probe_effect (effect_key, device_key) values ('k3', 'd')");
+            } catch (RuntimeException ex) {
+                throw new IllegalStateException("wrapped", ex);
+            }
+        };
+        e.sideEffect("k3", action);
+        e.sideEffect("k3", action);
+
+        assertThat(jdbc.queryForObject("select count(*) from rule_runtime_probe_effect", Integer.class)).isEqualTo(1);
+        assertThat(meters.get("conduit.rules.runtime.effects").tag("result", "duplicate").counter().count())
+                .isEqualTo(1.0);
+    }
+
+    @Test
     void failedSideEffectTransactionIsReportedNotSwallowed() {
         StreamRef ref = new StreamRef(1, 0);
         long token = leases.claim(1, 0, "a", 30);

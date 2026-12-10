@@ -13,8 +13,10 @@ public interface Effects {
 
     /**
      * 发出带确定性键的副作用，重放时键必须相同。
-     * <p>幂等约定：动作在同一事务里写一行以 effectKey 唯一的记录（最好第一步就写）。换主重放时撞唯一约束
-     * （{@code DuplicateKeyException}）视为已做过、不报错；用 {@code ON CONFLICT DO NOTHING} 写键行也可以。
+     * <p>幂等约定：动作<b>必须</b>在同一事务里、<b>第一步</b>写一行以 effectKey 唯一的记录，之后才做其他写入。
+     * 换主重放时撞唯一约束（cause 链上任何位置的 {@code DuplicateKeyException}）视为已做过、不报错，
+     * 所以其他写入不得先于键行（否则它们撞上的唯一约束也会被当作已做过）；用 {@code ON CONFLICT DO NOTHING}
+     * 写键行也可以，此时动作必须根据影响行数自己跳过其余写入。
      * 副作用未生效（数据库不可用等）时抛出异常，运行时从存档重放这段消息，不会把它当作已处理。
      */
     void sideEffect(String effectKey, SideEffect action);

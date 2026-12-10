@@ -366,9 +366,7 @@ final class StreamWorker implements Runnable {
             try {
                 engine.apply(st, d.event());
             } catch (RuntimeException e) {
-                if (isInfrastructure(e)) {
-                    throw e;
-                }
+                rethrowIfInfrastructure(e);
                 // 处理器自身的错误是确定性的（重放同一条还会失败）：跳过这一条，不让一条消息永久卡住整条流
                 st.appliedId(d.id());
                 st.markDirty();
@@ -401,9 +399,7 @@ final class StreamWorker implements Runnable {
                     engine.fireDue(st, now);
                     break;
                 } catch (RuntimeException e) {
-                    if (isInfrastructure(e)) {
-                        throw e;
-                    }
+                    rethrowIfInfrastructure(e);
                     st.markDirty();
                     ctx.metrics().skipped(PROCESSOR_ERROR);
                     processorError("timer in slot " + st.slot(), e);
@@ -416,12 +412,20 @@ final class StreamWorker implements Runnable {
     }
 
     /**
-     * 是否基础设施或租约错误（须从存档重放或放弃流），而不是处理器自身的确定性缺陷。
+     * cause 链上任何位置有基础设施或租约错误（须从存档重放或放弃流）时上抛，否则返回、由调用方按处理器缺陷跳过。
+     * 处理器代码可能捕获副作用失败再包装抛出，所以沿 cause 链查找（防成环）。链上的 {@link LeaseLostException}
+     * 解包后抛出，让 {@link #run} 直接放弃本流；其余原样抛出，从存档重放。
      * 副作用事务里的任何失败都已包装为 {@link SideEffectFailedException}。
      */
-    private static boolean isInfrastructure(RuntimeException e) {
-        return e instanceof LeaseLostException || e instanceof SideEffectFailedException
-                || e instanceof DataAccessException || e instanceof TransactionException;
+    private static void rethrowIfInfrastructure(RuntimeException e) {
+        Throwable found = ExceptionChains.find(e, LeaseLostException.class, SideEffectFailedException.class,
+                DataAccessException.class, TransactionException.class);
+        if (found instanceof LeaseLostException lost) {
+            throw lost;
+        }
+        if (found != null) {
+            throw e;
+        }
     }
 
     private void maybeCheckpoint() {

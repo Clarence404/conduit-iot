@@ -20,7 +20,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>属性里带 {@code timerDelay} 时登记定时器 {@code fireAt = ts + timerDelay}，到期发副作用 {@code t:<设备>:<fireAt>}；</li>
  *   <li>{@code effects} 为真时每个新 ts 发副作用 {@code p:<设备>:<ts>}；</li>
  *   <li>属性里带 {@code boom} 时抛异常（模拟处理器缺陷）；{@link #boomTimers} 中的 fireAt 在 onTimer 里抛异常；</li>
- *   <li>{@link #failEffects} 大于 0 时副作用动作抛 {@code CannotCreateTransactionException}（模拟数据库不可用）并减一。</li>
+ *   <li>{@link #failEffects} / {@link #failTimerEffects} 大于 0 时消息 / 定时器的副作用动作抛
+ *       {@code CannotCreateTransactionException}（模拟数据库不可用）并减一；</li>
+ *   <li>{@link #wrapEffectFailures} 为真时处理器捕获副作用异常、包装为 {@code IllegalStateException} 再抛出。</li>
  * </ul>
  * 副作用以普通 INSERT 写 {@code rule_runtime_probe_effect}（effect_key 主键，不带 on conflict）：重放撞唯一约束
  * 由运行时视为已做过，用来验证栅栏与「效果恰好一次」。
@@ -35,6 +37,10 @@ final class CountingProcessor implements KeyedProcessor<TreeSet<Long>> {
     final Set<Long> boomTimers = ConcurrentHashMap.newKeySet();
     /** 还要失败的副作用次数。 */
     final AtomicInteger failEffects = new AtomicInteger();
+    /** 定时器还要失败的副作用次数。 */
+    final AtomicInteger failTimerEffects = new AtomicInteger();
+    /** 处理器是否捕获并包装副作用异常。 */
+    volatile boolean wrapEffectFailures;
 
     CountingProcessor(JdbcTemplate jdbc, boolean effects) {
         this.jdbc = jdbc;
@@ -62,7 +68,7 @@ final class CountingProcessor implements KeyedProcessor<TreeSet<Long>> {
         }
         boolean fresh = s.add(e.ts());
         if (fresh && effects) {
-            insert(fx, "p:" + e.deviceKey() + ":" + e.ts(), e.deviceKey());
+            insert(fx, "p:" + e.deviceKey() + ":" + e.ts(), e.deviceKey(), failEffects);
         }
         Object delay = e.properties().get("timerDelay");
         if (fresh && delay instanceof Number n) {
@@ -76,17 +82,26 @@ final class CountingProcessor implements KeyedProcessor<TreeSet<Long>> {
         if (boomTimers.contains(t.fireAt())) {
             throw new IllegalStateException("test timer failure");
         }
-        insert(fx, "t:" + t.deviceKey() + ":" + t.fireAt(), t.deviceKey());
+        insert(fx, "t:" + t.deviceKey() + ":" + t.fireAt(), t.deviceKey(), failTimerEffects);
         return state;
     }
 
-    private void insert(Effects fx, String key, String deviceKey) {
-        fx.sideEffect(key, () -> {
-            jdbc.update("insert into rule_runtime_probe_effect (effect_key, device_key) values (?, ?)", key, deviceKey);
-            if (failEffects.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
-                throw new org.springframework.transaction.CannotCreateTransactionException("test: database unreachable");
+    private void insert(Effects fx, String key, String deviceKey, AtomicInteger failures) {
+        try {
+            fx.sideEffect(key, () -> {
+                jdbc.update("insert into rule_runtime_probe_effect (effect_key, device_key) values (?, ?)", key,
+                        deviceKey);
+                if (failures.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+                    throw new org.springframework.transaction.CannotCreateTransactionException(
+                            "test: database unreachable");
+                }
+            });
+        } catch (RuntimeException ex) {
+            if (wrapEffectFailures) {
+                throw new IllegalStateException("alarm failed", ex);
             }
-        });
+            throw ex;
+        }
     }
 
     @Override

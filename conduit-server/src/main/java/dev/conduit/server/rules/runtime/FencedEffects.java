@@ -11,10 +11,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 在独立事务中立即执行，事务里先以 {@link StreamLeaseMapper#lockAndCheck} 锁本流租约行并校验 owner 与租约号，
  * 不符则回滚并抛 {@link LeaseLostException}（处理线程据此放弃该流）。
  *
- * <p><b>幂等约定</b>：换主后从存档重放同一段消息会再次发出同样的 effectKey。动作必须在同一事务里写一行以 effectKey 唯一的记录
- * （最好第一步就写）。撞唯一约束抛出的 {@link DuplicateKeyException} 在这里视为「已做过」：副作用事务是原子的，
- * 键行已存在说明此前整个动作已经提交；本事务回滚、不报错，计 {@code effects{result=duplicate}}。
- * 用 {@code ON CONFLICT DO NOTHING} 写键行同样可以（此时动作自己负责跳过其余写入）。
+ * <p><b>幂等约定</b>：换主后从存档重放同一段消息会再次发出同样的 effectKey。动作<b>必须</b>在同一事务里、
+ * <b>第一步</b>写一行以 effectKey 唯一的记录，之后才做其他写入。cause 链上任何位置的 {@link DuplicateKeyException}
+ * 在这里视为「已做过」：副作用事务是原子的，键行已存在说明此前整个动作已经提交；本事务回滚、不报错，
+ * 计 {@code effects{result=duplicate}}。正因如此键行必须第一个写：之后的写入撞上别的唯一约束也会被当作「已做过」而静默丢失。
+ * 用 {@code ON CONFLICT DO NOTHING} 写键行同样可以（此时动作必须根据影响行数自己跳过其余写入）。
  *
  * <p>其他任何从事务中逃出的异常（数据库不可用 {@code CannotCreateTransactionException}、提交失败
  * {@code TransactionSystemException}、动作出错）包装为 {@link SideEffectFailedException}：副作用没有生效，
@@ -85,12 +86,14 @@ public final class FencedEffects implements EffectsFactory {
             metrics.effect("applied");
         } catch (LeaseLostException e) {
             throw e;
-        } catch (DuplicateKeyException e) {
+        } catch (RuntimeException e) {
+            // 动作可能把撞唯一约束包装后再抛出，沿 cause 链找
+            if (ExceptionChains.find(e, DuplicateKeyException.class) == null) {
+                throw new SideEffectFailedException(ref, effectKey, e);
+            }
             metrics.effect("duplicate");
             log.debug("Side effect {} on rule stream {}:{} already done (duplicate key), skipped", effectKey,
                     ref.epoch(), ref.index());
-        } catch (RuntimeException e) {
-            throw new SideEffectFailedException(ref, effectKey, e);
         }
     }
 }

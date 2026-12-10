@@ -189,7 +189,7 @@ class ReplayServiceTest {
         when(store.latest()).thenReturn(Optional.of(job));
 
         assertThat(service.status()).isEqualTo(new ReplayStatus(ReplayState.FAILED, FROM, TO, NOW, NOW + 5,
-                4L, 1L, 2L, 1L, "influx down"));
+                4L, 1L, 2L, 1L, "influx down", null));
     }
 
     @Test
@@ -210,7 +210,7 @@ class ReplayServiceTest {
         assertThat(ReplayService.startId(FROM)).isEqualTo("1760400000000-0");
         assertThat(ReplayService.endId(TO)).isEqualTo("1760400000999-18446744073709551615");
 
-        service.readBatch(ReplayService.startId(FROM), ReplayService.endId(TO));
+        service.readBatch(BusLayout.LEGACY_KEY, ReplayService.startId(FROM), ReplayService.endId(TO));
 
         // 总线尚无可读流（mock）时退回旧单流键
         verify(bus).range(BusLayout.LEGACY_KEY, "1760400000000-0", "1760400000999-18446744073709551615", 500);
@@ -280,7 +280,7 @@ class ReplayServiceTest {
                 .thenThrow(new TelemetryUnavailableException(new RuntimeException("redis blip")))
                 .thenReturn(List.of(property("1760400000000-0", "d1")));
 
-        assertThat(service.readBatch("1760400000000-0", ReplayService.endId(TO))).hasSize(1);
+        assertThat(service.readBatch(BusLayout.LEGACY_KEY, "1760400000000-0", ReplayService.endId(TO))).hasSize(1);
     }
 
     @Test

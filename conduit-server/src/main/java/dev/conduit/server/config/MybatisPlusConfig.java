@@ -23,7 +23,8 @@ public class MybatisPlusConfig {
 
     /** 不按租户过滤的表：租户表本身、登录时需要全局查找的用户表，平台级的遥测重放任务表与退役设备 Key 保留表（均无 tenant_id 过滤）。 */
     static final Set<String> TENANT_FREE_TABLES = Set.of("tenant", "app_user", "telemetry_replay_job",
-            "device_key_tombstone");
+            "device_key_tombstone", "rule_runtime_member", "rule_stream_lease", "rule_stream_checkpoint",
+            "rule_slot_state", "rule_runtime_probe_effect");
 
     /**
      * 租户拦截器会给 TENANT_FREE_TABLES 之外的表的 SQL 自动加上 tenant_id = 当前租户。

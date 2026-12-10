@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static dev.conduit.server.replay.ReplayServiceTest.FROM;
@@ -28,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -65,7 +67,7 @@ class ReplayRunnerTest {
     @BeforeEach
     void setUp() {
         when(store.claim(eq(OWNER), any(), any())).thenReturn(Optional.of(runningJob()));
-        when(store.saveProgress(anyLong(), anyString(), anyString(), anyLong(), anyLong(), anyLong(), anyLong()))
+        when(store.saveProgress(anyLong(), anyString(), anyMap(), anyLong(), anyLong(), anyLong(), anyLong()))
                 .thenReturn(true);
         when(store.renew(anyLong(), anyString(), any(), any())).thenReturn(true);
         when(store.finish(anyLong(), anyString(), any(), any(), any())).thenReturn(true);
@@ -109,7 +111,7 @@ class ReplayRunnerTest {
         runner().pollOnce();
 
         verify(bus).range(BusLayout.LEGACY_KEY, "1760400000000-0", END, 500);
-        verify(store).saveProgress(7L, OWNER, "1760400000000-7", 2, 2, 0, 0);
+        verify(store).saveProgress(7L, OWNER, Map.of(BusLayout.LEGACY_KEY, "1760400000000-7"), 2, 2, 0, 0);
         verify(bus).range(BusLayout.LEGACY_KEY, "1760400000000-8", END, 500);
         verify(store).finish(7L, OWNER, ReplayState.SUCCEEDED, null, Instant.ofEpochMilli(NOW));
     }
@@ -127,10 +129,52 @@ class ReplayRunnerTest {
     }
 
     @Test
+    void walksEveryReadableStreamPlusTheLegacyStreamAndKeepsEarlierCursors() {
+        when(bus.readableKeys()).thenReturn(List.of("conduit:stream:up:2:0", "conduit:stream:up:2:1"));
+        when(bus.range(eq("conduit:stream:up:2:0"), anyString(), anyString(), anyInt()))
+                .thenReturn(List.of(property("1760400000000-1", "d1"))).thenReturn(List.of());
+        when(bus.range(eq("conduit:stream:up:2:1"), anyString(), anyString(), anyInt()))
+                .thenReturn(List.of(property("1760400000000-2", "d1"))).thenReturn(List.of());
+        when(bus.range(eq(BusLayout.LEGACY_KEY), anyString(), anyString(), anyInt()))
+                .thenReturn(List.of(property("1760400000000-3", "d1"))).thenReturn(List.of());
+
+        runner().pollOnce();
+
+        verify(store).saveProgress(7L, OWNER, Map.of("conduit:stream:up:2:0", "1760400000000-1"), 1, 1, 0, 0);
+        verify(store).saveProgress(7L, OWNER, Map.of("conduit:stream:up:2:0", "1760400000000-1",
+                "conduit:stream:up:2:1", "1760400000000-2"), 1, 1, 0, 0);
+        verify(store).saveProgress(7L, OWNER, Map.of("conduit:stream:up:2:0", "1760400000000-1",
+                "conduit:stream:up:2:1", "1760400000000-2", BusLayout.LEGACY_KEY, "1760400000000-3"), 1, 1, 0, 0);
+        verify(store).finish(7L, OWNER, ReplayState.SUCCEEDED, null, Instant.ofEpochMilli(NOW));
+    }
+
+    @Test
+    void resumesEachStreamFromItsOwnCursorAndTreatsALegacyCursorIdAsTheLegacyStream() {
+        when(bus.readableKeys()).thenReturn(List.of("conduit:stream:up:2:0", "conduit:stream:up:2:1"));
+        ReplayJob job = runningJob();
+        job.setCursors("{\"conduit:stream:up:2:0\":\"1760400000000-9\"}");
+        when(store.claim(eq(OWNER), any(), any())).thenReturn(Optional.of(job));
+
+        runner().pollOnce();
+
+        verify(bus).range("conduit:stream:up:2:0", "1760400000000-10", END, 500);
+        verify(bus).range("conduit:stream:up:2:1", "1760400000000-0", END, 500);
+
+        ReplayJob legacy = runningJob();
+        legacy.setCursorId("1760400000500-3");
+        legacy.setCursors("{}");
+        when(store.claim(eq(OWNER), any(), any())).thenReturn(Optional.of(legacy));
+
+        runner().pollOnce();
+
+        verify(bus).range(BusLayout.LEGACY_KEY, "1760400000500-4", END, 500);
+    }
+
+    @Test
     void stopsWithoutFinishingWhenTheLeaseIsLost() {
         when(bus.range(anyString(), anyString(), anyString(), anyInt()))
                 .thenReturn(List.of(property("1760400000000-0", "d1")));
-        when(store.saveProgress(anyLong(), anyString(), anyString(), anyLong(), anyLong(), anyLong(), anyLong()))
+        when(store.saveProgress(anyLong(), anyString(), anyMap(), anyLong(), anyLong(), anyLong(), anyLong()))
                 .thenReturn(false);
 
         runner().pollOnce();
@@ -165,7 +209,7 @@ class ReplayRunnerTest {
     @Test
     void aRecoverableStoreFailureLeavesTheJobForTheNextClaimer() {
         when(bus.range(anyString(), anyString(), anyString(), anyInt())).thenReturn(List.of(property("1760400000000-0", "d1")));
-        when(store.saveProgress(anyLong(), anyString(), anyString(), anyLong(), anyLong(), anyLong(), anyLong()))
+        when(store.saveProgress(anyLong(), anyString(), anyMap(), anyLong(), anyLong(), anyLong(), anyLong()))
                 .thenThrow(new DataAccessResourceFailureException("pg down"));
 
         runner().pollOnce();

@@ -138,7 +138,7 @@ class ReplayRunnerIT extends IntegrationTestBase {
         ReplayJob afterA = job();
         assertThat(afterA.getState()).isEqualTo(ReplayState.RUNNING);
         assertThat(afterA.getLeaseOwner()).isEqualTo("runner-a");
-        assertThat(afterA.getCursorId()).isNotNull();
+        assertThat(afterA.cursorMap()).isNotEmpty();
 
         ReplayRunner b = runner("runner-b", ingestor, fastBackoff(8));
         b.start();

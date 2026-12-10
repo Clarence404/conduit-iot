@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -119,21 +120,21 @@ class ReplayJobStoreIT extends IntegrationTestBase {
         Instant now = Instant.now();
         long id = store.insertRunning(FROM, TO, "sysadmin", now).orElseThrow().getId();
         store.claim("owner-a", now, Duration.ofSeconds(1)).orElseThrow();
-        assertThat(store.saveProgress(id, "owner-a", FROM + "-3", 4, 2, 1, 1)).isTrue();
+        assertThat(store.saveProgress(id, "owner-a", Map.of("s", FROM + "-3"), 4, 2, 1, 1)).isTrue();
 
         store.claim("owner-b", now.plusSeconds(2), LEASE).orElseThrow();
 
-        assertThat(store.saveProgress(id, "owner-a", FROM + "-9", 10, 10, 0, 0)).isFalse();
+        assertThat(store.saveProgress(id, "owner-a", Map.of("s", FROM + "-9"), 10, 10, 0, 0)).isFalse();
         assertThat(store.finish(id, "owner-a", ReplayState.SUCCEEDED, null, now)).isFalse();
         ReplayJob job = store.latest().orElseThrow();
-        assertThat(job.getCursorId()).isEqualTo(FROM + "-3");
+        assertThat(job.cursorMap()).containsEntry("s", FROM + "-3");
         assertThat(job.getScanned()).isEqualTo(4);
         assertThat(job.getWritten()).isEqualTo(2);
         assertThat(job.getSkipped()).isEqualTo(1);
         assertThat(job.getRejected()).isEqualTo(1);
         assertThat(job.getState()).isEqualTo(ReplayState.RUNNING);
 
-        assertThat(store.saveProgress(id, "owner-b", FROM + "-9", 6, 6, 0, 0)).isTrue();
+        assertThat(store.saveProgress(id, "owner-b", Map.of("s", FROM + "-9"), 6, 6, 0, 0)).isTrue();
         assertThat(store.finish(id, "owner-b", ReplayState.SUCCEEDED, null, now.plusSeconds(3))).isTrue();
         ReplayJob done = store.latest().orElseThrow();
         assertThat(done.getScanned()).isEqualTo(10);

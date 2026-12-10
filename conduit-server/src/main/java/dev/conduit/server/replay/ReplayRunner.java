@@ -12,7 +12,9 @@ import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
 import java.time.Clock;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -190,8 +192,8 @@ public class ReplayRunner implements SmartLifecycle {
             return false;
         }
         ReplayJob job = claimed.get();
-        log.info("Telemetry replay job claimed: id={} from={} to={} cursor={} owner={}", job.getId(), job.getFromMs(),
-                job.getToMs(), job.getCursorId(), owner);
+        log.info("Telemetry replay job claimed: id={} from={} to={} cursors={} owner={}", job.getId(), job.getFromMs(),
+                job.getToMs(), job.cursorMap(), owner);
         Execution execution = new Execution(job.getId(), Thread.currentThread());
         current = execution;
         ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -236,35 +238,42 @@ public class ReplayRunner implements SmartLifecycle {
      */
     private void execute(ReplayJob job, Execution execution) {
         long id = job.getId();
-        String startId = job.getCursorId() == null ? ReplayService.startId(job.getFromMs())
-                : ReplayService.nextId(job.getCursorId());
+        // 各流断点：旧任务（V21 之前）只有 cursor_id，视为旧单流的断点；写回时整体覆盖，已完成的流保持不变。
+        Map<String, String> cursors = job.cursorMap();
         String endId = ReplayService.endId(job.getToMs());
         Totals totals = new Totals(job);
         try {
-            while (true) {
-                if (execution.aborted) {
-                    abandon(id, "aborted");
-                    return;
+            for (String stream : service.replayStreamKeys()) {
+                String last = cursors.get(stream);
+                String startId = last == null ? ReplayService.startId(job.getFromMs()) : ReplayService.nextId(last);
+                while (true) {
+                    if (execution.aborted) {
+                        abandon(id, "aborted");
+                        return;
+                    }
+                    if (jobStore(() -> store.isCancelRequested(id))) {
+                        finish(id, ReplayState.CANCELLED, null, totals);
+                        return;
+                    }
+                    List<Delivery> batch = service.readBatch(stream, startId, endId);
+                    if (batch.isEmpty()) {
+                        break;
+                    }
+                    ReplayService.BatchCounts counts = service.replayBatch(batch);
+                    String lastId = batch.getLast().id();
+                    Map<String, String> next = new LinkedHashMap<>(cursors);
+                    next.put(stream, lastId);
+                    if (!jobStore(() -> store.saveProgress(id, owner, next, batch.size(), counts.written(),
+                            counts.skipped(), counts.rejected()))) {
+                        abandon(id, "lease lost while saving progress");
+                        return;
+                    }
+                    cursors = next;
+                    totals.add(batch.size(), counts);
+                    log.debug("Telemetry replay job {} stream {} progressed to {} ({} entries)", id, stream, lastId,
+                            batch.size());
+                    startId = ReplayService.nextId(lastId);
                 }
-                if (jobStore(() -> store.isCancelRequested(id))) {
-                    finish(id, ReplayState.CANCELLED, null, totals);
-                    return;
-                }
-                String from = startId;
-                List<Delivery> batch = service.readBatch(from, endId);
-                if (batch.isEmpty()) {
-                    break;
-                }
-                ReplayService.BatchCounts counts = service.replayBatch(batch);
-                String last = batch.getLast().id();
-                if (!jobStore(() -> store.saveProgress(id, owner, last, batch.size(), counts.written(),
-                        counts.skipped(), counts.rejected()))) {
-                    abandon(id, "lease lost while saving progress");
-                    return;
-                }
-                totals.add(batch.size(), counts);
-                log.debug("Telemetry replay job {} progressed to {} ({} entries)", id, last, batch.size());
-                startId = ReplayService.nextId(last);
             }
             finish(id, ReplayState.SUCCEEDED, null, totals);
         } catch (ProcessingAbortedException e) {

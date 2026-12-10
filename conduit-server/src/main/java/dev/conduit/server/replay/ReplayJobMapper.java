@@ -75,14 +75,17 @@ public interface ReplayJobMapper {
             """)
     int renew(@Param("id") long id, @Param("owner") String owner, @Param("until") OffsetDateTime until);
 
-    /** 持有者写回断点并累加四项计数，返回改动行数（0 表示已失去租约或任务已结束）。 */
+    /**
+     * 持有者写回全部流的断点（jsonb 整体覆盖）并累加四项计数，返回改动行数（0 表示已失去租约或任务已结束）。
+     * 旧的 cursor_id 不再改写：旧任务的断点已在认领时并入 cursors。
+     */
     @Update("""
             update telemetry_replay_job
-               set cursor_id = #{cursorId}, scanned = scanned + #{scanned}, written = written + #{written},
+               set cursors = cast(#{cursors} as jsonb), scanned = scanned + #{scanned}, written = written + #{written},
                    skipped = skipped + #{skipped}, rejected = rejected + #{rejected}
              where id = #{id} and lease_owner = #{owner} and state = 'RUNNING'
             """)
-    int saveProgress(@Param("id") long id, @Param("owner") String owner, @Param("cursorId") String cursorId,
+    int saveProgress(@Param("id") long id, @Param("owner") String owner, @Param("cursors") String cursors,
                      @Param("scanned") long scanned, @Param("written") long written,
                      @Param("skipped") long skipped, @Param("rejected") long rejected);
 

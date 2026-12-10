@@ -227,4 +227,25 @@ class BusLayoutHolderTest {
         }
         assertThat(store.marks).isEmpty();
     }
+
+    @Test
+    void olderEpochIsIgnored() {
+        store.layout = E2;
+        holder.refresh("t1");
+        store.layout = E1;
+        holder.refresh("t1");
+        assertThat(holder.current()).as("epoch 回退的布局被忽略").contains(E2);
+
+        holder.apply(E1);
+        assertThat(holder.current()).contains(E2);
+        assertThat(store.marks).containsExactly("2:t1");
+    }
+
+    @Test
+    void sameEpochPrevClearedIsAccepted() {
+        holder.apply(E2);
+        BusLayout cleared = new BusLayout(2, 4, null, null, 2L);
+        holder.apply(cleared);
+        assertThat(holder.current()).contains(cleared);
+    }
 }

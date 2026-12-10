@@ -1035,4 +1035,63 @@ class IdentityAllocatorTest {
             return now;
         }
     }
+
+    /** 记录 refresh 入参、可令其抛异常的布局持有者替身（store 不会被调用）。 */
+    static final class RecordingHolder extends dev.conduit.common.bus.BusLayoutHolder {
+        final List<String> refreshed = new ArrayList<>();
+        RuntimeException failure;
+
+        RecordingHolder() {
+            super(new dev.conduit.common.bus.BusLayoutStore() {
+                public java.util.Optional<dev.conduit.common.bus.BusLayout> read() { return java.util.Optional.empty(); }
+                public dev.conduit.common.bus.BusLayout initIfAbsent(int s, boolean u) { throw new UnsupportedOperationException(); }
+                public dev.conduit.common.bus.BusLayout switchTo(int s) { throw new UnsupportedOperationException(); }
+                public void markSwitched(long e, String i) { throw new UnsupportedOperationException(); }
+                public Set<String> switchedMembers(long e) { throw new UnsupportedOperationException(); }
+                public List<String> liveTransportMembers() { throw new UnsupportedOperationException(); }
+                public java.util.Optional<Long> sealedAt(long e) { throw new UnsupportedOperationException(); }
+                public void seal(long e) { throw new UnsupportedOperationException(); }
+                public void clearPrev(long e) { throw new UnsupportedOperationException(); }
+                public long redisTimeMillis() { throw new UnsupportedOperationException(); }
+                public boolean exists(String k) { throw new UnsupportedOperationException(); }
+            });
+        }
+
+        @Override
+        public void refresh(String reporterInstanceId) {
+            refreshed.add(reporterInstanceId);
+            if (failure != null) {
+                throw failure;
+            }
+        }
+    }
+
+    @Test
+    void allocatorRoundRefreshesLayoutWithInstanceId() {
+        RecordingHolder holder = new RecordingHolder();
+        IdentityAllocator withHolder = new IdentityAllocator(store, i -> adapters.computeIfAbsent(i,
+                k -> new FakeAdapter(k, events)), PROPS, clock, registry, Runnable::run, holder);
+        store.members = 1;
+        store.pool = 4;
+
+        withHolder.tick();
+        withHolder.tick();
+
+        assertThat(holder.refreshed).containsExactly("me", "me");
+    }
+
+    @Test
+    void layoutRefreshFailureDoesNotStopAllocation() {
+        RecordingHolder holder = new RecordingHolder();
+        holder.failure = new IllegalStateException("boom");
+        IdentityAllocator withHolder = new IdentityAllocator(store, i -> adapters.computeIfAbsent(i,
+                k -> new FakeAdapter(k, events)), PROPS, clock, registry, Runnable::run, holder);
+        store.members = 1;
+        store.pool = 4;
+
+        withHolder.tick();
+
+        assertThat(holder.refreshed).hasSize(1);
+        assertThat(withHolder.held()).containsExactlyInAnyOrder(0, 1, 2, 3);
+    }
 }

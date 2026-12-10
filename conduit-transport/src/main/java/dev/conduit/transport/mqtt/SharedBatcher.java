@@ -247,6 +247,8 @@ public final class SharedBatcher implements AutoCloseable {
             List<RawMessage> messages = current.stream().map(i -> batch.get(i).message()).toList();
             String failure;
             try {
+                // 每次尝试都是一次独立的 bus.publish 调用，总线按调用开始时的上行布局（epoch）写入；
+                // 因此部分失败的条目在退避后重试时自然按当时的新布局写，不会写回已切换走的旧流
                 List<PublishResult> results = bus.publish(messages);
                 List<Integer> stillFailing = new ArrayList<>();
                 String lastError = null;

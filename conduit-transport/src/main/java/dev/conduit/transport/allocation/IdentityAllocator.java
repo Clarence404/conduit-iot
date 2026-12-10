@@ -1,5 +1,6 @@
 package dev.conduit.transport.allocation;
 
+import dev.conduit.common.bus.BusLayoutHolder;
 import dev.conduit.common.lease.Shares;
 import dev.conduit.transport.adapter.ProtocolAdapter;
 import io.micrometer.core.instrument.Counter;
@@ -77,6 +78,8 @@ public class IdentityAllocator implements SmartLifecycle {
     private final Clock clock;
     /** 测试注入的执行器；为 null 时由 start() 创建自有的单线程执行器。 */
     private final Executor injectedExecutor;
+    /** 上行总线布局持有者；每轮检查末尾刷新并上报本实例已切换（spec 3.2）。为 null 时不刷新。 */
+    private final BusLayoutHolder layoutHolder;
 
     /** 持有的身份 → 本次持有的任期号。任期在每次抢到时重新分配，旧任期的启动循环据此放弃。 */
     private final Map<Integer, Long> held = new ConcurrentHashMap<>();
@@ -127,17 +130,32 @@ public class IdentityAllocator implements SmartLifecycle {
 
     public IdentityAllocator(IdentityLeaseStore store, IntFunction<ProtocolAdapter> adapterFactory,
                              AllocationProperties props, Clock clock, MeterRegistry registry) {
-        this(store, adapterFactory, props, clock, registry, null);
+        this(store, adapterFactory, props, clock, registry, null, null);
+    }
+
+    /** 带总线布局持有者的构造：每轮检查末尾调用 {@code layoutHolder.refresh(instanceId)}。 */
+    public IdentityAllocator(IdentityLeaseStore store, IntFunction<ProtocolAdapter> adapterFactory,
+                             AllocationProperties props, Clock clock, MeterRegistry registry,
+                             BusLayoutHolder layoutHolder) {
+        this(store, adapterFactory, props, clock, registry, null, layoutHolder);
     }
 
     /** 测试用：注入执行适配器启停的执行器（如同步执行器 Runnable::run），使结果不依赖真实时间与线程调度。 */
     IdentityAllocator(IdentityLeaseStore store, IntFunction<ProtocolAdapter> adapterFactory,
                       AllocationProperties props, Clock clock, MeterRegistry registry, Executor adapterExecutor) {
+        this(store, adapterFactory, props, clock, registry, adapterExecutor, null);
+    }
+
+    /** 测试用：同上，另注入总线布局持有者。 */
+    IdentityAllocator(IdentityLeaseStore store, IntFunction<ProtocolAdapter> adapterFactory,
+                      AllocationProperties props, Clock clock, MeterRegistry registry, Executor adapterExecutor,
+                      BusLayoutHolder layoutHolder) {
         this.store = store;
         this.adapterFactory = adapterFactory;
         this.props = props;
         this.clock = clock;
         this.injectedExecutor = adapterExecutor;
+        this.layoutHolder = layoutHolder;
         Gauge.builder("conduit.transport.identities.held", held, Map::size)
                 .description("本实例持有的 MQTT 身份数").register(registry);
         Gauge.builder("conduit.transport.pool.size", this, a -> a.poolSize)
@@ -284,6 +302,30 @@ public class IdentityAllocator implements SmartLifecycle {
      * 续期或抢占中出现 Redis 错误时同样跳过后续的抢占与让出，避免在 Redis 不稳定时迁移身份。
      */
     public void tick() {
+        try {
+            checkRound();
+        } finally {
+            refreshLayout();
+        }
+    }
+
+    /**
+     * 每轮检查末尾刷新上行总线布局并在旧 epoch 的发布全部返回后上报本实例已切换。
+     * 与分配无关，任何异常只记 DEBUG、绝不影响分配；Redis 故障时也照样尝试（holder 内部自带限频 WARN）。
+     */
+    private void refreshLayout() {
+        if (layoutHolder == null) {
+            return;
+        }
+        try {
+            layoutHolder.refresh(store.instanceId());
+        } catch (RuntimeException e) {
+            log.debug("Bus layout refresh failed: {}", e.toString());
+        }
+    }
+
+    /** 一次检查的分配部分（原 tick 主体）。 */
+    private void checkRound() {
         List<String> memberList;
         int k;
         try {

@@ -26,6 +26,7 @@ public class BusLayoutHolder {
     /** 尚无布局时的调用登记在这个 epoch 下（旧单流即 epoch 0）。 */
     private static final long NO_LAYOUT_EPOCH = 0;
     private static final long READ_WARN_INTERVAL_MILLIS = 60_000;
+    private static final long REGRESS_WARN_INTERVAL_MILLIS = 600_000;
 
     private final BusLayoutStore store;
     private final Object lock = new Object();
@@ -36,6 +37,7 @@ public class BusLayoutHolder {
     /** 待报告「已切换」的 epoch；null 表示没有待报告的。 */
     private Long pendingReport;
     private long lastReadWarnAt = Long.MIN_VALUE;
+    private long lastRegressWarnAt = Long.MIN_VALUE;
 
     /** @param store 布局存储（读布局、报告已切换） */
     public BusLayoutHolder(BusLayoutStore store) {
@@ -78,12 +80,25 @@ public class BusLayoutHolder {
     }
 
     /**
-     * 直接设置布局（server 与测试使用）。epoch 与当前不同时切换并记为待报告；epoch 相同只更新字段（如上一布局被清除）。
+     * 直接设置布局（server 与测试使用）。epoch 高于当前时切换并记为待报告；epoch 相同只更新字段（如上一布局被清除）；
+     * epoch 低于当前的布局一律忽略（epoch 单调不回退，读到旧值多半是读了过期副本），WARN 每 10 分钟最多一条。
      */
     public void apply(BusLayout newLayout) {
         Objects.requireNonNull(newLayout);
+        boolean warn = false;
         synchronized (lock) {
             BusLayout old = layout;
+            if (old != null && newLayout.epoch() < old.epoch()) {
+                long now = System.currentTimeMillis();
+                warn = lastRegressWarnAt == Long.MIN_VALUE || now - lastRegressWarnAt >= REGRESS_WARN_INTERVAL_MILLIS;
+                if (warn) {
+                    lastRegressWarnAt = now;
+                }
+                if (warn) {
+                    log.warn("Ignoring bus layout with older epoch {} (current epoch {})", newLayout.epoch(), old.epoch());
+                }
+                return;
+            }
             layout = newLayout;
             if (old == null || old.epoch() != newLayout.epoch()) {
                 pendingReport = newLayout.epoch();

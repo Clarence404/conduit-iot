@@ -25,6 +25,8 @@ docker compose up -d --build
 验证：平台管理员打开「系统管理 → 规则运行时」，布局为 epoch 1、16 条流，切换状态由「进行中」变为「已封口」，16 条流都有持有实例、积压接近 0；任选一台模拟设备查「设备自检」，计数随刷新增长。
 
 - 若先升级了 transport：没有布局时它继续写旧单流（每分钟一条 WARN），不丢数据；升级 server 后按上面第 2 步切换。
+- 新 transport 每轮先读布局再做身份分配：第一次读布局成功（读到布局，或确认还没有布局）之前不抢 MQTT 身份，此时的写入失败、不回 PUBACK（每分钟一条 WARN），EMQX 会话里的积压留到读到布局之后再接手；读不到布局（如 Redis 不可用）时该实例不接管任何身份。
+- **旧单流封口之后，不得再启动 V0.5-A 之前的 transport 镜像**：旧版只写旧单流 `conduit:stream:up`，封口后没有 server 读它，写入的消息被 PUBACK 后静默丢失。需要回到旧版时按下面「回滚」整体进行。
 - 规则运行时可在 `.env` 设 `CONDUIT_RULES_RUNTIME_ENABLED=false` 后 `docker compose up -d conduit-server` 关闭（不领流，入库与接口照常，缺省开启）。
 - 观测栈（profile `metrics`）的 redis-exporter 改为按模式检查 `conduit:stream:up:*`，Grafana「Redis 总线」面板按全部流求和并可按流展开；已部署的观测栈执行 `docker compose --profile metrics up -d` 重建即可。
 

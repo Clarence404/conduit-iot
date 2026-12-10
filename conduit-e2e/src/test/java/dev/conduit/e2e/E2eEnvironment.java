@@ -46,7 +46,7 @@ import static org.awaitility.Awaitility.await;
 
 /**
  * e2e 的独立临时环境：Testcontainers 在 Docker 宿主机上起 PostgreSQL / Redis / InfluxDB / EMQX（内存持久会话、单节点，
- * 鉴权回调指向 E2E_DEV_HOST 上的 server），测试机本地以 jar 启动 1 个 server 与 3 个 transport 连接它们。
+ * 鉴权回调指向 E2E_DEV_HOST 上的 server 0），测试机本地以 jar 启动 2 个 server（都开规则运行时与副作用探针）与 3 个 transport 连接它们。
  * 3 个 transport 同时工作，按 Redis 租约分摊身份池（初始 K = {@value #INITIAL_POOL_SIZE}，与部署默认一致）。
  * 提供故障注入（强制结束 / 正常停止进程、重启 EMQX 容器、在线调大 K）与检查（InfluxDB 计数、死信、待确认数、身份分配）。
  * 口令与 token 每次运行随机生成，只存在于内存与子进程环境变量中；结束时进程与容器全部清理。
@@ -67,6 +67,12 @@ final class E2eEnvironment implements AutoCloseable {
      * EMQX 重启后各身份按退避重连。取 2 分钟留出余量。
      */
     static final Duration REBALANCE_TIMEOUT = Duration.ofMinutes(2);
+    /** server 实例数：规则运行时在两者之间分配流（V0.5-A）。 */
+    static final int SERVERS = 2;
+    /** server i 的 HOSTNAME 前缀：规则运行时的实例 id 为「HOSTNAME-随机后缀」，据此把实例 id 对应回进程。 */
+    static final String SERVER_HOST_PREFIX = "e2e-server-";
+    /** 平台管理员用户名（server 缺省值），口令每次随机。 */
+    static final String PLATFORM_ADMIN_USERNAME = "sysadmin";
 
     private static final Logger log = LoggerFactory.getLogger(E2eEnvironment.class);
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -85,6 +91,7 @@ final class E2eEnvironment implements AutoCloseable {
     private final String postgresPassword = hex(16);
     private final String influxToken = "apiv3_" + hex(24);
     private final String adminPassword = "E2e-" + hex(12) + "-9";
+    private final String platformAdminPassword = "E2p-" + hex(12) + "-7";
     private final String jwtSecret = hex(32);
     private final String internalToken = hex(24);
     private final String transportPassword = hex(24);
@@ -100,8 +107,9 @@ final class E2eEnvironment implements AutoCloseable {
     private GenericContainer<?> emqx;
     private int emqxPort;
     private int emqxInternalPort;
+    /** server 0 的端口：EMQX 鉴权回调与 OTA 下载地址指向它。 */
     private int serverPort;
-    private AppProcess server;
+    private final List<AppProcess> servers = new ArrayList<>();
 
     private E2eEnvironment(String devHost) {
         this.devHost = devHost;
@@ -171,7 +179,7 @@ final class E2eEnvironment implements AutoCloseable {
         serverEnv.put("CONDUIT_ADMIN_USERNAME", ADMIN_USERNAME);
         serverEnv.put("CONDUIT_AUTHORIZATION_MODE", "enforce");
         serverEnv.put("CONDUIT_ADMIN_PASSWORD", adminPassword);
-        serverEnv.put("CONDUIT_PLATFORM_ADMIN_PASSWORD", "");
+        serverEnv.put("CONDUIT_PLATFORM_ADMIN_PASSWORD", platformAdminPassword);
         serverEnv.put("CONDUIT_JWT_SECRET", jwtSecret);
         serverEnv.put("CONDUIT_INTERNAL_TOKEN", internalToken);
         serverEnv.put("TRANSPORT_MQTT_USERNAME", "conduit-transport");
@@ -179,8 +187,16 @@ final class E2eEnvironment implements AutoCloseable {
         serverEnv.put("PIPELINE_CLAIM_MIN_IDLE", CLAIM_MIN_IDLE.toSeconds() + "s");
         // 场景 13：设备（测试进程内）经本机端口直接从 server 下载固件，不经 web 入口
         serverEnv.put("CONDUIT_OTA_DOWNLOAD_BASE_URL", "http://localhost:" + serverPort);
-        serverEnv.put("CONDUIT_LOG_DIR", logDir.resolve("server/logs").toString());
-        server = new AppProcess("server", serverJar, serverEnv, serverPort, logDir.resolve("server"));
+        // V0.5-A：两个 server 都开规则运行时（缺省即开），并注册副作用探针处理器（每设备每 100 个去重测点一行）
+        serverEnv.put("CONDUIT_RULES_RUNTIME_ENABLED", "true");
+        serverEnv.put("CONDUIT_RULES_RUNTIME_PROBE_EFFECTS", "true");
+        for (int i = 0; i < SERVERS; i++) {
+            Map<String, String> env = new LinkedHashMap<>(serverEnv);
+            String name = "server-" + i;
+            env.put("CONDUIT_LOG_DIR", logDir.resolve(name + "/logs").toString());
+            env.put("HOSTNAME", SERVER_HOST_PREFIX + i);
+            servers.add(new AppProcess(name, serverJar, env, i == 0 ? serverPort : freePort(), logDir.resolve(name)));
+        }
         startServer();
 
         for (String name : TRANSPORT_NAMES) {
@@ -261,11 +277,27 @@ final class E2eEnvironment implements AutoCloseable {
         return c;
     }
 
-    /** 已登录 admin（默认租户的租户管理员）的 REST 客户端；每次新建，避免 15 分钟的令牌过期。 */
+    /** 已登录 admin（默认租户的租户管理员）的 REST 客户端，连第一个存活的 server；每次新建，避免 15 分钟的令牌过期。 */
     ConduitApiClient api() {
-        ConduitApiClient api = new ConduitApiClient(URI.create("http://localhost:" + serverPort));
+        ConduitApiClient api = new ConduitApiClient(URI.create("http://localhost:" + liveServerPort()));
         api.login(ADMIN_USERNAME, adminPassword);
         return api;
+    }
+
+    /** 已登录平台管理员的规则运行时接口客户端，连第一个存活的 server；每次新建。 */
+    PlatformApi platformApi() {
+        return new PlatformApi(URI.create("http://localhost:" + liveServerPort()), PLATFORM_ADMIN_USERNAME,
+                platformAdminPassword);
+    }
+
+    /** 第一个存活的 server 的端口；都不在运行时退回 server 0 的端口（调用会失败并报出连接错误）。 */
+    private int liveServerPort() {
+        for (AppProcess s : servers) {
+            if (s.alive()) {
+                return s.httpPort();
+            }
+        }
+        return serverPort;
     }
 
     String mqttHost() {
@@ -281,21 +313,62 @@ final class E2eEnvironment implements AutoCloseable {
         return emqxInternalPort;
     }
 
-    /** 启动（或重启）server 并等到 readiness 为 UP，最多 3 分钟；进程提前退出时报错并指明日志。 */
+    /** 启动（或重启）全部 server 并等到各自 readiness 为 UP（已在运行的不受影响）。 */
     void startServer() throws IOException {
-        server.start();
+        for (int i = 0; i < servers.size(); i++) {
+            startServer(i, Map.of());
+        }
+    }
+
+    /**
+     * 启动（或重启）第 i 个 server 并等到 readiness 为 UP，最多 3 分钟；进程提前退出时报错并指明日志。
+     *
+     * @param overrides 只对本次启动生效的额外环境变量（升级场景用来以「旧版」模式启动）
+     */
+    void startServer(int i, Map<String, String> overrides) throws IOException {
+        AppProcess server = servers.get(i);
+        server.start(overrides);
         await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(1)).until(() -> {
             if (!server.alive()) {
-                throw new IllegalStateException("server exited during startup, see " + server.consoleLog());
+                throw new IllegalStateException(server.name() + " exited during startup, see " + server.consoleLog());
             }
             String body = server.get("/actuator/health/readiness");
             return body != null && body.contains("\"UP\"");
         });
     }
 
-    /** 强制结束 server 进程（模拟崩溃）。 */
+    /** 强制结束 server 0（模拟崩溃；它也是 EMQX 鉴权回调的目标）。 */
     void killServer() {
-        server.kill();
+        killServer(0);
+    }
+
+    /** 强制结束第 i 个 server。 */
+    void killServer(int i) {
+        servers.get(i).kill();
+    }
+
+    /** 强制结束全部 server。 */
+    void killServers() {
+        servers.forEach(AppProcess::kill);
+    }
+
+    /** 第 i 个 server 是否在运行。 */
+    boolean serverAlive(int i) {
+        return servers.get(i).alive();
+    }
+
+    /**
+     * 规则运行时实例 id 属于哪个 server（实例 id 以该 server 的 HOSTNAME「e2e-server-i-」开头）。
+     *
+     * @return server 下标；不是本环境的实例时为 -1
+     */
+    static int serverIndexOf(String runtimeInstanceId) {
+        for (int i = 0; i < SERVERS; i++) {
+            if (runtimeInstanceId.startsWith(SERVER_HOST_PREFIX + i + "-")) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /** 强制结束全部 transport 进程（模拟同时崩溃）。 */
@@ -543,9 +616,7 @@ final class E2eEnvironment implements AutoCloseable {
 
     /** 每个场景开始前：把被结束或停止的进程重新启动，并等到 3 个 transport 重新分完全部身份。 */
     void ensureRunning() throws IOException {
-        if (!server.alive()) {
-            startServer();
-        }
+        startServer();
         startTransports();
         awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
     }
@@ -589,24 +660,79 @@ final class E2eEnvironment implements AutoCloseable {
         return redis.execInContainer("redis-cli", "XRANGE", "conduit:stream:dead", "-", "+").getStdout();
     }
 
-    /** 消费组 conduit-server 中待确认的条目数；读取失败（如消费组还不存在）时为 -1。 */
+    /**
+     * 消费组 conduit-server 中待确认的条目数，对全部可读的上行流求和：旧单流 conduit:stream:up 与各 epoch 的
+     * conduit:stream:up:e*:*（V0.5-A 按设备分流后入库读多条流）。流键经 SCAN 枚举（测试代码，键很少）；
+     * 某条流上还没有该消费组（从未被读过）时按 0 计。
+     */
     long pendingCount() throws Exception {
-        String out = redis.execInContainer("redis-cli", "XPENDING", "conduit:stream:up", "conduit-server")
-                .getStdout().trim();
-        String first = out.isEmpty() ? "" : out.lines().findFirst().orElse("").trim();
-        try {
-            return Long.parseLong(first);
-        } catch (NumberFormatException e) {
-            return -1;
+        long sum = 0;
+        for (String key : upStreamKeys()) {
+            String out = redis.execInContainer("redis-cli", "XPENDING", key, "conduit-server").getStdout().trim();
+            String first = out.isEmpty() ? "" : out.lines().findFirst().orElse("").trim();
+            try {
+                sum += Long.parseLong(first);
+            } catch (NumberFormatException e) {
+                log.debug("No pending summary for {}: {}", key, first);
+            }
         }
+        return sum;
+    }
+
+    /** 现存的全部上行流键（旧单流与按 epoch 分流的流），按名排序。 */
+    List<String> upStreamKeys() throws Exception {
+        return redisKeys("conduit:stream:up*").stream().filter(k -> k.equals("conduit:stream:up")
+                || k.startsWith("conduit:stream:up:")).sorted().toList();
+    }
+
+    /** 按模式 SCAN 出的键（redis-cli --scan，每行一个）。 */
+    private List<String> redisKeys(String pattern) throws Exception {
+        return redis.execInContainer("redis-cli", "--scan", "--pattern", pattern).getStdout().lines()
+                .map(String::trim).filter(l -> !l.isEmpty()).distinct().toList();
+    }
+
+    /** 执行一条 redis-cli 命令，返回去掉首尾空白的标准输出。 */
+    String redisCli(String... args) throws Exception {
+        List<String> command = new ArrayList<>(List.of("redis-cli"));
+        command.addAll(List.of(args));
+        return redis.execInContainer(command.toArray(String[]::new)).getStdout().trim();
+    }
+
+    /**
+     * 在 PostgreSQL 容器内用 psql 执行一条 SQL（-At：无表头、竖线分隔），返回输出的各行。
+     *
+     * @throws IllegalStateException psql 返回非 0
+     */
+    List<String> psql(String sql) throws Exception {
+        ExecResult r = postgres.execInContainer("psql", "-U", "conduit", "-d", "conduit", "-At", "-v",
+                "ON_ERROR_STOP=1", "-c", sql);
+        if (r.getExitCode() != 0) {
+            throw new IllegalStateException("psql failed (" + r.getExitCode() + "): " + r.getStderr());
+        }
+        return r.getStdout().lines().map(String::trim).filter(l -> !l.isEmpty()).toList();
+    }
+
+    /**
+     * 把总线与规则运行时恢复到「V0.5-A 之前」：删除布局键（含封口 / 已切换记录）与全部上行流（旧单流与各 epoch 的流），
+     * 清空规则运行时的成员、租约、存档与槽状态表。调用前必须已停掉全部 server 与 transport（升级场景使用）；
+     * 副作用探针表保留（各场景按自己的设备过滤）。
+     */
+    void resetBusToLegacy() throws Exception {
+        List<String> keys = new ArrayList<>(redisKeys("conduit:bus:*"));
+        keys.addAll(upStreamKeys());
+        if (!keys.isEmpty()) {
+            List<String> command = new ArrayList<>(List.of("redis-cli", "DEL"));
+            command.addAll(keys);
+            redis.execInContainer(command.toArray(String[]::new));
+        }
+        psql("truncate rule_stream_lease, rule_stream_checkpoint, rule_slot_state, rule_runtime_member");
+        log.info("Bus layout and rules runtime state removed ({} Redis keys)", keys.size());
     }
 
     /** 结束全部进程并停止容器；单个失败只记 WARN。 */
     @Override
     public void close() {
-        if (server != null) {
-            server.kill();
-        }
+        servers.forEach(AppProcess::kill);
         transports.forEach(AppProcess::kill);
         for (GenericContainer<?> c : containers) {
             try {

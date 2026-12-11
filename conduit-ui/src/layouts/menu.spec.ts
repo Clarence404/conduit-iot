@@ -37,4 +37,10 @@ describe('menuGroupsFor', () => {
       '设备接入:/products,/devices',
     ])
   })
+
+  it('adds the 告警 group with the alarm center only when alarm.read is held', () => {
+    const viewer = { isPlatformAdmin: false, isImpersonating: false, canWrite: false, canManageUsers: false }
+    expect(menuGroupsFor(viewer, false, true).map((g) => `${g.title}:${g.items.map((i) => i.path).join(',')}`)).toContain('告警:/alarms')
+    expect(layout(viewer).join('|')).not.toContain('/alarms')
+  })
 })

@@ -3,6 +3,7 @@ package dev.conduit.server.device;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import dev.conduit.server.alarm.DeviceScopeCache;
 import dev.conduit.server.device.DeviceDtos.CreateDeviceRequest;
 import dev.conduit.server.device.DeviceDtos.AssignDeviceRequest;
 import dev.conduit.server.device.DeviceDtos.DeviceAssignmentView;
@@ -73,13 +74,14 @@ public class DeviceService {
     private final ActiveRotations activeRotations;
     private final ActiveUpgrades activeUpgrades;
     private final TransactionTemplate tx;
+    private final DeviceScopeCache scopeCache;
 
     public DeviceService(DeviceMapper devices, ProductMapper products, ProductService productService,
                          KeyGenerator keys, SecretHasher hasher, DeviceIdentityCache identityCache,
                          LatestValueStore latest, PresenceStore presence, Clock clock,
                          SiteMapper sites, OrganizationService organizations, DeviceKeyPolicy keyPolicy,
                          DeviceKeyTombstoneMapper tombstones, ActiveRotations activeRotations,
-                         ActiveUpgrades activeUpgrades, TransactionTemplate tx) {
+                         ActiveUpgrades activeUpgrades, TransactionTemplate tx, DeviceScopeCache scopeCache) {
         this.devices = devices;
         this.products = products;
         this.productService = productService;
@@ -96,6 +98,7 @@ public class DeviceService {
         this.activeRotations = activeRotations;
         this.activeUpgrades = activeUpgrades;
         this.tx = tx;
+        this.scopeCache = scopeCache;
     }
 
     /**
@@ -308,6 +311,8 @@ public class DeviceService {
                 .set(Device::getSiteId, site.getId())
                 .set(Device::getAssetId, asset == null ? null : asset.getId())
                 .set(Device::getUpdatedAt, OffsetDateTime.now(clock)));
+        // 告警规则的范围匹配按站点判断：设备换站点后立即失效映射缓存（V0.5-B spec 6.2）
+        scopeCache.invalidate(deviceKey);
         return new DeviceAssignmentView(deviceKey, site.getCode(), asset == null ? null : asset.getCode());
     }
 
@@ -383,6 +388,7 @@ public class DeviceService {
             }
             devices.deleteById(locked.getId());
         });
+        scopeCache.invalidate(deviceKey);
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         bestEffort(deviceKey, "latest", () -> latest.delete(deviceKey));
         bestEffort(deviceKey, "presence", () -> presence.delete(deviceKey));

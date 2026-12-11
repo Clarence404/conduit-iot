@@ -1,5 +1,6 @@
 package dev.conduit.server.alarm;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -22,7 +23,10 @@ public class AlarmRuleEntity {
     private Long id;
     private Long tenantId;
     private Long productId;
+    /** 范围：更新时总是写入（清除范围需要写 null）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long scopeProjectId;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long scopeSiteId;
     private String name;
     /** 规则类型（阈值持续 / 离线超时 / 按日累计）。 */
@@ -34,6 +38,7 @@ public class AlarmRuleEntity {
     /** 规则另填的通知邮箱（text[]）。 */
     @TableField(typeHandler = StringListArrayTypeHandler.class)
     private List<String> extraEmails;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
     private Long version;
     private String createdByName;

@@ -162,6 +162,13 @@ class PermissionGateFilterTest {
         assertThat(PermissionGateFilter.permission("/api/v1/batch-jobs/12/items",true)).isEqualTo("batch.read");
         assertThat(PermissionGateFilter.permission("/api/v1/batch-jobs/12/cancel",false)).isEqualTo("batch.manage");
     }
+    @Test void alarmRulePathsMapToAlarmPermissions() {
+        assertThat(PermissionGateFilter.permission("/api/v1/alarm-rules",true)).isEqualTo("alarm.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/alarm-rules/3",true)).isEqualTo("alarm.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/alarm-rules",false)).isEqualTo("rule.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/alarm-rules/3/disable",false)).isEqualTo("rule.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/alarm-rules/3",false)).isEqualTo("rule.manage");
+    }
     /** 内置角色：只读与运维只有 batch.read，项目管理员及以上两者都有。 */
     @Test void builtinRolesBatchGrants() {
         assertThat(PermissionCatalog.ALL).contains("batch.read","batch.manage");

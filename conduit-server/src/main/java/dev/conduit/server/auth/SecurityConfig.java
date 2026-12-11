@@ -28,7 +28,7 @@ import java.io.IOException;
  *       沿用这条：shadow 授权模式下租户管理员可预览、创建与控制，只读用户只能查看（含预览在内的 POST 一律 403）。
  *       设备批量导入 /api/v1/device-imports、设备退役 /api/v1/devices/{key}/retire 与在线轮换的发起 / 取消
  *       /api/v1/devices/{key}/credential-rotations/**（V0.4-B）同为 POST，同样只有租户管理员可调用，只读用户只能查看轮换记录；
- *       /api/v1/devices/{key}/ota-upgrades/**（V0.4-C）同理。</li>
+ *       /api/v1/devices/{key}/ota-upgrades/**（V0.4-C）同理。告警规则 /api/v1/alarm-rules/**（V0.5-B）同理：租户管理员可增删改，只读用户只能 GET。</li>
  *   <li>GET /api/v1/ota/download/**（V0.4-C 固件下载）公开：设备没有 JWT，由下载接口凭升级通知里的一次性令牌鉴权，
  *       令牌无效、升级已结束或过期一律 404；权限网关同样放行该路径。</li>
  * </ul>

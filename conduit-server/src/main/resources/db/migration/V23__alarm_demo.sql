@@ -33,11 +33,11 @@ where (s.property is null
        or exists (select 1 from product_property pp where pp.product_id = p.id and pp.identifier = s.property))
   and not exists (select 1 from alarm_rule r where r.tenant_id = t.id and r.name = s.name);
 
--- 2. 演示租户中邮箱为空的用户补演示邮箱（<用户名>@demo.conduit.local，Mailpit 收取）；已有邮箱的不改，平台管理员（无租户）不改。
+-- 2. 演示租户中邮箱为空（null 或空白）的用户补演示邮箱（<用户名>@demo.conduit.local，Mailpit 收取）；已有邮箱的不改，平台管理员（无租户）不改。
 --    迁移只作用于此刻已有的用户：之后由演示脚本或界面创建的用户需在「个人资料」或用户页自行填写邮箱。
 update app_user u
 set email = u.username || '@demo.conduit.local'
 from tenant t
 where t.id = u.tenant_id
   and t.code in ('default', 'huadong-power', 'huanan-water', 'xibei-energy')
-  and u.email is null;
+  and (u.email is null or btrim(u.email) = '');

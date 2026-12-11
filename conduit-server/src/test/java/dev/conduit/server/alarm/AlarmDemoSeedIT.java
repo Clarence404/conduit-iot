@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * V23 告警演示数据（V0.5-B spec 9）：三个演示租户各一条演示规则（类型、级别、参数与物模型校验一致）；
- * 重复执行不重复插入；同名规则已存在（含人工改过）时不覆盖；演示租户中邮箱为空的用户补演示邮箱，已有邮箱与非演示租户不改。
+ * 重复执行不重复插入；同名规则已存在（含人工改过）时不覆盖；演示租户中邮箱为空（null 或空白）的用户补演示邮箱，已有邮箱与非演示租户不改。
  */
 class AlarmDemoSeedIT extends IntegrationTestBase {
 
@@ -111,6 +111,8 @@ class AlarmDemoSeedIT extends IntegrationTestBase {
     void demoUsersWithoutEmailGetDemoAddressOthersUnchanged() throws Exception {
         long demoTenant = jdbc.queryForObject("select id from tenant where code = 'huanan-water'", Long.class);
         String blank = createUser(demoTenant, Roles.TENANT_ADMIN, false);
+        String empty = createUser(demoTenant, Roles.TENANT_VIEWER, false);
+        jdbc.update("update app_user set email = '  ' where username = ?", empty);
         String manual = createUser(demoTenant, Roles.TENANT_VIEWER, false);
         jdbc.update("update app_user set email = 'ops@example.com' where username = ?", manual);
         long otherTenant = createTenant("alarmseed");
@@ -119,6 +121,7 @@ class AlarmDemoSeedIT extends IntegrationTestBase {
                 PLATFORM_ADMIN);
         replay(() -> {
             assertThat(email(blank)).isEqualTo(blank + "@demo.conduit.local");
+            assertThat(email(empty)).isEqualTo(empty + "@demo.conduit.local");
             assertThat(email(manual)).isEqualTo("ops@example.com");
             assertThat(email(outsider)).isNull();
             assertThat(email(PLATFORM_ADMIN)).isEqualTo(platformEmail);
@@ -133,19 +136,20 @@ class AlarmDemoSeedIT extends IntegrationTestBase {
 
     /**
      * 重放整个 V23 并在其后执行检查。重放会给演示租户里所有空邮箱用户（含其他测试建的、默认租户的 admin）补邮箱，
-     * 检查之后把这些用户改回空邮箱，不影响收件人相关的测试。
+     * 检查之后把这些用户的邮箱改回原值（null 或空白），不影响收件人相关的测试。
      */
     private void replay(Check check) throws Exception {
-        List<Long> blankBefore = jdbc.queryForList("""
-                select u.id from app_user u join tenant t on t.id = u.tenant_id
-                where t.code in ('default', 'huadong-power', 'huanan-water', 'xibei-energy') and u.email is null
-                """, Long.class);
+        List<Map<String, Object>> blankBefore = jdbc.queryForList("""
+                select u.id, u.email from app_user u join tenant t on t.id = u.tenant_id
+                where t.code in ('default', 'huadong-power', 'huanan-water', 'xibei-energy')
+                  and (u.email is null or btrim(u.email) = '')
+                """);
         try {
             jdbc.execute(migration());
             check.run();
         } finally {
-            for (Long id : blankBefore) {
-                jdbc.update("update app_user set email = null where id = ?", id);
+            for (Map<String, Object> row : blankBefore) {
+                jdbc.update("update app_user set email = ? where id = ?", row.get("email"), row.get("id"));
             }
         }
     }

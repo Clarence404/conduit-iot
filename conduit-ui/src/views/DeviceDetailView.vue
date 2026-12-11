@@ -60,7 +60,11 @@ const retireVisible = ref(false)
 
 // 当前标签与 ?tab= 同步；用 replace 切换，不产生历史记录
 const activeTab = computed<DeviceTab>({
-  get: () => deviceTabFromQuery(route.query.tab),
+  // 没有告警查看权限时 ?tab=alarms 回到默认标签（该标签页不渲染，否则没有激活项）
+  get: () => {
+    const tab = deviceTabFromQuery(route.query.tab)
+    return tab === 'alarms' && !canReadAlarm.value ? 'latest' : tab
+  },
   set: (tab) => {
     void router.replace({ query: deviceTabQuery(route.query, tab) })
   },

@@ -1,9 +1,9 @@
 /**
  * 侧栏菜单定义：按身份给出分组与菜单项（路径、名称、图标）。
- * 平台管理员：概览、系统管理（租户、数据重放）；租户管理员（含代入的平台管理员）：概览、设备接入、系统管理（用户）；只读用户：概览、设备接入。有批量任务查看权限的租户身份另有「设备控制 → 批量任务」，有告警查看权限的另有「告警 → 告警中心」。
+ * 平台管理员：概览、系统管理（租户、数据重放）；租户管理员（含代入的平台管理员）：概览、设备接入、系统管理（用户）；只读用户：概览、设备接入。有批量任务查看权限的租户身份另有「设备控制 → 批量任务」，有告警查看权限的另有「告警 → 告警中心 / 规则管理」。
  */
 import type { Component } from 'vue'
-import { Bell, Box, Cpu, House, Operation, OfficeBuilding, RefreshRight, Share, User } from '@element-plus/icons-vue'
+import { Bell, Box, Setting, Cpu, House, Operation, OfficeBuilding, RefreshRight, Share, User } from '@element-plus/icons-vue'
 import type { Permissions } from '@/utils/permissions'
 
 /** 菜单项；path 同时是 el-menu 的 index 与跳转地址 */
@@ -51,8 +51,13 @@ export function menuGroupsFor(p: Permissions, canReadBatch = false, canReadAlarm
     groups.push({ title: '设备控制', items: [{ path: '/batch-jobs', label: '批量任务', icon: Operation }] })
   }
   if (canReadAlarm) {
-    // 「规则管理」入口由规则管理页（V0.5-B Task 10）上线时加入，避免菜单指向不存在的路由
-    groups.push({ title: '告警', items: [{ path: '/alarms', label: '告警中心', icon: Bell }] })
+    groups.push({
+      title: '告警',
+      items: [
+        { path: '/alarms', label: '告警中心', icon: Bell },
+        { path: '/alarm-rules', label: '规则管理', icon: Setting },
+      ],
+    })
   }
   if (p.canManageUsers) {
     groups.push({ title: '系统管理', items: [{ path: '/users', label: '用户', icon: User }] })

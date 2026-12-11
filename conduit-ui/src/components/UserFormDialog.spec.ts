@@ -10,7 +10,7 @@ import type { TenantUserView } from '@/api/types'
 vi.mock('@/api/users', () => ({ userApi: { create: vi.fn(), update: vi.fn() } }))
 
 type Vm = {
-  form: { username: string; displayName: string; role: string; password: string }
+  form: { username: string; displayName: string; role: string; password: string; email: string }
   error: string
   submit(): Promise<void>
 }
@@ -76,7 +76,23 @@ describe('UserFormDialog', () => {
     vm.form.role = 'TENANT_ADMIN'
     await vm.submit()
 
-    expect(userApi.update).toHaveBeenCalledWith('east-viewer', { displayName: null, role: 'TENANT_ADMIN' })
+    expect(userApi.update).toHaveBeenCalledWith('east-viewer', { displayName: null, role: 'TENANT_ADMIN', email: null })
+    wrapper.unmount()
+  })
+
+  it('edits the alarm email and rejects a malformed address', async () => {
+    vi.mocked(userApi.update).mockResolvedValue({ ...viewer, email: 'zhang@example.com' })
+    const { wrapper, vm } = mountDialog({ ...viewer, email: 'old@example.com', alarmEmailEnabled: true })
+    expect(vm.form.email).toBe('old@example.com')
+
+    vm.form.email = 'zhang@@example'
+    await vm.submit()
+    expect(vm.error).toBe('邮箱格式不正确')
+    expect(userApi.update).not.toHaveBeenCalled()
+
+    vm.form.email = ' zhang@example.com '
+    await vm.submit()
+    expect(userApi.update).toHaveBeenCalledWith('east-viewer', expect.objectContaining({ email: 'zhang@example.com' }))
     wrapper.unmount()
   })
 

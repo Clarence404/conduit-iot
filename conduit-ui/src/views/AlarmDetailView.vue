@@ -133,7 +133,7 @@ watch(() => props.id, () => void load())
           show-icon
           title="邮件通道未配置：通知已记录，但不会发送"
         />
-        <el-table :data="detail.notifications" row-key="createdAt">
+        <el-table :data="detail.notifications">
           <el-table-column label="事件" width="110">
             <template #default="{ row }"><span data-test="notification">{{ NOTIFY_EVENT_LABELS[row.event as keyof typeof NOTIFY_EVENT_LABELS] ?? row.event }}</span></template>
           </el-table-column>

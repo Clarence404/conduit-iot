@@ -100,6 +100,13 @@ export const ROUTE_META = {
     requires: 'alarmRead',
     breadcrumb: [{ label: '告警' }, { label: '告警中心', to: { name: 'alarms' } }],
   },
+  'alarm-rules': {
+    title: '规则管理',
+    menu: '/alarm-rules',
+    scope: 'tenant',
+    requires: 'alarmRead',
+    breadcrumb: [{ label: '告警' }, { label: '规则管理' }],
+  },
   tenants: {
     title: '租户',
     menu: '/tenants',

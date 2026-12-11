@@ -65,6 +65,13 @@ export function canAckAlarm(user: UserView | null): boolean {
   return Boolean(user.permissions?.includes('alarm.ack') || user.tenantPermissions?.includes('alarm.ack'))
 }
 
+/** 能否管理告警规则（rule.manage）：细粒度授权下租户级或项目 / 站点级持有即可（具体到某条规则看行上的 permissions），兼容窗口下为租户管理员 */
+export function canManageRule(user: UserView | null): boolean {
+  if (!user || user.role === 'PLATFORM_ADMIN') return false
+  if (!user.authorizationEnforced) return user.role === 'TENANT_ADMIN'
+  return Boolean(user.permissions?.includes('rule.manage') || user.tenantPermissions?.includes('rule.manage'))
+}
+
 const ROLE_LABELS: Record<Role, string> = {
   PLATFORM_ADMIN: '平台管理员',
   TENANT_ADMIN: '租户管理员',

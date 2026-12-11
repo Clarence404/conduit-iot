@@ -9,6 +9,7 @@ import ElementPlus, { ElMessage, ElPagination, ElTable } from 'element-plus'
 import ProductDetailView from './ProductDetailView.vue'
 import PropertyDialog from '@/components/PropertyDialog.vue'
 import FirmwarePackagesPanel from '@/components/FirmwarePackagesPanel.vue'
+import ProductRulesPanel from '@/components/product/ProductRulesPanel.vue'
 import { productApi } from '@/api/products'
 import { codecApi } from '@/api/codecs'
 import { thingModelApi } from '@/api/thingModel'
@@ -21,6 +22,7 @@ vi.mock('@/api/products', () => ({
   productApi: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
 }))
 vi.mock('@/api/codecs', () => ({ codecApi: { list: vi.fn() } }))
+vi.mock('@/api/alarmRules', () => ({ listAlarmRules: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, size: 10 }) }))
 vi.mock('@/api/ota', () => ({ firmwareApi: { list: vi.fn(), upload: vi.fn(), remove: vi.fn() } }))
 vi.mock('@/api/thingModel', () => ({
   thingModelApi: {
@@ -146,6 +148,17 @@ describe('ProductDetailView', () => {
       const viewer = await mountAt('/products/pk1?tab=firmware', { FirmwarePackagesPanel: true }, { role: 'TENANT_VIEWER' })
       expect(viewer.wrapper.findComponent(FirmwarePackagesPanel).props('canWrite')).toBe(false)
       viewer.wrapper.unmount()
+    })
+
+    it('opens the rules tab with the product and shows it only with alarm.read (V0.5-B)', async () => {
+      const { wrapper } = await mountAt('/products/pk1?tab=rules', { ProductRulesPanel: true })
+      expect(activeTabLabel(wrapper)).toBe('规则')
+      expect(wrapper.findComponent(ProductRulesPanel).props('productKey')).toBe('pk1')
+      wrapper.unmount()
+
+      const denied = await mountAt('/products/pk1?tab=rules', { ProductRulesPanel: true }, { authorizationEnforced: true, permissions: ['product.read'], tenantPermissions: [] })
+      expect(activeTabLabel(denied.wrapper)).toBe('基本信息')
+      denied.wrapper.unmount()
     })
 
     it('defaults to basic for a missing or unknown tab', async () => {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 告警中心（V0.5-B spec 7，菜单「告警 → 告警中心」）：默认显示「活跃与待确认」，可按状态、级别、规则类型、产品、设备与开启时间筛选；
- * 行内「确认」（可填备注）与勾选后「批量确认」（一次最多 100 条），点行进入详情。useTable 服务端分页，默认每页 10 条。
+ * 行内「确认」（可填备注）与勾选后「批量确认」（一次最多 100 条），行内「详情」进入详情页。useTable 服务端分页，默认每页 10 条。
  * 可见时每 10 秒刷新（页面隐藏即暂停）；有勾选或确认对话框打开时跳过自动刷新，避免勾选被刷掉。
  * 写操作只对有 alarm.ack 的身份显示（只读身份隐藏勾选列与按钮），行级 canAck 为 false 或已确认的行不可勾选。
  */
@@ -24,7 +24,7 @@ import AckDialog from '@/components/alarm/AckDialog.vue'
 const REFRESH_MS = 10_000
 
 const router = useRouter()
-const { canAckAlarm, can } = usePermission()
+const { canAckAlarm, canManageRule } = usePermission()
 
 /** 筛选栏正在编辑的条件；点「查询」才生效 */
 const filters = reactive<{
@@ -88,7 +88,7 @@ function openDetail(row: AlarmView) {
   void router.push({ name: 'alarm-detail', params: { id: row.id } })
 }
 
-const canConfigureRules = computed(() => router.hasRoute('alarm-rules') && can('rule.manage'))
+const canConfigureRules = computed(() => router.hasRoute('alarm-rules') && canManageRule.value)
 
 // 自动刷新：有勾选或确认对话框打开时跳过
 const poller = createVisiblePoller(async () => {

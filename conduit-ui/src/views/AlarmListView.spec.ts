@@ -89,6 +89,12 @@ describe('AlarmListView', () => {
     expect(router.currentRoute.value.name).toBe('alarm-rules')
   })
 
+  it('shows the rule entry for a caller holding rule.manage at tenant level only', async () => {
+    vi.mocked(listAlarms).mockResolvedValue(alarmPage([]))
+    const { wrapper } = await mountView({ authorizationEnforced: true, permissions: [], tenantPermissions: ['alarm.read', 'rule.manage'] })
+    expect(wrapper.find('[data-test="empty-rules"]').exists()).toBe(true)
+  })
+
   it('opens the detail page from the row', async () => {
     const { wrapper, router } = await mountView()
     await wrapper.find('[data-test="detail"]').trigger('click')

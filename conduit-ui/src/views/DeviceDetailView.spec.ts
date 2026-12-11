@@ -94,6 +94,12 @@ describe('DeviceDetailView', () => {
     })
   })
 
+  it('falls back to the default tab when ?tab=alarms is opened without alarm.read', async () => {
+    const { wrapper } = await mountAt('/devices/dk1?tab=alarms', { authorizationEnforced: true, permissions: ['device.read'], tenantPermissions: [] })
+    expect(wrapper.find('.el-tabs__item.is-active').text()).toBe('最新值')
+    wrapper.unmount()
+  })
+
   it('shows the info card and the latest values without mounting the history panel', async () => {
     const { wrapper } = await mountAt('/devices/dk1')
 

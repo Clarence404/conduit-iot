@@ -32,6 +32,10 @@ public class AppUser {
     /** 为 true 时登录后只能修改密码（新建的用户、被重置密码的用户）。 */
     private Boolean mustChangePassword;
     private Long authzVersion;
+    /** 告警邮件收件地址（可空，≤ 254）；不要求唯一。 */
+    private String email;
+    /** 是否接收告警邮件，缺省 true。 */
+    private Boolean alarmEmailEnabled;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

@@ -1,4 +1,4 @@
-package dev.conduit.transport.allocation;
+package dev.conduit.common.lease;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -12,9 +12,9 @@ import java.util.List;
  * 分数函数为 splitmix64 终结混合器作用于 {@code (instanceId.hashCode() << 32) ^ i}；
  * String.hashCode 由规范定义，跨 JVM 稳定，无需额外依赖。
  */
-public final class IdentityShares {
+public final class Shares {
 
-    private IdentityShares() {
+    private Shares() {
     }
 
     /**

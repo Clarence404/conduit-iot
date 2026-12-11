@@ -38,6 +38,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.badRequest().body(problem);
     }
 
+    /** 总线布局切换被拒绝（并发竞争下 Redis 脚本的判定）：流条数不合法 400，其余 409，错误码写入 code。 */
+    @ExceptionHandler(dev.conduit.common.bus.LayoutConflictException.class)
+    ResponseEntity<ProblemDetail> handleLayoutConflict(dev.conduit.common.bus.LayoutConflictException e) {
+        return handleApi(dev.conduit.server.rules.runtime.RulesRuntimeService.conflict(e));
+    }
+
     /** 设备批量导入的 CSV 有行错误：400 IMPORT_INVALID，ProblemDetail 带 errors:[{row, column, message}]。 */
     @ExceptionHandler(dev.conduit.server.device.imports.ImportInvalidException.class)
     ResponseEntity<ProblemDetail> handleImportInvalid(dev.conduit.server.device.imports.ImportInvalidException e) {

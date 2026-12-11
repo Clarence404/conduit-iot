@@ -1,5 +1,6 @@
 package dev.conduit.server.replay;
 
+import dev.conduit.common.bus.BusLayout;
 import dev.conduit.common.bus.Delivery;
 import dev.conduit.common.bus.MessageBus;
 import dev.conduit.common.message.MessageType;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -128,10 +130,27 @@ public class ReplayService {
     /**
      * 从 startId（含）起读取一批，最多 {@link #BATCH_SIZE} 条；可恢复错误原地退避重试，超限后抛出最后一次异常。
      *
-     * @return 本批条目，空表示已读完整个区间
+     * 每条流各自推进游标，由执行者逐流调用。
+     *
+     * @param streamKey 要读的流键
+     * @return 本批条目，空表示该流已读完整个区间
      */
-    List<Delivery> readBatch(String startId, String endId) {
-        return backoff.run("replay range", () -> bus.range(startId, endId, BATCH_SIZE));
+    List<Delivery> readBatch(String streamKey, String startId, String endId) {
+        return backoff.run("replay range", () -> bus.range(streamKey, startId, endId, BATCH_SIZE));
+    }
+
+    /**
+     * 本次重放要遍历的流：总线当前可读的全部流（当前 epoch 与未删除的上一 epoch），再加旧单流
+     * {@link BusLayout#LEGACY_KEY}（升级前写入、窗口可能覆盖；流已不存在时读到空区间，等价于「仍存在才读」），去重保序。
+     */
+    List<String> replayStreamKeys() {
+        Set<String> keys = new LinkedHashSet<>();
+        List<String> readable = bus.readableKeys();
+        if (readable != null) {
+            keys.addAll(readable);
+        }
+        keys.add(BusLayout.LEGACY_KEY);
+        return List.copyOf(keys);
     }
 
     /**

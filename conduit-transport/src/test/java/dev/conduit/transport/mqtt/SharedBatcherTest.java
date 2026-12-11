@@ -315,4 +315,41 @@ class SharedBatcherTest {
     private static RawMessage message(String deviceKey) {
         return new RawMessage("pk", deviceKey, MessageType.PROPERTY, new byte[]{1}, 1L, Map.of());
     }
+
+    @Test
+    void batcherRetryUsesLayoutAtRetryTime() {
+        dev.conduit.common.bus.BusLayoutHolder holder = new dev.conduit.common.bus.BusLayoutHolder(
+                new dev.conduit.common.bus.BusLayoutStore() {
+                    public java.util.Optional<dev.conduit.common.bus.BusLayout> read() { return java.util.Optional.empty(); }
+                    public dev.conduit.common.bus.BusLayout initIfAbsent(int s, boolean u) { throw new UnsupportedOperationException(); }
+                    public dev.conduit.common.bus.BusLayout switchTo(int s) { throw new UnsupportedOperationException(); }
+                    public void markSwitched(long e, String i) { }
+                    public java.util.Set<String> switchedMembers(long e) { throw new UnsupportedOperationException(); }
+                    public List<String> liveTransportMembers() { throw new UnsupportedOperationException(); }
+                    public java.util.Optional<Long> sealedAt(long e) { throw new UnsupportedOperationException(); }
+                    public void seal(long e) { throw new UnsupportedOperationException(); }
+                    public void clearPrev(long e) { throw new UnsupportedOperationException(); }
+                    public long redisTimeMillis() { throw new UnsupportedOperationException(); }
+                    public boolean exists(String k) { throw new UnsupportedOperationException(); }
+                });
+        holder.apply(new dev.conduit.common.bus.BusLayout(1, 2, null, null, 1L));
+        List<Long> epochs = Collections.synchronizedList(new ArrayList<>());
+        bus.respondWith((call, batch) -> {
+            try (var lease = holder.begin()) {
+                epochs.add(lease.layout().orElseThrow().epoch());
+            }
+            if (call == 0) {
+                // 第一次失败后、重试前切换到新布局
+                holder.apply(new dev.conduit.common.bus.BusLayout(2, 4, 1L, 2, 2L));
+                throw new IllegalStateException("redis down");
+            }
+            return FakeMessageBus.okResults(batch);
+        });
+        batcher = new SharedBatcher(bus, 1, Duration.ofMillis(5), FAST_BACKOFF);
+
+        submit("d1", LIVE);
+
+        await().atMost(Duration.ofSeconds(2)).until(() -> committed.size() == 1);
+        assertThat(epochs).containsExactly(1L, 2L);
+    }
 }

@@ -1,4 +1,4 @@
-package dev.conduit.server.config;
+package dev.conduit.common.redis;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -21,9 +21,9 @@ class LuaScriptsTest {
 
     @Test
     void loadsScriptTextAndSha1FromClasspath() throws Exception {
-        String expected = new ClassPathResource("redis/latest-update.lua").getContentAsString(StandardCharsets.UTF_8);
+        String expected = new ClassPathResource("redis/bus-layout-init.lua").getContentAsString(StandardCharsets.UTF_8);
 
-        RedisScript<Long> script = LuaScripts.load("redis/latest-update.lua", Long.class);
+        RedisScript<Long> script = LuaScripts.load("redis/bus-layout-init.lua", Long.class);
 
         assertThat(script.getScriptAsString()).isEqualTo(expected);
         assertThat(script.getResultType()).isEqualTo(Long.class);
@@ -34,7 +34,7 @@ class LuaScriptsTest {
 
     @Test
     void scriptSourceIsStaticSoSha1NeverRereadsTheJar() {
-        RedisScript<Long> script = LuaScripts.load("redis/presence-apply.lua", Long.class);
+        RedisScript<Long> script = LuaScripts.load("redis/bus-layout-switch.lua", Long.class);
 
         assertThat(ReflectionTestUtils.getField(script, "scriptSource")).isInstanceOf(StaticScriptSource.class);
     }

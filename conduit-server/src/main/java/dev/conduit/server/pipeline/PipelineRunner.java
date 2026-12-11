@@ -2,7 +2,6 @@ package dev.conduit.server.pipeline;
 
 import dev.conduit.common.bus.Delivery;
 import dev.conduit.common.bus.MessageBus;
-import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -13,6 +12,8 @@ import java.util.function.Supplier;
 /**
  * 流水线的单步执行入口：从 Redis Streams 总线读取一批投递并交给 {@link PipelineProcessor}。
  * PipelineWorker 循环调用，测试中直接调用。
+ * <p>启动时不再建消费组：可读的流随总线布局变化（当前与上一 epoch 的全部流），由总线在首次读 / 认领某条流之前补建；
+ * 启动即建组还会用 MKSTREAM 在布局初始化之前建出旧单流，使全新安装被误判为升级。
  */
 @Component
 public class PipelineRunner {
@@ -27,12 +28,6 @@ public class PipelineRunner {
         this.bus = bus;
         this.props = props;
         this.processor = processor;
-    }
-
-    /** 启动时确保消费组存在（幂等）。 */
-    @PostConstruct
-    void ensureGroup() {
-        bus.ensureGroup(props.group());
     }
 
     /** 以配置中的消费者名读取并处理一批新消息；测试直接调用。见 {@link #pollOnce(String)}。 */

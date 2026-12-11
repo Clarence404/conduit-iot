@@ -46,12 +46,24 @@ final class AppProcess {
         return name;
     }
 
+    int httpPort() {
+        return httpPort;
+    }
+
     Path consoleLog() {
         return workDir.resolve("console.log");
     }
 
     /** 启动进程（已在运行时什么也不做）；不等待就绪，由调用方轮询健康检查。 */
     synchronized void start() throws IOException {
+        start(Map.of());
+    }
+
+    /**
+     * 启动进程，并在构造时的环境变量之上再覆盖 overrides（只对本次启动生效，如升级场景把 server 以「旧版」模式启动）。
+     * 已在运行时什么也不做；不等待就绪。
+     */
+    synchronized void start(Map<String, String> overrides) throws IOException {
         if (alive()) {
             return;
         }
@@ -70,6 +82,7 @@ final class AppProcess {
                 || k.startsWith("POSTGRES_") || k.startsWith("REDIS_") || k.startsWith("INFLUX_")
                 || k.startsWith("EMQX_") || k.startsWith("PIPELINE_"));
         builder.environment().putAll(env);
+        builder.environment().putAll(overrides);
         process = builder.start();
         // 测试 JVM 被强行终止时也要带走子进程，避免遗留孤儿 java 进程；kill() 会撤销该钩子
         Process started = process;

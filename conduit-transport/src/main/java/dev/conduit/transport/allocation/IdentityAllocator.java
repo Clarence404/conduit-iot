@@ -1,5 +1,7 @@
 package dev.conduit.transport.allocation;
 
+import dev.conduit.common.bus.BusLayoutHolder;
+import dev.conduit.common.lease.Shares;
 import dev.conduit.transport.adapter.ProtocolAdapter;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
@@ -31,7 +33,7 @@ import java.util.function.IntFunction;
  * 本实例只为自己持有的身份运行协议适配器。
  *
  * <p>每次检查（tick，默认每 2 秒）：写心跳读存活成员列表与 K → 按本实例在成员列表（字典序）中的位置计算精确配额
- * （{@link IdentityShares#quota}，各实例配额合计恰为 K、相差不超过 1）→ 续期全部持有的身份（失败立即停适配器）
+ * （{@link Shares#quota}，各实例配额合计恰为 K、相差不超过 1）→ 续期全部持有的身份（失败立即停适配器）
  * → 检查断线或启动失败的适配器（续期确认仍持有后重连 / 到期重试）→ 不足配额时按偏好序抢占 → 超出配额且成员列表已稳定
  * rebalance-stable 时按偏好序从后往前让出一个。另有 renewTick 每 renew-interval 单独续期一次。
  *
@@ -76,6 +78,11 @@ public class IdentityAllocator implements SmartLifecycle {
     private final Clock clock;
     /** 测试注入的执行器；为 null 时由 start() 创建自有的单线程执行器。 */
     private final Executor injectedExecutor;
+    /**
+     * 上行总线布局持有者；每轮检查开头刷新并上报本实例已切换（spec 3.2）。为 null 时不刷新。
+     * 构造时把它设为「必须先读到」：第一次读布局成功之前不抢身份，发布也会失败（见 {@link #tick()}）。
+     */
+    private final BusLayoutHolder layoutHolder;
 
     /** 持有的身份 → 本次持有的任期号。任期在每次抢到时重新分配，旧任期的启动循环据此放弃。 */
     private final Map<Integer, Long> held = new ConcurrentHashMap<>();
@@ -112,6 +119,8 @@ public class IdentityAllocator implements SmartLifecycle {
     private int ignoredPoolSize = -1;
     /** 上一次拒绝的非法 K 原始值：同一个值只 ERROR 一次，读到合法值后清空。 */
     private String rejectedPoolSize;
+    /** 上一次因「尚未读到总线布局」记 WARN 的时刻。 */
+    private Instant lastLayoutWaitAlert;
     /** 上一次因旧版选主键记 ERROR 的时刻。 */
     private Instant lastLegacyAlert;
     /** Redis 是否处于失败状态：只在状态切换时打 WARN / INFO，其余失败降为 DEBUG。 */
@@ -126,17 +135,35 @@ public class IdentityAllocator implements SmartLifecycle {
 
     public IdentityAllocator(IdentityLeaseStore store, IntFunction<ProtocolAdapter> adapterFactory,
                              AllocationProperties props, Clock clock, MeterRegistry registry) {
-        this(store, adapterFactory, props, clock, registry, null);
+        this(store, adapterFactory, props, clock, registry, null, null);
+    }
+
+    /** 带总线布局持有者的构造：每轮检查开头先调用 {@code layoutHolder.refresh(instanceId)}，首次读布局成功前不抢身份。 */
+    public IdentityAllocator(IdentityLeaseStore store, IntFunction<ProtocolAdapter> adapterFactory,
+                             AllocationProperties props, Clock clock, MeterRegistry registry,
+                             BusLayoutHolder layoutHolder) {
+        this(store, adapterFactory, props, clock, registry, null, layoutHolder);
     }
 
     /** 测试用：注入执行适配器启停的执行器（如同步执行器 Runnable::run），使结果不依赖真实时间与线程调度。 */
     IdentityAllocator(IdentityLeaseStore store, IntFunction<ProtocolAdapter> adapterFactory,
                       AllocationProperties props, Clock clock, MeterRegistry registry, Executor adapterExecutor) {
+        this(store, adapterFactory, props, clock, registry, adapterExecutor, null);
+    }
+
+    /** 测试用：同上，另注入总线布局持有者。 */
+    IdentityAllocator(IdentityLeaseStore store, IntFunction<ProtocolAdapter> adapterFactory,
+                      AllocationProperties props, Clock clock, MeterRegistry registry, Executor adapterExecutor,
+                      BusLayoutHolder layoutHolder) {
         this.store = store;
         this.adapterFactory = adapterFactory;
         this.props = props;
         this.clock = clock;
         this.injectedExecutor = adapterExecutor;
+        this.layoutHolder = layoutHolder;
+        if (layoutHolder != null) {
+            layoutHolder.requireInitialRead();
+        }
         Gauge.builder("conduit.transport.identities.held", held, Map::size)
                 .description("本实例持有的 MQTT 身份数").register(registry);
         Gauge.builder("conduit.transport.pool.size", this, a -> a.poolSize)
@@ -281,8 +308,46 @@ public class IdentityAllocator implements SmartLifecycle {
      * 一次检查，按 spec 3.3 的五步执行。
      * 心跳或读取 K 出错时：按失败状态记日志，仍执行续期（让续期失败的身份停掉适配器），本轮不抢占、不让出。
      * 续期或抢占中出现 Redis 错误时同样跳过后续的抢占与让出，避免在 Redis 不稳定时迁移身份。
+     * <p>
+     * 每轮<b>先</b>刷新总线布局再做分配：持有者第一次读布局成功（读到布局或确认布局键不存在）之前，本轮不心跳、不抢身份。
+     * 原因：升级并清除旧单流之后，没读到布局的实例若先连上 EMQX，会话里积压的消息会按「尚无布局」写进已没有 server 读取的
+     * 旧单流并被 PUBACK，静默丢失；不连就留在 EMQX 会话里，读到布局后再接手。读到过一次之后不再回退。
      */
     public void tick() {
+        refreshLayout();
+        if (layoutHolder != null && !layoutHolder.ready()) {
+            alertLayoutNotRead();
+            return;
+        }
+        checkRound();
+    }
+
+    /** 尚未读到布局时的 WARN，每分钟最多一条。 */
+    private void alertLayoutNotRead() {
+        Instant now = clock.instant();
+        if (lastLayoutWaitAlert == null || !now.isBefore(lastLayoutWaitAlert.plus(LEGACY_ALERT_INTERVAL))) {
+            lastLayoutWaitAlert = now;
+            log.warn("Bus layout has not been read yet on instance {}, not acquiring identities", store.instanceId());
+        }
+    }
+
+    /**
+     * 每轮检查开头刷新上行总线布局并在旧 epoch 的发布全部返回后上报本实例已切换。
+     * 与分配无关，任何异常只记 DEBUG、绝不影响分配；Redis 故障时也照样尝试（holder 内部自带限频 WARN）。
+     */
+    private void refreshLayout() {
+        if (layoutHolder == null) {
+            return;
+        }
+        try {
+            layoutHolder.refresh(store.instanceId());
+        } catch (RuntimeException e) {
+            log.debug("Bus layout refresh failed: {}", e.toString());
+        }
+    }
+
+    /** 一次检查的分配部分（原 tick 主体）。 */
+    private void checkRound() {
         List<String> memberList;
         int k;
         try {
@@ -299,7 +364,7 @@ public class IdentityAllocator implements SmartLifecycle {
         updatePoolSize(k);
         alertIfPoolTooSmall(now);
 
-        int quota = IdentityShares.quota(poolSize, memberList, store.instanceId());
+        int quota = Shares.quota(poolSize, memberList, store.instanceId());
         boolean renewOk = renewAll();
         superviseAdapters();
         if (!renewOk) {
@@ -410,7 +475,7 @@ public class IdentityAllocator implements SmartLifecycle {
                 log.info("Identity pool size grew from {} to {}", current, k);
             }
             poolSize = k;
-            preference = IdentityShares.preference(store.instanceId(), k);
+            preference = Shares.preference(store.instanceId(), k);
             ignoredPoolSize = -1;
         } else if (k < current && k != ignoredPoolSize) {
             ignoredPoolSize = k;
@@ -421,7 +486,7 @@ public class IdentityAllocator implements SmartLifecycle {
 
     /** 存活实例数超过 K × pool-alert-ratio 时 WARN，最多每 10 分钟一次，提示调大 K。 */
     private void alertIfPoolTooSmall(Instant now) {
-        if (!IdentityShares.shouldAlert(members, poolSize, props.poolAlertRatio())) {
+        if (!Shares.shouldAlert(members, poolSize, props.poolAlertRatio())) {
             return;
         }
         if (lastPoolAlert == null || !now.isBefore(lastPoolAlert.plus(POOL_ALERT_INTERVAL))) {

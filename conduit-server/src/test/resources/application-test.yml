@@ -34,9 +34,17 @@ conduit:
     executor:
       # 批量任务执行器默认不运行：接口测试断言任务保持 RUNNING / PENDING。执行器的集成测试显式打开（并在结束后关闭上下文）或手动驱动
       enabled: false
+  rules:
+    runtime:
+      # 规则运行时的分配线程不在测试上下文中运行；分配器的集成测试自行构造实例并手动驱动
+      enabled: false
   bus:
     stream-key: test:up
     dead-key: test:dead
+    layout:
+      # 布局服务不在测试上下文中运行：上下文里的持有者保持「尚无布局」，其他测试照旧读写 test:up；
+      # 布局相关的集成测试各自创建持有者、总线与服务实例并手动驱动
+      enabled: false
 logging:
   # 测试日志写到 target，不污染工作目录
   file:

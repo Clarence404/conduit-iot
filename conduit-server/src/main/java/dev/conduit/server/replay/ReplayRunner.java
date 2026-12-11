@@ -1,10 +1,12 @@
 package dev.conduit.server.replay;
 
 import dev.conduit.common.bus.Delivery;
+import dev.conduit.server.bus.BusLayoutService;
 import dev.conduit.server.pipeline.Backoff;
 import dev.conduit.server.pipeline.ProcessingAbortedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.dao.DataAccessException;
@@ -12,12 +14,15 @@ import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
 import java.time.Clock;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -31,6 +36,8 @@ import java.util.function.Supplier;
  * <p>失去租约的处理一律是「立即停止、不收尾」：续期返回 false 或出错时置中止标志并中断执行线程（退避中的等待随之结束），
  * 写进度返回 false 时直接停止；任务留给下一个认领者从断点续跑（写入幂等，重做一段无害）。
  * 停止本组件（进程退出）同样不收尾，租约到期后由其他实例接手。
+ *
+ * <p>布局服务启用时，本实例读到总线布局之前不认领：此时可读流只有旧单流，认领到的任务会什么都没重放就记为 SUCCEEDED。
  *
  * <p>表不带 tenant_id，认领与续期无需绑定租户或进入系统模式。认领成功、完成、失败各记一行 INFO，不记报文。
  */
@@ -50,6 +57,8 @@ public class ReplayRunner implements SmartLifecycle {
     private final ReplayProperties props;
     private final Clock clock;
     private final String owner;
+    /** 总线布局是否就绪；为 false 时不认领任务。 */
+    private final BooleanSupplier layoutReady;
 
     private final Object lifecycle = new Object();
     private volatile boolean running;
@@ -58,18 +67,31 @@ public class ReplayRunner implements SmartLifecycle {
     /** 正在执行的任务，没有时为 null；停止时据此中止。 */
     private volatile Execution current;
 
+    /** Spring 装配：布局服务存在时等它就绪再认领，关闭布局服务（conduit.bus.layout.enabled=false）时不等待。 */
     @Autowired
-    public ReplayRunner(ReplayJobStore store, ReplayService service, ReplayProperties props, Clock clock) {
-        this(store, service, props, clock, defaultOwner());
+    public ReplayRunner(ReplayJobStore store, ReplayService service, ReplayProperties props, Clock clock,
+                        ObjectProvider<BusLayoutService> layoutService) {
+        this(store, service, props, clock, defaultOwner(), readiness(layoutService.getIfAvailable()));
     }
 
-    /** 可指定 owner 的构造器，测试用（多个执行者共存时便于断言由谁完成）。 */
+    /** 可指定 owner 的构造器，测试用（多个执行者共存时便于断言由谁完成）；不等待布局。 */
     ReplayRunner(ReplayJobStore store, ReplayService service, ReplayProperties props, Clock clock, String owner) {
+        this(store, service, props, clock, owner, () -> true);
+    }
+
+    /** @param layoutReady 总线布局是否就绪；为 false 时 {@link #pollOnce()} 不认领 */
+    ReplayRunner(ReplayJobStore store, ReplayService service, ReplayProperties props, Clock clock, String owner,
+                 BooleanSupplier layoutReady) {
         this.store = store;
         this.service = service;
         this.props = props;
         this.clock = clock;
         this.owner = owner;
+        this.layoutReady = layoutReady;
+    }
+
+    private static BooleanSupplier readiness(BusLayoutService service) {
+        return service == null ? () -> true : service::layoutReady;
     }
 
     /**
@@ -179,19 +201,23 @@ public class ReplayRunner implements SmartLifecycle {
     }
 
     /**
-     * 尝试认领一次；认领到就在当前线程执行到结束（完成、失败、取消或失去租约），期间启动心跳续期。
+     * 尝试认领一次（总线布局未就绪时不认领，返回 false）；认领到就在当前线程执行到结束（完成、失败、取消或失去租约），期间启动心跳续期。
      * 返回前清除执行期间可能留下的中断标志（来自中止），心跳线程已停止，不会再有新的中断。
      *
      * @return 是否认领到任务
      */
     boolean pollOnce() {
+        if (!layoutReady.getAsBoolean()) {
+            log.debug("Telemetry replay runner waiting for the bus layout before claiming");
+            return false;
+        }
         Optional<ReplayJob> claimed = store.claim(owner, clock.instant(), props.lease());
         if (claimed.isEmpty()) {
             return false;
         }
         ReplayJob job = claimed.get();
-        log.info("Telemetry replay job claimed: id={} from={} to={} cursor={} owner={}", job.getId(), job.getFromMs(),
-                job.getToMs(), job.getCursorId(), owner);
+        log.info("Telemetry replay job claimed: id={} from={} to={} cursors={} owner={}", job.getId(), job.getFromMs(),
+                job.getToMs(), job.cursorMap(), owner);
         Execution execution = new Execution(job.getId(), Thread.currentThread());
         current = execution;
         ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -236,35 +262,42 @@ public class ReplayRunner implements SmartLifecycle {
      */
     private void execute(ReplayJob job, Execution execution) {
         long id = job.getId();
-        String startId = job.getCursorId() == null ? ReplayService.startId(job.getFromMs())
-                : ReplayService.nextId(job.getCursorId());
+        // 各流断点：旧任务（V21 之前）只有 cursor_id，视为旧单流的断点；写回时整体覆盖，已完成的流保持不变。
+        Map<String, String> cursors = job.cursorMap();
         String endId = ReplayService.endId(job.getToMs());
         Totals totals = new Totals(job);
         try {
-            while (true) {
-                if (execution.aborted) {
-                    abandon(id, "aborted");
-                    return;
+            for (String stream : service.replayStreamKeys()) {
+                String last = cursors.get(stream);
+                String startId = last == null ? ReplayService.startId(job.getFromMs()) : ReplayService.nextId(last);
+                while (true) {
+                    if (execution.aborted) {
+                        abandon(id, "aborted");
+                        return;
+                    }
+                    if (jobStore(() -> store.isCancelRequested(id))) {
+                        finish(id, ReplayState.CANCELLED, null, totals);
+                        return;
+                    }
+                    List<Delivery> batch = service.readBatch(stream, startId, endId);
+                    if (batch.isEmpty()) {
+                        break;
+                    }
+                    ReplayService.BatchCounts counts = service.replayBatch(batch);
+                    String lastId = batch.getLast().id();
+                    Map<String, String> next = new LinkedHashMap<>(cursors);
+                    next.put(stream, lastId);
+                    if (!jobStore(() -> store.saveProgress(id, owner, next, batch.size(), counts.written(),
+                            counts.skipped(), counts.rejected()))) {
+                        abandon(id, "lease lost while saving progress");
+                        return;
+                    }
+                    cursors = next;
+                    totals.add(batch.size(), counts);
+                    log.debug("Telemetry replay job {} stream {} progressed to {} ({} entries)", id, stream, lastId,
+                            batch.size());
+                    startId = ReplayService.nextId(lastId);
                 }
-                if (jobStore(() -> store.isCancelRequested(id))) {
-                    finish(id, ReplayState.CANCELLED, null, totals);
-                    return;
-                }
-                String from = startId;
-                List<Delivery> batch = service.readBatch(from, endId);
-                if (batch.isEmpty()) {
-                    break;
-                }
-                ReplayService.BatchCounts counts = service.replayBatch(batch);
-                String last = batch.getLast().id();
-                if (!jobStore(() -> store.saveProgress(id, owner, last, batch.size(), counts.written(),
-                        counts.skipped(), counts.rejected()))) {
-                    abandon(id, "lease lost while saving progress");
-                    return;
-                }
-                totals.add(batch.size(), counts);
-                log.debug("Telemetry replay job {} progressed to {} ({} entries)", id, last, batch.size());
-                startId = ReplayService.nextId(last);
             }
             finish(id, ReplayState.SUCCEEDED, null, totals);
         } catch (ProcessingAbortedException e) {

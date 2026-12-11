@@ -1,4 +1,4 @@
-package dev.conduit.transport.allocation;
+package dev.conduit.common.lease;
 
 import org.junit.jupiter.api.Test;
 
@@ -8,8 +8,8 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** {@link IdentityShares} 的单元测试：按位置的精确配额（合计恰为 K）、偏好序为稳定排列、告警阈值。 */
-class IdentitySharesTest {
+/** {@link Shares} 的单元测试：按位置的精确配额（合计恰为 K）、偏好序为稳定排列、告警阈值。 */
+class SharesTest {
 
     @Test
     void quotaByPositionSumsToPool() {
@@ -26,10 +26,10 @@ class IdentitySharesTest {
     @Test
     void quotaForAbsentSelfTreatsItAsLast() {
         // 自己不在列表中：视为排在末尾，N 加 1；末位永远拿不到余数
-        assertThat(IdentityShares.quota(16, List.of("a", "b"), "z")).isEqualTo(5);
-        assertThat(IdentityShares.quota(16, List.of("a", "b"), "0")).isEqualTo(5);
-        assertThat(IdentityShares.quota(4, List.of(), "a")).isEqualTo(4);
-        assertThat(IdentityShares.quota(2, List.of("a", "b"), "c")).isZero();
+        assertThat(Shares.quota(16, List.of("a", "b"), "z")).isEqualTo(5);
+        assertThat(Shares.quota(16, List.of("a", "b"), "0")).isEqualTo(5);
+        assertThat(Shares.quota(4, List.of(), "a")).isEqualTo(4);
+        assertThat(Shares.quota(2, List.of("a", "b"), "c")).isZero();
     }
 
     /** 成员 m0..m{n-1}（已按字典序）各自的配额，按位置排列。 */
@@ -40,31 +40,31 @@ class IdentitySharesTest {
         }
         List<Integer> result = new ArrayList<>();
         for (String self : sorted) {
-            result.add(IdentityShares.quota(poolSize, sorted, self));
+            result.add(Shares.quota(poolSize, sorted, self));
         }
         return result;
     }
 
     @Test
     void preferenceIsAPermutationAndStable() {
-        List<Integer> a = IdentityShares.preference("a", 64);
+        List<Integer> a = Shares.preference("a", 64);
         assertThat(a).hasSize(64);
         assertThat(new HashSet<>(a)).hasSize(64).allMatch(i -> i >= 0 && i < 64);
-        assertThat(IdentityShares.preference("a", 64)).isEqualTo(a);
-        List<Integer> b = IdentityShares.preference("b", 64);
+        assertThat(Shares.preference("a", 64)).isEqualTo(a);
+        List<Integer> b = Shares.preference("b", 64);
         assertThat(a.subList(0, 8)).isNotEqualTo(b.subList(0, 8));
     }
 
     @Test
     void preferenceIsStableWhenPoolGrows() {
-        List<Integer> small = IdentityShares.preference("a", 64);
-        List<Integer> grown = IdentityShares.preference("a", 128).stream().filter(i -> i < 64).toList();
+        List<Integer> small = Shares.preference("a", 64);
+        List<Integer> grown = Shares.preference("a", 128).stream().filter(i -> i < 64).toList();
         assertThat(grown).isEqualTo(small);
     }
 
     @Test
     void alertAboveRatio() {
-        assertThat(IdentityShares.shouldAlert(33, 64, 0.5)).isTrue();
-        assertThat(IdentityShares.shouldAlert(32, 64, 0.5)).isFalse();
+        assertThat(Shares.shouldAlert(33, 64, 0.5)).isTrue();
+        assertThat(Shares.shouldAlert(32, 64, 0.5)).isFalse();
     }
 }

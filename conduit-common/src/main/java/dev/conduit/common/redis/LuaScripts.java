@@ -1,4 +1,4 @@
-package dev.conduit.server.config;
+package dev.conduit.common.redis;
 
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.script.RedisScript;

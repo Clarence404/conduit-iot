@@ -1,5 +1,6 @@
 package dev.conduit.e2e;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.hivemq.client.mqtt.MqttClient;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5BlockingClient;
 import com.hivemq.client.mqtt.mqtt5.exceptions.Mqtt5ConnAckException;
@@ -21,10 +22,15 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,7 +45,10 @@ import static org.awaitility.Awaitility.await;
  * ⑨把 K 从 16 调到 32（K 只增不减，排在其后）；场景 10 指令往返、场景 12 在线轮换密钥（轮换期间强杀 transport）、
  * 场景 13 OTA 固件升级（收到通知后强杀 transport）。
  * 另有场景 0：设备凭据连只供 transport 使用的内部监听器必须被拒（验证 EMQX 回调确实带上 X-Conduit-Listener）。
- * 每个场景断言：InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 conduit-server 没有待确认消息；
+ * V0.5-A 起环境有 2 个 server（都开规则运行时与副作用探针），另有三个规则运行时场景：场景 14 负载下强杀持有流较多的 server、
+ * 场景 15 负载下把流条数 S 从 16 扩到 32、场景 16 从旧单流升级；三者另断言自检计数与入库守恒、探针副作用无重复无遗漏、
+ * 最终全部流都有持有者。场景 16 会删除布局与全部上行流、清空规则运行时表，必须排在最后（Order 15）。
+ * 每个场景断言：InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 conduit-server 在全部上行流上没有待确认消息；
  * 最后等到全部身份都有运行中的实例持有、各实例持有数相差不超过 1。结束时删除所建产品与设备。
  * 每个场景开始前把 server 与 3 个 transport 恢复运行并等分配收敛，所以场景之间互不依赖（K 除外，见场景 9）。
  */
@@ -58,10 +67,27 @@ class ReliabilityE2EIT {
     static final int SCALE_OUT_MESSAGES_PER_DEVICE = 200;
     static final Duration REBALANCE_TIMEOUT = E2eEnvironment.REBALANCE_TIMEOUT;
 
+    /** 规则运行时场景每台设备的条数：250 × 500ms ≈ 125 秒，覆盖强杀后租约过期（30 秒）与接手；每台 2 行探针副作用。 */
+    static final int RUNTIME_MESSAGES_PER_DEVICE = 250;
+    /** 扩容场景每台设备的条数：300 × 500ms ≈ 150 秒，覆盖封口 grace（30 秒）与逐流交接；每台 3 行探针副作用。 */
+    static final int SCALE_MESSAGES_PER_DEVICE = 300;
+    /** 副作用探针处理器的步长（与 server 的 EffectProbeProcessor.STEP 一致）。 */
+    static final int PROBE_STEP = 100;
+    /** 等待规则运行时收敛（全部流有持有者）、自检计数追上入库的上限。 */
+    static final Duration RUNTIME_TIMEOUT = Duration.ofMinutes(2);
+    /** e2e 中 server 的封口等待（未覆盖 conduit.bus.seal-grace，即缺省 30 秒）。 */
+    static final Duration SEAL_GRACE = Duration.ofSeconds(30);
+
     /** 场景注入的故障。 */
     @FunctionalInterface
     interface Fault {
         void inject() throws Exception;
+    }
+
+    /** 入库三项断言通过之后的额外检查（规则运行时场景用）：参数为本场景的设备 Key 与发送总数。 */
+    @FunctionalInterface
+    interface Verifier {
+        void verify(List<String> deviceKeys, long total) throws Exception;
     }
 
     E2eEnvironment env;
@@ -633,6 +659,14 @@ class ReliabilityE2EIT {
      */
     private void runScenario(int n, int messagesPerDevice, boolean loadMustOutlastFault, Fault fault)
             throws Exception {
+        runScenario(n, messagesPerDevice, loadMustOutlastFault, fault, null);
+    }
+
+    /**
+     * 同上，入库断言通过后再执行 verifier（可为 null），之后才等身份分配收敛与清理。
+     */
+    private void runScenario(int n, int messagesPerDevice, boolean loadMustOutlastFault, Fault fault,
+                             Verifier verifier) throws Exception {
         try (ConduitApiClient api = env.api()) {
             DeviceFleet started = null;
             String productKey = api.findOrCreateProduct("e2e 场景 " + n + " 电表", "standard-json");
@@ -666,6 +700,9 @@ class ReliabilityE2EIT {
                                 .as("pending entries in group conduit-server").isZero());
                 assertThat(env.influxCount(productKey)).as("no extra points after the backlog drained")
                         .isEqualTo(fleet.total());
+                if (verifier != null) {
+                    verifier.verify(devices.stream().map(DeviceCredentials::deviceKey).toList(), fleet.total());
+                }
                 env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
             } finally {
                 if (started != null) {
@@ -673,6 +710,343 @@ class ReliabilityE2EIT {
                 }
                 cleanUp(api, productKey);
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ V0.5-A 规则运行时场景
+
+    /**
+     * 场景 14：负载下强杀持有规则流较多的 server（持有数相同时取状态列表中的第一个）。它的流在租约（30 秒）过期后由幸存者接手，
+     * 从存档位置重放；断言：入库计数守恒；各设备自检去重测点数之和 = InfluxDB 点数；探针副作用每台恰为
+     * floor(去重数 / 100) 行、键为 1..n（无重复、无遗漏）；最终当前 epoch 的全部流都由幸存者持有。
+     * 接手后在负载下重启被杀的 server，流再次在两者之间分配。
+     */
+    @Test
+    @Order(13)
+    void killRuleStreamHolderKeepsCounts() throws Exception {
+        awaitRuntimeSettled(E2eEnvironment.SERVERS);
+        runScenario(14, RUNTIME_MESSAGES_PER_DEVICE, true, () -> {
+            JsonNode status = env.platformApi().status();
+            JsonNode busiest = null;
+            for (JsonNode instance : status.path("instances")) {
+                if (busiest == null || instance.path("heldStreams").asInt() > busiest.path("heldStreams").asInt()) {
+                    busiest = instance;
+                }
+            }
+            assertThat(busiest).as("a live rules runtime instance").isNotNull();
+            String victim = busiest.path("instanceId").asText();
+            int index = E2eEnvironment.serverIndexOf(victim);
+            assertThat(index).as("server of runtime instance %s", victim).isNotNegative();
+            log.info("Scenario 14: killing server-{} ({}), which holds {} stream(s); streams per instance: {}", index,
+                    victim, busiest.path("heldStreams").asInt(), heldStreams(status));
+            long killedAt = System.nanoTime();
+            env.killServer(index);
+            awaitRuntimeSettled(1);
+            log.info("Scenario 14: the survivor holds every stream {} ms after the kill",
+                    Duration.ofNanos(System.nanoTime() - killedAt).toMillis());
+            assertThat(owners(env.platformApi().status())).as("owners of the current streams")
+                    .doesNotContain(victim).hasSize(1);
+            // 重启被杀的 server（负载仍在继续，流会再次在两者之间分配），使清理与后续场景照常连得上 server-0
+            env.startServer();
+        }, (keys, total) -> {
+            assertRuntimeConservation(keys, total);
+            assertThat(unownedCurrentStreams(env.platformApi().status())).as("unowned streams at the end").isEmpty();
+        });
+    }
+
+    /**
+     * 场景 15：负载下把流条数 S 从 16 扩到 32（平台接口，只接受当前 S 的 2 倍）。断言：2 分钟内旧 epoch 封口、
+     * 32 条新流全部有持有者、16 条旧流全部交接（handed_over）；入库、自检计数与探针副作用三项守恒。
+     * S 只增不减，本场景之后的场景按 32 条流判断（升级场景会重置布局）。
+     */
+    @Test
+    @Order(14)
+    void scaleStreams16To32UnderLoad() throws Exception {
+        awaitRuntimeSettled(E2eEnvironment.SERVERS);
+        JsonNode before = env.platformApi().status().path("layout");
+        assertThat(before.path("streams").asInt()).as("streams before scaling").isEqualTo(16);
+        long oldEpoch = before.path("epoch").asLong();
+        runScenario(15, SCALE_MESSAGES_PER_DEVICE, true, () -> {
+            long requestedAt = System.nanoTime();
+            scaleTo(32);
+            AtomicReference<String> problem = new AtomicReference<>();
+            await().atMost(RUNTIME_TIMEOUT).pollInterval(Duration.ofSeconds(1)).untilAsserted(() -> {
+                JsonNode st = env.platformApi().status();
+                JsonNode layout = st.path("layout");
+                assertThat(layout.path("epoch").asLong()).isEqualTo(oldEpoch + 1);
+                assertThat(layout.path("streams").asInt()).isEqualTo(32);
+                assertThat(layout.path("sealedAt").isNull() || layout.path("sealedAt").isMissingNode())
+                        .as("epoch %d sealed", oldEpoch).isFalse();
+                assertThat(unownedCurrentStreams(st)).as("current streams without a live owner").isEmpty();
+                assertThat(env.psql("select count(*) from rule_stream_checkpoint where epoch = " + oldEpoch
+                        + " and handed_over")).as("handed-over streams of epoch %d", oldEpoch).containsExactly("16");
+            });
+            log.info("Scenario 15: epoch {} sealed, 16 old streams handed over and 32 new streams held {} ms after "
+                    + "the scale request", oldEpoch, Duration.ofNanos(System.nanoTime() - requestedAt).toMillis());
+        }, (keys, total) -> {
+            assertRuntimeConservation(keys, total);
+            assertThat(unownedCurrentStreams(env.platformApi().status())).as("unowned streams at the end").isEmpty();
+        });
+    }
+
+    /**
+     * 场景 16：从旧单流升级（spec 第 9 节）。停掉全部进程、删除布局键与全部上行流、清空运行时表，模拟升级前的环境；
+     * server-0 以「旧版」方式启动（关闭布局服务与规则运行时，只读旧单流），transport 无布局时写旧单流；
+     * 设备 A 组（每台 450 条）开始上报、确认已写进旧单流后，按「先 server、后 transport」升级：两个 server 以新版启动
+     * （初始化布局 epoch 1、prevEpoch 0），再逐个正常重启 transport；等旧单流封口。断言 A 组全部入库且只入一次。
+     * 封口之后另一组设备 B（每台 250 条）上报，断言入库、自检计数、探针副作用三项守恒（规则运行时不处理旧单流，
+     * 封口前的数据不在计数口径内），最终 16 条流都有持有者。
+     * <p>封口的判据另行核对（spec 3.3）：封口时全部存活 transport 都在 {@code switched:1} 集合里，
+     * {@code sealedAt − switchedAt ≥ seal-grace}（e2e 用缺省 30 秒），且封口之后旧单流没有写入（最后条目 id 的毫秒 ≤ 封口时刻）。
+     * 成员与已切换集合取自后台采样器第一次看到封口的那次原子采样（每 300 毫秒一次，从 server 升级前开始）。
+     * <p>局限：transport 没有「不读布局」的开关，每 2 秒检查时就会读到 server 初始化的布局并切过去，
+     * 所以本场景中新旧 transport 共存只有约 2 秒，之后的逐个重启只验证重启期间写入正常。
+     * 旧单流（epoch 0）数据的「只入一次」指：全部入库、没有多出的点、无待确认、无死信
+     * （InfluxDB 按设备 + ts 幂等，重复写入不会多出点，这一断言不区分「写了一次」与「重复写入被覆盖」）。
+     */
+    @Test
+    // 必须是最后一个场景：会删除布局键与全部上行流、清空规则运行时表（resetBusToLegacy）
+    @Order(15)
+    void upgradeFromLegacyStream() throws Exception {
+        env.killServers();
+        env.killTransports();
+        env.resetBusToLegacy();
+        // 旧版 server：不初始化布局（只读旧单流）、没有规则运行时
+        env.startServer(0, Map.of("CONDUIT_BUS_LAYOUT_ENABLED", "false", "CONDUIT_RULES_RUNTIME_ENABLED", "false"));
+        env.startTransports();
+        env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
+        assertThat(env.redisCli("EXISTS", "conduit:bus:layout")).as("no bus layout before the upgrade").isEqualTo("0");
+
+        // 450 × 500ms ≈ 225 秒：覆盖 server 升级、逐个重启 3 个 transport（约 2 分钟）直到封口，混跑期间一直有负载
+        int perDevice = 450;
+        try (ConduitApiClient api = env.api()) {
+            DeviceFleet started = null;
+            String productKey = api.findOrCreateProduct("e2e 场景 16 旧流电表", "standard-json");
+            try {
+                List<DeviceCredentials> devices = new ArrayList<>();
+                for (int i = 1; i <= DEVICES; i++) {
+                    devices.add(api.createDevice(productKey, "e2e 场景16 旧流电表%02d".formatted(i)));
+                }
+                DeviceFleet fleet = new DeviceFleet(env.mqttHost(), env.mqttPort(), devices, perDevice, INTERVAL);
+                started = fleet;
+                CompletableFuture<Void> sending = fleet.start();
+                fleet.awaitAcked(100, Duration.ofSeconds(60));
+                assertThat(Long.parseLong(env.redisCli("XLEN", "conduit:stream:up")))
+                        .as("entries written to the legacy stream").isPositive();
+                assertThat(env.upStreamKeys()).as("up streams before the upgrade").containsExactly("conduit:stream:up");
+                log.info("Scenario 16: {} messages acknowledged on the legacy stream, upgrading the servers",
+                        fleet.acked());
+
+                // 封口采样器：从 server 升级前开始，每 300 毫秒原子读一次「封口键 / 存活 transport / switched:1」，
+                // 记下第一次看到封口的那一份——封口判据要对照封口时刻的成员，而不是重启之后的成员
+                AtomicReference<E2eEnvironment.SealSample> firstSealed = new AtomicReference<>();
+                AtomicReference<Throwable> samplerError = new AtomicReference<>();
+                Thread sampler = Thread.ofPlatform().name("e2e-seal-sampler").daemon().start(() -> {
+                    try {
+                        while (firstSealed.get() == null && !Thread.currentThread().isInterrupted()) {
+                            E2eEnvironment.SealSample s = env.sampleSeal(0, 1);
+                            if (s.sealedAt() != null) {
+                                firstSealed.set(s);
+                                return;
+                            }
+                            Thread.sleep(300);
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } catch (Throwable t) {
+                        samplerError.set(t);
+                    }
+                });
+
+                env.killServer(0);
+                env.startServer();
+                JsonNode layout = env.platformApi().status().path("layout");
+                assertThat(layout.path("epoch").asLong()).as("epoch after the server upgrade").isEqualTo(1);
+                assertThat(layout.path("prevEpoch").asLong()).as("previous epoch = the legacy stream").isZero();
+                for (int i = 0; i < E2eEnvironment.TRANSPORT_NAMES.size(); i++) {
+                    log.info("Scenario 16: restarting {} ({} acknowledged)", E2eEnvironment.TRANSPORT_NAMES.get(i),
+                            fleet.acked());
+                    env.stopTransport(i);
+                    env.startTransport(i);
+                    env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
+                }
+                assertThat(sending.isDone()).as("devices must still be sending after the rolling restart "
+                        + "(%d of %d acknowledged)", fleet.acked(), fleet.total()).isFalse();
+                E2eEnvironment.SealSample seal;
+                try {
+                    await().atMost(RUNTIME_TIMEOUT).pollInterval(Duration.ofMillis(300)).until(() -> {
+                        if (samplerError.get() != null) {
+                            throw new IllegalStateException("seal sampler failed", samplerError.get());
+                        }
+                        return firstSealed.get() != null;
+                    });
+                    seal = firstSealed.get();
+                } finally {
+                    sampler.interrupt();
+                }
+                // 封口判据（spec 3.3）：封口那一刻的每个存活 transport 都已在 switched:1 中，且距切换已过 seal-grace
+                assertThat(seal.live()).as("live transport members when the seal became visible").isNotEmpty();
+                assertThat(seal.switched()).as("switched:1 when the seal became visible (live = %s)", seal.live())
+                        .containsAll(seal.live());
+                long sealedAt = seal.sealedAt();
+                long switchedAt = env.platformApi().status().path("layout").path("switchedAt").asLong();
+                assertThat(sealedAt - switchedAt).as("sealedAt - switchedAt (ms)")
+                        .isGreaterThanOrEqualTo(SEAL_GRACE.toMillis());
+                log.info("Scenario 16: the legacy stream is sealed {} ms after the switch; at the seal live={} "
+                        + "switched={} ({} of {} acknowledged)", sealedAt - switchedAt, seal.live(), seal.switched(),
+                        fleet.acked(), fleet.total());
+
+                sending.get(5, TimeUnit.MINUTES);
+                await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(3))
+                        .untilAsserted(() -> assertThat(env.influxCount(productKey))
+                                .as("points of the legacy-phase fleet").isEqualTo(fleet.total()));
+                assertThat(env.deadLetters()).as("dead letters of the legacy-phase fleet").doesNotContain(productKey);
+                await().atMost(E2eEnvironment.CLAIM_MIN_IDLE.plusSeconds(60)).pollInterval(Duration.ofSeconds(3))
+                        .untilAsserted(() -> assertThat(env.pendingCount())
+                                .as("pending entries in group conduit-server").isZero());
+                assertThat(env.influxCount(productKey)).as("every entry ingested exactly once")
+                        .isEqualTo(fleet.total());
+                // 封口之后旧单流没有任何写入：最后生成的条目 id 的毫秒（Redis 时钟）不晚于封口时刻（同为 Redis 时钟）
+                assertThat(env.lastGeneratedMillis("conduit:stream:up"))
+                        .as("last entry id (ms) of the legacy stream vs sealedAt %d", sealedAt)
+                        .isLessThanOrEqualTo(sealedAt);
+                log.info("Scenario 16: legacy stream holds {} entries after the drain",
+                        env.redisCli("XLEN", "conduit:stream:up"));
+            } finally {
+                if (started != null) {
+                    started.stop();
+                }
+                cleanUp(api, productKey);
+            }
+        }
+
+        awaitRuntimeSettled(E2eEnvironment.SERVERS);
+        runScenario(16, RUNTIME_MESSAGES_PER_DEVICE, false, () -> {
+        }, (keys, total) -> {
+            assertRuntimeConservation(keys, total);
+            JsonNode st = env.platformApi().status();
+            assertThat(st.path("layout").path("streams").asInt()).isEqualTo(16);
+            assertThat(unownedCurrentStreams(st)).as("unowned streams at the end").isEmpty();
+        });
+    }
+
+    /**
+     * 自检计数与探针副作用守恒：等到各设备去重测点数之和等于 total（计数取自存档，最多落后一个存档间隔），
+     * 再等每台设备的探针副作用恰为 probe:设备:1..floor(去重数 / 100)。
+     */
+    private void assertRuntimeConservation(List<String> deviceKeys, long total) {
+        Map<String, Long> dedup = new TreeMap<>();
+        await().atMost(RUNTIME_TIMEOUT).pollInterval(Duration.ofSeconds(2)).untilAsserted(() -> {
+            PlatformApi platform = env.platformApi();
+            dedup.clear();
+            for (String key : deviceKeys) {
+                dedup.put(key, platform.counter(key).map(c -> c.path("dedupProperties").asLong()).orElse(0L));
+            }
+            assertThat(dedup.values().stream().mapToLong(Long::longValue).sum())
+                    .as("sum of self-check dedup counts %s", dedup).isEqualTo(total);
+        });
+        Map<String, Set<String>> expected = new TreeMap<>();
+        dedup.forEach((key, count) -> {
+            Set<String> effects = new TreeSet<>();
+            for (long n = 1; n <= count / PROBE_STEP; n++) {
+                effects.add("probe:" + key + ":" + n);
+            }
+            expected.put(key, effects);
+        });
+        String in = String.join(",", deviceKeys.stream().map(k -> "'" + k.replace("'", "''") + "'").toList());
+        await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofSeconds(2)).untilAsserted(() -> {
+            Map<String, Set<String>> actual = new TreeMap<>();
+            deviceKeys.forEach(k -> actual.put(k, new TreeSet<>()));
+            List<String> rows = env.psql("select device_key || '|' || effect_key from rule_runtime_probe_effect "
+                    + "where device_key in (" + in + ")");
+            for (String row : rows) {
+                int bar = row.indexOf('|');
+                actual.get(row.substring(0, bar)).add(row.substring(bar + 1));
+            }
+            assertThat(actual).as("probe side effects per device").isEqualTo(expected);
+        });
+        log.info("Self-check counts match ingestion ({} points); probe effects per device: {}", total,
+                expected.values().stream().map(Set::size).toList());
+    }
+
+    /**
+     * 等规则运行时收敛：恰有 instances 个存活实例，当前 epoch 的每条流都由其中之一持有，且（实例数不超过流数时）每个实例都持有流。
+     */
+    private void awaitRuntimeSettled(int instances) {
+        AtomicReference<String> last = new AtomicReference<>();
+        try {
+            await().atMost(RUNTIME_TIMEOUT).pollInterval(Duration.ofSeconds(1)).until(() -> {
+                JsonNode st = env.platformApi().status();
+                last.set(heldStreams(st) + ", unowned " + unownedCurrentStreams(st));
+                Set<String> live = new HashSet<>();
+                st.path("instances").forEach(i -> live.add(i.path("instanceId").asText()));
+                Set<String> owning = owners(st);
+                return live.size() == instances && unownedCurrentStreams(st).isEmpty()
+                        && owning.equals(live);
+            });
+        } catch (org.awaitility.core.ConditionTimeoutException e) {
+            throw new AssertionError("Rules runtime did not settle on " + instances + " instance(s) within "
+                    + RUNTIME_TIMEOUT + ": " + last.get(), e);
+        }
+        log.info("Rules runtime settled: {}", last.get());
+    }
+
+    /** 当前 epoch 中没有存活持有者的流号（持有者不在存活实例列表里也算没有）。 */
+    private static List<Integer> unownedCurrentStreams(JsonNode status) {
+        long epoch = status.path("layout").path("epoch").asLong();
+        Set<String> live = new HashSet<>();
+        status.path("instances").forEach(i -> live.add(i.path("instanceId").asText()));
+        List<Integer> out = new ArrayList<>();
+        int seen = 0;
+        for (JsonNode s : status.path("streams")) {
+            if (s.path("epoch").asLong() != epoch) {
+                continue;
+            }
+            seen++;
+            if (!live.contains(s.path("owner").asText(""))) {
+                out.add(s.path("index").asInt());
+            }
+        }
+        if (seen != status.path("layout").path("streams").asInt()) {
+            out.add(-1);
+        }
+        return out;
+    }
+
+    /** 当前 epoch 各流的持有者集合（不含空）。 */
+    private static Set<String> owners(JsonNode status) {
+        long epoch = status.path("layout").path("epoch").asLong();
+        Set<String> out = new TreeSet<>();
+        for (JsonNode s : status.path("streams")) {
+            if (s.path("epoch").asLong() == epoch && s.hasNonNull("owner")) {
+                out.add(s.path("owner").asText());
+            }
+        }
+        return out;
+    }
+
+    /** 各存活实例持有的流数（含未交接的旧流），用于日志。 */
+    private static Map<String, Integer> heldStreams(JsonNode status) {
+        Map<String, Integer> out = new TreeMap<>();
+        status.path("instances").forEach(i -> out.put(i.path("instanceId").asText(), i.path("heldStreams").asInt()));
+        return out;
+    }
+
+    /** 请求扩容到 streams 条；409 RUNTIME_NOT_READY（流刚换手、暂无持有者）时每 2 秒重试，最多 60 秒。 */
+    private void scaleTo(int streams) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+        while (true) {
+            PlatformApi.Response r = env.platformApi().scale(streams);
+            if (r.status() == 200) {
+                log.info("Bus layout scaled to {} streams: {}", streams, r.body());
+                return;
+            }
+            boolean retry = r.status() == 409 && "RUNTIME_NOT_READY".equals(r.body().path("code").asText());
+            if (!retry || System.nanoTime() > deadline) {
+                throw new AssertionError("scaling to " + streams + " streams returned " + r.status() + ": " + r.body());
+            }
+            log.info("Scaling deferred: {}", r.body());
+            Thread.sleep(2_000);
         }
     }
 

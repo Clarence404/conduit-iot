@@ -121,6 +121,54 @@ class RedisReplicaAckIT {
                 assertThat(r.failure()).hasMessageContaining("replica ack 0/1"));
     }
 
+    /** 按布局分流后的批横跨多条流：WAIT 仍在同一 pipeline 末尾，确认不足时整批（各条流的条目）都失败。 */
+    @Test
+    void multiStreamBatchFailsWhenReplicaAckMissing() {
+        BusLayout layout = new BusLayout(7, 2, null, null, 1L);
+        BusLayoutHolder holder = new BusLayoutHolder(new RedisBusLayoutStore(loneRedis));
+        holder.apply(layout);
+        RedisStreamMessageBus bus = new RedisStreamMessageBus(loneRedis,
+                props("ra:multi", 1, Duration.ofMillis(200)), holder);
+        String a = deviceOnStream(layout, 0);
+        String b = deviceOnStream(layout, 1);
+
+        List<PublishResult> results = bus.publish(List.of(message(a), message(b), message(a)));
+
+        assertThat(results).hasSize(3).noneMatch(PublishResult::succeeded);
+        assertThat(results).allSatisfy(r ->
+                assertThat(r.failure()).hasMessageContaining("replica ack 0/1"));
+        // 消息其实已写入主库的两条流（确认不足按写失败返回，上游重投）
+        assertThat(loneRedis.opsForStream().size(layout.streamKey(0))).isEqualTo(2L);
+        assertThat(loneRedis.opsForStream().size(layout.streamKey(1))).isEqualTo(1L);
+    }
+
+    /** 多流批在有从库时成功，且各条流都已复制到从库。 */
+    @Test
+    void multiStreamBatchSucceedsWithReplica() {
+        BusLayout layout = new BusLayout(8, 2, null, null, 1L);
+        BusLayoutHolder holder = new BusLayoutHolder(new RedisBusLayoutStore(masterRedis));
+        holder.apply(layout);
+        RedisStreamMessageBus bus = new RedisStreamMessageBus(masterRedis,
+                props("ra:multi-ok", 1, Duration.ofSeconds(2)), holder);
+
+        List<PublishResult> results = bus.publish(List.of(message(deviceOnStream(layout, 0)),
+                message(deviceOnStream(layout, 1))));
+
+        assertThat(results).hasSize(2).allMatch(PublishResult::succeeded);
+        assertThat(replicaRedis.opsForStream().size(layout.streamKey(0))).isEqualTo(1L);
+        assertThat(replicaRedis.opsForStream().size(layout.streamKey(1))).isEqualTo(1L);
+    }
+
+    private static String deviceOnStream(BusLayout layout, int i) {
+        for (int n = 0; n < 10_000; n++) {
+            String dk = "dev-" + n;
+            if (layout.keyFor(dk).equals(layout.streamKey(i))) {
+                return dk;
+            }
+        }
+        throw new IllegalStateException("no device for stream " + i);
+    }
+
     @Test
     void singlePublishThrowsWhenReplicaAckMissing() {
         RedisStreamMessageBus bus = new RedisStreamMessageBus(loneRedis,

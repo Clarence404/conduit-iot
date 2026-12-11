@@ -98,6 +98,12 @@ export const routes: RouteRecordRaw[] = [
         meta: ROUTE_META['telemetry-replay'],
       },
       {
+        path: 'rules-runtime',
+        name: 'rules-runtime',
+        component: () => import('@/views/RulesRuntimeView.vue'),
+        meta: ROUTE_META['rules-runtime'],
+      },
+      {
         path: 'users',
         name: 'users',
         component: () => import('@/views/UsersView.vue'),

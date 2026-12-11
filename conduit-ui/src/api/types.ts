@@ -574,6 +574,57 @@ export interface ReplayRequest {
   to: number
 }
 
+/** 总线布局与切换状态（规则运行时）；prev* 与 sealedAt 等只在扩容切换期间有值，时间为毫秒时间戳 */
+export interface RuntimeLayout {
+  epoch: number
+  streams: number
+  prevEpoch: number | null
+  prevStreams: number | null
+  switchedAt: number
+  sealedAt: number | null
+  prevDeleteAfter: number | null
+  lateEpochEntries: number
+}
+
+/** 一条流的状态；没有持有者时 owner 为 null，还没有存档时积压、窗口、存档时刻与状态大小为 null */
+export interface RuntimeStream {
+  epoch: number
+  index: number
+  owner: string | null
+  lagMs: number | null
+  windowMs: number | null
+  lagRatio: number | null
+  checkpointAt: number | null
+  slots: number
+  stateBytes: number | null
+}
+
+/** 存活的规则运行时实例 */
+export interface RuntimeInstance {
+  instanceId: string
+  heartbeatAt: number
+  heldStreams: number
+}
+
+/** 规则运行时状态总览；布局尚未初始化时 layout 为 null */
+export interface RulesRuntimeStatus {
+  layout: RuntimeLayout | null
+  streams: RuntimeStream[]
+  instances: RuntimeInstance[]
+}
+
+/** 设备自检计数（取自存档，最多落后一个存档间隔） */
+export interface DeviceCounter {
+  deviceKey: string
+  messages: number
+  rawProperties: number
+  dedupProperties: number
+  maxTs: number | null
+  connects: number
+  disconnects: number
+  updatedAt: number
+}
+
 export type OrganizationStatus = 'ACTIVE' | 'DISABLED'
 export interface CustomerView { permissions?: string[] | null; code: string; name: string; status: OrganizationStatus; createdAt: string }
 export interface ProjectView { permissions?: string[] | null; code: string; name: string; customerCode: string | null; status: OrganizationStatus; systemDefault: boolean; createdAt: string }

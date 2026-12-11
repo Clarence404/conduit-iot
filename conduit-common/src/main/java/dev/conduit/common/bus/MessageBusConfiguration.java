@@ -16,10 +16,22 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 @EnableConfigurationProperties({MessageBusProperties.class, DownlinkBusProperties.class})
 public class MessageBusConfiguration {
 
+    /** 总线布局存储（Redis）：server 初始化、切换、封口，transport 读布局、报告已切换。 */
+    @Bean
+    public BusLayoutStore busLayoutStore(StringRedisTemplate redis) {
+        return new RedisBusLayoutStore(redis);
+    }
+
+    /** 进程内唯一的布局持有者：批量与单条发布共用；由 transport 的分配器轮次或 server 的布局服务刷新。 */
+    @Bean
+    public BusLayoutHolder busLayoutHolder(BusLayoutStore store) {
+        return new BusLayoutHolder(store);
+    }
+
     /** 基于 Redis Streams 的总线实现；替换总线只需在此改为其他实现。 */
     @Bean
-    public MessageBus messageBus(StringRedisTemplate redis, MessageBusProperties props) {
-        return new RedisStreamMessageBus(redis, props);
+    public MessageBus messageBus(StringRedisTemplate redis, MessageBusProperties props, BusLayoutHolder holder) {
+        return new RedisStreamMessageBus(redis, props, holder);
     }
 
     /** 下行指令总线（server 发布、transport 消费），与上行 {@link MessageBus} 是两个不同类型的 Bean。 */

@@ -372,7 +372,7 @@
       "id": 6,
       "type": "stat",
       "title": "守恒差（看板时间范围内）",
-      "description": "看板时间范围内 EMQX 收到、却没写进 Redis 总线的消息条数（已扣除仍在排队的积压），**应为 0**。为正即设备已收到 PUBACK 而平台没存下来——包括 EMQX 丢弃计数之外的丢失，例如连接被强杀时信箱里的消息；为负是身份迁移（实例宕机、扩缩容）时的重投（InfluxDB 同 ts 覆盖吸收，不算多写）。**只在时间范围的起点与终点都空闲时计算**：负载中各组件抓取时刻不一致，会整体平移约 9 秒的流量，与丢没丢无关。压测后要核对，就把时间范围拉到覆盖整次压测、两端落在空闲处。流水线一侧的问题看死信与积压。",
+      "description": "看板时间范围内 EMQX 收到、却没写进 Redis 总线的消息条数（已扣除仍在排队的积压），**应为 0**。为正即设备已收到 PUBACK 而平台没存下来——包括 EMQX 丢弃计数之外的丢失，例如连接被强杀时信箱里的消息；为负是身份迁移（实例宕机、扩缩容）时的重投（InfluxDB 同 ts 覆盖吸收，不算多写）。**只在时间范围的起点与终点都空闲时计算**：负载中各组件抓取时刻不一致，会整体平移约 9 秒的流量，与丢没丢无关。压测后要核对，就把时间范围拉到覆盖整次压测、两端落在空闲处。流水线一侧的问题看死信与积压。上行流按设备分成多条（conduit:stream:up.*），这里按全部流求和；时间范围内删除过旧 epoch 的流（布局切换后约 24 小时）时，被删流的累计读取数随之消失，结果会偏大，这类时段不作判据。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -389,7 +389,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "((sum(emqx_messages_qos1_received) - sum(emqx_messages_qos1_received offset $__range)) + (sum(emqx_client_connected) - sum(emqx_client_connected offset $__range)) + (sum(emqx_client_disconnected) - sum(emqx_client_disconnected offset $__range)) - (sum(redis_stream_group_entries_read{stream=\"conduit:stream:up\"}) - sum(redis_stream_group_entries_read{stream=\"conduit:stream:up\"} offset $__range)) - (sum(redis_stream_group_lag{stream=\"conduit:stream:up\"}) - sum(redis_stream_group_lag{stream=\"conduit:stream:up\"} offset $__range)) - (((sum(conduit_transport_session_mqueue_len >= 0) + sum(conduit_transport_session_inflight >= 0)) or on() vector(0)) - ((sum(conduit_transport_session_mqueue_len offset $__range >= 0) + sum(conduit_transport_session_inflight offset $__range >= 0)) or on() vector(0)))) and on() (sum(rate(emqx_messages_qos1_received[1m])) < 200) and on() (sum(rate(emqx_messages_qos1_received[1m] offset $__range)) < 200)",
+          "expr": "((sum(emqx_messages_qos1_received) - sum(emqx_messages_qos1_received offset $__range)) + (sum(emqx_client_connected) - sum(emqx_client_connected offset $__range)) + (sum(emqx_client_disconnected) - sum(emqx_client_disconnected offset $__range)) - (sum(redis_stream_group_entries_read{stream=~\"conduit:stream:up.*\"}) - sum(redis_stream_group_entries_read{stream=~\"conduit:stream:up.*\"} offset $__range)) - (sum(redis_stream_group_lag{stream=~\"conduit:stream:up.*\"}) - sum(redis_stream_group_lag{stream=~\"conduit:stream:up.*\"} offset $__range)) - (((sum(conduit_transport_session_mqueue_len >= 0) + sum(conduit_transport_session_inflight >= 0)) or on() vector(0)) - ((sum(conduit_transport_session_mqueue_len offset $__range >= 0) + sum(conduit_transport_session_inflight offset $__range >= 0)) or on() vector(0)))) and on() (sum(rate(emqx_messages_qos1_received[1m])) < 200) and on() (sum(rate(emqx_messages_qos1_received[1m] offset $__range)) < 200)",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -589,7 +589,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum(redis_stream_group_lag{stream=\"conduit:stream:up\"}) or on() vector(0)) + (sum(redis_stream_group_messages_pending{stream=\"conduit:stream:up\"}) or on() vector(0)) + (sum(conduit_transport_session_mqueue_len >= 0) or on() vector(0)) + (sum(conduit_transport_session_inflight >= 0) or on() vector(0))",
+          "expr": "(sum(redis_stream_group_lag{stream=~\"conduit:stream:up.*\"}) or on() vector(0)) + (sum(redis_stream_group_messages_pending{stream=~\"conduit:stream:up.*\"}) or on() vector(0)) + (sum(conduit_transport_session_mqueue_len >= 0) or on() vector(0)) + (sum(conduit_transport_session_inflight >= 0) or on() vector(0))",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -2359,8 +2359,8 @@
         {
           "id": 31,
           "type": "timeseries",
-          "title": "上行流与消费组积压",
-          "description": "流长度按 MAXLEN（默认 100 万）裁剪，满了属正常。lag 是尚未被消费组读取的条数，pending 是已读未确认的条数——持续增长即流水线跟不上。",
+          "title": "上行流与消费组积压（全部流合计）",
+          "description": "上行总线按设备分成 S 条流（conduit:stream:up:e{epoch}:{i}，升级前的旧单流 conduit:stream:up 也计入），这里是全部流的合计；按流展开见下方「各上行流积压」。每条流按 MAXLEN ÷ S 裁剪，合计约 100 万，满了属正常。lag 是尚未被入库消费组读取的条数，pending 是已读未确认的条数——持续增长即流水线跟不上。",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -2377,8 +2377,8 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "redis_stream_length{stream=\"conduit:stream:up\"}",
-              "legendFormat": "流长度",
+              "expr": "sum(redis_stream_length{stream=~\"conduit:stream:up.*\"})",
+              "legendFormat": "流长度（合计）",
               "refId": "A",
               "range": true
             },
@@ -2387,7 +2387,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum(redis_stream_group_lag)",
+              "expr": "sum(redis_stream_group_lag{stream=~\"conduit:stream:up.*\"})",
               "legendFormat": "消费组 lag",
               "refId": "B",
               "range": true
@@ -2397,7 +2397,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum(redis_stream_group_messages_pending)",
+              "expr": "sum(redis_stream_group_messages_pending{stream=~\"conduit:stream:up.*\"})",
               "legendFormat": "待确认 pending",
               "refId": "C",
               "range": true
@@ -2855,6 +2855,79 @@
             "justifyMode": "auto",
             "textMode": "value",
             "orientation": "auto"
+          }
+        },
+        {
+          "id": 62,
+          "type": "timeseries",
+          "title": "各上行流积压（按流展开）",
+          "description": "每条上行流的入库积压（lag + pending）。设备按 1024 个固定槽分到各流，个别流明显偏高说明设备分布不均或该流有热点设备；切换布局（S 翻倍）期间会同时出现新旧两个 epoch 的流，旧流读完并过保留期后删除。规则运行时自己的积压（按时间）见平台页「规则运行时」与指标 conduit_rules_runtime_lag。",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 42,
+            "w": 24,
+            "h": 8
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (stream) (redis_stream_group_lag{stream=~\"conduit:stream:up.*\"}) + sum by (stream) (redis_stream_group_messages_pending{stream=~\"conduit:stream:up.*\"})",
+              "legendFormat": "{{stream}}",
+              "refId": "A",
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "spanNulls": false,
+                "drawStyle": "line",
+                "axisSoftMin": 0,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "color": {
+                "mode": "palette-classic"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "showLegend": true,
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
           }
         }
       ]

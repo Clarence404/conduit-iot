@@ -41,7 +41,9 @@ DEFAULT_PLAN = '2000,5000,8000,10000,12000,15000,18000,20000'
 DRAIN = 30       # 停止发压后等多久再核对（排空流水线与最后一次指标抓取）
 GEN_PROC_LIMIT = 85  # 最忙发压进程占单核的百分比超过它：发压端自己打满，测到的不是平台上限
 HOST_CPU_LIMIT = 85  # 宿主机整机 CPU 平均超过它：物理机打满，同机被测 VM 抢不到 CPU
-UP = '{stream="conduit:stream:up"}'
+# 上行流选择器：V0.5-A 起上行按设备分成多条流（conduit:stream:up:e{epoch}:{i}），积压按全部流求和；
+# 正则同时匹配升级前的旧单流 conduit:stream:up
+UP = '{stream=~"conduit:stream:up.*"}'
 
 
 def parse_shard(s):

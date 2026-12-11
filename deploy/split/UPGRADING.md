@@ -2,6 +2,59 @@
 
 部署方式见 [`README.md`](README.md)。按时间倒序排列；从旧版本连跳多个版本时由旧到新逐节检查。没有列出的版本只需在应用主机换上新包后 `docker compose up -d --build`，EMQX 主机不动。
 
+## 升级到按设备分区（V0.5-A，2026-12-10）
+
+上行总线从一条流 `conduit:stream:up` 改为按设备分成 S 条流 `conduit:stream:up:e{epoch}:{i}`（起步 16），server 内新增规则运行时。设计见 `docs/superpowers/specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md` 第 9 节。
+
+**先升级 server，再升级 transport**（与 V0.4 各版本的顺序相反）：
+
+应用主机换上新包后：
+
+```bash
+cd deploy/split/app
+docker compose up -d --build --no-deps conduit-server
+# 等 conduit-server 健康（docker compose ps），再逐个升级 transport
+docker compose up -d --build --no-deps conduit-transport
+docker compose up -d --build --no-deps conduit-transport-2
+docker compose up -d --build
+```
+
+EMQX 主机不需要改动（transport 的订阅与会话不变）。
+
+会发生什么：
+1. 新 server 启动后执行 Flyway V21（规则运行时的 5 张平台级表、`telemetry_replay_job.cursors`），因旧单流已存在，把布局初始化为 `epoch=1, S=16, prevEpoch=0`。入库同时读旧单流与 16 条新流；规则运行时只处理新流，旧单流里的数据不经规则处理（升级前没有规则状态）。
+2. 仍在运行的旧 transport 继续写旧单流，入库照常。新 transport 每 2 秒读一次布局，读到后改写新流并登记到 `conduit:bus:layout:switched:1`。新旧 transport 可以混跑（只是写不同的流）。
+3. 全部存活的 transport 都已切换且距切换满 `conduit.bus.seal-grace`（30 秒）后，旧单流封口；入库读完并确认、再过 `conduit.bus.prev-retention`（24 小时，供遥测重放）后自动删除。
+
+验证：平台管理员打开「系统管理 → 规则运行时」，布局为 epoch 1、16 条流，切换状态由「进行中」变为「已封口」，16 条流都有持有实例、积压接近 0；任选一台模拟设备查「设备自检」，计数随刷新增长。
+
+- 若先升级了 transport：没有布局时它继续写旧单流（每分钟一条 WARN），不丢数据；升级 server 后按上面第 2 步切换。
+- 新 transport 每轮先读布局再做身份分配：第一次读布局成功（读到布局，或确认还没有布局）之前不抢 MQTT 身份，此时的写入失败、不回 PUBACK（每分钟一条 WARN），EMQX 会话里的积压留到读到布局之后再接手；读不到布局（如 Redis 不可用）时该实例不接管任何身份。
+- **旧单流封口之后，不得再启动 V0.5-A 之前的 transport 镜像**：旧版只写旧单流 `conduit:stream:up`，封口后没有 server 读它，写入的消息被 PUBACK 后静默丢失。需要回到旧版时按下面「回滚」整体进行。
+- 规则运行时可在 `.env` 设 `CONDUIT_RULES_RUNTIME_ENABLED=false` 后 `docker compose up -d conduit-server` 关闭（不领流，入库与接口照常，缺省开启）。
+- 应用主机观测栈（profile `metrics`）的 redis-exporter 改为按模式检查 `conduit:stream:up:*`，Grafana「Redis 总线」面板按全部流求和并可按流展开；已部署的观测栈执行 `docker compose --profile metrics up -d` 重建即可。
+
+**回滚到 V0.5-A 之前的版本**：只能在旧单流尚未删除时做（封口后 24 小时内）。新流里的条目旧版 server 读不到，必须先由新版排空：
+
+1. 停全部 transport：`docker compose stop conduit-transport conduit-transport-2`（设备消息排在 EMQX 会话队列里）；
+2. 等新版 server 把入库积压读完：下面命令列出的每条上行流都要 `pending=0` 且 `lag=0`；
+   ```bash
+   for k in $(docker exec conduit-redis redis-cli --scan --pattern 'conduit:stream:up*'); do
+     g=$(docker exec conduit-redis redis-cli XINFO STREAM "$k" | grep -A1 -x last-generated-id | tail -1)
+     docker exec conduit-redis redis-cli XINFO GROUPS "$k" | awk -v k="$k" -v g="$g" '
+       prev == "pending" { p = $0 }
+       prev == "lag" { l = ($0 == "" ? "未知" : $0) }
+       prev == "last-delivered-id" { d = $0 }
+       { prev = $0 }
+       END { if (l == "") l = "未知"; print k, "pending=" p, "lag=" l, "last-delivered-id=" d, "last-generated-id=" g }'
+   done
+   ```
+   `lag=未知` 表示 Redis 算不出未读条数（流里有条目被删除或裁剪过，或该流还没有消费组 `conduit-server`），**不能当作 0**：要等 `last-delivered-id` 与 `last-generated-id` 相同（全部条目都已读出）且 `pending=0` 才算排空；没有消费组的流先确认它确实没有新写入。
+3. 在应用主机回滚 server，再回滚 transport（旧包 `docker compose up -d --build`）；
+4. 删除布局键 `conduit:bus:layout` 及其切换 / 封口记录：`docker exec conduit-redis sh -c "redis-cli --scan --pattern 'conduit:bus:layout*' | xargs -r redis-cli DEL"`（旧版不读它们；不删的话之后重新升级时会沿用过期的布局与封口记录）。
+
+已排空的新流 `conduit:stream:up:e*` 与 V21 的表在旧版下留着无害。**之后再次升级前**，必须清空规则运行时的表（`truncate rule_runtime_member, rule_stream_lease, rule_stream_checkpoint, rule_slot_state, rule_runtime_probe_effect`）并删除残留的（已排空的）新流 `conduit:stream:up:e*`，否则规则运行时会从过期的存档位置续读，可能报 `gap`。
+
 ## 升级到 OTA 固件升级（V0.4-C，2026-12-04）
 
 升级前先按 README「OTA 固件升级配置」在应用主机 `.env` 设置 `CONDUIT_OTA_DOWNLOAD_BASE_URL`。应用主机换上新包后同样先 transport、后 server（命令同下一节「升级到设备影子」）。EMQX 主机不需要改动。

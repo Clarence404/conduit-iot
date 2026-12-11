@@ -1,6 +1,11 @@
 package dev.conduit.server.pipeline;
 
+import dev.conduit.common.bus.BusLayout;
+import dev.conduit.common.bus.BusLayoutHolder;
 import dev.conduit.common.bus.MessageBus;
+import dev.conduit.common.bus.MessageBusProperties;
+import dev.conduit.common.bus.RedisBusLayoutStore;
+import dev.conduit.common.bus.RedisStreamMessageBus;
 import dev.conduit.common.message.MessageType;
 import dev.conduit.common.message.RawMessage;
 import dev.conduit.server.presence.Presence;
@@ -9,6 +14,7 @@ import dev.conduit.server.support.IntegrationTestBase;
 import dev.conduit.server.telemetry.InfluxClient;
 import dev.conduit.server.telemetry.LatestValue;
 import dev.conduit.server.telemetry.LatestValueStore;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -343,5 +349,112 @@ class PipelineIT extends IntegrationTestBase {
         runner.pollOnce();
 
         assertThat(deadReason(id)).as("cache was evicted, new range applies").contains("FIELD_REJECTED");
+    }
+
+    // ---- V0.5-A 按设备分流（spec 4）：每个用例用自己的布局持有者与总线，不改动上下文里的持有者 ----
+
+    @Autowired
+    PipelineProcessor processor;
+
+    @Autowired
+    PipelineProperties pipelineProps;
+
+    /** 按给定布局读写的总线与流水线入口（处理器沿用上下文 bean：确认按投递所在的流进行）。 */
+    private record Partitioned(MessageBus bus, PipelineRunner runner) {
+    }
+
+    private Partitioned partitioned(BusLayout layout) {
+        cleanPartitionedStreams();
+        BusLayoutHolder holder = new BusLayoutHolder(new RedisBusLayoutStore(redis));
+        holder.apply(layout);
+        MessageBus b = new RedisStreamMessageBus(redis, new MessageBusProperties("test:up", "test:dead",
+                1_000_000, 100_000, 0, Duration.ofSeconds(1)), holder);
+        return new Partitioned(b, new PipelineRunner(b, pipelineProps, processor));
+    }
+
+    @AfterEach
+    void cleanPartitionedStreams() {
+        java.util.Set<String> keys = redis.keys("conduit:stream:up*");
+        if (keys != null && !keys.isEmpty()) {
+            redis.delete(keys);
+        }
+    }
+
+    private static void drain(PipelineRunner r) {
+        while (r.pollOnce() > 0) {
+            // keep draining
+        }
+    }
+
+    private long pendingOn(String stream) {
+        return redis.opsForStream().pending(stream, pipelineProps.group()).getTotalPendingMessages();
+    }
+
+    private RawMessage property(TestDevice d, double ua) {
+        return new RawMessage(d.productKey(), d.deviceKey(), MessageType.PROPERTY,
+                "{\"ts\":%d,\"params\":{\"Ua\":%s}}".formatted(now, ua).getBytes(StandardCharsets.UTF_8), now,
+                Map.of());
+    }
+
+    @Test
+    void ingestsFromAllStreamsAndAcksPerStream() {
+        BusLayout layout = new BusLayout(1, 4, null, null, 1L);
+        Partitioned p = partitioned(layout);
+        List<TestDevice> devices = new java.util.ArrayList<>();
+        java.util.Set<String> streams = new java.util.HashSet<>();
+        for (int i = 0; i < 12; i++) {
+            TestDevice d = createDevice(defaultTenantId(), "ENABLED");
+            devices.add(d);
+            streams.add(layout.keyFor(d.deviceKey()));
+        }
+        assertThat(streams).as("设备分到了多条流").hasSizeGreaterThan(1);
+        p.bus().publish(devices.stream().map(d -> property(d, 3.5)).toList());
+
+        drain(p.runner());
+
+        for (TestDevice d : devices) {
+            assertThat(latest.get(d.deviceKey())).containsEntry("Ua", new LatestValue(3.5, now));
+        }
+        for (String stream : layout.currentKeys()) {
+            if (Boolean.TRUE.equals(redis.hasKey(stream))) {
+                assertThat(pendingOn(stream)).as("stream %s fully acked", stream).isZero();
+            }
+        }
+        assertThat(p.runner().claimOnce()).isZero();
+    }
+
+    @Test
+    void ingestsLegacyAndNewDuringUpgrade() {
+        BusLayout layout = new BusLayout(1, 4, 0L, 1, 1L);
+        Partitioned p = partitioned(layout);
+        TestDevice oldWriter = createDevice(defaultTenantId(), "ENABLED");
+        TestDevice newWriter = createDevice(defaultTenantId(), "ENABLED");
+        // 旧 transport 仍写旧单流，新 transport 按布局写新流
+        redis.opsForStream().add(org.springframework.data.redis.connection.stream.StreamRecords.newRecord()
+                .in(BusLayout.LEGACY_KEY).ofMap(dev.conduit.common.message.RawMessageCodec.toFields(property(oldWriter, 1.5))));
+        p.bus().publish(property(newWriter, 2.5));
+
+        drain(p.runner());
+
+        assertThat(latest.get(oldWriter.deviceKey())).containsEntry("Ua", new LatestValue(1.5, now));
+        assertThat(latest.get(newWriter.deviceKey())).containsEntry("Ua", new LatestValue(2.5, now));
+        assertThat(pendingOn(BusLayout.LEGACY_KEY)).isZero();
+        assertThat(pendingOn(layout.keyFor(newWriter.deviceKey()))).isZero();
+    }
+
+    @Test
+    void deadLetterRecordsStream() {
+        BusLayout layout = new BusLayout(1, 4, null, null, 1L);
+        Partitioned p = partitioned(layout);
+        String ghost = unique("ghost");
+        String id = p.bus().publish(new RawMessage("pk", ghost, MessageType.PROPERTY,
+                "{\"params\":{\"Ua\":1}}".getBytes(StandardCharsets.UTF_8), now, Map.of()));
+
+        drain(p.runner());
+
+        Map<Object, Object> dead = deadRecord(id);
+        assertThat(dead.get("reason")).isEqualTo("UNKNOWN_DEVICE");
+        assertThat(dead.get("stream")).isEqualTo(layout.keyFor(ghost));
+        assertThat(pendingOn(layout.keyFor(ghost))).isZero();
     }
 }

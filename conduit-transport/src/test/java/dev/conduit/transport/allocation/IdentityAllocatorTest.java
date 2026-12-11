@@ -1,5 +1,6 @@
 package dev.conduit.transport.allocation;
 
+import dev.conduit.common.lease.Shares;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -101,7 +102,7 @@ class IdentityAllocatorTest {
 
         allocator.tick();
 
-        List<Integer> preferred = IdentityShares.preference("me", 4).subList(0, 2);
+        List<Integer> preferred = Shares.preference("me", 4).subList(0, 2);
         assertThat(allocator.held()).containsExactlyInAnyOrderElementsOf(preferred);
         assertThat(store.owners).containsOnlyKeys(preferred);
         assertThat(adapters.keySet()).containsExactlyInAnyOrderElementsOf(preferred);
@@ -119,7 +120,7 @@ class IdentityAllocatorTest {
         assertThat(allocator.held()).hasSize(4);
 
         clock.advance(Duration.ofSeconds(10));
-        List<Integer> preference = IdentityShares.preference("me", 4);
+        List<Integer> preference = Shares.preference("me", 4);
         allocator.tick();
         assertThat(allocator.held()).hasSize(3).doesNotContain(preference.get(3));
         allocator.tick();
@@ -729,7 +730,7 @@ class IdentityAllocatorTest {
                 IntStream.range(0, pool).boxed().toList());
         List<String> sorted = new ArrayList<>(live.keySet());
         live.forEach((id, a) -> assertThat(a.held()).as("holdings of %s", id)
-                .hasSize(IdentityShares.quota(pool, sorted, id)));
+                .hasSize(Shares.quota(pool, sorted, id)));
     }
 
     /** 各存活实例的持有数，按实例 id 升序。 */
@@ -1033,5 +1034,130 @@ class IdentityAllocatorTest {
         public Instant instant() {
             return now;
         }
+    }
+
+    /** 记录 refresh 入参、可令其抛异常的布局持有者替身（store 不会被调用）。 */
+    static final class RecordingHolder extends dev.conduit.common.bus.BusLayoutHolder {
+        final List<String> refreshed = new ArrayList<>();
+        RuntimeException failure;
+
+        RecordingHolder() {
+            super(new dev.conduit.common.bus.BusLayoutStore() {
+                public java.util.Optional<dev.conduit.common.bus.BusLayout> read() { return java.util.Optional.empty(); }
+                public dev.conduit.common.bus.BusLayout initIfAbsent(int s, boolean u) { throw new UnsupportedOperationException(); }
+                public dev.conduit.common.bus.BusLayout switchTo(int s) { throw new UnsupportedOperationException(); }
+                public void markSwitched(long e, String i) { throw new UnsupportedOperationException(); }
+                public Set<String> switchedMembers(long e) { throw new UnsupportedOperationException(); }
+                public List<String> liveTransportMembers() { throw new UnsupportedOperationException(); }
+                public java.util.Optional<Long> sealedAt(long e) { throw new UnsupportedOperationException(); }
+                public void seal(long e) { throw new UnsupportedOperationException(); }
+                public void clearPrev(long e) { throw new UnsupportedOperationException(); }
+                public long redisTimeMillis() { throw new UnsupportedOperationException(); }
+                public boolean exists(String k) { throw new UnsupportedOperationException(); }
+            });
+        }
+
+        @Override
+        public void refresh(String reporterInstanceId) {
+            refreshed.add(reporterInstanceId);
+            if (failure != null) {
+                throw failure;
+            }
+            super.refresh(reporterInstanceId);
+        }
+    }
+
+    /** 读布局可令其失败、并把每次读记入事件序列的 store（布局键始终不存在）。 */
+    final class LayoutStore implements dev.conduit.common.bus.BusLayoutStore {
+        volatile RuntimeException readFailure;
+
+        public java.util.Optional<dev.conduit.common.bus.BusLayout> read() {
+            events.add("layout-read");
+            if (readFailure != null) {
+                throw readFailure;
+            }
+            return java.util.Optional.empty();
+        }
+        public dev.conduit.common.bus.BusLayout initIfAbsent(int s, boolean u) { throw new UnsupportedOperationException(); }
+        public dev.conduit.common.bus.BusLayout switchTo(int s) { throw new UnsupportedOperationException(); }
+        public void markSwitched(long e, String i) { }
+        public Set<String> switchedMembers(long e) { throw new UnsupportedOperationException(); }
+        public List<String> liveTransportMembers() { throw new UnsupportedOperationException(); }
+        public java.util.Optional<Long> sealedAt(long e) { throw new UnsupportedOperationException(); }
+        public void seal(long e) { throw new UnsupportedOperationException(); }
+        public void clearPrev(long e) { throw new UnsupportedOperationException(); }
+        public long redisTimeMillis() { throw new UnsupportedOperationException(); }
+        public boolean exists(String k) { throw new UnsupportedOperationException(); }
+    }
+
+    @Test
+    void layoutIsReadBeforeAnyIdentityIsAcquired() {
+        dev.conduit.common.bus.BusLayoutHolder holder = new dev.conduit.common.bus.BusLayoutHolder(new LayoutStore());
+        IdentityAllocator withHolder = new IdentityAllocator(store, i -> adapters.computeIfAbsent(i,
+                k -> new FakeAdapter(k, events)), PROPS, clock, registry, Runnable::run, holder);
+        store.members = 1;
+        store.pool = 4;
+
+        withHolder.tick();
+
+        assertThat(withHolder.held()).containsExactlyInAnyOrder(0, 1, 2, 3);
+        assertThat(events).as("同一轮内先读布局，再抢身份、启动适配器").first().isEqualTo("layout-read");
+        assertThat(holder.ready()).isTrue();
+    }
+
+    @Test
+    void neverReadLayoutBlocksAcquisitionUntilFirstSuccessfulRead() {
+        LayoutStore layoutStore = new LayoutStore();
+        layoutStore.readFailure = new IllegalStateException("redis down");
+        dev.conduit.common.bus.BusLayoutHolder holder = new dev.conduit.common.bus.BusLayoutHolder(layoutStore);
+        IdentityAllocator withHolder = new IdentityAllocator(store, i -> adapters.computeIfAbsent(i,
+                k -> new FakeAdapter(k, events)), PROPS, clock, registry, Runnable::run, holder);
+        store.members = 1;
+        store.pool = 4;
+
+        withHolder.tick();
+        withHolder.tick();
+
+        assertThat(holder.ready()).as("分配器把持有者设为必须先读到").isFalse();
+        assertThat(withHolder.held()).as("从未读到布局：不抢身份，EMQX 会话里的积压留在原处").isEmpty();
+        assertThat(adapters).isEmpty();
+        try (dev.conduit.common.bus.BusLayoutHolder.Lease lease = holder.begin()) {
+            assertThat(lease.ready()).isFalse();
+        }
+
+        layoutStore.readFailure = null;
+        withHolder.tick();
+
+        assertThat(withHolder.held()).containsExactlyInAnyOrder(0, 1, 2, 3);
+    }
+
+    @Test
+    void allocatorRoundRefreshesLayoutWithInstanceId() {
+        RecordingHolder holder = new RecordingHolder();
+        IdentityAllocator withHolder = new IdentityAllocator(store, i -> adapters.computeIfAbsent(i,
+                k -> new FakeAdapter(k, events)), PROPS, clock, registry, Runnable::run, holder);
+        store.members = 1;
+        store.pool = 4;
+
+        withHolder.tick();
+        withHolder.tick();
+
+        assertThat(holder.refreshed).containsExactly("me", "me");
+    }
+
+    @Test
+    void layoutRefreshFailureAfterFirstReadDoesNotStopAllocation() {
+        RecordingHolder holder = new RecordingHolder();
+        IdentityAllocator withHolder = new IdentityAllocator(store, i -> adapters.computeIfAbsent(i,
+                k -> new FakeAdapter(k, events)), PROPS, clock, registry, Runnable::run, holder);
+        store.members = 1;
+        store.pool = 4;
+        withHolder.tick();
+        holder.failure = new IllegalStateException("boom");
+
+        withHolder.tick();
+
+        assertThat(holder.refreshed).hasSize(2);
+        assertThat(withHolder.held()).as("读到过一次之后，刷新失败不影响分配").containsExactlyInAnyOrder(0, 1, 2, 3);
     }
 }

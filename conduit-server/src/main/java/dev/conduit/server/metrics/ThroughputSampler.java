@@ -1,6 +1,6 @@
 package dev.conduit.server.metrics;
 
-import dev.conduit.server.config.LuaScripts;
+import dev.conduit.common.redis.LuaScripts;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;

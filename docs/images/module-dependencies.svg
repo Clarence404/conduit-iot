@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 790 270" role="img" aria-labelledby="title desc">
   <title id="title">Conduit Java 模块依赖</title>
-  <desc id="desc">箭头由使用方指向被依赖模块。conduit-transport 和 conduit-server 依赖 conduit-common；conduit-e2e 在测试作用域依赖 conduit-simulator。transport 与 server 无直接代码依赖。</desc>
+  <desc id="desc">箭头由使用方指向被依赖模块。conduit-transport 和 conduit-server 依赖 conduit-common；conduit-e2e 在测试作用域依赖 conduit-simulator。transport 与 server 无直接代码依赖。V0.5-A 的槽哈希、总线布局与租约配额工具都放在 conduit-common，未新增模块间依赖。</desc>
   <style>
     :root {
       --fg:#1a1a2e; --muted:#6b7280; --bg:#f8f9fc; --card:#ffffff; --border:#e2e8f0;
@@ -36,7 +36,7 @@
   <text class="sub" x="655" y="121" text-anchor="middle">端到端测试</text>
   <rect class="box" x="160" y="180" width="340" height="66" rx="10"/>
   <text class="name" x="330" y="206" text-anchor="middle">conduit-common</text>
-  <text class="sub" x="330" y="229" text-anchor="middle">消息模型 + MessageBus 接口与实现</text>
+  <text class="sub" x="330" y="229" text-anchor="middle">消息模型 · 分区总线（槽 / 布局）· 租约配额</text>
   <rect class="box" x="550" y="180" width="210" height="66" rx="10"/>
   <text class="name" x="655" y="206" text-anchor="middle">conduit-simulator</text>
   <text class="sub" x="655" y="229" text-anchor="middle">设备模拟器</text>

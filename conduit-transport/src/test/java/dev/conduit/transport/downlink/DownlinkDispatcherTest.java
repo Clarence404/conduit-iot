@@ -662,7 +662,7 @@ class DownlinkDispatcherTest {
         }
 
         @Override
-        public void ack(String group, List<String> ids) {
+        public void ack(String group, List<Delivery> deliveries) {
             throw new UnsupportedOperationException();
         }
 
@@ -677,8 +677,28 @@ class DownlinkDispatcherTest {
         }
 
         @Override
-        public List<Delivery> range(String startId, String endId, int count) {
+        public List<Delivery> range(String streamKey, String startId, String endId, int count) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public List<String> readableKeys() {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    @Test
+    void dispatchReportUsesSameHolder() {
+        // 发送报告走 MessageBus.publish(RawMessage)，由总线自己按调用时的布局写；这里确认每次报告都是一次独立的单条发布调用
+        FakeAdapter a = adapter(DispatchOutcome.SENT);
+        bus.toRead.add(delivery("1-0", "c-1", NOW + 9_500, 1));
+        bus.toRead.add(delivery("2-0", "c-2", NOW + 9_500, 1));
+
+        dispatcher.pollOnce();
+
+        assertThat(a.calls).hasSize(2);
+        assertThat(up.published).hasSize(2);
+        assertThat(up.published).extracting(m -> m.attributes().get("commandId")).containsExactly("c-1", "c-2");
+        assertThat(up.published).allSatisfy(m -> assertThat(m.type()).isEqualTo(MessageType.COMMAND_DISPATCH));
     }
 }

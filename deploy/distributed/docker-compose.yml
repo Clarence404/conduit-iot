@@ -433,6 +433,7 @@ services:
     profiles: !override ["node1"]
     command: !override
       - --redis.addr=redis://${NODE1_ADDR:?NODE1_ADDR is required}:${REDIS_PORT:-16379}
+      - --check-streams=conduit:stream:up:*
       - --check-single-streams=conduit:stream:up,conduit:stream:dead
     depends_on: !reset []
 

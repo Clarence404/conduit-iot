@@ -288,11 +288,12 @@ services:
 
   redis-exporter:
     container_name: conduit-redis-exporter
-    # Redis ops、AOF、内存，以及上行流与死信流的长度 / 消费组积压
+    # Redis ops、AOF、内存，以及上行流（按设备分区的各 epoch 流 conduit:stream:up:e*:* 与升级前的旧单流）与死信流的长度 / 消费组积压
     profiles: ["metrics"]
     image: oliver006/redis_exporter:v1.74.0
     command:
       - --redis.addr=redis://redis:6379
+      - --check-streams=conduit:stream:up:*
       - --check-single-streams=conduit:stream:up,conduit:stream:dead
     mem_limit: ${REDIS_EXPORTER_MEM_LIMIT:-64m}
     depends_on:

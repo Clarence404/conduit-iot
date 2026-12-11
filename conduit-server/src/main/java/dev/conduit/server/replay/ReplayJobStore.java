@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -75,12 +76,12 @@ public class ReplayJobStore {
     /**
      * 持有者写回断点并累加本批的计数增量。
      *
-     * @param cursorId 本批最后一条的流条目 id，续跑时从它之后开始
+     * @param cursors 每条流已处理到的条目 id（流键 → id，含之前已完成的流），续跑时各流从其后开始
      * @return false 表示已失去租约或任务已结束，本次计数不生效，调用方应立即停止
      */
-    public boolean saveProgress(long id, String owner, String cursorId,
+    public boolean saveProgress(long id, String owner, Map<String, String> cursors,
                                 long dScanned, long dWritten, long dSkipped, long dRejected) {
-        return mapper.saveProgress(id, owner, cursorId, dScanned, dWritten, dSkipped, dRejected) > 0;
+        return mapper.saveProgress(id, owner, ReplayJob.toJson(cursors), dScanned, dWritten, dSkipped, dRejected) > 0;
     }
 
     /**

@@ -54,3 +54,7 @@ docker compose up -d --build
 - 固件包上传经 web 镜像的 nginx（该路径 `client_max_body_size 70m`、关闭请求缓冲），server 侧上限 64 MiB；固件文件存 PostgreSQL，备份体积随之增大。
 
 升级步骤见 [`UPGRADING.md`](UPGRADING.md)。
+
+## 规则运行时配置（V0.5-A）
+
+- **`CONDUIT_RULES_RUNTIME_ENABLED`**（缺省 `true`）：server 内的规则运行时开关。设为 `false` 时该实例不领上行流、不做规则处理，入库与接口照常；所有实例都关闭时，扩容 S 不检查运行时积压。查看与扩容在平台管理员的「系统管理 → 规则运行时」。

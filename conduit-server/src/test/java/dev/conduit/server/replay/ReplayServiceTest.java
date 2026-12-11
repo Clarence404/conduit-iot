@@ -1,5 +1,6 @@
 package dev.conduit.server.replay;
 
+import dev.conduit.common.bus.BusLayout;
 import dev.conduit.common.bus.Delivery;
 import dev.conduit.common.bus.MessageBus;
 import dev.conduit.common.message.MessageType;
@@ -62,7 +63,7 @@ class ReplayServiceTest {
     @BeforeEach
     void setUp() {
         when(ingestor.write(anyList())).thenReturn(WriteResult.ok());
-        when(bus.range(anyString(), anyString(), anyInt())).thenReturn(List.of());
+        when(bus.range(anyString(), anyString(), anyString(), anyInt())).thenReturn(List.of());
         when(store.latest()).thenReturn(Optional.empty());
     }
 
@@ -86,19 +87,19 @@ class ReplayServiceTest {
     static Delivery property(String id, String deviceKey) {
         RawMessage m = new RawMessage("pk", deviceKey, MessageType.PROPERTY,
                 "{}".getBytes(StandardCharsets.UTF_8), FROM, Map.of());
-        return new Delivery(id, RawMessageCodec.toFields(m), 0);
+        return new Delivery("test:up", id, RawMessageCodec.toFields(m), 0);
     }
 
     /** 一条上下线事件消息：重放只处理属性消息，这类消息应计入 skipped。 */
     private static Delivery presence(String id, String deviceKey) {
         RawMessage m = new RawMessage("pk", deviceKey, MessageType.PRESENCE_CONNECTED,
                 new byte[0], FROM, Map.of());
-        return new Delivery(id, RawMessageCodec.toFields(m), 0);
+        return new Delivery("test:up", id, RawMessageCodec.toFields(m), 0);
     }
 
     /** 信封字段不全（缺 productKey 等）无法还原成 RawMessage 的损坏条目：重放应计入 skipped 而不是中止。 */
     private static Delivery broken(String id) {
-        return new Delivery(id, Map.of("dk", "d1"), 0);
+        return new Delivery("test:up", id, Map.of("dk", "d1"), 0);
     }
 
     /** 一个已通过校验的数据点，供 prepare 的 mock 返回。 */
@@ -188,7 +189,7 @@ class ReplayServiceTest {
         when(store.latest()).thenReturn(Optional.of(job));
 
         assertThat(service.status()).isEqualTo(new ReplayStatus(ReplayState.FAILED, FROM, TO, NOW, NOW + 5,
-                4L, 1L, 2L, 1L, "influx down"));
+                4L, 1L, 2L, 1L, "influx down", null));
     }
 
     @Test
@@ -209,9 +210,10 @@ class ReplayServiceTest {
         assertThat(ReplayService.startId(FROM)).isEqualTo("1760400000000-0");
         assertThat(ReplayService.endId(TO)).isEqualTo("1760400000999-18446744073709551615");
 
-        service.readBatch(ReplayService.startId(FROM), ReplayService.endId(TO));
+        service.readBatch(BusLayout.LEGACY_KEY, ReplayService.startId(FROM), ReplayService.endId(TO));
 
-        verify(bus).range("1760400000000-0", "1760400000999-18446744073709551615", 500);
+        // 总线尚无可读流（mock）时退回旧单流键
+        verify(bus).range(BusLayout.LEGACY_KEY, "1760400000000-0", "1760400000999-18446744073709551615", 500);
     }
 
     @Test
@@ -274,11 +276,11 @@ class ReplayServiceTest {
 
     @Test
     void retriesARecoverableFailureFromTheStreamRead() {
-        when(bus.range(anyString(), anyString(), anyInt()))
+        when(bus.range(anyString(), anyString(), anyString(), anyInt()))
                 .thenThrow(new TelemetryUnavailableException(new RuntimeException("redis blip")))
                 .thenReturn(List.of(property("1760400000000-0", "d1")));
 
-        assertThat(service.readBatch("1760400000000-0", ReplayService.endId(TO))).hasSize(1);
+        assertThat(service.readBatch(BusLayout.LEGACY_KEY, "1760400000000-0", ReplayService.endId(TO))).hasSize(1);
     }
 
     @Test

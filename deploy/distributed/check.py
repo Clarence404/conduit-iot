@@ -6,7 +6,7 @@
     python check.py --env .env [--docker-host tcp://192.0.2.11:2375]
 
 输出七项：VIP 归属、EMQX 集群成员、Patroni 主从、Redis 哨兵与从库数、transport 身份租约持有数、
-HAProxy 后端状态、上行流消费组积压。任一项取不到时打印原因并继续，从不因单项失败而退出。
+HAProxy 后端状态、上行总线布局（epoch、流数、封口状态）与全部上行流的入库积压合计。任一项取不到时打印原因并继续，从不因单项失败而退出。
 
 约定：
 - 只调用 docker CLI（docker exec 到 conduit-dist-* 容器内执行 redis-cli / patronictl / emqx ctl / wget / ip），
@@ -42,6 +42,8 @@ C_SENTINEL = "conduit-dist-sentinel"
 C_HAPROXY = "conduit-dist-haproxy"
 
 STREAM_UP = "conduit:stream:up"
+LAYOUT_KEY = "conduit:bus:layout"
+STREAM_END = "@@conduit-check-end@@"
 STREAM_GROUP = "conduit-server"
 LEASE_PATTERN = "conduit:transport:id:*"
 SENTINEL_MASTER = "conduit"
@@ -181,7 +183,7 @@ def parse_emqx_running(text):
 
 
 def self_test():
-    """解析函数自检：真实输出（2 节点）、3 节点、3 挂 1，以及无法解析的输入。返回 0 / 1。"""
+    """解析函数自检：EMQX 真实输出（2 节点）、3 节点、3 挂 1、无法解析的输入，以及上行流键列表与批量输出解析。返回 0 / 1。"""
     base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests", "fixtures")
     cases = [("emqx-cluster-status-real-2nodes.txt", 2), ("emqx-cluster-status-3nodes.txt", 3),
              ("emqx-cluster-status-2of3.txt", 2)]
@@ -195,6 +197,26 @@ def self_test():
     ok = parse_emqx_running("something unexpected") is None
     failed += 0 if ok else 1
     print("%s 无法解析的输入返回 None" % ("PASS" if ok else "FAIL"))
+    # 上行流：布局到键列表、批量输出解析（lag 为 nil 时的空行、流不存在）
+    keys = stream_keys({"epoch": "2", "streams": "2", "prevEpoch": "1", "prevStreams": "1"})
+    ok = keys == ["conduit:stream:up:e2:0", "conduit:stream:up:e2:1", "conduit:stream:up:e1:0"]
+    ok = ok and stream_keys({"epoch": "1", "streams": "1", "prevEpoch": "0", "prevStreams": "1"})[-1] == STREAM_UP
+    ok = ok and stream_keys({}) == [STREAM_UP]
+    failed += 0 if ok else 1
+    print("%s 按布局列出上行流键" % ("PASS" if ok else "FAIL"))
+    sample = "\n".join(["5", "name", "conduit-server", "consumers", "4", "pending", "2", "last-delivered-id", "1-0",
+                        "entries-read", "", "lag", "", STREAM_END, "0", "ERR no such key", STREAM_END])
+    got = parse_stream_blocks(sample)
+    ok = (len(got) == 2 and got[0][0] == 5 and got[0][1][0]["pending"] == "2" and got[0][1][0]["lag"] == ""
+          and got[1] == (0, None))
+    failed += 0 if ok else 1
+    print("%s 解析上行流批量输出" % ("PASS" if ok else "FAIL"))
+    r = summarize_streams(["a", "b"], got)
+    ok = r["unknown_lag"] == [("a", 2)] and not r["drained"] and r["lag"] == 0
+    r0 = summarize_streams(["a"], [(3, [{"name": STREAM_GROUP, "pending": "0", "lag": "0"}])])
+    ok = ok and r0["drained"]
+    failed += 0 if ok else 1
+    print("%s lag 未知不算排空" % ("PASS" if ok else "FAIL"))
     return 1 if failed else 0
 
 
@@ -314,24 +336,152 @@ def check_haproxy(env, dh):
         print("  注意：%d 个后端不是 UP（挂一台时 3 组后端各有 1 个 DOWN 属正常）" % bad)
 
 
+def stream_keys(layout):
+    """按布局列出入库要读的全部上行流键：当前 epoch 的 S 条，加切换中尚未删除的上一 epoch。
+
+    没有布局（server 未升级或布局键被删）时只有旧单流；上一 epoch 为 0 表示从旧单流升级（S = 1、键为旧单流）。
+    """
+    if not layout:
+        return [STREAM_UP]
+    epoch, streams = int(layout["epoch"]), int(layout["streams"])
+    keys = ["%s:e%d:%d" % (STREAM_UP, epoch, i) for i in range(streams)]
+    prev = layout.get("prevEpoch")
+    if prev not in (None, ""):
+        prev, prev_streams = int(prev), int(layout.get("prevStreams") or 1)
+        keys += [STREAM_UP] if prev == 0 else ["%s:e%d:%d" % (STREAM_UP, prev, i) for i in range(prev_streams)]
+    return keys
+
+
+def parse_stream_blocks(text):
+    """解析 check_stream 批量执行的输出：每条流一段「XLEN 结果 + XINFO GROUPS 结果」，以 ECHO 分隔符结束。
+
+    返回 [(长度, 组列表或 None)]，流不存在时组列表为 None。保留段内空行：XINFO GROUPS 的 lag 为 nil 时输出空行，
+    丢掉它会让键值错位。
+    """
+    blocks, cur = [], []
+    for line in text.splitlines():
+        line = line.rstrip("\r")
+        if line.strip() == STREAM_END:
+            blocks.append(cur)
+            cur = []
+        else:
+            cur.append(line)
+    result = []
+    for b in blocks:
+        while b and not b[0].strip():
+            b = b[1:]
+        if not b:
+            result.append((0, None))
+            continue
+        length = int(b[0].strip()) if b[0].strip().isdigit() else 0
+        rest = b[1:]
+        if any("no such key" in l for l in rest):
+            result.append((length, None))
+            continue
+        groups, cur_g = [], None
+        for i in range(0, len(rest) - 1, 2):
+            k, v = rest[i].strip(), rest[i + 1].strip()
+            if k == "name":
+                cur_g = {}
+                groups.append(cur_g)
+            if cur_g is not None:
+                cur_g[k] = v
+        result.append((length, groups))
+    return result
+
+
 def check_stream(env, dh):
-    """上行流消费组 conduit-server 的 pending 与 lag（XINFO GROUPS），以及流长度。"""
-    section("上行流（%s）" % STREAM_UP)
-    ok, out = redis_cli_on_master(env, dh, ["XLEN", STREAM_UP])
+    """上行总线：布局（epoch、S、切换与封口状态），以及全部上行流的长度与入库消费组 conduit-server 的 pending / lag 合计。
+
+    V0.5-A 起上行按设备分成 S 条流（conduit:stream:up:e{epoch}:{i}），切换期间还有上一 epoch 的流；
+    全部流的查询在一次 redis-cli 里批量执行，避免几十次 docker exec。
+    """
+    section("上行总线（布局与各流积压）")
+    ok, out = redis_cli_on_master(env, dh, ["HGETALL", LAYOUT_KEY])
     if not ok:
         return unavailable(out)
-    print("  流长度：%s" % out.strip())
-    ok, out = redis_cli_on_master(env, dh, ["XINFO", "GROUPS", STREAM_UP])
+    pairs = [l.strip() for l in out.splitlines() if l.strip()]
+    layout = dict(zip(pairs[0::2], pairs[1::2])) if len(pairs) >= 2 else {}
+    if layout.get("epoch") and layout.get("streams"):
+        print("  布局：epoch %s，S = %s 条流" % (layout["epoch"], layout["streams"]))
+    else:
+        layout = {}
+        print("  没有布局键 %s：server 尚未升级到 V0.5-A，或布局键被删除；只检查旧单流" % LAYOUT_KEY)
+        problems.append("没有总线布局")
+    prev = layout.get("prevEpoch")
+    if prev not in (None, ""):
+        ok, sealed = redis_cli_on_master(env, dh, ["GET", "%s:sealed:%s" % (LAYOUT_KEY, prev)])
+        ok2, switched = redis_cli_on_master(env, dh, ["SCARD", "%s:switched:%s" % (LAYOUT_KEY, layout["epoch"])])
+        state = "已封口" if ok and sealed.strip() else "切换中，尚未封口"
+        print("  上一布局：epoch %s，%s 条流（%s；已切换的 transport 实例 %s 个）" %
+              (prev, layout.get("prevStreams", "?"), state, switched.strip() if ok2 else "?"))
+        if ok and sealed.strip():
+            print("  旧流在入库确认完毕且封口后满 conduit.bus.prev-retention（缺省 24 小时）时删除")
+    else:
+        print("  没有进行中的切换")
+
+    keys = stream_keys(layout)
+    addr, why = sentinel_master(env, dh)
+    if not addr:
+        return unavailable(why)
+    if not re.fullmatch(r"[0-9A-Za-z.:\-]+", addr[0]) or not addr[1].isdigit():
+        return unavailable("哨兵返回的主库地址格式异常")
+    # 键全部由本脚本按固定格式生成，不含空白与引号，可直接拼进命令
+    commands = "".join("XLEN %s\nXINFO GROUPS %s\nECHO %s\n" % (k, k, STREAM_END) for k in keys)
+    ok, out = dexec(C_REDIS, ["sh", "-c", "printf '%s' | redis-cli -h %s -p %s" % (commands, addr[0], addr[1])],
+                    dh, timeout=30)
     if not ok:
-        return unavailable("XINFO GROUPS 失败：%s" % out)
-    groups = flat_pairs(out)
-    if not groups:
-        print("  没有消费组")
-        return
-    for g in groups:
-        mark = "  <== server 流水线" if g.get("name") == STREAM_GROUP else ""
-        print("  消费组 %s：消费者 %s，pending %s，lag %s%s" %
-              (g.get("name", "?"), g.get("consumers", "?"), g.get("pending", "?"), g.get("lag", "?"), mark))
+        return unavailable("批量查询上行流失败：%s" % out)
+    blocks = parse_stream_blocks(out)
+    if len(blocks) != len(keys):
+        return unavailable("上行流查询结果条数 %d 与流数 %d 不符" % (len(blocks), len(keys)))
+    r = summarize_streams(keys, blocks)
+    print("  上行流 %d 条：长度合计 %d，入库消费组 %s pending 合计 %d、lag 合计 %d%s" %
+          (len(keys), r["length"], STREAM_GROUP, r["pending"], r["lag"],
+           "（另有 %d 条流 lag 未知）" % len(r["unknown_lag"]) if r["unknown_lag"] else ""))
+    if r["missing"]:
+        print("  其中 %d 条尚不存在（还没有写入或读取，属正常）" % r["missing"])
+    if r["no_group"]:
+        print("  其中 %d 条还没有消费组 %s（server 尚未读到这条流）" % (r["no_group"], STREAM_GROUP))
+    for key, pending in r["unknown_lag"]:
+        print("    %s：pending %d，lag 未知" % (key, pending))
+    for backlog, key, pending, lag in r["busiest"][:5]:
+        print("    %s：pending %d，lag %d" % (key, pending, lag))
+    print("  入库已排空（回滚判据：pending、lag 均为 0 且没有 lag 未知的流）：%s" % ("是" if r["drained"] else "否"))
+    if r["unknown_lag"]:
+        print("  lag 未知时比较该流 XINFO STREAM 的 last-generated-id 与消费组的 last-delivered-id，相同才算读完")
+
+
+def summarize_streams(keys, blocks):
+    """汇总各上行流的长度与入库消费组积压。
+
+    lag 为 nil（Redis 无法计算，如有条目被删除或裁剪）时记为「未知」，不计入合计，也不算排空：
+    排空是回滚与删除旧流的判据，把未知当 0 会误判。返回 dict：length / pending / lag 合计、missing、no_group、
+    unknown_lag [(流, pending)]、busiest [(积压, 流, pending, lag)]（仅积压 > 0、按积压降序）、drained。
+    """
+    r = {"length": 0, "pending": 0, "lag": 0, "missing": 0, "no_group": 0, "unknown_lag": [], "busiest": []}
+    for key, (length, groups) in zip(keys, blocks):
+        r["length"] += length
+        if groups is None:
+            r["missing"] += 1
+            continue
+        g = next((x for x in groups if x.get("name") == STREAM_GROUP), None)
+        if g is None:
+            r["no_group"] += 1
+            continue
+        pending = int(g.get("pending") or 0)
+        r["pending"] += pending
+        raw_lag = (g.get("lag") or "").strip()
+        if not raw_lag.isdigit():
+            r["unknown_lag"].append((key, pending))
+            continue
+        lag = int(raw_lag)
+        r["lag"] += lag
+        if pending + lag > 0:
+            r["busiest"].append((pending + lag, key, pending, lag))
+    r["busiest"].sort(reverse=True)
+    r["drained"] = r["pending"] == 0 and r["lag"] == 0 and not r["unknown_lag"]
+    return r
 
 
 def main():

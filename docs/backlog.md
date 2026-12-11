@@ -288,16 +288,16 @@
 
 - **（高）清除 prevEpoch 与删除旧流之间崩溃会孤立旧流**：`BusLayoutService` 先清 `prevEpoch` / `prevStreams` 再 `DEL` 旧流，两步之间 server 崩溃时旧 epoch 的流（最多约 100 万条、约 1 GB Redis 内存）不再出现在任何布局里，没有人删也没有告警。
   - 方向：周期性扫描 `conduit:stream:up:e{n}:*`，删除 n 低于当前与上一 epoch 的流（先确认入库消费组无待确认），并记 INFO / 指标。
-- **（第一个 V0.5-B 处理器上线前修）槽状态与定时器的边界**：状态为 null 时定时器成为孤儿、`fireDue` 静默丢弃；`onTimer` 以 `fireAt <= now` 重新登记定时器会无限循环；`SlotStateCodec` 不校验 `byte[]` 长度，存档损坏时一次超大分配可 OOM 杀掉 server。
-  - 方向：null 状态时清除该键的定时器并计数；重新登记要求 `fireAt > now`（否则推到下一个 tick 并 WARN）；解码前按剩余字节数校验长度，不合法按损坏存档处理。
+- **（已修，2026-12-11，[V0.5-B 计划任务 1](docs/superpowers/plans/2026-12-11-conduit-v0.5b-rules-alarms.md)）槽状态与定时器的边界**：状态为 null 时定时器成为孤儿、`fireDue` 静默丢弃；`onTimer` 以 `fireAt <= now` 重新登记定时器会无限循环；`SlotStateCodec` 不校验 `byte[]` 长度，存档损坏时一次超大分配可 OOM 杀掉 server；定时器在落后于流尾时就触发。
+  - 修法：到期时状态已不存在的定时器删除并计入 `timers.orphaned`；一次 `fireDue` 先取出到期定时器再回调，回调中新登记的留到下一次；解码前按剩余字节数校验长度 / 计数；`StreamWorker` 只在本批不满（追上流尾）时触发定时器。
 - **`RuleRuntimeProperties` 校验不足**：`lease` 小于 6 秒时，`toSeconds` 截断与固定 5 秒续期超时会让租约在续期返回前过期；`claim()` 没有语句超时，数据库卡住时分配线程无限等待。
   - 方向：启动时要求 `lease ≥ 6s`；认领与续期语句设 `statement_timeout`（或 JDBC 查询超时）。
 - **`StreamAllocator` 的 `acquired()` 监听器抛异常时流被持有却不处理**：租约照常续期，别的实例也接不走。
   - 方向：监听器异常时释放该流租约并 WARN，交给下一轮重新认领。
 - **`RuleRuntimeMetrics` 仪表重复注册存在竞态**：同一条流被快速释放又认领时，注册与移除交错可能留下过期仪表或丢掉新仪表；只影响观测。
   - 方向：注册与移除放在同一把锁内，或按（流，租约号）区分仪表。
-- **规则运行时告警用应用时钟对比数据库 `updated_at`**：分布式部署时钟偏差会误报或漏报「存档超过 60 秒」。
-  - 方向：告警查询改为 `now() - updated_at` 在 SQL 中计算（扩容检查已如此）。
+- **（已修，2026-12-11，[V0.5-B 计划任务 1](docs/superpowers/plans/2026-12-11-conduit-v0.5b-rules-alarms.md)）规则运行时告警用应用时钟对比数据库 `updated_at`**：分布式部署时钟偏差会误报或漏报「存档超过 60 秒」。
+  - 修法：存档年龄在 SQL 中以 `now() - updated_at` 计算。
 - **重放的 `cursors` 无法解析时静默从窗口起点重来**：数据损坏时重放会重复整段且没有提示。
   - 方向：解析失败记 WARN（任务 id 与原始值截断），再从起点开始。
 - **回滚脚本的 awk 循环只保留最后一个消费组的 pending / lag**：流上将来出现多个消费组时，排空判据可能只看到最后一组。

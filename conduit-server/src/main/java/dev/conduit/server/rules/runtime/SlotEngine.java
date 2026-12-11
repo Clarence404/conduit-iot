@@ -10,6 +10,7 @@ public final class SlotEngine {
 
     private final ProcessorRegistry registry;
     private final EffectsFactory effects;
+    private long orphanTimers;
 
     public SlotEngine(ProcessorRegistry registry, EffectsFactory effects) {
         this.registry = registry;
@@ -53,28 +54,55 @@ public final class SlotEngine {
     }
 
     /**
-     * 触发 fireAt ≤ nowMillis 的全部定时器（先移除再回调，回调可重新登记）。
+     * 触发 fireAt ≤ nowMillis 的定时器。先把本次到期的全部定时器取出，再逐个回调（回调前已从槽中移除）；
+     * 回调中新登记的定时器即使已到期（fireAt ≤ now）也留到下一次调用，避免处理器以 fireAt = now 重新登记造成死循环。
+     * 状态已不存在（处理器返回 null 但留下了定时器）的定时器直接删除并计入 {@link #orphanTimers()}，不回调。
      *
-     * @return 触发的定时器数
+     * @return 触发（实际回调）的定时器数
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     public int fireDue(SlotState state, long nowMillis) {
-        int fired = 0;
+        java.util.List<DeviceTimer> due = new java.util.ArrayList<>();
         DeviceTimer t;
         while ((t = state.pollDue(nowMillis)) != null) {
-            KeyedProcessor p = registry.get(t.processorId());
-            SlotState.Entry cur = state.entry(t.deviceKey(), t.processorId(), t.instanceKey());
-            if (p == null || cur == null) {
+            due.add(t);
+        }
+        int fired = 0;
+        for (int i = 0; i < due.size(); i++) {
+            t = due.get(i);
+            try {
+                KeyedProcessor p = registry.get(t.processorId());
+                SlotState.Entry cur = state.entry(t.deviceKey(), t.processorId(), t.instanceKey());
+                if (p == null || cur == null) {
+                    if (p != null) {
+                        orphanTimers++;
+                    }
+                    state.markDirty();
+                    continue;
+                }
+                Effects fx = effects.create(state, t.deviceKey(), t.processorId());
+                Object st = p.onTimer(t, t.instanceKey(), cur.state(), fx);
+                store(state, t.deviceKey(), t.processorId(), t.instanceKey(), st, cur.configVersion());
                 state.markDirty();
-                continue;
+                fired++;
+            } catch (RuntimeException e) {
+                // 已取出但尚未回调的定时器放回槽中（不覆盖回调期间新登记的同键定时器），下一轮再触发
+                for (int j = i + 1; j < due.size(); j++) {
+                    DeviceTimer r = due.get(j);
+                    if (!state.hasTimer(r.deviceKey(), r.processorId(), r.instanceKey())) {
+                        state.scheduleTimer(r);
+                    }
+                }
+                state.markDirty();
+                throw e;
             }
-            Effects fx = effects.create(state, t.deviceKey(), t.processorId());
-            Object st = p.onTimer(t, t.instanceKey(), cur.state(), fx);
-            store(state, t.deviceKey(), t.processorId(), t.instanceKey(), st, cur.configVersion());
-            state.markDirty();
-            fired++;
         }
         return fired;
+    }
+
+    /** 因状态已不存在而被丢弃的孤儿定时器累计数。 */
+    public long orphanTimers() {
+        return orphanTimers;
     }
 
     /** 保存回调返回的状态；null 表示不保留。 */

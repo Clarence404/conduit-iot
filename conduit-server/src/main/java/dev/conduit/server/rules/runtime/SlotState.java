@@ -177,6 +177,11 @@ public final class SlotState {
         }
     }
 
+    /** 该（设备，处理器，实例）是否已登记定时器。 */
+    boolean hasTimer(String deviceKey, String processorId, String instanceKey) {
+        return timerIndex.containsKey(new TimerId(deviceKey, processorId, instanceKey));
+    }
+
     /** 取出并移除 fireAt ≤ now 的最早定时器，没有返回 null。 */
     DeviceTimer pollDue(long now) {
         if (timers.isEmpty() || timers.first().fireAt() > now) {

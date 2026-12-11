@@ -295,7 +295,7 @@ public class RulesRuntimeService implements SmartLifecycle {
         StreamAllocator a = allocator.getIfAvailable();
         BusLayout l = a == null ? null : store.read().orElse(null);
         if (a != null && l != null) {
-            long now = System.currentTimeMillis();
+            Map<String, Long> ages = checkpointAgesMs();
             Set<String> mine = new HashSet<>();
             for (StreamView s : status().streams()) {
                 if (!a.instanceId().equals(s.owner())) {
@@ -306,9 +306,10 @@ public class RulesRuntimeService implements SmartLifecycle {
                     warnThrottled("lag", "Rules runtime stream e{}:{} lag ratio {} (lag {} ms of window {} ms)",
                             s.epoch(), s.index(), String.format("%.2f", s.lagRatio()), s.lagMs(), s.windowMs());
                 }
-                if (s.checkpointAt() != null && now - s.checkpointAt() > ALARM_CHECKPOINT_AGE_MS) {
+                Long age = ages.get(s.epoch() + ":" + s.index());
+                if (age != null && age > ALARM_CHECKPOINT_AGE_MS) {
                     warnThrottled("checkpoint", "Rules runtime stream e{}:{} has no successful checkpoint for {} s",
-                            s.epoch(), s.index(), (now - s.checkpointAt()) / 1000);
+                            s.epoch(), s.index(), age / 1000);
                 }
             }
         }
@@ -322,6 +323,19 @@ public class RulesRuntimeService implements SmartLifecycle {
         }
         lastGap = gap;
         lastLate = late;
+    }
+
+    /**
+     * 各流存档的年龄（毫秒），键为 {@code epoch:index}。年龄在 PostgreSQL 中以 {@code now() - updated_at} 计算：
+     * 存档时刻与「现在」同取数据库时间，不受应用主机时钟偏差影响。
+     */
+    private Map<String, Long> checkpointAgesMs() {
+        Map<String, Long> ages = new HashMap<>();
+        jdbc.query("select epoch, stream_index, (extract(epoch from now() - updated_at) * 1000)::bigint as age_ms "
+                + "from rule_stream_checkpoint", rs -> {
+            ages.put(rs.getLong("epoch") + ":" + rs.getInt("stream_index"), rs.getLong("age_ms"));
+        });
+        return ages;
     }
 
     /** 某名称计数器的全部序列之和。 */

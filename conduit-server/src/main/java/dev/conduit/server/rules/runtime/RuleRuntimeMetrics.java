@@ -28,7 +28,8 @@ import java.util.function.LongSupplier;
  *       不再持有即移除。积压按时间度量：流尾条目 id 的毫秒 − 已处理位置的毫秒；比例 = 积压 ÷ 保留窗口（当前时间 − 流首条目的毫秒）；</li>
  *   <li>{@code checkpoint.duration}（计时器）、{@code state.bytes}（本实例全部持有流的状态字节合计）；</li>
  *   <li>{@code gap{stream}}：存档位置早于流首（被 MAXLEN 裁剪）的次数；{@code skipped{reason}}：跳过的条数
- *       （解码跳过，以及处理器缺陷 {@code PROCESSOR_ERROR}）；{@code effects{result}}：副作用 applied / duplicate。</li>
+ *       （解码跳过，以及处理器缺陷 {@code PROCESSOR_ERROR}）；{@code effects{result}}：副作用 applied / duplicate；
+ *       {@code timers.orphaned}：到期时状态已不存在而被丢弃的定时器数。</li>
  * </ul>
  * {@code late_epoch} 由 {@link dev.conduit.server.bus.BusLayoutService} 统一计数（已交接旧流在存档位置之后的条目），
  * 运行时不再重复计数。
@@ -154,6 +155,15 @@ public class RuleRuntimeMetrics {
         Counter.builder(PREFIX + "skipped").tag("reason", reason)
                 .description("Bus entries skipped by the rules runtime (already dead-lettered by ingest)")
                 .register(meters).increment();
+    }
+
+    /** 孤儿定时器（状态已不存在、到期时被丢弃）累计 n 个：{@code timers.orphaned}。 */
+    void timersOrphaned(long n) {
+        if (n > 0) {
+            Counter.builder(PREFIX + "timers.orphaned")
+                    .description("Timers dropped because their processor state no longer existed")
+                    .register(meters).increment(n);
+        }
     }
 
     /** 副作用的结果：applied（已执行）或 duplicate（键已存在，视为已做过）。 */

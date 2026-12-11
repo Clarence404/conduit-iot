@@ -39,6 +39,10 @@ final class CountingProcessor implements KeyedProcessor<TreeSet<Long>> {
     final AtomicInteger failEffects = new AtomicInteger();
     /** 定时器还要失败的副作用次数。 */
     final AtomicInteger failTimerEffects = new AtomicInteger();
+    /** 已处理的属性消息回调次数。 */
+    final AtomicInteger messagesSeen = new AtomicInteger();
+    /** 每次定时器回调时，已处理的属性消息回调次数（证明定时器在追上流尾之后才触发）。 */
+    final java.util.List<Integer> timerSeenAt = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** 处理器是否捕获并包装副作用异常。 */
     volatile boolean wrapEffectFailures;
 
@@ -66,6 +70,7 @@ final class CountingProcessor implements KeyedProcessor<TreeSet<Long>> {
         if (e.properties().containsKey("boom")) {
             throw new IllegalStateException("test processor failure");
         }
+        messagesSeen.incrementAndGet();
         boolean fresh = s.add(e.ts());
         if (fresh && effects) {
             insert(fx, "p:" + e.deviceKey() + ":" + e.ts(), e.deviceKey(), failEffects);
@@ -79,6 +84,7 @@ final class CountingProcessor implements KeyedProcessor<TreeSet<Long>> {
 
     @Override
     public TreeSet<Long> onTimer(DeviceTimer t, String instanceKey, TreeSet<Long> state, Effects fx) {
+        timerSeenAt.add(messagesSeen.get());
         if (boomTimers.contains(t.fireAt())) {
             throw new IllegalStateException("test timer failure");
         }

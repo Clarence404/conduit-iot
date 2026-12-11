@@ -17,7 +17,9 @@ import java.util.List;
  * 系统模式下跨租户的告警通知发件箱访问（{@code AlarmNotificationSender} 专用，须经
  * {@code TenantContext.callAsSystemQuietly("alarm-notify", …)} 调用）。
  *
- * <p>状态改写一律带 {@code status = 'PENDING'} 条件，多实例并行时只有一处生效。合并邮件（DIGEST）靠部分唯一索引
+ * <p>状态改写一律带 {@code status = 'PENDING'} 条件，多实例并行时只有一处生效；改写认领到的行时另带租约条件
+ * {@code next_attempt_at = #{lease}}（认领时写入的租约截止时刻即认领令牌）：租约过期后被别的实例重新认领的行，
+ * 原持有者的结果写不进去。合并邮件（DIGEST）靠部分唯一索引
  * {@code uq_alarm_notification_digest}（每（规则，设备）最多一封 PENDING）去重。被合并的行（MERGED）以 {@code sent_at}
  * 记「已在哪封合并邮件里报告」：为空表示尚未报告，合并邮件发出时写入该邮件的发出时刻。
  */
@@ -94,13 +96,13 @@ public interface AlarmNotifyMapper {
             """)
     int countPendingDigest(@Param("ruleId") long ruleId, @Param("deviceId") long deviceId);
 
-    /** 把一行待发通知标为 MERGED（尚未报告，sent_at 为空）。 */
+    /** 把一行仍由本次认领持有的待发通知标为 MERGED（尚未报告，sent_at 为空）。 */
     @InterceptorIgnore(tenantLine = "true")
     @Update("""
             update alarm_notification set status = 'MERGED', sent_at = null
-             where id = #{id} and status = 'PENDING'
+             where id = #{id} and status = 'PENDING' and next_attempt_at = #{lease}
             """)
-    int markMerged(@Param("id") long id);
+    int markMerged(@Param("id") long id, @Param("lease") OffsetDateTime lease);
 
     /**
      * 保证该（规则，设备）有一封 PENDING 的合并邮件，排在 {@code dueAt}。已有时不改它的时刻，只把关联告警改为最新合并进来的那条；
@@ -117,30 +119,57 @@ public interface AlarmNotifyMapper {
     int ensureDigest(@Param("tenantId") long tenantId, @Param("alarmId") long alarmId, @Param("ruleId") long ruleId,
                      @Param("deviceId") long deviceId, @Param("dueAt") OffsetDateTime dueAt);
 
-    /** 记为已发出（尝试次数 +1）；{@code lastError} 为 null 或 {@code NO_RECIPIENTS}。 */
+    /** 仍持有租约时记为已发出（尝试次数 +1）；{@code lastError} 为 null 或 {@code NO_RECIPIENTS}。返回 0 表示已失去租约。 */
     @InterceptorIgnore(tenantLine = "true")
     @Update("""
             update alarm_notification
                set status = 'SENT', sent_at = #{sentAt}, attempts = attempts + 1, last_error = #{lastError}
-             where id = #{id} and status = 'PENDING'
+             where id = #{id} and status = 'PENDING' and next_attempt_at = #{lease}
             """)
-    int markSent(@Param("id") long id, @Param("sentAt") OffsetDateTime sentAt, @Param("lastError") String lastError);
+    int markSent(@Param("id") long id, @Param("lease") OffsetDateTime lease, @Param("sentAt") OffsetDateTime sentAt,
+                 @Param("lastError") String lastError);
 
-    /** 记一次失败（尝试次数 +1）：{@code status} 为 PENDING（按 {@code nextAttemptAt} 退避重试）或 FAILED（不再重试）。 */
+    /**
+     * 仍持有租约时记一次失败：尝试次数以库中值 +1；达到 {@code maxAttempts} 记 FAILED，否则 PENDING 并按库中次数退避
+     * （{@code base × 2^(新次数−1)}，封顶 {@code max}）。
+     *
+     * @return 记录后的尝试次数；已失去租约（未改动）时为 null
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("""
+            update alarm_notification
+               set attempts = attempts + 1,
+                   status = case when attempts + 1 >= #{maxAttempts} then 'FAILED' else 'PENDING' end,
+                   next_attempt_at = case when attempts + 1 >= #{maxAttempts} then #{now}::timestamptz
+                       else #{now}::timestamptz
+                            + least(#{baseSeconds} * power(2, attempts), #{maxSeconds}) * interval '1 second' end,
+                   last_error = #{lastError}
+             where id = #{id} and status = 'PENDING' and next_attempt_at = #{lease}
+            returning attempts
+            """)
+    Integer markAttemptFailed(@Param("id") long id, @Param("lease") OffsetDateTime lease,
+                              @Param("now") OffsetDateTime now, @Param("maxAttempts") int maxAttempts,
+                              @Param("baseSeconds") long baseSeconds, @Param("maxSeconds") long maxSeconds,
+                              @Param("lastError") String lastError);
+
+    /** 仍持有租约时改下次尝试时刻（合并窗口未到时推后合并邮件，不计尝试次数）。 */
     @InterceptorIgnore(tenantLine = "true")
     @Update("""
-            update alarm_notification
-               set status = #{status}, attempts = attempts + 1, next_attempt_at = #{nextAttemptAt},
-                   last_error = #{lastError}
-             where id = #{id} and status = 'PENDING'
+            update alarm_notification set next_attempt_at = #{at}
+             where id = #{id} and status = 'PENDING' and next_attempt_at = #{lease}
             """)
-    int markAttemptFailed(@Param("id") long id, @Param("status") String status,
-                          @Param("nextAttemptAt") OffsetDateTime nextAttemptAt, @Param("lastError") String lastError);
+    int reschedule(@Param("id") long id, @Param("lease") OffsetDateTime lease, @Param("at") OffsetDateTime at);
 
-    /** 改下次尝试时刻（合并窗口未到时推后合并邮件，不计尝试次数）。 */
+    /** 释放本次认领中还没处理的行（仍持有租约的才改），下次尝试时刻改为 {@code now}，任一实例随即可再认领。 */
     @InterceptorIgnore(tenantLine = "true")
-    @Update("update alarm_notification set next_attempt_at = #{at} where id = #{id} and status = 'PENDING'")
-    int reschedule(@Param("id") long id, @Param("at") OffsetDateTime at);
+    @Update("""
+            <script>
+            update alarm_notification set next_attempt_at = #{now}
+             where status = 'PENDING' and next_attempt_at = #{lease} and id in
+             <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
+            """)
+    int release(@Param("ids") List<Long> ids, @Param("lease") OffsetDateTime lease, @Param("now") OffsetDateTime now);
 
     /**
      * 合并邮件发送前吸收同一（规则，设备）正在退避重试的开启 / 恢复通知（已至少失败过一次）：它们的内容已过时，
@@ -175,10 +204,13 @@ public interface AlarmNotifyMapper {
             """)
     int markReported(@Param("ids") List<Long> ids, @Param("sentAt") OffsetDateTime sentAt);
 
-    /** 删除一封没有可报告内容的 PENDING 合并邮件。 */
+    /** 删除一封仍由本次认领持有、没有可报告内容的 PENDING 合并邮件。 */
     @InterceptorIgnore(tenantLine = "true")
-    @Delete("delete from alarm_notification where id = #{id} and status = 'PENDING' and event = 'DIGEST'")
-    int deleteDigest(@Param("id") long id);
+    @Delete("""
+            delete from alarm_notification
+             where id = #{id} and status = 'PENDING' and event = 'DIGEST' and next_attempt_at = #{lease}
+            """)
+    int deleteDigest(@Param("id") long id, @Param("lease") OffsetDateTime lease);
 
     /** 该（规则，设备）最新的一条告警 id；没有为 null。 */
     @InterceptorIgnore(tenantLine = "true")

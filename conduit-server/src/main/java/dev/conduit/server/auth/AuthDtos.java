@@ -41,12 +41,13 @@ public final class AuthDtos {
     }
 
     /**
-     * 修改自己的资料。{@code displayName} 空白或缺省表示清除（沿用原行为）；{@code email} 与 {@code alarmEmailEnabled}
-     * 只在请求体里出现时才修改（旧界面只提交显示名称，不能因此清掉邮箱），{@code email} 为 null 或空白表示清除。
+     * 修改自己的资料。三个字段都只在请求体里出现时才修改，缺省保持原值（只改一个字段的请求不会清掉其他字段）；
+     * {@code displayName} 与 {@code email} 为 null 或空白表示清除，{@code alarmEmailEnabled} 为 null 表示不改。
      * 用可变类而不是 record：需要区分「字段缺省」与「显式 null」。
      */
     public static final class UpdateMeRequest {
         private String displayName;
+        private boolean displayNamePresent;
         private String email;
         private boolean emailPresent;
         private Boolean alarmEmailEnabled;
@@ -55,15 +56,22 @@ public final class AuthDtos {
         }
 
         public UpdateMeRequest(String displayName) {
-            this.displayName = displayName;
+            setDisplayName(displayName);
         }
 
+        /** 请求里的显示名称；只有 {@link #displayNamePresent()} 为 true 时才有意义。 */
         public String displayName() {
             return displayName;
         }
 
+        /** 请求体是否带了 displayName 字段（含显式 null）。 */
+        public boolean displayNamePresent() {
+            return displayNamePresent;
+        }
+
         public void setDisplayName(String displayName) {
             this.displayName = displayName;
+            this.displayNamePresent = true;
         }
 
         /** 请求里的邮箱；只有 {@link #emailPresent()} 为 true 时才有意义。 */

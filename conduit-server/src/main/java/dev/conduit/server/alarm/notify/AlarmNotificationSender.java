@@ -39,7 +39,10 @@ import java.util.regex.Pattern;
  *
  * <p><b>认领</b>：经 {@link AlarmNotifyMapper}（{@code callAsSystemQuietly("alarm-notify")}）以 {@code for update skip locked}
  * 一次最多取 100 条到期的 PENDING 行，同一条语句把下次尝试时刻推后 5 分钟作为租约并提交；之后在事务之外发送，
- * 慢 SMTP 不占行锁。进程在发送后、记结果前退出时，租约到期后会再发一次（邮件至少一次）。没有通道 Bean 时不认领。
+ * 慢 SMTP 不占行锁。租约截止时刻同时是认领令牌：记结果、合并、推后、删除都带 {@code next_attempt_at = 令牌} 条件，
+ * 租约过期后被别的实例重新认领的行，原持有者的结果写不进去（尝试次数不会被重复累加）。逐条处理前检查本批已用时间，
+ * 达到租约的一半就停止，把未处理的行释放回去（下次尝试时刻改为现在），由任一实例立即再认领，避免慢 SMTP 让批尾的租约过期。
+ * 进程在发送后、记结果前退出（或单封发送本身超过租约）时，该行会再发一次（邮件至少一次）。没有通道 Bean 时不认领。
  *
  * <p><b>合并</b>：同一（规则，设备）一个窗口（{@code merge-window}，10 分钟，从上一封<b>发出</b>时起算）内最多一封。
  * 开启 / 恢复行在下列任一成立时标 MERGED（尚未报告），并保证有一封 PENDING 的合并邮件（DIGEST）：窗口未过；
@@ -48,7 +51,7 @@ import java.util.regex.Pattern;
  * 发出后把报告过的 MERGED 行的 {@code sent_at} 记为该邮件的发出时刻，若期间又有新合并进来的行，再排一封合并邮件。
  * 因此最终状态一定会送达。
  *
- * <p><b>失败</b>：退避 1 分钟起翻倍、封顶 30 分钟，第 8 次失败后 FAILED；{@code last_error} 只记异常类型与去掉地址的说明。
+ * <p><b>失败</b>：按库中的尝试次数退避 1 分钟起翻倍、封顶 30 分钟，第 8 次失败后 FAILED；{@code last_error} 只记异常类型与去掉地址的说明。
  * 没有收件人记 SENT、{@code last_error = NO_RECIPIENTS}。WARN 每分钟最多一条；日志只记收件人个数，不记地址与正文。
  */
 @Component
@@ -64,6 +67,8 @@ public class AlarmNotificationSender implements SmartLifecycle {
     static final int MAX_ATTEMPTS = 8;
     /** 认领后的租约：发送与记结果须在此时间内完成，否则可能被其他实例重发。 */
     static final Duration LEASE = Duration.ofMinutes(5);
+    /** 一批处理用时达到这个时长即停止、释放其余行（租约的一半，给最后一封留足余量）。 */
+    static final Duration BATCH_BUDGET = LEASE.dividedBy(2);
     static final Duration BACKOFF_BASE = Duration.ofMinutes(1);
     static final Duration BACKOFF_MAX = Duration.ofMinutes(30);
     static final Duration WARN_INTERVAL = Duration.ofMinutes(1);
@@ -177,12 +182,17 @@ public class AlarmNotificationSender implements SmartLifecycle {
         if (channel == null) {
             return 0;
         }
-        Instant now = clock.instant();
+        Instant claimedAt = clock.instant();
         List<AlarmNotificationEntity> claimed = new ArrayList<>(system(() ->
-                mapper.claim(odt(now), odt(now.plus(LEASE)), CLAIM_LIMIT)));
+                mapper.claim(odt(claimedAt), odt(claimedAt.plus(LEASE)), CLAIM_LIMIT)));
         claimed.sort(Comparator.comparing(AlarmNotificationEntity::getId));
         Stats stats = new Stats();
-        for (AlarmNotificationEntity n : claimed) {
+        for (int i = 0; i < claimed.size(); i++) {
+            AlarmNotificationEntity n = claimed.get(i);
+            if (!clock.instant().isBefore(claimedAt.plus(BATCH_BUDGET))) {
+                release(claimed.subList(i, claimed.size()));
+                break;
+            }
             try {
                 if ("DIGEST".equals(n.getEvent())) {
                     digest(n, stats);
@@ -200,6 +210,18 @@ public class AlarmNotificationSender implements SmartLifecycle {
             log.debug("Alarm notifications: claimed={} nothing sent", claimed.size());
         }
         return claimed.size();
+    }
+
+    /**
+     * 释放本批未处理的行（仍持有租约的才改）：下次尝试时刻改为现在，任一实例下一轮即可认领。同一批的租约令牌相同。
+     */
+    private void release(List<AlarmNotificationEntity> rest) {
+        List<Long> ids = rest.stream().map(AlarmNotificationEntity::getId).toList();
+        OffsetDateTime lease = rest.getFirst().getNextAttemptAt();
+        Instant now = clock.instant();
+        int released = system(() -> mapper.release(ids, lease, odt(now)));
+        warn("Alarm notification batch exceeded {} of its lease, released {} unprocessed row(s)", BATCH_BUDGET,
+                released);
     }
 
     /** 开启 / 恢复行：需要合并时标 MERGED 并保证有合并邮件，否则发送。 */
@@ -222,7 +244,12 @@ public class AlarmNotificationSender implements SmartLifecycle {
             return;
         }
         Instant sentAt = clock.instant();
-        system(() -> mapper.markSent(n.getId(), odt(sentAt), outcome == Outcome.NO_RECIPIENTS ? NO_RECIPIENTS : null));
+        int marked = system(() -> mapper.markSent(n.getId(), n.getNextAttemptAt(), odt(sentAt),
+                outcome == Outcome.NO_RECIPIENTS ? NO_RECIPIENTS : null));
+        if (marked == 0) {
+            warn("Alarm notification {} lease lost before recording the result (may be sent twice)", n.getId());
+            return;
+        }
         stats.sent++;
     }
 
@@ -244,7 +271,7 @@ public class AlarmNotificationSender implements SmartLifecycle {
                     && mapper.countPendingDigest(ruleId, deviceId) == 0) {
                 return false;
             }
-            if (mapper.markMerged(n.getId()) == 0) {
+            if (mapper.markMerged(n.getId(), n.getNextAttemptAt()) == 0) {
                 return true;
             }
             Instant due = inWindow ? last.toInstant().plus(window) : now.plus(window);
@@ -261,7 +288,7 @@ public class AlarmNotificationSender implements SmartLifecycle {
         Duration window = props.mergeWindow();
         OffsetDateTime last = system(() -> mapper.lastSent(ruleId, deviceId));
         if (last != null && now.isBefore(last.toInstant().plus(window))) {
-            system(() -> mapper.reschedule(n.getId(), odt(last.toInstant().plus(window))));
+            system(() -> mapper.reschedule(n.getId(), n.getNextAttemptAt(), odt(last.toInstant().plus(window))));
             return;
         }
         List<AlarmNotificationEntity> unreported = system(() -> {
@@ -272,7 +299,7 @@ public class AlarmNotificationSender implements SmartLifecycle {
         long alarmId = latest != null ? latest : n.getAlarmId();
         FactsRow f = unreported.isEmpty() ? null : system(() -> mapper.facts(alarmId));
         if (f == null) {
-            system(() -> mapper.deleteDigest(n.getId()));
+            system(() -> mapper.deleteDigest(n.getId(), n.getNextAttemptAt()));
             return;
         }
         int opened = (int) unreported.stream().filter(u -> "OPENED".equals(u.getEvent())).count();
@@ -289,7 +316,9 @@ public class AlarmNotificationSender implements SmartLifecycle {
         system(() -> {
             tx.executeWithoutResult(s -> {
                 // 先改合并邮件行：并发合并（ensureDigest 的 do update）持有该行锁时在此等待其提交，下面的检查就能看到它的行
-                if (mapper.markSent(n.getId(), odt(sentAt), outcome == Outcome.NO_RECIPIENTS ? NO_RECIPIENTS : null) == 0) {
+                if (mapper.markSent(n.getId(), n.getNextAttemptAt(), odt(sentAt),
+                        outcome == Outcome.NO_RECIPIENTS ? NO_RECIPIENTS : null) == 0) {
+                    log.debug("Alarm digest {} lease lost before recording the result", n.getId());
                     return;
                 }
                 mapper.markReported(ids, odt(sentAt));
@@ -324,23 +353,22 @@ public class AlarmNotificationSender implements SmartLifecycle {
         }
     }
 
-    /** 记一次失败：未满 8 次按退避推后，满 8 次记 FAILED；WARN 每分钟最多一条。 */
+    /**
+     * 记一次失败（仍持有租约时）：尝试次数、FAILED 判断与退避都以库中的次数在 SQL 里计算（见
+     * {@link AlarmNotifyMapper#markAttemptFailed}）；已失去租约时不记。WARN 每分钟最多一条。
+     */
     private void recordFailure(AlarmNotificationEntity n, RuntimeException e) {
-        int attempts = (n.getAttempts() == null ? 0 : n.getAttempts()) + 1;
-        boolean give = attempts >= MAX_ATTEMPTS;
         Instant now = clock.instant();
-        Instant next = give ? now : now.plus(backoff(attempts));
         String error = describe(e);
-        system(() -> mapper.markAttemptFailed(n.getId(), give ? "FAILED" : "PENDING", odt(next), error));
+        Integer attempts = system(() -> mapper.markAttemptFailed(n.getId(), n.getNextAttemptAt(), odt(now),
+                MAX_ATTEMPTS, BACKOFF_BASE.toSeconds(), BACKOFF_MAX.toSeconds(), error));
+        if (attempts == null) {
+            warn("Alarm notification {} ({}) failed after its lease was lost, result not recorded: {}", n.getId(),
+                    n.getEvent(), error);
+            return;
+        }
         warn("Alarm notification {} ({}) failed, attempt {}/{}{}: {}", n.getId(), n.getEvent(), attempts,
-                MAX_ATTEMPTS, give ? ", giving up" : "", error);
-    }
-
-    /** 第 attempts 次失败后的退避：1 分钟起翻倍，封顶 30 分钟。 */
-    static Duration backoff(int attempts) {
-        int shift = Math.max(0, Math.min(attempts - 1, 20));
-        Duration d = BACKOFF_BASE.multipliedBy(1L << shift);
-        return d.compareTo(BACKOFF_MAX) > 0 ? BACKOFF_MAX : d;
+                MAX_ATTEMPTS, attempts >= MAX_ATTEMPTS ? ", giving up" : "", error);
     }
 
     /** 异常的简短说明：类型与消息，去掉邮件地址与控制字符，截断到 200 个字符（写库与日志都用它）。 */

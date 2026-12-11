@@ -169,6 +169,22 @@ class MeApiIT extends IntegrationTestBase {
     }
 
     @Test
+    void absentDisplayNameIsKept() throws Exception {
+        String token = login(createUser(createTenant("me-"), Roles.TENANT_VIEWER, false), TEST_PASSWORD);
+        mvc.perform(put("/api/v1/me").header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"displayName\":\"王工\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("王工"));
+        mvc.perform(put("/api/v1/me").header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"alarmEmailEnabled\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.displayName").value("王工"))
+                .andExpect(jsonPath("$.alarmEmailEnabled").value(false));
+        mvc.perform(put("/api/v1/me").header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"displayName\":null}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.displayName").isEmpty());
+    }
+
+    @Test
     void invalidEmail400() throws Exception {
         String username = createUser(createTenant("me-"), Roles.TENANT_VIEWER, false);
         String token = login(username, TEST_PASSWORD);

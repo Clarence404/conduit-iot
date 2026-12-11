@@ -35,18 +35,18 @@ public class MeService {
     }
 
     /**
-     * 修改自己的资料：显示名称（去首尾空白，空白即清除）；请求带 email 时改邮箱（null 或空白清除）；
-     * 请求带 alarmEmailEnabled 时改「接收告警邮件」开关。代入期间改的是平台管理员本人的资料。
+     * 修改自己的资料，只改请求体里出现的字段：displayName（去首尾空白，null 或空白清除）、email（null 或空白清除）、
+     * alarmEmailEnabled（「接收告警邮件」开关）。代入期间改的是平台管理员本人的资料。
      *
      * @return 更新后的当前用户视图
      * @throws ApiException 400：显示名称超过 64 个字符；400 {@code INVALID_EMAIL}：邮箱格式不对或超过 254 个字符
      */
     public UserView updateProfile(AuthPrincipal principal, UpdateMeRequest request) {
-        String displayName = DisplayNamePolicy.normalize(request.displayName());
+        String displayName = request.displayNamePresent() ? DisplayNamePolicy.normalize(request.displayName()) : null;
         String email = request.emailPresent() ? EmailPolicy.normalize(request.email()) : null;
         users.update(null, new LambdaUpdateWrapper<AppUser>()
                 .eq(AppUser::getId, principal.userId())
-                .set(AppUser::getDisplayName, displayName)
+                .set(request.displayNamePresent(), AppUser::getDisplayName, displayName)
                 .set(request.emailPresent(), AppUser::getEmail, email)
                 .set(request.alarmEmailEnabled() != null, AppUser::getAlarmEmailEnabled, request.alarmEmailEnabled())
                 .set(AppUser::getUpdatedAt, OffsetDateTime.now(clock)));

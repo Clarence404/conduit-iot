@@ -104,7 +104,7 @@ class AlarmNotificationSenderIT extends IntegrationTestBase {
     }
 
     /** 记录调用的假通道；{@code failing} 为 true 时抛异常模拟 SMTP 故障。 */
-    static final class FakeChannel implements AlarmNotificationChannel {
+    static class FakeChannel implements AlarmNotificationChannel {
         final List<Sent> sent = new CopyOnWriteArrayList<>();
         volatile boolean failing;
 
@@ -342,6 +342,102 @@ class AlarmNotificationSenderIT extends IntegrationTestBase {
         assertThat(jdbc.queryForObject("""
                 select count(*) from alarm_notification where rule_id = ? and status = 'SENT' and attempts = 1
                 """, Integer.class, rule.id())).isEqualTo(40);
+    }
+
+    /** 新建 n 台同产品设备（每台一个（规则，设备），各自立即发送）。 */
+    private List<Long> moreDevices(int n) {
+        List<Long> out = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            out.add(jdbc.queryForObject("""
+                    insert into device (tenant_id, product_id, site_id, device_key, name, secret_hash, secret_salt, status)
+                    select tenant_id, product_id, site_id, ?, '批量设备', secret_hash, secret_salt, 'ENABLED'
+                      from device where id = ? returning id
+                    """, Long.class, unique("dk"), deviceId));
+        }
+        return out;
+    }
+
+    /** 先用正常通道处理掉发件箱里其他测试留下的到期行，避免它们排在本用例的行前面。 */
+    private void clearBacklog() {
+        drain(sender(new FakeChannel()));
+    }
+
+    @Test
+    void batchStopsBeforeLeaseExpiresAndReleasesTheRest() {
+        clearBacklog();
+        moreDevices(6).forEach(this::open);
+        // 慢 SMTP：每发一封耗时 1 分钟（租约 5 分钟，用满一半即停止处理本批）
+        FakeChannel slow = new FakeChannel() {
+            @Override
+            public void send(List<String> to, String subject, String body) {
+                clock.advance(Duration.ofMinutes(1));
+                super.send(to, subject, body);
+            }
+        };
+        AlarmNotificationSender a = sender(slow);
+        a.runOnce();
+        int first = mine(slow).size();
+        assertThat(first).isEqualTo(3);
+        assertThat(jdbc.queryForObject("""
+                select count(*) from alarm_notification where rule_id = ? and status = 'PENDING'
+                   and next_attempt_at <= ?
+                """, Integer.class, rule.id(), Timestamp.from(clock.instant()))).isEqualTo(3);
+        // 剩下的行已释放：另一个发送器立即接手，每行只发一次
+        AlarmNotificationSender b = sender(channel);
+        drain(b);
+        assertThat(mine(channel)).hasSize(3);
+        assertThat(jdbc.queryForObject("select count(*) from alarm_notification where rule_id = ? and status = 'SENT'"
+                + " and attempts = 1", Integer.class, rule.id())).isEqualTo(6);
+    }
+
+    @Test
+    void staleHolderCannotOverwriteResultOrDoubleCountAttempts() {
+        clearBacklog();
+        open();
+        FakeChannel failing = new FakeChannel();
+        failing.failing = true;
+        AlarmNotificationSender b = sender(failing);
+        // A 发送途中卡住超过租约：B 重新认领同一行、失败一次；之后 A 也失败，A 的结果不得写入
+        FakeChannel stuck = new FakeChannel() {
+            @Override
+            public void send(List<String> to, String subject, String body) {
+                clock.advance(AlarmNotificationSender.LEASE.plusMinutes(1));
+                b.runOnce();
+                throw new IllegalStateException("smtp timeout");
+            }
+        };
+        AlarmNotificationSender a = sender(stuck);
+        a.runOnce();
+        Map<String, Object> row = rows().getFirst();
+        assertThat(row).containsEntry("status", "PENDING").containsEntry("attempts", 1);
+        // 下次尝试时刻是 B 记的退避（1 分钟），没有被 A 覆盖
+        assertThat(((Timestamp) row.get("next_attempt_at")).toInstant())
+                .isEqualTo(clock.instant().plus(Duration.ofMinutes(1)));
+
+        // A 成功发出但已失去租约：不得把行记为 SENT
+        jdbc.update("update alarm_notification set attempts = 0, next_attempt_at = ? where id = ?",
+                Timestamp.from(clock.instant()), ((Number) row.get("id")).longValue());
+        AlarmNotificationSender b2 = sender(failing);
+        FakeChannel stuckOk = new FakeChannel() {
+            @Override
+            public void send(List<String> to, String subject, String body) {
+                clock.advance(AlarmNotificationSender.LEASE.plusMinutes(1));
+                b2.runOnce();
+                super.send(to, subject, body);
+            }
+        };
+        sender(stuckOk).runOnce();
+        assertThat(rows().getFirst()).containsEntry("status", "PENDING").containsEntry("attempts", 1);
+    }
+
+    @Test
+    void failedDecisionUsesDatabaseAttempts() {
+        open();
+        // 库中已失败 7 次（例如另一个实例记的），本实例认领时再失败一次即 FAILED
+        jdbc.update("update alarm_notification set attempts = 7 where rule_id = ? and device_id = ?", rule.id(), deviceId);
+        channel.failing = true;
+        sender(channel).runOnce();
+        assertThat(rows().getFirst()).containsEntry("status", "FAILED").containsEntry("attempts", 8);
     }
 
     @Test

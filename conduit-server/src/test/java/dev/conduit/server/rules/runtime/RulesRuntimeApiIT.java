@@ -289,8 +289,10 @@ class RulesRuntimeApiIT extends IntegrationTestBase {
     }
 
     /**
-     * 存档年龄由 PostgreSQL 的 {@code now() - updated_at} 计算：应用时钟拨快 10 分钟也不影响；
-     * 存档 61 秒前更新只报一条，刚更新（updated_at = now()）不报。
+     * 存档年龄由 PostgreSQL 的 {@code now() - updated_at} 计算，与应用时钟无关。
+     * 注入的应用时钟拨快 10 分钟：若年龄按「应用时钟 - updated_at」计算（旧做法的等价形式），
+     * 刚更新（updated_at = now()）的存档会被误报约 600 秒；按数据库时钟则不报。
+     * 存档 61 秒前更新时只报一条。
      */
     @Test
     void checkpointAgeAlarmUsesDatabaseClock() {
@@ -305,7 +307,7 @@ class RulesRuntimeApiIT extends IntegrationTestBase {
         @SuppressWarnings("unchecked")
         org.springframework.beans.factory.ObjectProvider<dev.conduit.server.bus.BusLayoutService> layout =
                 org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
-        // 应用时钟拨快 10 分钟（只用于 WARN 节流，不得参与存档年龄的计算）
+        // 应用时钟拨快 10 分钟：存档年龄若误用应用时钟，updated_at = now() 也会被判超过 60 秒
         long skew = 600_000L;
         RulesRuntimeService svc = new RulesRuntimeService(store, jdbc, busProps, runtimeProps, meterRegistry, layout,
                 allocator, java.time.Duration.ofSeconds(15), () -> System.currentTimeMillis() + skew);

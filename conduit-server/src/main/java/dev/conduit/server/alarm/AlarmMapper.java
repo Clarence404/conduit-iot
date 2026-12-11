@@ -44,4 +44,19 @@ public interface AlarmMapper extends BaseMapper<AlarmEntity> {
             """)
     int recoverActive(@Param("id") long id, @Param("at") OffsetDateTime at, @Param("value") String value,
                       @Param("reason") String reason);
+
+    /**
+     * 确认告警：只改尚未确认的行；已恢复的同时写关闭时刻（恢复与确认中较晚的）。单条语句完成，与并发的恢复
+     * （{@link #recoverActive}，对已确认的写关闭时刻）在行锁上串行：无论谁先，最终已恢复且已确认的告警都已关闭。
+     *
+     * @return 影响行数：0 = 告警已被确认（或不存在 / 不在当前租户）
+     */
+    @Update("""
+            update alarm
+               set acked_at = #{at}, acked_by_name = #{by}, ack_note = #{note},
+                   closed_at = case when status = 'RECOVERED' then greatest(recovered_at, #{at}) else null end
+             where id = #{id} and acked_at is null
+            """)
+    int acknowledge(@Param("id") long id, @Param("at") OffsetDateTime at, @Param("by") String by,
+                    @Param("note") String note);
 }

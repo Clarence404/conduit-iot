@@ -209,15 +209,23 @@ public class AlarmRuleService {
     public RuleView setEnabled(AuthPrincipal actor, long id, boolean enabled) {
         AlarmRuleEntity old = require(id, MANAGE);
         if (Boolean.TRUE.equals(old.getEnabled()) != enabled) {
-            rules.update(null, new LambdaUpdateWrapper<AlarmRuleEntity>()
+            int n = rules.update(null, new LambdaUpdateWrapper<AlarmRuleEntity>()
                     .eq(AlarmRuleEntity::getId, id)
                     .set(AlarmRuleEntity::getEnabled, enabled)
                     .set(AlarmRuleEntity::getUpdatedAt, OffsetDateTime.now(clock))
                     .setSql("version = version + 1"));
+            if (n == 0) {
+                // 读到之后规则被并发删除
+                throw ApiException.notFound("规则不存在");
+            }
             log.info("Alarm rule {}: id={} tenant={} type={} user={}", enabled ? "enabled" : "disabled", id,
                     old.getTenantId(), old.getType(), actor.username());
         }
-        return view(rules.selectById(id));
+        AlarmRuleEntity latest = rules.selectById(id);
+        if (latest == null) {
+            throw ApiException.notFound("规则不存在");
+        }
+        return view(latest);
     }
 
     /** 删除规则；其已有告警保留，规则引用置空（外键 on delete set null）。 */
@@ -454,7 +462,7 @@ public class AlarmRuleService {
     }
 
     /** 暂时移除请求的授权范围执行（查 id 对应关系用），结束后恢复。 */
-    private static <T> T unscoped(Supplier<T> action) {
+    static <T> T unscoped(Supplier<T> action) {
         AuthorizationContext.State state = AuthorizationContext.current();
         if (state == null) {
             return action.get();
@@ -489,13 +497,22 @@ public class AlarmRuleService {
                 .distinct().toList();
         Map<Long, Site> siteById = siteIds.isEmpty() ? Map.of()
                 : unscoped(() -> sites.selectBatchIds(siteIds)).stream().collect(Collectors.toMap(Site::getId, s -> s));
-        Map<Long, Long> activeCounts = new HashMap<>();
-        alarms.selectMaps(new QueryWrapper<AlarmEntity>().select("rule_id", "count(*) as n")
-                .eq("status", "ACTIVE").in("rule_id", rows.stream().map(AlarmRuleEntity::getId).toList())
-                .groupBy("rule_id")).forEach(m -> activeCounts.put(((Number) m.get("rule_id")).longValue(),
-                ((Number) m.get("n")).longValue()));
-        Map<String, ProductProfile> profiles = new HashMap<>();
         AuthorizationContext.State auth = AuthorizationContext.current();
+        // 活跃告警数只数调用者 alarm.read 范围内设备的告警（与告警列表同一设备范围谓词；租户级持有与 shadow 不过滤）
+        QueryWrapper<AlarmEntity> countQuery = new QueryWrapper<AlarmEntity>().select("rule_id", "count(*) as n")
+                .eq("status", "ACTIVE").in("rule_id", rows.stream().map(AlarmRuleEntity::getId).toList())
+                .groupBy("rule_id");
+        if (auth != null && !auth.scope().tenantPermission(READ)) {
+            // 谓词只含数据库读到的数字 id（见 AuthorizedScope.predicate），拼接安全
+            String predicate = auth.scope().predicate("device", "azd", READ);
+            countQuery.inSql("device_id", "select azd.id from device azd where azd.tenant_id = " + auth.scope().tenant()
+                    + (predicate == null ? "" : " and (" + predicate + ")"));
+        }
+        Map<Long, Long> activeCounts = new HashMap<>();
+        // 写请求（创建 / 修改）以 rule.manage 进入，SQL 范围拦截器按它过滤设备；计数一律按 alarm.read 范围
+        BatchAccess.withPermission(READ, () -> alarms.selectMaps(countQuery)).forEach(m ->
+                activeCounts.put(((Number) m.get("rule_id")).longValue(), ((Number) m.get("n")).longValue()));
+        Map<String, ProductProfile> profiles = new HashMap<>();
         Map<Long, Long> siteProjects = new HashMap<>();
         siteById.forEach((id, s) -> siteProjects.put(id, s.getProjectId()));
         List<RuleView> out = new ArrayList<>(rows.size());

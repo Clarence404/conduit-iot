@@ -43,10 +43,14 @@ import java.util.Set;
  * </ul>
  * 「该日结束」由两条路径之一触发，副作用键相同（都取次日 0 点）、对同一天只判一次：
  * 定时器 {@code fireAt = 次日 0 点 + 10 分钟宽限}；或先到了更晚一天的数据（逐日判定中间的每一天，无数据的日子也判定）。
- * 判定之后到达的这些天的数据计 {@code skipped{LATE_FOR_DAY}} 并忽略。
+ * 判定之后到达的这些天的数据计 {@code skipped{LATE_FOR_DAY}} 并忽略；ts 比平台接收时间超前 24 小时以上的数据
+ * 计 {@code skipped{FUTURE_TS}} 并忽略（不推动换日，防止一条错误的设备时钟让之后的正常数据都成为晚到数据）。
  *
- * <p>定时器回调不经过 {@code instanceKeys} / {@code onConfigChanged}，因此回调里自己复核规则
- * （缺失、停用、版本与状态所依据的不一致都不判定、丢弃状态）。规则生效（首条数据）之前的日子不回溯。
+ * <p><b>部分观测日</b>：状态在某天中途新建（规则生效后的第一条数据）或当天改了规则（累计被重置）时，该天只观测了一部分，
+ * 结束时不判定「低于下限」：不开、不记 NOTE，已开的告警也不恢复（证据不足）。「超过上限」由数据证明，不受影响。
+ *
+ * <p>定时器回调不经过 {@code instanceKeys} / {@code onConfigChanged}，因此回调里自己复核规则：缺失、停用时丢弃状态；
+ * 版本变了则自己应用配置变化（同 {@link #onConfigChanged}），不丢状态。规则生效（首条数据）之前的日子不回溯。
  */
 @Component
 public class DailyProcessor implements KeyedProcessor<DailyState> {
@@ -55,6 +59,10 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
     public static final String ID = "rule.daily";
     /** 跳过原因：所属的一天已判定之后才到的数据。 */
     static final String LATE_FOR_DAY = "LATE_FOR_DAY";
+    /** 跳过原因：ts 比平台接收时间超前超过 {@link #MAX_AHEAD_MS}。 */
+    static final String FUTURE_TS = "FUTURE_TS";
+    /** 数据 ts 允许比平台接收时间超前的上限（按事件自带的接收时间判断，重放结果相同）。 */
+    static final long MAX_AHEAD_MS = 24 * 3_600_000L;
     /** 「该日结束」定时器在次日 0 点之后的宽限。 */
     static final long GRACE_MS = 10 * 60_000L;
     /** 一条消息最多逐日补判这么多天，再多（如设备时钟跳到很远的将来）直接从新的一天开始，避免一次产生海量副作用。 */
@@ -115,6 +123,10 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
         if (!(e.properties().get(p.property()) instanceof Number n) || !Double.isFinite(n.doubleValue())) {
             return state;
         }
+        if (e.ts() - e.receivedAt() > MAX_AHEAD_MS) {
+            skipped(FUTURE_TS);
+            return state;
+        }
         DeviceScope scope = support.scope(e.tenantId(), e.deviceKey());
         if (scope == null) {
             return null;
@@ -124,9 +136,7 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
         long d = dayOf(ts, zone);
         DailyState s = state == null ? DailyState.start(e.tenantId(), rule.version(), d, false) : state;
         if (d < s.day() || d <= s.finalizedThroughDay()) {
-            if (metrics != null) {
-                metrics.skipped(LATE_FOR_DAY);
-            }
+            skipped(LATE_FOR_DAY);
             return s;
         }
         long before = s.day();
@@ -152,9 +162,10 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
     }
 
     /**
-     * 「该日结束」定时器：规则未变时判定状态中正在累计的那一天，进入下一天并登记下一天的结束定时器
+     * 「该日结束」定时器：判定状态中正在累计的那一天，进入下一天并登记下一天的结束定时器
      * （已到期的留到下一次触发，无数据的日子也因此逐日判定）。该天已由消息判定过时只重新登记。
-     * 规则缺失 / 停用 / 版本变化、设备已不存在时返回 null（丢弃状态，不判定）。
+     * 规则版本变了先自己应用配置变化（当天标为部分观测，不判定低于），不丢状态；
+     * 规则缺失 / 停用 / 参数类型不符、设备已不存在时返回 null（丢弃状态，不判定）。
      */
     @Override
     public DailyState onTimer(DeviceTimer t, String instanceKey, DailyState state, Effects fx) {
@@ -162,8 +173,7 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
             return null;
         }
         AlarmRule rule = support.rule(state.tenantId(), instanceKey).orElse(null);
-        if (rule == null || !rule.enabled() || rule.version() != state.ruleVersion()
-                || !(rule.params() instanceof DailyParams p)) {
+        if (rule == null || !rule.enabled() || !(rule.params() instanceof DailyParams p)) {
             return null;
         }
         DeviceScope scope = support.scope(state.tenantId(), t.deviceKey());
@@ -171,7 +181,7 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
             return null;
         }
         ZoneId zone = zone(scope);
-        DailyState s = state;
+        DailyState s = state.configChanged(rule.version());
         if (t.fireAt() >= endFireAt(s.day(), zone)) {
             s = finalizeDay(s, rule, p, t.deviceKey(), scope.deviceId(), zone, fx);
         }
@@ -180,8 +190,8 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
     }
 
     /**
-     * 规则参数变化：保留「告警开着」与已判定到的日子，清空当天的累计，从下一条消息重新累计
-     * （当天结束时按变化之后的数据判定）；结束定时器保留不变。
+     * 规则参数变化：保留「告警开着」与已判定到的日子，清空当天的累计、从下一条消息重新累计，当天标为部分观测
+     * （结束时不判定低于）；结束定时器保留不变。定时器已先应用过同一版本时原样返回。
      */
     @Override
     public DailyState onConfigChanged(String instanceKey, DailyState state, Effects fx) {
@@ -214,6 +224,9 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
             }
             return s.nextDay(open);
         }
+        if (s.partial()) {
+            return s.nextDay(open); // 部分观测日：不开、不记 NOTE、不恢复
+        }
         boolean below = !s.hasValue() || s.value() < p.limit();
         if (below && !open) {
             alarms.open(fx, s.tenantId(), rule, deviceKey, deviceId, at, value, s.hasValue()
@@ -230,6 +243,13 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
             open = false;
         }
         return s.nextDay(open);
+    }
+
+    /** 计一条跳过（规则运行时关闭时没有指标）。 */
+    private void skipped(String reason) {
+        if (metrics != null) {
+            metrics.skipped(reason);
+        }
     }
 
     /** ts 落在站点时区的哪一天（epochDay）。 */

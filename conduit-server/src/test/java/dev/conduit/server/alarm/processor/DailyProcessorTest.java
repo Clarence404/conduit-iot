@@ -72,15 +72,20 @@ class DailyProcessorTest {
         registry = new SimpleMeterRegistry();
         processor = new DailyProcessor(new RuleProcessorSupport(rules, scopes), new AlarmEffects(writer),
                 thingModels, new RuleRuntimeMetrics(registry));
-        AlarmRule r = new AlarmRule(RULE, TENANT, 100, "pk", null, null, "日发电量", RuleType.DAILY,
-                Severity.MAJOR, true, new DailyParams("eday", method, direction, limit), List.of(), 1);
-        when(rules.applicable(eq(TENANT), eq("pk"), any(), eq(RuleType.DAILY))).thenReturn(List.of(r));
-        when(rules.get(TENANT, RULE)).thenReturn(Optional.of(r));
-        when(rules.byId(RULE)).thenReturn(Optional.of(r));
+        useRule(new DailyParams("eday", method, direction, limit), 1, true);
         effects = new InMemoryEffects();
         engine = new SlotEngine(new ProcessorRegistry(List.of(processor)), effects);
         slot = new SlotState(0);
         seq = 0;
+    }
+
+    /** 让规则缓存返回给定参数、版本与启用状态的规则 9。 */
+    private void useRule(DailyParams params, long version, boolean enabled) {
+        AlarmRule r = new AlarmRule(RULE, TENANT, 100, "pk", null, null, "日发电量", RuleType.DAILY,
+                Severity.MAJOR, enabled, params, List.of(), version);
+        when(rules.applicable(eq(TENANT), eq("pk"), any(), eq(RuleType.DAILY))).thenReturn(List.of(r));
+        when(rules.get(TENANT, RULE)).thenReturn(Optional.of(r));
+        when(rules.byId(RULE)).thenReturn(Optional.of(r));
     }
 
     private void setUp(Method method, Direction direction, double limit) {
@@ -93,9 +98,18 @@ class DailyProcessorTest {
     }
 
     private void send(long ts, double value) {
+        send(ts, ts, value);
+    }
+
+    private void send(long ts, long receivedAt, double value) {
         seq++;
-        engine.apply(slot, new DeviceEvent(seq + "-0", TENANT, "pk", "dk", MessageType.PROPERTY, ts, ts,
+        engine.apply(slot, new DeviceEvent(seq + "-0", TENANT, "pk", "dk", MessageType.PROPERTY, ts, receivedAt,
                 Map.of("eday", value), false));
+    }
+
+    /** 规则生效的第一天只观测了一部分、不判定低于：先在前一天送一条达标数据作为预热。 */
+    private void warmUp(String local, double value) {
+        send(at(local), value);
     }
 
     private void fire(String local) {
@@ -167,6 +181,7 @@ class DailyProcessorTest {
     @Test
     void belowJudgedAtDayEndAndNotesEachFailingDay() {
         setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
         send(at("2026-12-01T10:00"), 20);
         assertThat(effects.effectKeys()).isEmpty();
         fire("2026-12-02T00:09"); // 宽限期内不判定
@@ -195,6 +210,7 @@ class DailyProcessorTest {
     @Test
     void lateDataForFinalizedDaySkipped() {
         setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
         send(at("2026-12-01T10:00"), 20);
         fire("2026-12-02T00:10");
         send(at("2026-12-01T23:00"), 100); // 12-01 已判定，晚到
@@ -209,6 +225,7 @@ class DailyProcessorTest {
     @Test
     void newDayMessageFinalizesPreviousDayBeforeTimer() {
         setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
         send(at("2026-12-01T10:00"), 20);
         fire("2026-12-02T00:10");
         send(at("2026-12-02T08:00"), 70);
@@ -216,6 +233,7 @@ class DailyProcessorTest {
         List<String> timerFirst = new ArrayList<>(effects.effectKeys());
 
         setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
         send(at("2026-12-01T10:00"), 20);
         send(at("2026-12-02T08:00"), 70); // 新一天的消息先于定时器到达
         assertThat(effects.effectKeys()).containsExactly(opened(at("2026-12-02T00:00")));
@@ -232,6 +250,7 @@ class DailyProcessorTest {
         long first = OffsetDateTime.parse("2026-03-08T00:30-05:00").toInstant().toEpochMilli();
         long nextDay = OffsetDateTime.parse("2026-03-09T00:30-04:00").toInstant().toEpochMilli();
         long midnight = OffsetDateTime.parse("2026-03-09T00:00-04:00").toInstant().toEpochMilli();
+        send(OffsetDateTime.parse("2026-03-07T12:00-05:00").toInstant().toEpochMilli(), 60); // 预热
         send(first, 20);
         assertThat(slot.timers()).hasSize(1);
         assertThat(slot.timers().get(0).fireAt()).isEqualTo(midnight + 10 * 60_000L);
@@ -244,6 +263,7 @@ class DailyProcessorTest {
     @Test
     void replayYieldsSameEffectKeys() {
         setUp(Method.SUM, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
         send(at("2026-12-01T10:00"), 20);
         send(at("2026-12-01T11:00"), 10);
         fire("2026-12-02T00:10");
@@ -260,6 +280,7 @@ class DailyProcessorTest {
 
         // 重放：积压期间定时器不触发，换日全部由消息推动；中途从存档（编码 → 解码）恢复
         setUp(Method.SUM, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
         send(at("2026-12-01T10:00"), 20);
         send(at("2026-12-01T11:00"), 10);
         send(at("2026-12-02T10:00"), 30);
@@ -273,12 +294,82 @@ class DailyProcessorTest {
     }
 
     @Test
+    void firstPartialDayNotJudgedBelow() {
+        setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
+        send(at("2026-12-01T10:00"), 20); // 规则生效的第一天只观测了一部分
+        fire("2026-12-02T00:10");
+        assertThat(effects.effectKeys()).isEmpty();
+        fire("2026-12-03T00:10"); // 12-02 完整观测且无数据
+        assertThat(effects.effectKeys()).containsExactly(opened(at("2026-12-03T00:00")));
+    }
+
+    @Test
+    void configChangeDayNotJudgedBelow() {
+        setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
+        send(at("2026-12-01T08:00"), 20);
+        useRule(new DailyParams("eday", Method.DEVICE_TOTAL, Direction.BELOW, 50), 2, true);
+        send(at("2026-12-01T10:00"), 30); // 改规则当天：累计重置、当天不判定低于
+        fire("2026-12-02T00:10");
+        assertThat(effects.effectKeys()).isEmpty();
+        send(at("2026-12-02T10:00"), 20);
+        fire("2026-12-03T00:10");
+        assertThat(effects.effectKeys()).containsExactly(opened(at("2026-12-03T00:00")));
+    }
+
+    @Test
+    void timerAppliesConfigChangeAndKeepsOpenAlarm() {
+        setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
+        send(at("2026-12-01T10:00"), 20);
+        fire("2026-12-02T00:10");
+        assertThat(effects.effectKeys()).containsExactly(opened(at("2026-12-02T00:00")));
+        // 12-02 期间改了规则且没有数据：定时器先看到新版本，自己应用配置变化（12-02 不判定），不丢状态
+        useRule(new DailyParams("eday", Method.DEVICE_TOTAL, Direction.BELOW, 50), 2, true);
+        fire("2026-12-03T00:10");
+        assertThat(state()).isNotNull();
+        assertThat(state().ruleVersion()).isEqualTo(2);
+        assertThat(state().open()).isTrue();
+        assertThat(slot.timers()).hasSize(1);
+        send(at("2026-12-03T10:00"), 70); // 完整的一天达标
+        fire("2026-12-04T00:10");
+        assertThat(effects.effectKeys()).containsExactly(opened(at("2026-12-02T00:00")),
+                recovered(at("2026-12-04T00:00")));
+    }
+
+    @Test
+    void timerDropsStateWhenRuleDisabled() {
+        setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
+        useRule(new DailyParams("eday", Method.DEVICE_TOTAL, Direction.BELOW, 50), 1, false);
+        fire("2026-12-01T00:10");
+        assertThat(state()).isNull();
+        assertThat(effects.effectKeys()).isEmpty();
+    }
+
+    @Test
+    void farFutureTsIgnored() {
+        setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
+        long now = at("2026-12-01T10:00");
+        send(now, 20);
+        send(now + 25 * 3_600_000L, now, 100); // 比接收时间超前 24 小时以上
+        Counter future = registry.find("conduit.rules.runtime.skipped").tag("reason", "FUTURE_TS").counter();
+        assertThat(future).isNotNull();
+        assertThat(future.count()).isEqualTo(1.0);
+        assertThat(state().day()).isEqualTo(java.time.LocalDate.parse("2026-12-01").toEpochDay());
+        assertThat(state().value()).isEqualTo(20);
+        send(now + 23 * 3_600_000L, now, 30); // 超前不到 24 小时照常（落在 12-02）
+        assertThat(effects.effectKeys()).containsExactly(opened(at("2026-12-02T00:00")));
+    }
+
+    @Test
     void stateEncodingRoundTrips() {
         DailyState s = new DailyState(TENANT, 3, 20_000, 12.5, true, 1_800_000_000_000L,
-                new long[]{1_799_999_990_000L, 1_800_000_000_000L}, true, 19_999);
+                new long[]{1_799_999_990_000L, 1_800_000_000_000L}, true, 19_999, true);
         DailyState d = DailyState.decode(s.encode());
         assertThat(d).isEqualTo(s);
-        DailyState empty = new DailyState(TENANT, 1, 20_000, 0, false, Long.MIN_VALUE, new long[0], false, 19_999);
+        DailyState empty = new DailyState(TENANT, 1, 20_000, 0, false, Long.MIN_VALUE, new long[0], false, 19_999, false);
         assertThat(DailyState.decode(empty.encode())).isEqualTo(empty);
     }
 }

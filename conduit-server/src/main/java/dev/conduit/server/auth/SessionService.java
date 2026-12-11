@@ -139,7 +139,8 @@ public class SessionService {
         }
         return new UserView(principal.username(), user == null ? null : user.getDisplayName(), principal.role(),
                 tenant == null ? null : tenant.getCode(), tenant == null ? null : tenant.getName(), mustChange,
-                principal.impersonating() ? principal.username() : null,permissions,tenantPermissions,enforced);
+                principal.impersonating() ? principal.username() : null,permissions,tenantPermissions,enforced,
+                user == null ? null : user.getEmail(), user == null || !Boolean.FALSE.equals(user.getAlarmEmailEnabled()));
     }
 
     /** refresh Cookie：HttpOnly、SameSite=Strict、仅发往 /api/v1/auth；Secure 由配置决定（生产应开启）。 */

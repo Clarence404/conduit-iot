@@ -70,4 +70,22 @@ class InvitationIT extends IntegrationTestBase {
                 .header(HttpHeaders.AUTHORIZATION, bearer(token))).andExpect(status().isNoContent());
         mvc.perform(get("/api/v1/invitations/accept").param("token", inviteToken)).andExpect(status().isNotFound());
     }
+
+    @Test
+    void acceptBackfillsEmail() throws Exception {
+        String admin = createUser(createTenant("iv-"), Roles.TENANT_ADMIN, false);
+        String token = login(admin, TEST_PASSWORD);
+        String username = unique("invite");
+        SENT.set(null);
+        mvc.perform(post("/api/v1/invitations").header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"New.Member@example.test\",\"username\":\"%s\",\"role\":\"TENANT_VIEWER\"}".formatted(username)))
+                .andExpect(status().isCreated());
+        String inviteToken = SENT.get().split("token=")[1];
+        mvc.perform(post("/api/v1/invitations/accept").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"token\":\"%s\",\"password\":\"Invite-pass-123\"}".formatted(inviteToken)))
+                .andExpect(status().isNoContent());
+        assertThat(jdbc.queryForMap("select email, alarm_email_enabled from app_user where username = ?", username))
+                .containsEntry("email", "New.Member@example.test").containsEntry("alarm_email_enabled", true);
+    }
 }

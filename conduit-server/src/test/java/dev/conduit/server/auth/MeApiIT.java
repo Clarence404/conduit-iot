@@ -131,4 +131,54 @@ class MeApiIT extends IntegrationTestBase {
             assertThat(jwt.parse(fresh, JwtService.TokenType.ACCESS).mustChangePassword()).isTrue();
         }
     }
+
+    @Test
+    void updateEmailAndOptOut() throws Exception {
+        String username = createUser(createTenant("me-"), Roles.TENANT_VIEWER, false);
+        String token = login(username, TEST_PASSWORD);
+        mvc.perform(get("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(jsonPath("$.email").isEmpty())
+                .andExpect(jsonPath("$.alarmEmailEnabled").value(true));
+
+        mvc.perform(put("/api/v1/me").header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"张工\",\"email\":\"  Zhang.Gong@Example.test \",\"alarmEmailEnabled\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("Zhang.Gong@Example.test"))
+                .andExpect(jsonPath("$.alarmEmailEnabled").value(false));
+        mvc.perform(get("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(jsonPath("$.email").value("Zhang.Gong@Example.test"))
+                .andExpect(jsonPath("$.alarmEmailEnabled").value(false));
+
+        // 不带 email / alarmEmailEnabled 字段时保持原值（旧界面只提交显示名称）
+        mvc.perform(put("/api/v1/me").header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"displayName\":\"张工\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("Zhang.Gong@Example.test"))
+                .andExpect(jsonPath("$.alarmEmailEnabled").value(false));
+
+        // email 为 null 清除；开关重新打开
+        mvc.perform(put("/api/v1/me").header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"张工\",\"email\":null,\"alarmEmailEnabled\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").isEmpty())
+                .andExpect(jsonPath("$.alarmEmailEnabled").value(true));
+        assertThat(jdbc.queryForMap("select email, alarm_email_enabled from app_user where username = ?", username))
+                .containsEntry("email", null).containsEntry("alarm_email_enabled", true);
+    }
+
+    @Test
+    void invalidEmail400() throws Exception {
+        String username = createUser(createTenant("me-"), Roles.TENANT_VIEWER, false);
+        String token = login(username, TEST_PASSWORD);
+        for (String bad : new String[]{"not-an-email", "a@b", "a b@example.test", "x".repeat(250) + "@example.test"}) {
+            mvc.perform(put("/api/v1/me").header(HttpHeaders.AUTHORIZATION, bearer(token))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"%s\"}".formatted(bad)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_EMAIL"));
+        }
+        assertThat(jdbc.queryForObject("select email from app_user where username = ?", String.class, username)).isNull();
+    }
 }

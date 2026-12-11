@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 
-/** 个人设置：修改自己的显示名称与密码。按令牌中的用户 id 操作（代入时即平台管理员本人）。 */
+/** 个人设置：修改自己的显示名称、告警邮箱与开关、密码。按令牌中的用户 id 操作（代入时即平台管理员本人）。 */
 @Service
 public class MeService {
 
@@ -35,16 +35,20 @@ public class MeService {
     }
 
     /**
-     * 修改自己的显示名称（去首尾空白，空白即清除）。
+     * 修改自己的资料：显示名称（去首尾空白，空白即清除）；请求带 email 时改邮箱（null 或空白清除）；
+     * 请求带 alarmEmailEnabled 时改「接收告警邮件」开关。代入期间改的是平台管理员本人的资料。
      *
      * @return 更新后的当前用户视图
-     * @throws ApiException 400：超过 64 个字符
+     * @throws ApiException 400：显示名称超过 64 个字符；400 {@code INVALID_EMAIL}：邮箱格式不对或超过 254 个字符
      */
     public UserView updateProfile(AuthPrincipal principal, UpdateMeRequest request) {
         String displayName = DisplayNamePolicy.normalize(request.displayName());
+        String email = request.emailPresent() ? EmailPolicy.normalize(request.email()) : null;
         users.update(null, new LambdaUpdateWrapper<AppUser>()
                 .eq(AppUser::getId, principal.userId())
                 .set(AppUser::getDisplayName, displayName)
+                .set(request.emailPresent(), AppUser::getEmail, email)
+                .set(request.alarmEmailEnabled() != null, AppUser::getAlarmEmailEnabled, request.alarmEmailEnabled())
                 .set(AppUser::getUpdatedAt, OffsetDateTime.now(clock)));
         return sessions.userView(principal);
     }

@@ -98,4 +98,50 @@ class DeviceCounterProcessorTest {
         feed(null, prop(1000, 300));
         assertThat(effects.effectKeys()).isEmpty();
     }
+
+    @Test
+    void dedupWindowIsTwoMinutesOfDataTime() {
+        assertThat(Counter.WINDOW_MS).isEqualTo(120_000L);
+    }
+
+    /** 每秒一条、窗口填满时的状态：增量编码后应远小于逐个 8 字节写出（旧格式 1）。 */
+    @Test
+    void encodingIsCompactForSteadyOneSecondReports() {
+        Counter c = null;
+        long t = 1_765_400_000_000L;
+        for (int i = 0; i < 600; i++) {
+            t += 1000 + (i % 7) * 9 - 27;
+            c = feed(c, prop(t, 30));
+        }
+        assertThat(c.recentTs().length).isBetween(110, 121);
+        byte[] bytes = processor.encode(c);
+        assertThat(bytes[0]).isEqualTo((byte) 2);
+        assertThat(bytes.length).isLessThan(c.recentTs().length * 3 + 64);
+        assertThat(processor.decode(bytes)).isEqualTo(c);
+    }
+
+    @Test
+    void encodeDecodeRoundTripWithOutOfOrderAndNegativeDeltas() {
+        Counter c = new Counter(7, 70, 60, 5_000, 2, 1, new long[]{-5, 0, 1, 4_000, 4_999, 5_000});
+        assertThat(Counter.decode(c.encode())).isEqualTo(c);
+        Counter empty = Counter.empty();
+        assertThat(Counter.decode(empty.encode())).isEqualTo(empty);
+    }
+
+    /** 已有存档是格式 1（逐个 long）：升级后必须仍能读出。 */
+    @Test
+    void decodesLegacyFormatOne() throws Exception {
+        var bos = new java.io.ByteArrayOutputStream();
+        try (var out = new java.io.DataOutputStream(bos)) {
+            out.writeByte(1);
+            for (long v : new long[]{3, 30, 25, 9_000, 1, 0}) {
+                out.writeLong(v);
+            }
+            out.writeInt(2);
+            out.writeLong(8_000);
+            out.writeLong(9_000);
+        }
+        assertThat(Counter.decode(bos.toByteArray()))
+                .isEqualTo(new Counter(3, 30, 25, 9_000, 1, 0, new long[]{8_000, 9_000}));
+    }
 }

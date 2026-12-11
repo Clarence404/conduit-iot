@@ -492,7 +492,7 @@
 - 界面「系统管理 → 规则运行时」（`/platform/rules-runtime`）：布局卡（epoch、S、无切换 / 进行中 / 已封口与旧流最早删除时间）与「扩容」（确认框写明实例上限变化与切换期间规则延迟约 30～60 秒；切换中隐藏）、流表格（每页 20 条，积压显示秒与比例，≥ 50 % 警示色）、实例表格、设备自检查询；可见时每 5 秒轮询。
 
 *内置处理器*
-- `builtin.device-counter`（总是注册）：按设备累计消息条数、按（设备，ts）去重的属性条数、最大 ts、上下线次数与未去重原始条数；**计数只存在存档里**，查询按槽读存档解码，最多落后一个存档间隔。去重窗口为数据时间 10 分钟（最多 4096 个 ts），晚到 10 分钟以上的重复会再计一次。
+- `builtin.device-counter`（总是注册）：按设备累计消息条数、按（设备，ts）去重的属性条数、最大 ts、上下线次数与未去重原始条数；**计数只存在存档里**，查询按槽读存档解码，最多落后一个存档间隔。去重窗口为数据时间 2 分钟（最多 4096 个 ts；2026-12-11 由 10 分钟改小，状态改为变长差值编码，存档写入量约降为 1/14），晚到 2 分钟以上的重复会再计一次。
 - `builtin.effect-probe`（`conduit.rules.runtime.probe-effects=true` 才注册，缺省关）：每台设备每 100 条去重属性消息写一行 `rule_runtime_probe_effect`（确定性键），只给 e2e 验收副作用去重用。
 
 *配置* `conduit.rules.runtime.*`：`enabled` true、`poll` 2s、`heartbeat` 5s、`member-ttl` 15s、`lease` 30s、`batch` 2000、`checkpoint-interval` 5s、`checkpoint-messages` 50000、`probe-effects` false；数值非正或不满足 `heartbeat < member-ttl < lease` 启动失败。

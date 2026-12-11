@@ -111,6 +111,14 @@ watch(
   },
 )
 
+// BOOL / ENUM 属性只允许等于 / 不等于：切换属性或加载物模型后若当前比较符不合法，重置为等于
+watch(
+  () => [selectedMeta.value?.dataType, form.threshold.op] as const,
+  ([type, op]) => {
+    if ((type === 'BOOL' || type === 'ENUM') && op !== 'EQ' && op !== 'NE') form.threshold.op = 'EQ'
+  },
+)
+
 /** 把规则的参数回填到表单 */
 function fillParams(r: RuleView) {
   const p = r.params as unknown as Record<string, unknown>
@@ -142,15 +150,21 @@ async function loadLookups() {
   await loadProperties()
 }
 
+/** 物模型请求序号：产品快速切换时丢弃先发后到的旧响应 */
+let propertySeq = 0
+
 /** 取所选产品的物模型属性 */
 async function loadProperties() {
+  const seq = ++propertySeq
   if (!form.productKey) {
     properties.value = []
     return
   }
   try {
-    properties.value = await thingModelApi.list(form.productKey)
+    const list = await thingModelApi.list(form.productKey)
+    if (seq === propertySeq) properties.value = list
   } catch (e) {
+    if (seq !== propertySeq) return
     properties.value = []
     error.value = problemMessage(e)
   }

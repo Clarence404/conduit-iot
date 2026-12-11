@@ -6,7 +6,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { userApi } from '@/api/users'
 import { problemMessage } from '@/api/errors'
-import type { TenantRole, TenantUserView } from '@/api/types'
+import type { TenantRole, TenantUserView, UpdateUserRequest } from '@/api/types'
 import { emailProblem, passwordProblem, usernameProblem } from '@/utils/accountRules'
 
 const visible = defineModel<boolean>({ required: true })
@@ -53,8 +53,12 @@ async function submit() {
   saving.value = true
   const displayName = form.displayName.trim() || null
   try {
+    // 邮箱只在与打开时不同才提交（清空为 null），避免陈旧列表覆盖他人刚改的邮箱
+    const email = form.email.trim()
+    const patch: UpdateUserRequest = { displayName, role: form.role }
+    if (props.user && email !== (props.user.email ?? '')) patch.email = email || null
     const saved = props.user
-      ? await userApi.update(props.user.username, { displayName, role: form.role, email: form.email.trim() || null })
+      ? await userApi.update(props.user.username, patch)
       : await userApi.create({ username: form.username.trim(), displayName, role: form.role, password: form.password })
     visible.value = false
     emit('saved', saved)

@@ -76,7 +76,7 @@ describe('UserFormDialog', () => {
     vm.form.role = 'TENANT_ADMIN'
     await vm.submit()
 
-    expect(userApi.update).toHaveBeenCalledWith('east-viewer', { displayName: null, role: 'TENANT_ADMIN', email: null })
+    expect(userApi.update).toHaveBeenCalledWith('east-viewer', { displayName: null, role: 'TENANT_ADMIN' })
     wrapper.unmount()
   })
 
@@ -93,6 +93,19 @@ describe('UserFormDialog', () => {
     vm.form.email = ' zhang@example.com '
     await vm.submit()
     expect(userApi.update).toHaveBeenCalledWith('east-viewer', expect.objectContaining({ email: 'zhang@example.com' }))
+    wrapper.unmount()
+  })
+
+  it('omits the email key when only the display name changed and sends null when it is cleared', async () => {
+    vi.mocked(userApi.update).mockResolvedValue(viewer)
+    const { wrapper, vm } = mountDialog({ ...viewer, email: 'old@example.com' })
+    vm.form.displayName = '新名称'
+    await vm.submit()
+    expect(vi.mocked(userApi.update).mock.calls[0][1]).not.toHaveProperty('email')
+
+    vm.form.email = ' '
+    await vm.submit()
+    expect(vi.mocked(userApi.update).mock.calls[1][1]).toHaveProperty('email', null)
     wrapper.unmount()
   })
 

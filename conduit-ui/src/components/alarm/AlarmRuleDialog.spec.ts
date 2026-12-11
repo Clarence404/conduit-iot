@@ -95,6 +95,26 @@ describe('AlarmRuleDialog', () => {
     expect(vm.opOptions.map((o) => o.value)).toEqual(['EQ', 'NE'])
   })
 
+  it('resets the comparator to EQ when switching from GT to a BOOL property', async () => {
+    const { vm } = await mountDialog()
+    vm.form.name = 'r'
+    vm.form.threshold.property = 'oilTemp'
+    vm.form.threshold.op = 'GT'
+    await settle()
+    vm.form.threshold.property = 'alarmFlag'
+    await settle()
+    expect(vm.form.threshold.op).toBe('EQ')
+    vm.form.threshold.value = 'true'
+    await vm.submit()
+    expect(vi.mocked(createAlarmRule).mock.calls[0][0].params).toMatchObject({ op: 'EQ', value: true })
+  })
+
+  it('fixes a stored comparator that is invalid for the property type when editing', async () => {
+    const { vm } = await mountDialog(rule({ params: { property: 'alarmFlag', op: 'GT', value: true, durationMinutes: 0, recoverMinutes: 0 } }))
+    await settle()
+    expect(vm.form.threshold.op).toBe('EQ')
+  })
+
   it('flags more than 10 extra emails and malformed addresses inline and does not submit', async () => {
     const { vm } = await mountDialog()
     vm.form.name = '规则'

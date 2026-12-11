@@ -5,8 +5,10 @@ import com.hivemq.client.mqtt.MqttClient;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5BlockingClient;
 import com.hivemq.client.mqtt.mqtt5.exceptions.Mqtt5ConnAckException;
 import com.hivemq.client.mqtt.mqtt5.message.connect.connack.Mqtt5ConnAckReasonCode;
+import dev.conduit.common.bus.BusSlots;
 import dev.conduit.simulator.ConduitApiClient;
 import dev.conduit.simulator.DeviceCredentials;
+import dev.conduit.simulator.PayloadFormat;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,7 +49,8 @@ import static org.awaitility.Awaitility.await;
  * 另有场景 0：设备凭据连只供 transport 使用的内部监听器必须被拒（验证 EMQX 回调确实带上 X-Conduit-Listener）。
  * V0.5-A 起环境有 2 个 server（都开规则运行时与副作用探针），另有三个规则运行时场景：场景 14 负载下强杀持有流较多的 server、
  * 场景 15 负载下把流条数 S 从 16 扩到 32、场景 16 从旧单流升级；三者另断言自检计数与入库守恒、探针副作用无重复无遗漏、
- * 最终全部流都有持有者。场景 16 会删除布局与全部上行流、清空规则运行时表，必须排在最后（Order 15）。
+ * 最终全部流都有持有者。V0.5-B 另有场景 17：阈值告警（N = 0）在强杀持有设备所在流的 server 前后恰好一次（开启与恢复各一次）。
+ * 场景 16 会删除布局与全部上行流、清空规则运行时表，必须排在最后（Order 16）。
  * 每个场景断言：InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 conduit-server 在全部上行流上没有待确认消息；
  * 最后等到全部身份都有运行中的实例持有、各实例持有数相差不超过 1。结束时删除所建产品与设备。
  * 每个场景开始前把 server 与 3 个 transport 恢复运行并等分配收敛，所以场景之间互不依赖（K 除外，见场景 9）。
@@ -789,6 +792,212 @@ class ReliabilityE2EIT {
         });
     }
 
+    // ------------------------------------------------------------------ V0.5-B 告警场景
+
+    /** 场景 17 的告警轮次：每轮先发越限值、再发正常值。 */
+    static final int ALARM_EPISODES = 6;
+    /** 每轮越限与正常各发的条数。 */
+    static final int ALARM_MESSAGES_PER_PHASE = 4;
+    static final double ALARM_OVER = 95.0;
+    static final double ALARM_NORMAL = 50.0;
+    /** 新规则进入各实例规则缓存的等待：缓存每 5 秒（缺省 rule-poll）轮询一次，取两个周期加余量。 */
+    static final Duration RULE_CACHE_WAIT = Duration.ofSeconds(12);
+
+    /**
+     * 场景 17（V0.5-B spec 10）：告警在换主时恰好一次。建「temp > 90，N = 0、M = 0」的阈值规则，一台设备逐轮交替上报
+     * 越限值与正常值（每轮 4 + 4 条，间隔 500 毫秒，ts 严格递增），N = 0 时每轮的第一条越限值即开、第一条正常值即恢复。
+     * 第 2 轮第一条越限值得到 PUBACK 后立即强杀持有该设备所在流的 server（开启跨越换主），第 4 轮第一条正常值之后再强杀
+     * 当时的持有者（恢复跨越换主）；幸存者在租约（30 秒）过期后从存档重放，被杀的 server 随后重启。断言：
+     * 每轮恰好一条告警，开启时刻 = 该轮第一条越限值的 ts、恢复时刻 = 第一条正常值的 ts；每条告警恰好一条 OPENED、
+     * 一条 RECOVERED 时间线与开启、恢复通知行各一条；该（规则，设备）的 alarm_effect_key 恰为这 12 个键；
+     * 再等一个存档周期后复查，没有迟到的重复。
+     */
+    @Test
+    @Order(15)
+    void alarmExactlyOnceAcrossServerKill() throws Exception {
+        awaitRuntimeSettled(E2eEnvironment.SERVERS);
+        try (ConduitApiClient api = env.api()) {
+            String productKey = api.findOrCreateProduct("e2e 场景 17 温控器 "
+                    + Long.toString(System.currentTimeMillis() % 1_000_000, 36), "standard-json");
+            Long ruleId = null;
+            E2eDevice device = null;
+            try {
+                api.createProperty(productKey, "{\"identifier\":\"temp\",\"name\":\"温度\",\"dataType\":\"DOUBLE\","
+                        + "\"unit\":\"℃\",\"decimals\":1}");
+                ruleId = api.createAlarmRule(("{\"name\":\"e2e 场景17 温度越限\",\"type\":\"THRESHOLD\","
+                        + "\"severity\":\"CRITICAL\",\"productKey\":\"%s\",\"params\":{\"property\":\"temp\","
+                        + "\"op\":\"GT\",\"value\":90,\"durationMinutes\":0,\"recoverMinutes\":0}}")
+                        .formatted(productKey));
+                DeviceCredentials creds = api.createDevice(productKey, "e2e 场景17 温控器01");
+                device = new E2eDevice(env.mqttHost(), env.mqttPort(), creds);
+                AlarmSender sender = new AlarmSender(device);
+                int stream = BusSlots.streamOf(BusSlots.slotOf(creds.deviceKey()),
+                        env.platformApi().status().path("layout").path("streams").asInt());
+                Thread.sleep(RULE_CACHE_WAIT.toMillis());
+
+                // 基线与第 1 轮：确认规则已生效（第 1 轮的告警出现并恢复）
+                sender.send(ALARM_NORMAL, 2);
+                sender.episode();
+                awaitAlarms(ruleId, 1, Duration.ofSeconds(60));
+
+                // 第 2 轮：第一条越限值之后强杀持有者，开启跨越换主
+                int victim = holderOf(stream);
+                sender.send(ALARM_OVER, 1);
+                log.info("Scenario 17: killing server-{} (holder of stream {}) right after the first over-limit "
+                        + "value of episode 2", victim, stream);
+                env.killServer(victim);
+                sender.send(ALARM_OVER, ALARM_MESSAGES_PER_PHASE - 1);
+                sender.send(ALARM_NORMAL, ALARM_MESSAGES_PER_PHASE);
+                sender.episode();
+                awaitRuntimeSettled(1);
+                env.startServer();
+                awaitRuntimeSettled(E2eEnvironment.SERVERS);
+
+                // 第 4 轮：第一条正常值之后强杀当时的持有者，恢复跨越换主
+                victim = holderOf(stream);
+                sender.send(ALARM_OVER, ALARM_MESSAGES_PER_PHASE);
+                sender.send(ALARM_NORMAL, 1);
+                log.info("Scenario 17: killing server-{} (holder of stream {}) right after the first normal value "
+                        + "of episode 4", victim, stream);
+                env.killServer(victim);
+                sender.send(ALARM_NORMAL, ALARM_MESSAGES_PER_PHASE - 1);
+                sender.episode();
+                awaitRuntimeSettled(1);
+                env.startServer();
+                awaitRuntimeSettled(E2eEnvironment.SERVERS);
+
+                // 第 6 轮：重启之后照常
+                sender.episode();
+                assertThat(sender.opens()).hasSize(ALARM_EPISODES);
+
+                awaitAlarms(ruleId, ALARM_EPISODES, RUNTIME_TIMEOUT);
+                assertAlarmsExactlyOnce(ruleId, creds.deviceKey(), sender);
+                // 再等两个存档周期（5 秒）：换主重放不会在之后补出重复
+                Thread.sleep(10_000);
+                assertAlarmsExactlyOnce(ruleId, creds.deviceKey(), sender);
+                log.info("Scenario 17: {} alarms opened and recovered exactly once across two server kills",
+                        ALARM_EPISODES);
+            } finally {
+                if (device != null) {
+                    device.close();
+                }
+                if (ruleId != null) {
+                    try {
+                        api.deleteAlarmRule(ruleId);
+                    } catch (RuntimeException e) {
+                        log.warn("Failed to delete e2e alarm rule {}", ruleId, e);
+                    }
+                }
+                cleanUp(api, productKey);
+            }
+        }
+    }
+
+    /**
+     * 场景 17 的设备：按 500 毫秒间隔逐条上报 temp（ts 严格递增），每条等到 PUBACK；记下每轮第一条越限值与第一条正常值的 ts。
+     */
+    private static final class AlarmSender {
+        private final E2eDevice device;
+        private final String topic;
+        private final List<Long> opens = new ArrayList<>();
+        private final List<Long> recoveries = new ArrayList<>();
+        private long lastTs;
+        private int seq;
+        private boolean over;
+
+        AlarmSender(E2eDevice device) {
+            this.device = device;
+            this.topic = "conduit/%s/%s/up/property".formatted(device.productKey(), device.deviceKey());
+        }
+
+        /** 发一整轮：越限值与正常值各 ALARM_MESSAGES_PER_PHASE（4）条。 */
+        void episode() throws InterruptedException {
+            send(ALARM_OVER, ALARM_MESSAGES_PER_PHASE);
+            send(ALARM_NORMAL, ALARM_MESSAGES_PER_PHASE);
+        }
+
+        /** 连发 n 条取值为 value 的上报；从正常转为越限（或反之）的那一条记为开启（恢复）时刻。 */
+        void send(double value, int n) throws InterruptedException {
+            for (int i = 0; i < n; i++) {
+                long ts = Math.max(System.currentTimeMillis(), lastTs + 1);
+                lastTs = ts;
+                boolean isOver = value > 90;
+                if (isOver && !over) {
+                    opens.add(ts);
+                } else if (!isOver && over) {
+                    recoveries.add(ts);
+                }
+                over = isOver;
+                seq++;
+                device.publishUntilAcked(topic, PayloadFormat.STANDARD.encode(device.deviceKey() + "-" + seq, ts,
+                        Map.of("temp", value)), () -> false);
+                Thread.sleep(INTERVAL.toMillis());
+            }
+        }
+
+        List<Long> opens() {
+            return opens;
+        }
+
+        List<Long> recoveries() {
+            return recoveries;
+        }
+    }
+
+    /** 当前持有第 stream 条流（当前 epoch）的 server 下标。 */
+    private int holderOf(int stream) {
+        JsonNode status = env.platformApi().status();
+        long epoch = status.path("layout").path("epoch").asLong();
+        for (JsonNode s : status.path("streams")) {
+            if (s.path("epoch").asLong() == epoch && s.path("index").asInt() == stream) {
+                int index = E2eEnvironment.serverIndexOf(s.path("owner").asText(""));
+                assertThat(index).as("server holding stream %d: %s", stream, s).isNotNegative();
+                return index;
+            }
+        }
+        throw new AssertionError("stream " + stream + " of epoch " + epoch + " not in the status: " + status);
+    }
+
+    /** 等到该规则恰有 count 条告警且全部已恢复。 */
+    private void awaitAlarms(long ruleId, int count, Duration timeout) {
+        await().atMost(timeout).pollInterval(Duration.ofSeconds(2)).untilAsserted(() -> assertThat(env.psql(
+                "select count(*) || '|' || count(*) filter (where status = 'RECOVERED') from alarm where rule_id = "
+                        + ruleId)).as("alarms of rule %d (total|recovered)", ruleId)
+                .containsExactly(count + "|" + count));
+    }
+
+    /**
+     * 恰好一次：告警按开启时刻排序后与设备记下的每轮开启 / 恢复 ts 一一对应；每条告警的 OPENED / RECOVERED 时间线与
+     * OPENED / RECOVERED 通知行各恰好一条；该（规则，设备）的副作用键恰为每轮的 OPENED 与 RECOVERED 键（没有 NOTE，
+     * 即没有「重复开启」）。
+     */
+    private void assertAlarmsExactlyOnce(long ruleId, String deviceKey, AlarmSender sender) throws Exception {
+        List<String> expectedAlarms = new ArrayList<>();
+        Set<String> expectedKeys = new TreeSet<>();
+        for (int i = 0; i < ALARM_EPISODES; i++) {
+            long open = sender.opens().get(i);
+            long recover = sender.recoveries().get(i);
+            expectedAlarms.add(open + "|" + recover + "|RECOVERED|1|1|1|1");
+            expectedKeys.add("alarm:" + ruleId + ":" + deviceKey + ":OPENED:" + open);
+            expectedKeys.add("alarm:" + ruleId + ":" + deviceKey + ":RECOVERED:" + recover);
+        }
+        List<String> alarms = env.psql("""
+                select (extract(epoch from a.opened_at) * 1000)::bigint || '|'
+                       || (extract(epoch from a.recovered_at) * 1000)::bigint || '|' || a.status || '|'
+                       || (select count(*) from alarm_event e where e.alarm_id = a.id and e.kind = 'OPENED') || '|'
+                       || (select count(*) from alarm_event e where e.alarm_id = a.id and e.kind = 'RECOVERED') || '|'
+                       || (select count(*) from alarm_notification n where n.alarm_id = a.id and n.event = 'OPENED') || '|'
+                       || (select count(*) from alarm_notification n where n.alarm_id = a.id and n.event = 'RECOVERED')
+                from alarm a where a.rule_id = %d order by a.opened_at
+                """.formatted(ruleId));
+        assertThat(alarms).as("alarms of rule %d: opened|recovered|status|OPENED events|RECOVERED events|"
+                + "OPENED notifications|RECOVERED notifications", ruleId).containsExactlyElementsOf(expectedAlarms);
+        List<String> keys = env.psql("select effect_key from alarm_effect_key where effect_key like 'alarm:"
+                + ruleId + ":%' order by effect_key");
+        assertThat(keys).as("effect keys of rule %d", ruleId).doesNotHaveDuplicates()
+                .containsExactlyInAnyOrderElementsOf(expectedKeys);
+    }
+
     /**
      * 场景 16：从旧单流升级（spec 第 9 节）。停掉全部进程、删除布局键与全部上行流、清空运行时表，模拟升级前的环境；
      * server-0 以「旧版」方式启动（关闭布局服务与规则运行时，只读旧单流），transport 无布局时写旧单流；
@@ -806,7 +1015,7 @@ class ReliabilityE2EIT {
      */
     @Test
     // 必须是最后一个场景：会删除布局键与全部上行流、清空规则运行时表（resetBusToLegacy）
-    @Order(15)
+    @Order(16)
     void upgradeFromLegacyStream() throws Exception {
         env.killServers();
         env.killTransports();

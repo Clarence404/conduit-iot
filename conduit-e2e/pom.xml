@@ -20,6 +20,12 @@
       <artifactId>conduit-simulator</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- 只用 BusSlots 算设备所在的流（告警场景要强杀持有该流的 server） -->
+    <dependency>
+      <groupId>dev.conduit</groupId>
+      <artifactId>conduit-common</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>

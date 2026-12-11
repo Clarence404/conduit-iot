@@ -56,14 +56,22 @@ public final class SimulationPlanner {
                     config.intermittentDevicesPerProduct());
             Set<String> rejecting = rejectingKeys(product.productName(), product.devices());
             Set<String> failingInstall = failingInstallKeys(product.productName(), product.devices());
+            Set<String> overheating = overheatingKeys(product.productName(), product.devices());
             for (DeviceCredentials credentials : product.devices()) {
                 DeviceOverrides overrides = new DeviceOverrides(pacMax(product.properties()));
+                if (overheating.contains(credentials.deviceKey())) {
+                    overrides.setOverheating(credentials.deviceKey());
+                }
                 ReadingSource base = new ThingModelReadingSource(product.properties(), credentials.deviceKey(), zone);
                 devices.add(new SimulatedDevice(credentials, product.format(),
                         overrides.wrap(base, product.productName()), product.productName(), overrides,
                         intermittent.contains(credentials.deviceKey()),
                         rejecting.contains(credentials.deviceKey()),
                         failingInstall.contains(credentials.deviceKey())));
+            }
+            if (!overheating.isEmpty()) {
+                log.info("Overheating (oilTemp 92-95 for 4 of every 10 min) devices of product '{}': {}",
+                        product.productName(), overheating);
             }
             if (!intermittent.isEmpty()) {
                 log.info("Intermittent (8 min online / 2 min offline) devices of product '{}': {}",
@@ -86,6 +94,21 @@ public final class SimulationPlanner {
         }
         List<String> keys = devices.stream().map(DeviceCredentials::deviceKey).sorted().toList();
         return new java.util.LinkedHashSet<>(keys.subList(Math.max(0, keys.size() - count), keys.size()));
+    }
+
+    /** 演示「绕组温度 > 90 ℃ 持续 3 分钟」告警规则（V23）的产品。 */
+    static final String OVERHEATING_PRODUCT = "变压器温控器";
+
+    /**
+     * 挑选「周期越限」设备：产品为「变压器温控器」时取设备 Key 排序第一台（最后一台是间歇在线设备，互不重叠），其他产品为空。
+     * 正常工况绕组温度不超过约 65 ℃，没有这台设备时演示规则永远不会触发。
+     */
+    static Set<String> overheatingKeys(String productName, List<DeviceCredentials> devices) {
+        if (!OVERHEATING_PRODUCT.equals(productName)) {
+            return Set.of();
+        }
+        return devices.stream().map(DeviceCredentials::deviceKey).min(String::compareTo)
+                .map(Set::of).orElse(Set.of());
     }
 
     /** 演示「设备拒绝」在线轮换的产品。 */

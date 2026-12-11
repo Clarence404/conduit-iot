@@ -58,6 +58,8 @@ class AlarmRuleCacheIT extends IntegrationTestBase {
                 assertThat(cache.applicable(tenant, d.productKey(), scope, RuleType.THRESHOLD)).extracting(AlarmRule::id)
                         .containsExactly(rule));
         assertThat(cache.get(tenant, rule)).map(AlarmRule::version).contains(1L);
+        // 不带租户的全局索引（处理器的 configVersion 只拿到规则 id）
+        assertThat(cache.byId(rule)).map(AlarmRule::version).contains(1L);
 
         jdbc.update("update alarm_rule set name = '油温过高', version = version + 1, updated_at = now() where id = ?", rule);
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
@@ -79,6 +81,7 @@ class AlarmRuleCacheIT extends IntegrationTestBase {
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(cache.get(tenant, rule)).isPresent());
         jdbc.update("delete from alarm_rule where id = ?", rule);
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(cache.get(tenant, rule)).isEqualTo(Optional.empty()));
+        assertThat(cache.byId(rule)).isEmpty();
     }
 
     @Test

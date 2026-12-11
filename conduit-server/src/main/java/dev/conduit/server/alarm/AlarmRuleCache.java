@@ -50,6 +50,8 @@ public class AlarmRuleCache implements SmartLifecycle {
     private final ThingModelCache thingModels;
     private final AlarmProperties props;
     private volatile Map<Long, TenantRules> tenants = Map.of();
+    /** 全部租户的规则按 id 索引（规则 id 全局唯一），供只拿到实例键的 {@code configVersion} 使用；与 tenants 同时替换。 */
+    private volatile Map<Long, AlarmRule> allById = Map.of();
     private volatile boolean loaded;
     private ScheduledExecutorService timer;
 
@@ -107,6 +109,17 @@ public class AlarmRuleCache implements SmartLifecycle {
         return t == null ? Optional.empty() : Optional.ofNullable(t.byId().get(ruleId));
     }
 
+    /**
+     * 不带租户按规则 id 取规则（规则 id 全局唯一），包括已停用的；不存在返回 empty。
+     * 供处理器的 {@code configVersion(instanceKey)} 使用：该回调只有实例键、没有事件的租户。
+     *
+     * @throws DataAccessResourceFailureException 缓存尚未成功加载过
+     */
+    public Optional<AlarmRule> byId(long ruleId) {
+        requireLoaded();
+        return Optional.ofNullable(allById.get(ruleId));
+    }
+
     private void requireLoaded() {
         if (!loaded) {
             throw new DataAccessResourceFailureException("告警规则缓存尚未加载");
@@ -142,6 +155,9 @@ public class AlarmRuleCache implements SmartLifecycle {
                 log.warn("Alarm rule reload failed: tenant={} {}", stamp.tenantId(), e.toString());
             }
         }
+        Map<Long, AlarmRule> index = new HashMap<>();
+        next.values().forEach(t -> index.putAll(t.byId()));
+        allById = Map.copyOf(index);
         tenants = Map.copyOf(next);
         if (failure != null) {
             throw failure;

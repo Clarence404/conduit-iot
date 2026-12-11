@@ -49,9 +49,14 @@ public class AlarmRuleCache implements SmartLifecycle {
     private final ProductMapper products;
     private final ThingModelCache thingModels;
     private final AlarmProperties props;
-    private volatile Map<Long, TenantRules> tenants = Map.of();
-    /** 全部租户的规则按 id 索引（规则 id 全局唯一），供只拿到实例键的 {@code configVersion} 使用；与 tenants 同时替换。 */
-    private volatile Map<Long, AlarmRule> allById = Map.of();
+    /**
+     * 一次发布的完整快照：按租户的索引，加全部租户的规则按 id 索引（规则 id 全局唯一，供只拿到实例键的
+     * {@code configVersion} 使用）。两者放进同一个不可变对象、由单个 volatile 引用发布，读者不会看到新旧混合。
+     */
+    private record Snapshot(Map<Long, TenantRules> tenants, Map<Long, AlarmRule> allById) {
+    }
+
+    private volatile Snapshot snapshot = new Snapshot(Map.of(), Map.of());
     private volatile boolean loaded;
     private ScheduledExecutorService timer;
 
@@ -72,7 +77,7 @@ public class AlarmRuleCache implements SmartLifecycle {
      */
     public List<AlarmRule> applicable(long tenantId, String productKey, DeviceScope scope, RuleType type) {
         requireLoaded();
-        TenantRules t = tenants.get(tenantId);
+        TenantRules t = snapshot.tenants().get(tenantId);
         if (t == null) {
             return List.of();
         }
@@ -105,7 +110,7 @@ public class AlarmRuleCache implements SmartLifecycle {
      */
     public Optional<AlarmRule> get(long tenantId, long ruleId) {
         requireLoaded();
-        TenantRules t = tenants.get(tenantId);
+        TenantRules t = snapshot.tenants().get(tenantId);
         return t == null ? Optional.empty() : Optional.ofNullable(t.byId().get(ruleId));
     }
 
@@ -117,7 +122,7 @@ public class AlarmRuleCache implements SmartLifecycle {
      */
     public Optional<AlarmRule> byId(long ruleId) {
         requireLoaded();
-        return Optional.ofNullable(allById.get(ruleId));
+        return Optional.ofNullable(snapshot.allById().get(ruleId));
     }
 
     private void requireLoaded() {
@@ -132,7 +137,7 @@ public class AlarmRuleCache implements SmartLifecycle {
      */
     public synchronized void refreshNow() {
         List<TenantStamp> current = TenantContext.callAsSystemQuietly(PURPOSE, stamps::stamps);
-        Map<Long, TenantRules> before = tenants;
+        Map<Long, TenantRules> before = snapshot.tenants();
         Map<Long, TenantRules> next = new HashMap<>();
         RuntimeException failure = null;
         int reloaded = 0;
@@ -157,8 +162,7 @@ public class AlarmRuleCache implements SmartLifecycle {
         }
         Map<Long, AlarmRule> index = new HashMap<>();
         next.values().forEach(t -> index.putAll(t.byId()));
-        allById = Map.copyOf(index);
-        tenants = Map.copyOf(next);
+        snapshot = new Snapshot(Map.copyOf(next), Map.copyOf(index));
         if (failure != null) {
             throw failure;
         }

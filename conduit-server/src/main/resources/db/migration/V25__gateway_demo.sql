@@ -12,8 +12,8 @@ where t.code = 'huadong-power'
 on conflict (product_key) do nothing;
 
 -- 2. 两台网关 demo-gw-01 / demo-gw-02，站点按 V7 规则取演示站点 demo-site-1 / demo-site-2（不存在时取默认站点），不挂资产；
---    并在同一条语句里把「三相电表（华东）」（按 V4 的产品 Key 识别）按设备 Key 排序的第 1～10 台绑到 demo-gw-01、
---    第 11～20 台绑到 demo-gw-02，其余电表照常直连。
+--    并在同一条语句里把「三相电表（华东）」（按 V4 的产品 Key 识别）按设备 Key 排序的第 1～8 台绑到 demo-gw-01、
+--    第 9～16 台绑到 demo-gw-02，其余电表（V4 的 20 台中最后 4 台）照常直连（spec 10：保留直连电表作对照）。
 --    只有本次新插入的网关才绑定（网关已存在时 CTE 不返回行，重复执行什么也不改）；只绑当前未绑定的电表，已有人工绑定的不覆盖、
 --    也不顺延到下一台；已退役的电表不参与排序。
 with source(device_key, name, ordinal) as (
@@ -44,6 +44,6 @@ update device d
 set gateway_device_id = g.id, updated_at = now()
 from meter m
 join gateway g on g.tenant_id = m.tenant_id
-              and g.device_key = case when m.rn <= 10 then 'demo-gw-01' when m.rn <= 20 then 'demo-gw-02' end
+              and g.device_key = case when m.rn <= 8 then 'demo-gw-01' when m.rn <= 16 then 'demo-gw-02' end
 where d.id = m.id
   and m.gateway_device_id is null;

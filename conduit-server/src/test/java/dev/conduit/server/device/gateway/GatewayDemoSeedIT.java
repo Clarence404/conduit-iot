@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * V25 网关演示数据（V0.4-D spec 10）：华东电力有网关产品「配电房网关」（GATEWAY、无属性）与两台网关，
- * 「三相电表（华东）」按设备 Key 排序前 10 台绑 demo-gw-01、后 10 台绑 demo-gw-02；重复执行不重复插入、不改绑定；
+ * 「三相电表（华东）」按设备 Key 排序第 1～8 台绑 demo-gw-01、第 9～16 台绑 demo-gw-02、最后 4 台保持直连；重复执行不重复插入、不改绑定；
  * 已有人工绑定的电表不被覆盖，也不顺延占用下一台。
  */
 class GatewayDemoSeedIT extends IntegrationTestBase {
@@ -23,7 +23,7 @@ class GatewayDemoSeedIT extends IntegrationTestBase {
     private static final List<String> GATEWAYS = List.of("demo-gw-01", "demo-gw-02");
 
     @Test
-    void huadongHasGatewayProductTwoGatewaysAndTwentyBoundMeters() {
+    void huadongHasGatewayProductTwoGatewaysAndSixteenBoundMeters() {
         Map<String, Object> product = jdbc.queryForMap("""
                 select p.* from product p join tenant t on t.id = p.tenant_id
                 where t.code = 'huadong-power' and p.name = '配电房网关'
@@ -45,8 +45,13 @@ class GatewayDemoSeedIT extends IntegrationTestBase {
 
         List<String> meters = meterKeys();
         assertThat(meters).hasSize(20);
-        assertThat(childrenOf("demo-gw-01")).containsExactlyElementsOf(meters.subList(0, 10));
-        assertThat(childrenOf("demo-gw-02")).containsExactlyElementsOf(meters.subList(10, 20));
+        assertThat(childrenOf("demo-gw-01")).containsExactlyElementsOf(meters.subList(0, 8));
+        assertThat(childrenOf("demo-gw-02")).containsExactlyElementsOf(meters.subList(8, 16));
+        // spec 10：最后 4 台电表保持直连作对照
+        for (String direct : meters.subList(16, 20)) {
+            assertThat(jdbc.queryForObject("select gateway_device_id from device where device_key = ?", Long.class,
+                    direct)).isNull();
+        }
     }
 
     @Test
@@ -85,16 +90,16 @@ class GatewayDemoSeedIT extends IntegrationTestBase {
             jdbc.execute(seedSql());
 
             assertThat(childrenOf(manualGateway)).containsExactly(manualMeter);
-            List<String> expectedFirst = new java.util.ArrayList<>(meters.subList(0, 10));
+            List<String> expectedFirst = new java.util.ArrayList<>(meters.subList(0, 8));
             expectedFirst.remove(manualMeter);
             assertThat(childrenOf("demo-gw-01")).containsExactlyElementsOf(expectedFirst);
-            assertThat(childrenOf("demo-gw-02")).containsExactlyElementsOf(meters.subList(10, 20));
+            assertThat(childrenOf("demo-gw-02")).containsExactlyElementsOf(meters.subList(8, 16));
         } finally {
             // 恢复种子状态：删人工网关与重放出的网关，再重放一次
             jdbc.update("delete from device where device_key in (?, 'demo-gw-01', 'demo-gw-02')", manualGateway);
             jdbc.execute(seedSql());
         }
-        assertThat(childrenOf("demo-gw-01")).containsExactlyElementsOf(meters.subList(0, 10));
+        assertThat(childrenOf("demo-gw-01")).containsExactlyElementsOf(meters.subList(0, 8));
     }
 
     /** 「三相电表（华东）」未退役设备的 Key，按 Key 排序。 */

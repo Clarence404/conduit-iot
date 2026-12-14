@@ -41,7 +41,9 @@ public final class GatewayFleet implements AutoCloseable {
     private final Duration ackTimeout;
     private final int maxPending;
     private final List<Mqtt5AsyncClient> connected = new ArrayList<>();
-    private final ConnectRetry connectRetry = new ConnectRetry();
+    private final ConnectRetry connectRetry;
+    /** 按重试策略仍连不上、已跳过的网关 Key（只在 start 的线程里写）。 */
+    private final List<String> skipped = new ArrayList<>();
     private final BiPredicate<String, Long> onlinePolicy = IntermittentSchedule::online;
     /** 间歇在线的对账间隔（与直连设备相同）。 */
     private static final long INTERMITTENT_CHECK_MILLIS = 5_000;
@@ -52,6 +54,12 @@ public final class GatewayFleet implements AutoCloseable {
      * @param maxPending 每台网关最多保留的待确认批次数
      */
     public GatewayFleet(String host, int port, Duration ackTimeout, int maxPending) {
+        this(host, port, ackTimeout, maxPending, new ConnectRetry());
+    }
+
+    /** 可注入重试策略的构造器（测试用）。 */
+    GatewayFleet(String host, int port, Duration ackTimeout, int maxPending, ConnectRetry connectRetry) {
+        this.connectRetry = connectRetry;
         this.host = host;
         this.port = port;
         this.ackTimeout = ackTimeout;
@@ -60,8 +68,9 @@ public final class GatewayFleet implements AutoCloseable {
 
     /**
      * 连接全部网关并开始周期上报，立即返回（调度在守护线程上）。没有网关时什么也不做。
+     * 某台网关按重试策略仍连不上时记一条 WARN 并跳过它（不抛出），其余网关与直连设备照常模拟。
      *
-     * @throws IllegalStateException 某台网关按重试策略仍连不上
+     * @throws InterruptedException 连接或重试等待中被中断
      */
     public void start(List<SimulatedGateway> gateways) throws InterruptedException {
         if (gateways.isEmpty()) {
@@ -80,7 +89,14 @@ public final class GatewayFleet implements AutoCloseable {
             GatewaySimulator sim = new GatewaySimulator(gateway,
                     (topic, payload) -> publish(clientRef.get(), gateway.credentials().deviceKey(), topic, payload),
                     this::schedule, ackTimeout, maxPending);
-            Mqtt5AsyncClient client = connect(gateway, sim, clientRef);
+            Mqtt5AsyncClient client;
+            try {
+                client = connect(gateway, sim, clientRef);
+            } catch (IllegalStateException e) {
+                skipped.add(gateway.credentials().deviceKey());
+                log.warn("Skipping gateway {}: {}", gateway.credentials().deviceKey(), e.getMessage());
+                continue;
+            }
             log.info("Simulating gateway {} with {} sub-devices, a batch every {} s{}",
                     gateway.credentials().deviceKey(), gateway.children().size(), BATCH_INTERVAL.toSeconds(),
                     gateway.intermittent() ? " (intermittent: 8 min online / 2 min offline)" : "");
@@ -105,6 +121,16 @@ public final class GatewayFleet implements AutoCloseable {
                 scheduleIntermittent(client, gateway, sim);
             }
         }
+    }
+
+    /** 已连上并开始模拟的网关数。 */
+    int startedCount() {
+        return connected.size();
+    }
+
+    /** 连不上而被跳过的网关 Key（按 start 时的顺序）。 */
+    List<String> skippedKeys() {
+        return List.copyOf(skipped);
     }
 
     /** 停止调度并断开全部网关连接。 */

@@ -35,9 +35,9 @@ class DemoSeedMigrationIT extends IntegrationTestBase {
             assertThat(count(schema, "asset")).isEqualTo(48);
             assertThat(jdbc.queryForObject("select count(*) from " + schema
                     + ".device where asset_id is not null", Integer.class)).isEqualTo(174);
-            // V25：华东电力 20 台三相电表绑到两台演示网关
+            // V25：华东电力 20 台三相电表中的 16 台绑到两台演示网关（各 8 台），其余 4 台直连
             assertThat(jdbc.queryForObject("select count(*) from " + schema
-                    + ".device where gateway_device_id is not null", Integer.class)).isEqualTo(20);
+                    + ".device where gateway_device_id is not null", Integer.class)).isEqualTo(16);
             assertThat(jdbc.queryForObject("select count(*) from " + schema
                     + ".asset where parent_id is not null", Integer.class)).isEqualTo(32);
             assertThat(deviceCounts(schema)).containsExactlyInAnyOrderEntriesOf(Map.of(

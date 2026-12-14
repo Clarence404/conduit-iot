@@ -64,3 +64,10 @@ describe('props in the query', () => {
     expect(propsFromQuery('')).toEqual([])
   })
 })
+
+describe('subdevices tab (V0.4-D)', () => {
+  it('is recognised and written to the query', () => {
+    expect(deviceTabFromQuery('subdevices')).toBe('subdevices')
+    expect(deviceTabQuery({}, 'subdevices')).toEqual({ tab: 'subdevices' })
+  })
+})

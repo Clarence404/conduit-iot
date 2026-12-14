@@ -18,7 +18,7 @@ function product(patch: Partial<ProductView> = {}): ProductView {
     productKey: 'pk1',
     name: '三相电表（演示）',
     description: null,
-    codec: 'standard-json',
+    codec: 'standard-json', nodeType: 'DIRECT',
     propertyCount: 7,
     deviceCount: 3,
     onlineCount: 2,
@@ -140,6 +140,58 @@ describe('ProductsView', () => {
     for (const hidden of ['新建产品', '编辑', '删除']) {
       expect(labels).not.toContain(hidden)
     }
+    wrapper.unmount()
+  })
+
+  it('shows the node type tag in the list (V0.4-D)', async () => {
+    vi.mocked(productApi.list).mockResolvedValue({
+      items: [product({ nodeType: 'GATEWAY', name: '配电房网关' }), product({ productKey: 'pk2', nodeType: 'DIRECT' })],
+      total: 2, page: 1, size: 10,
+    })
+    const { wrapper } = await mountView()
+
+    const tags = wrapper.findAll('[data-test="node-type"]').map((t) => t.text())
+    expect(tags).toEqual(['网关', '直连设备'])
+    wrapper.unmount()
+  })
+
+  it('creates a product with the chosen node type', async () => {
+    vi.mocked(productApi.create).mockResolvedValue(product())
+    const { wrapper } = await mountView()
+    const vm = wrapper.vm as unknown as { openCreate: () => void; form: { name: string; nodeType: string }; save: () => Promise<void> }
+
+    vm.openCreate()
+    vm.form.name = '配电房网关'
+    vm.form.nodeType = 'GATEWAY'
+    await vm.save()
+
+    expect(productApi.create).toHaveBeenCalledWith(expect.objectContaining({ name: '配电房网关', nodeType: 'GATEWAY' }))
+    wrapper.unmount()
+  })
+
+  it('makes the node type read-only with a hint once the product has devices', async () => {
+    const { wrapper } = await mountView()
+    const vm = wrapper.vm as unknown as { openEdit: (p: ProductView) => void }
+
+    vm.openEdit(product({ deviceCount: 3, nodeType: 'DIRECT' }))
+    await settle()
+
+    const radios = [...document.body.querySelectorAll<HTMLInputElement>('[data-test="node-type-radio"] input')]
+    expect(radios).toHaveLength(2)
+    expect(radios.every((r) => r.disabled)).toBe(true)
+    expect(document.body.textContent).toContain('已有设备的产品不能修改节点类型')
+    wrapper.unmount()
+  })
+
+  it('keeps the node type editable while the product has no devices', async () => {
+    const { wrapper } = await mountView()
+    const vm = wrapper.vm as unknown as { openEdit: (p: ProductView) => void }
+
+    vm.openEdit(product({ deviceCount: 0, nodeType: 'DIRECT' }))
+    await settle()
+
+    const radios = [...document.body.querySelectorAll<HTMLInputElement>('[data-test="node-type-radio"] input')]
+    expect(radios.some((r) => r.disabled)).toBe(false)
     wrapper.unmount()
   })
 })

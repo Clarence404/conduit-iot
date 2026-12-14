@@ -117,6 +117,7 @@ const ERRORS: Record<string, string> = {
   ALREADY_AT_VERSION: '设备已是此版本，无需升级',
   DEVICE_OFFLINE: '设备离线，无法升级固件',
   DEVICE_RETIRED: '设备已退役，不能升级固件',
+  SUB_DEVICE_VIA_GATEWAY: '子设备经网关接入，不支持固件升级；请升级其所属网关',
   DEVICE_DISABLED: '设备已停用，不能升级固件',
   UPGRADE_STATE_CONFLICT: '升级已结束，不能取消',
   OTA_NOT_CONFIGURED: '平台未配置固件下载地址，暂时不能发起升级，请联系运维设置 CONDUIT_OTA_DOWNLOAD_BASE_URL',

@@ -20,6 +20,8 @@ const REASON_LABELS: Record<string, string> = {
   UNKNOWN_COMMAND: '回执对应的指令不存在',
   INVALID_CREDENTIAL_ACK: '轮换确认格式不合法',
   UNKNOWN_ROTATION: '确认对应的轮换不存在',
+  SUB_DEVICE_NOT_BOUND: '子设备未绑定该网关',
+  INVALID_GATEWAY_BATCH: '网关批量报文不合法',
 }
 
 /** 死信原因的中文名称；未知原因原样显示 */

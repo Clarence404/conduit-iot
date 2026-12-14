@@ -14,6 +14,7 @@ import CommandPanel from '@/components/CommandPanel.vue'
 import ShadowPanel from '@/components/ShadowPanel.vue'
 import CredentialPanel from '@/components/CredentialPanel.vue'
 import DeviceFirmwarePanel from '@/components/DeviceFirmwarePanel.vue'
+import SubDevicesPanel from '@/components/device/SubDevicesPanel.vue'
 import RetireDeviceDialog from '@/components/RetireDeviceDialog.vue'
 import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
@@ -65,7 +66,7 @@ async function mountAt(path: string, user: Partial<UserView> = {}) {
   const push = vi.spyOn(router, 'push')
   const wrapper = mount(DeviceDetailView, {
     props: { deviceKey: 'dk1' },
-    global: { plugins: [pinia, router, ElementPlus], stubs: { HistoryPanel: true, LatestValuesPanel: true, CommandPanel: true, ShadowPanel: true, CredentialPanel: true, DeviceFirmwarePanel: true } },
+    global: { plugins: [pinia, router, ElementPlus], stubs: { HistoryPanel: true, LatestValuesPanel: true, CommandPanel: true, ShadowPanel: true, CredentialPanel: true, DeviceFirmwarePanel: true, SubDevicesPanel: true } },
     attachTo: document.body,
   })
   await settle()
@@ -86,7 +87,7 @@ describe('DeviceDetailView', () => {
       productKey: 'pk1',
       name: '三相电表（演示）',
       description: null,
-      codec: 'standard-json',
+      codec: 'standard-json', nodeType: 'DIRECT',
       propertyCount: 8,
       deviceCount: 100,
       onlineCount: 100,
@@ -440,6 +441,47 @@ describe('DeviceDetailView', () => {
     expect(wrapper.find('.info-card h2').text()).toBe('2号楼配电室 电表02')
     expect(breadcrumb.value.at(-1)?.label).toBe('2号楼配电室 电表02')
     expect(vm.saving).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('has no 子设备 tab for a non-gateway device (V0.4-D)', async () => {
+    const { wrapper } = await mountAt('/devices/dk1')
+
+    expect(wrapper.find('#tab-subdevices').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows the 子设备 tab for a gateway device and mounts the panel with the write permission', async () => {
+    vi.mocked(productApi.get).mockResolvedValue({
+      productKey: 'pk1', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY',
+      propertyCount: 0, deviceCount: 1, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z',
+    })
+    const { wrapper } = await mountAt('/devices/dk1?tab=subdevices')
+
+    expect(activeTabLabel(wrapper)).toBe('子设备')
+    const panel = wrapper.findComponent(SubDevicesPanel)
+    expect(panel.exists()).toBe(true)
+    expect(panel.props('canManage')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('shows 经网关 X 接入 as a link to the gateway and 经网关 next to the online state for a sub-device', async () => {
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ gatewayKey: 'gw1', gatewayName: '1号网关', onlineVia: 'gateway:gw1' }))
+    const { wrapper } = await mountAt('/devices/dk1')
+
+    const access = wrapper.find('[data-test="access-info"]')
+    expect(access.text()).toContain('经网关 1号网关 接入')
+    expect(access.find('a').attributes('href')).toContain('/devices/gw1')
+    expect(wrapper.find('[data-test="via-gateway"]').text()).toBe('经网关')
+    wrapper.unmount()
+  })
+
+  it('shows 直连 for a direct device and no 经网关 mark when it is online by itself', async () => {
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ onlineVia: 'direct' }))
+    const { wrapper } = await mountAt('/devices/dk1')
+
+    expect(wrapper.find('[data-test="access-info"]').text()).toContain('直连')
+    expect(wrapper.find('[data-test="via-gateway"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

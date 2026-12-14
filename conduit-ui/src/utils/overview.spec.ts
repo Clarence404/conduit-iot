@@ -38,3 +38,10 @@ describe('deadText', () => {
     expect(deadText({ total: 2, byReason: { SOMETHING_NEW: 2 } })).toBe('SOMETHING_NEW 2')
   })
 })
+
+describe('gateway dead-letter reasons (V0.4-D)', () => {
+  it('has Chinese names for SUB_DEVICE_NOT_BOUND and INVALID_GATEWAY_BATCH', () => {
+    expect(reasonLabel('SUB_DEVICE_NOT_BOUND')).toBe('子设备未绑定该网关')
+    expect(reasonLabel('INVALID_GATEWAY_BATCH')).toBe('网关批量报文不合法')
+  })
+})

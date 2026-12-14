@@ -135,3 +135,9 @@ describe('batch permissions', () => {
     expect(canManageBatch(null)).toBe(false)
   })
 })
+
+describe('gateway reasons (V0.4-D)', () => {
+  it('explains SUB_DEVICE_VIA_GATEWAY for skipped batch items', () => {
+    expect(itemReasonText('SUB_DEVICE_VIA_GATEWAY', null, 'UPGRADE_FIRMWARE')).toContain('网关')
+  })
+})

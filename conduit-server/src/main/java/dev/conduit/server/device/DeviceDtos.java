@@ -37,13 +37,24 @@ public final class DeviceDtos {
      * @param activeUpgrade 进行中的固件升级（NOTIFIED / IN_PROGRESS），没有为 null（V0.4-C）
      * @param gatewayKey 所属网关的 deviceKey，直连设备为 null（V0.4-D；网关不在调用者范围内时同样为 null）
      * @param gatewayName 所属网关的名称，同 gatewayKey
+     * @param onlineVia 在线来源：{@code direct}（设备自己连 MQTT）或 {@code gateway:{网关 deviceKey}}（经网关）；离线或没有在线记录为 null（V0.4-D）
      */
     public record DeviceView(String deviceKey, String name, String productKey, String status,
                              boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
                              OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation,
                              String firmwareVersion, OffsetDateTime firmwareChangedAt,
                              ActiveUpgradeView activeUpgrade,
-                             String gatewayKey, String gatewayName) {
+                             String gatewayKey, String gatewayName, String onlineVia) {
+
+        /** 不带在线来源的构造（网关信息之后加入 onlineVia 前的形态）。 */
+        public DeviceView(String deviceKey, String name, String productKey, String status,
+                          boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
+                          OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation,
+                          String firmwareVersion, OffsetDateTime firmwareChangedAt,
+                          ActiveUpgradeView activeUpgrade, String gatewayKey, String gatewayName) {
+            this(deviceKey, name, productKey, status, online, lastReportAt, createdAt, permissions, secretUpdatedAt,
+                    activeRotation, firmwareVersion, firmwareChangedAt, activeUpgrade, gatewayKey, gatewayName, null);
+        }
 
         /** V0.4-D 之前的构造（不带网关信息）。 */
         public DeviceView(String deviceKey, String name, String productKey, String status, boolean online,
@@ -51,7 +62,7 @@ public final class DeviceDtos {
                           OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation,
                           String firmwareVersion, OffsetDateTime firmwareChangedAt, ActiveUpgradeView activeUpgrade) {
             this(deviceKey, name, productKey, status, online, lastReportAt, createdAt, permissions, secretUpdatedAt,
-                    activeRotation, firmwareVersion, firmwareChangedAt, activeUpgrade, null, null);
+                    activeRotation, firmwareVersion, firmwareChangedAt, activeUpgrade, null, null, null);
         }
 
         public DeviceView(String deviceKey,String name,String productKey,String status,boolean online,Long lastReportAt,OffsetDateTime createdAt) {

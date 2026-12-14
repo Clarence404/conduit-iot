@@ -1,0 +1,51 @@
+/**
+ * 网关与子设备的显示规则（纯函数，V0.4-D spec 9）：每台网关的子设备上限、剩余容量、在线来源、接入方式与接口错误码中文。
+ * 界面只用这里的结果，不在组件里散落文案。
+ */
+import type { DeviceView, NodeType } from '@/api/types'
+
+/** 每台网关最多绑定的子设备数（与服务端 TOO_MANY_SUB_DEVICES 一致） */
+export const MAX_SUB_DEVICES = 200
+
+/** 网关还能再绑几台（已绑定数超过上限时为 0） */
+export function remainingCapacity(current: number): number {
+  return Math.max(MAX_SUB_DEVICES - current, 0)
+}
+
+const VIA_PREFIX = 'gateway:'
+
+/** 经网关在线时返回网关的 deviceKey；直连、离线或没有记录返回 null */
+export function onlineViaGateway(onlineVia: string | null | undefined): string | null {
+  return onlineVia && onlineVia.startsWith(VIA_PREFIX) && onlineVia.length > VIA_PREFIX.length ? onlineVia.slice(VIA_PREFIX.length) : null
+}
+
+/** 产品节点类型的中文 */
+export function nodeTypeLabel(nodeType: NodeType | string | null | undefined): string {
+  return nodeType === 'GATEWAY' ? '网关' : '直连设备'
+}
+
+/** 设备接入方式：已绑定网关为 sub（经网关）；网关产品的设备为 gateway；其余为 direct */
+export type AccessKind = 'direct' | 'sub' | 'gateway'
+
+/**
+ * 判断设备的接入方式。
+ * @param device 设备视图（gatewayKey 非空即经网关）
+ * @param isGatewayProduct 设备所属产品是否为网关产品（调用方由产品列表得出，未知时传 false）
+ */
+export function accessKind(device: Pick<DeviceView, 'gatewayKey'>, isGatewayProduct: boolean): AccessKind {
+  if (device.gatewayKey) return 'sub'
+  return isGatewayProduct ? 'gateway' : 'direct'
+}
+
+const ERRORS: Record<string, string> = {
+  NOT_A_GATEWAY: '该设备所属产品不是网关产品，不能绑定子设备',
+  GATEWAY_CANNOT_BE_CHILD: '网关设备不能作为子设备绑定',
+  ALREADY_BOUND: '所选设备中有已绑定到其他网关的，请先从原网关解绑',
+  TOO_MANY_SUB_DEVICES: `每台网关最多绑定 ${MAX_SUB_DEVICES} 台子设备`,
+  NODE_TYPE_LOCKED: '产品下已有设备，不能修改节点类型',
+}
+
+/** 网关相关接口错误码的中文；没有映射时返回 null（调用方退回服务端的 detail） */
+export function gatewayErrorText(code: string | null): string | null {
+  return code ? (ERRORS[code] ?? null) : null
+}

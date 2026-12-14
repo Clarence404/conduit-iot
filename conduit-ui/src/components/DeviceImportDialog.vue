@@ -170,7 +170,7 @@ function beforeClose() {
         </el-form-item>
       </el-form>
       <p class="cd-muted note">
-        列：name（必填）、siteCode（空 = 默认站点）、assetCode、deviceKey（空 = 平台生成；4～32 位字母数字及 _ . -，不能以 conduit 开头）。最多 1000 行，文件不超过 1 MiB。
+        列：name（必填）、siteCode（空 = 默认站点）、assetCode、deviceKey（空 = 平台生成；4～32 位字母数字及 _ . -，不能以 conduit 开头）、gatewayKey（可选，填网关的设备 Key，导入后即绑定为该网关的子设备；网关须已存在）。最多 1000 行，文件不超过 1 MiB。
       </p>
 
       <div v-loading="previewing" class="preview">

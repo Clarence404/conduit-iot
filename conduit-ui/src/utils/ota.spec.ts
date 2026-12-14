@@ -129,3 +129,9 @@ describe('validation and display helpers', () => {
     expect(otaErrorText(null)).toBeNull()
   })
 })
+
+describe('sub-device errors (V0.4-D)', () => {
+  it('explains that sub-devices behind a gateway cannot be upgraded', () => {
+    expect(otaErrorText('SUB_DEVICE_VIA_GATEWAY')).toContain('网关')
+  })
+})

@@ -485,7 +485,8 @@ public class DeviceService {
                     p != null && p.online(), lastReports.get(d.getDeviceKey()), d.getCreatedAt(), permissions,
                     d.getSecretUpdatedAt(), rotations.get(d.getId()), d.getFirmwareVersion(),
                     d.getFirmwareChangedAt(), upgrades.get(d.getId()),
-                    gateway == null ? null : gateway.getDeviceKey(), gateway == null ? null : gateway.getName());
+                    gateway == null ? null : gateway.getDeviceKey(), gateway == null ? null : gateway.getName(),
+                    p != null && p.online() ? (p.via() == null ? PresenceStore.VIA_DIRECT : p.via()) : null);
         }).toList();
     }
 

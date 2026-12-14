@@ -113,6 +113,8 @@ const ITEM_REASONS: Record<string, string> = {
   ALREADY_AT_VERSION: '已是目标版本',
   OTA_NOT_CONFIGURED: '未配置固件下载地址',
   PACKAGE_DELETED: '固件包已删除',
+  // V0.4-D 经网关的子设备不支持轮换密钥与升级固件
+  SUB_DEVICE_VIA_GATEWAY: '子设备经网关接入，不支持此操作',
 }
 
 /**

@@ -40,6 +40,9 @@ class GatewayBindingApiIT extends IntegrationTestBase {
     @Autowired
     ApplicationEvents events;
 
+    @Autowired
+    dev.conduit.server.presence.PresenceStore presenceStore;
+
     String auth;
     String gatewayProduct;
     String directProduct;
@@ -109,6 +112,26 @@ class GatewayBindingApiIT extends IntegrationTestBase {
         children(gateway).andExpect(jsonPath("$.total").value(1));
         mvc.perform(get("/api/v1/devices/{d}", m1).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(jsonPath("$.gatewayKey").doesNotExist());
+    }
+
+    /** 在线来源 onlineVia：离线为空，直连为 direct，经网关为 gateway:{网关 Key}（详情与列表同口径）。 */
+    @Test
+    void deviceViewCarriesOnlineVia() throws Exception {
+        String m1 = createDevice(directProduct, "电表1");
+        String m2 = createDevice(directProduct, "电表2");
+        bind(gateway, m1).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/devices/{d}", m1).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(jsonPath("$.online").value(false)).andExpect(jsonPath("$.onlineVia").doesNotExist());
+
+        long now = System.currentTimeMillis();
+        presenceStore.apply(m1, true, now, null, dev.conduit.server.presence.PresenceStore.viaGateway(gateway));
+        presenceStore.apply(m2, true, now, "10.0.0.1");
+
+        mvc.perform(get("/api/v1/devices/{d}", m1).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(jsonPath("$.online").value(true)).andExpect(jsonPath("$.onlineVia").value("gateway:" + gateway));
+        mvc.perform(get("/api/v1/devices/{d}", m2).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(jsonPath("$.onlineVia").value("direct"));
+        children(gateway).andExpect(jsonPath("$.items[0].onlineVia").value("gateway:" + gateway));
     }
 
     @Test

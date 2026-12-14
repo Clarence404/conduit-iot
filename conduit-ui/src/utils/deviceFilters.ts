@@ -1,7 +1,7 @@
 /**
  * 设备列表筛选条件与路由 query 的互相转换（纯函数）：解析（非法值忽略）、序列化、接口参数、
  * 日期范围与毫秒时间戳互转、「更多筛选」中生效条件计数。
- * query 键：productKey、keyword、online、status、reported、createdFrom、createdTo。另提供设备状态的中文与标签样式（含 V0.4-B 已退役）。
+ * query 键：productKey、keyword、online、status、reported、access（V0.4-D）、createdFrom、createdTo。另提供设备状态的中文与标签样式（含 V0.4-B 已退役）。
  */
 import type { DeviceStatus } from '@/api/types'
 import type { TagType } from './commandStatus'
@@ -33,6 +33,8 @@ export type OnlineFilter = '' | 'true' | 'false'
 export type StatusFilter = '' | DeviceStatus
 /** 最后上报：RECENT 1 小时内有上报；STALE 有上报但超过 1 小时；NEVER 从未上报 */
 export type ReportedFilter = '' | 'RECENT' | 'STALE' | 'NEVER'
+/** 接入方式（V0.4-D）：DIRECT 没有网关（直连，含网关设备自身）；GATEWAY 经网关接入（已绑定网关） */
+export type AccessFilter = '' | 'DIRECT' | 'GATEWAY'
 
 /** 设备列表的全部筛选条件；空串/null 表示不筛选。创建时间为 [createdFrom, createdTo) 毫秒区间，两者同时有或同时无。 */
 export interface DeviceFilters {
@@ -41,6 +43,7 @@ export interface DeviceFilters {
   online: OnlineFilter
   status: StatusFilter
   reported: ReportedFilter
+  access: AccessFilter
   createdFrom: number | null
   createdTo: number | null
 }
@@ -52,13 +55,14 @@ export interface DeviceFilterParams {
   online?: boolean
   status?: DeviceStatus
   reported?: Exclude<ReportedFilter, ''>
+  access?: Exclude<AccessFilter, ''>
   createdFrom?: number
   createdTo?: number
 }
 
 /** 没有任何筛选的初始值 */
 export function emptyDeviceFilters(): DeviceFilters {
-  return { productKey: '', keyword: '', online: '', status: '', reported: '', createdFrom: null, createdTo: null }
+  return { productKey: '', keyword: '', online: '', status: '', reported: '', access: '', createdFrom: null, createdTo: null }
 }
 
 /** 取 query 值：数组取第一项，非字符串忽略 */
@@ -85,6 +89,8 @@ export function parseDeviceQuery(query: Record<string, unknown>): DeviceFilters 
   if (status === 'ENABLED' || status === 'DISABLED' || status === 'RETIRED') f.status = status
   const reported = first(query.reported)
   if (reported === 'RECENT' || reported === 'STALE' || reported === 'NEVER') f.reported = reported
+  const access = first(query.access)
+  if (access === 'DIRECT' || access === 'GATEWAY') f.access = access
   const from = parseMillis(first(query.createdFrom))
   const to = parseMillis(first(query.createdTo))
   if (from !== null && to !== null && from < to) {
@@ -102,6 +108,7 @@ export function toDeviceQuery(f: DeviceFilters): Record<string, string> {
   if (f.online) q.online = f.online
   if (f.status) q.status = f.status
   if (f.reported) q.reported = f.reported
+  if (f.access) q.access = f.access
   if (f.createdFrom !== null && f.createdTo !== null) {
     q.createdFrom = String(f.createdFrom)
     q.createdTo = String(f.createdTo)
@@ -117,6 +124,7 @@ export function toDeviceParams(f: DeviceFilters): DeviceFilterParams {
   if (f.online) p.online = f.online === 'true'
   if (f.status) p.status = f.status
   if (f.reported) p.reported = f.reported
+  if (f.access) p.access = f.access
   if (f.createdFrom !== null && f.createdTo !== null) {
     p.createdFrom = f.createdFrom
     p.createdTo = f.createdTo
@@ -146,7 +154,7 @@ export function hiddenFilterCount(f: DeviceFilters): number {
 
 /** 是否有任何筛选生效（用于区分「没有设备」与「没有符合条件的设备」） */
 export function hasAnyFilter(f: DeviceFilters): boolean {
-  return Boolean(f.productKey || f.keyword || f.online || f.status) || hiddenFilterCount(f) > 0
+  return Boolean(f.productKey || f.keyword || f.online || f.status || f.access) || hiddenFilterCount(f) > 0
 }
 
 /** 两组筛选条件是否完全相同（按序列化结果比较） */

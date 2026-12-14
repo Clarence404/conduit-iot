@@ -1,6 +1,6 @@
 /** credential 的单元测试：轮换状态与原因中文、是否进行中、剩余有效期、设备回执与设备状态标签。 */
 import { describe, expect, it } from 'vitest'
-import { deviceReplyText, isRotationActive, remainingText, rotationReasonText, rotationStateMeta, ROTATION_STATES } from './credential'
+import { deviceReplyText, isRotationActive, remainingText, rotationErrorText, rotationReasonText, rotationStateMeta, ROTATION_STATES } from './credential'
 
 describe('credential helpers', () => {
   it('labels all seven rotation states in Chinese', () => {
@@ -48,5 +48,12 @@ describe('credential helpers', () => {
     expect(deviceReplyText(0, null)).toBe('0')
     expect(deviceReplyText(1, '设备不支持在线轮换')).toBe('1 设备不支持在线轮换')
     expect(deviceReplyText(null, null)).toBe('—')
+  })
+})
+
+describe('rotationErrorText (V0.4-D)', () => {
+  it('explains sub-devices behind a gateway cannot be rotated online and ignores other codes', () => {
+    expect(rotationErrorText('SUB_DEVICE_VIA_GATEWAY')).toContain('网关')
+    expect(rotationErrorText('DEVICE_OFFLINE')).toBeNull()
   })
 })

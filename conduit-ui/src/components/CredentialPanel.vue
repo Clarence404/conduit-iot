@@ -15,7 +15,7 @@ import { credentialApi } from '@/api/credentials'
 import { deviceApi } from '@/api/devices'
 import { problemCode, problemMessage } from '@/api/errors'
 import type { ActiveRotationView, DeviceView, RotationView } from '@/api/types'
-import { deviceReplyText, remainingText, rotationReasonText, rotationStateMeta } from '@/utils/credential'
+import { deviceReplyText, remainingText, rotationErrorText, rotationReasonText, rotationStateMeta } from '@/utils/credential'
 import { formatDateTime } from '@/utils/format'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { useTable } from '@/composables/useTable'
@@ -121,7 +121,7 @@ async function rotate() {
     schedule()
   } catch (e) {
     if (problemCode(e) === 'DEVICE_OFFLINE') markOffline()
-    ElMessage.error(problemMessage(e))
+    ElMessage.error(rotationErrorText(problemCode(e)) ?? problemMessage(e))
   } finally {
     busy.value = false
   }

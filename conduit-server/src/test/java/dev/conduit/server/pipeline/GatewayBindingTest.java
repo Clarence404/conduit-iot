@@ -117,7 +117,7 @@ class GatewayBindingTest {
         ids.put("m9", device(9L, "m9", 2L, "ENABLED", "meter-pk", "ACTIVE", null));
         assertNotBound(() -> GatewayBinding.verify(viaGateway("m9", MessageType.PRESENCE_DISCONNECTED), ids));
         assertNotBound(() -> GatewayBinding.verify(viaGateway("ghost", MessageType.PRESENCE_DISCONNECTED), ids));
-        // 网关已删除（Key 进保留表、永不复用）：删除网关后为子设备写出的下线照常生效，只能撤销经该网关的在线
+        // 网关已删除（身份查不到）：删除网关后为子设备写出的下线照常生效，只能撤销经该网关的在线
         ids.remove("gw");
         assertThat(GatewayBinding.verify(viaGateway("m1", MessageType.PRESENCE_DISCONNECTED), ids).productKey())
                 .isEqualTo("meter-pk");

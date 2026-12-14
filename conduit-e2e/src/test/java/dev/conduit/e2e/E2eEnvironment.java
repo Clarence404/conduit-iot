@@ -633,6 +633,20 @@ final class E2eEnvironment implements AutoCloseable {
         return rows.isEmpty() ? 0 : rows.get(0).get("n").asLong();
     }
 
+    /** InfluxDB 中该产品最近 1 小时按设备 Key 分组的 Ua 点数（没有点的设备不出现）；Ua 列还不存在时为空。 */
+    Map<String, Long> influxCountByDevice(String productKey) throws Exception {
+        JsonNode column = influxSql("SELECT data_type FROM information_schema.columns "
+                + "WHERE table_name = 'property' AND column_name = 'Ua'", Map.of());
+        Map<String, Long> out = new java.util.TreeMap<>();
+        if (column.isEmpty()) {
+            return out;
+        }
+        JsonNode rows = influxSql("SELECT device_key, COUNT(\"Ua\") AS n FROM property WHERE product_key = $pk "
+                + "AND time >= now() - INTERVAL '1 hour' GROUP BY device_key", Map.of("pk", productKey));
+        rows.forEach(r -> out.put(r.get("device_key").asText(), r.get("n").asLong()));
+        return out;
+    }
+
     /** 参数化 SQL 查询（POST /api/v3/query_sql，SQL 中用 $name 引用 params），与 server 的 InfluxClient 同一调用形式。 */
     private JsonNode influxSql(String query, Map<String, Object> params) throws Exception {
         Map<String, Object> payload = new LinkedHashMap<>();

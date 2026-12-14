@@ -1,6 +1,6 @@
 # 设备接入指南
 
-本文说明一台设备从开通、连接、可靠数据上报到接收平台指令的完整流程，以及对接时需要遵守的约定。上报部分对应 V0.2-R2，指令部分对应 V0.4-A1，设备影子部分对应 V0.4-A2，批量导入、在线轮换密钥与退役对应 V0.4-B，OTA 固件升级对应 V0.4-C 的实际实现。
+本文说明一台设备从开通、连接、可靠数据上报到接收平台指令的完整流程，以及对接时需要遵守的约定。上报部分对应 V0.2-R2，指令部分对应 V0.4-A1，设备影子部分对应 V0.4-A2，批量导入、在线轮换密钥与退役对应 V0.4-B，OTA 固件升级对应 V0.4-C，网关与子设备对应 V0.4-D 的实际实现。
 
 管理 API 已增加项目/站点授权：创建或移动设备时，操作者必须具备目标站点内的 device.manage；建议显式传 `siteCode`（可选 `assetCode`）。未传站点时只在操作者有默认站点权限的兼容路径下成功。设备最新值、历史、密钥重置和指令下发 / 查询均先在 PostgreSQL 校验设备范围，无权返回404；MQTT 鉴权和设备上报仍按可信设备身份处理，不使用登录用户的数据范围，详见[授权说明](authorization.md)。
 
@@ -30,7 +30,7 @@ sequenceDiagram
 
 设备上下线不需要设备自己上报：EMQX 的连接、断开事件经 transport 进入同一条总线，由 server 更新在线状态。
 
-平台指令走反方向：server 写 Redis 下行流，transport 经自己的 MQTT 连接发给设备，设备的执行回执再沿上行链路回到 server，见第 6 节。设备影子（期望属性）也走这条下行链路，设备离线时平台保存期望值、上线后补发，见第 7 节。在线轮换密钥同样经下行链路把加密的新密钥发给设备，见第 8 节。OTA 固件升级经下行链路发升级通知，设备再经 HTTP 从平台的 web 入口下载固件，见第 9 节。
+平台指令走反方向：server 写 Redis 下行流，transport 经自己的 MQTT 连接发给设备，设备的执行回执再沿上行链路回到 server，见第 6 节。设备影子（期望属性）也走这条下行链路，设备离线时平台保存期望值、上线后补发，见第 7 节。在线轮换密钥同样经下行链路把加密的新密钥发给设备，见第 8 节。OTA 固件升级经下行链路发升级通知，设备再经 HTTP 从平台的 web 入口下载固件，见第 9 节。不能自己连 MQTT 的设备可以挂在网关下，由网关批量代报、转发指令与影子，见第 10 节。
 
 ## 2. 准备：产品和设备
 
@@ -676,7 +676,187 @@ def on_ota(msg: dict):                              # 在单独线程里执行�
 
 演示租户的智能水表与光伏逆变器各有 `1.0.0`、`1.1.0` 两个固件包（Flyway V19，约 256 KiB 的确定性内容），西北新能源预置了已完成的批量任务「逆变器固件升级 1.1.0」（5 台，4 成功 1 设备报告失败）。模拟器每次连上后 `inform`（初始 `1.0.0`，`SIM_FIRMWARE_VERSION` 可改），收到通知后真实下载、校验，依次报下载中 → 校验中 → 安装中，等 2 秒断开、3 秒后用新版本重连；光伏逆变器按设备 Key 排序的第二台安装时报 `code = 3`「存储空间不足」。模拟器在容器内经 `SIM_OTA_URL_BASE`（如 `http://conduit-web`）改写下载地址的主机部分。步骤与实测见 [`docs/test-reports/2026-12-04-v0.4c-ota.md`](test-reports/2026-12-04-v0.4c-ota.md)。
 
-## 10. 对接示例
+## 10. 网关与子设备
+
+现场设备不能自己连 MQTT（如经 Modbus、RS-485 挂在网关下）时，由一台**网关**统一接入平台，替它名下的**子设备**批量上报、接收指令与影子。经网关的子设备在平台上与直连设备完全一致：同样的设备详情、历史曲线、最新值、在线状态、规则、指令与影子。
+
+**用网关还是直连**：设备自己能跑 MQTT 客户端、保存密钥、实现可靠上报的，用直连（第 3、4 节）；做不到的（Modbus 仪表、串口设备、电池供电的无线节点）挂在网关下。一台设备可以在两种方式之间切换，数据与历史连续（见 10.7）。
+
+### 10.1 开通与绑定
+
+1. 新建**网关产品**：产品的「节点类型」选「网关」（接口 `"nodeType":"GATEWAY"`，缺省 `DIRECT`；产品有设备后不能再改）。网关设备照常有密钥、照常按第 3 节连接；网关自身的属性（如信号强度）按直连方式发 `up/property`。
+2. 子设备照常在任意**直连**产品下新建（电表产品不需要区分直连型与子设备型），按子设备产品的物模型与解码器解析数据。
+3. 管理员把子设备**绑定**到网关：网关详情的「子设备」标签「绑定子设备」，或调用接口；批量导入 CSV 可填可选列 `gatewayKey`。
+
+```bash
+curl -s -X POST "$API/api/v1/devices/<网关 deviceKey>/sub-devices" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"deviceKeys":["meter-001","meter-002"]}'
+# 解绑：POST /api/v1/devices/<网关 deviceKey>/sub-devices/unbind，请求体相同
+```
+
+- 绑定由平台管理，**网关不能自己注册或认领子设备**；网关只能替绑定给它的子设备说话。绑定需要 `device.manage`，enforce 下网关与子设备都要在调用者范围内。
+- 每台网关最多 200 台子设备（超过 400 `TOO_MANY_SUB_DEVICES`）；一台子设备最多一个网关（已绑在别的网关 409 `ALREADY_BOUND`，须先解绑）；网关不能作为子设备（不支持多级网关）。
+- 子设备经网关接入**不需要密钥**：平台信任网关、按绑定关系授权。子设备自己的密钥照常保留，用于直连。
+- 绑定即时生效；解绑后旧网关立即失去代理权（平台对每条消息回源校验），并为该子设备写一条「经旧网关下线」。
+
+### 10.2 topic 一览
+
+全部 topic 都在**网关自己**的 productKey / deviceKey 下，网关的 MQTT 权限与直连设备相同（只能发自己的 `up/#`、订阅自己的 `down/#`）。
+
+| 方向 | topic | 用途 |
+|---|---|---|
+| 上行 | `conduit/{gwPk}/{gwDk}/up/sub/login` | 子设备上线 |
+| 上行 | `conduit/{gwPk}/{gwDk}/up/sub/logout` | 子设备下线 |
+| 上行 | `conduit/{gwPk}/{gwDk}/up/sub/property` | 批量属性上报 |
+| 上行 | `conduit/{gwPk}/{gwDk}/up/sub/reply` | 子设备指令回执 |
+| 上行 | `conduit/{gwPk}/{gwDk}/up/sub/shadow` | 子设备影子确认 / 拒绝 / get |
+| 下行 | `conduit/{gwPk}/{gwDk}/down/sub/service` | 子设备指令 |
+| 下行 | `conduit/{gwPk}/{gwDk}/down/sub/shadow` | 子设备影子文档 |
+| 下行 | `conduit/{gwPk}/{gwDk}/down/sub/ack` | 批次可靠上报回执 |
+
+上行一律 QoS 1。网关连接后订阅 `conduit/{gwPk}/{gwDk}/down/#`（QoS 1）。
+
+**报文上限**（全部 `up/sub/*`）：`devices` 数组 1～200 个条目，整条报文 ≤ 256 KiB。超出、不是 JSON 对象、`devices` 缺失或为空、条目形状不对、条目缺 `deviceKey` 或 Key 不合规，**整条报文**进死信 `INVALID_GATEWAY_BATCH`，平台照常 PUBACK（避免网关无限重发坏报文），一个条目都不处理。条目内容（测点、`ts`）不合格不影响同批其他条目，按直连规则逐条处理（见第 13 节死信表）。
+
+### 10.3 子设备上下线（login / logout）
+
+```json
+{ "devices": ["meter-001", "meter-002", "meter-003"] }
+```
+
+- 发到 `up/sub/login` 表示这些子设备经本网关上线，发到 `up/sub/logout` 表示下线；按顺序拆成每台一条上下线事件，时间取平台接收时间。
+- **网关每次（重）连接后，都要对当前在线的子设备发一次 `login`**：平台不记忆网关重连前的子设备在线状态，网关重连后子设备保持离线，直到收到 `login`（或下一批数据把它复活，与直连的「数据复活」规则相同）。
+- `logout` 的含义是「该子设备不再经本网关在线」（现场通信中断、被拆除等）。它只撤销**经本网关**的在线：子设备若此时已改为直连在线，网关的 `logout` 不影响它。
+- **网关掉线 = 名下子设备全部离线**：平台处理网关的断开事件时，为它绑定的每台子设备写一条经该网关的下线，网关不需要（也来不及）先发 `logout`。只影响经该网关在线的子设备。
+- 子设备未绑定到本网关时，`login` 进死信 `SUB_DEVICE_NOT_BOUND`；`logout` 不校验绑定（只能撤销经本网关的在线，无越权风险）。
+
+### 10.4 批量属性上报与可靠上报
+
+发到 `up/sub/property`：
+
+```json
+{
+  "id": "gw01-000123",
+  "devices": [
+    { "deviceKey": "meter-001", "ts": 1760400000000, "params": { "Ua": 220.1, "Ia": 5.2 } },
+    { "deviceKey": "meter-002", "ts": 1760400000000, "params": { "Ua": 219.8, "Ia": 4.9 } },
+    { "deviceKey": "meter-001", "ts": 1760400060000, "params": { "Ua": 220.3, "Ia": 5.1 } }
+  ]
+}
+```
+
+- 每个条目去掉 `deviceKey` 后就是直连 `up/property` 的报文（第 4 节），`ts` / `params` 规则完全相同，按**子设备产品**的解码器解析：`standard-json` 用 `params`，`flat-json` 产品的测点平铺在条目里（`{"deviceKey":"meter-009","ts":…,"Ua":220.1}`）。同一子设备可以在一批里出现多次（不同 `ts`）。条目不需要自己的 `id`。
+- **可靠上报**：顶层带 `id`（1～128 字符的字符串，同一网关内唯一）即启用。平台把整批 N 个条目**全部**持久写入后，向网关发一条 QoS 0 回执到 `down/sub/ack`：
+
+```json
+{ "id": "gw01-000123", "ts": 1760400000123 }
+```
+
+- 含义与直连业务回执（4.2 节）相同：「平台已持久接收」，不是「已入库」。子设备条目不单独回执。网关按批保存待确认副本，超时未收到回执时用**完全相同**的 `id`、条目、`ts` 与测点值整批重发；平台按「子设备 + `ts`」幂等覆盖，重发不会多出数据。因此每个条目都必须带 `ts`，重发时不变。
+- 不带 `id` 的批次只有逐跳 QoS 1 保证，EMQX 重启或队列溢出时可能丢失（同直连）。网关的待确认队列应持久化并设上限，断网恢复后的重连与补传节奏同 4.3 节。
+- 子设备未绑定到本网关（含已解绑、绑到别的网关、网关停用 / 退役）的条目进死信 `SUB_DEVICE_NOT_BOUND`；子设备本身停用或退役进 `DEVICE_DISABLED`。这些条目不影响同批其他条目，也不影响 `down/sub/ack`（回执只表示平台已收下整批）。
+
+### 10.5 指令与回执
+
+子设备经网关在线时，平台把指令发到网关的 `down/sub/service`，报文就是直连 `down/service`（6.1 节）加上 `deviceKey`：
+
+```json
+{ "deviceKey": "meter-001", "id": "c-01JD3K9QZ7X4N2V8M5T6R1B0AC", "service": "selfTest", "params": {}, "ts": 1764000000000, "expiresAt": 1764000010000 }
+```
+
+网关负责把它转成现场协议（如 Modbus 写寄存器），执行后把回执发到 `up/sub/reply`，报文是直连 `up/reply`（6.2 节）的条目加上 `deviceKey`，放进 `devices` 数组（可一次回多台）：
+
+```json
+{ "devices": [ { "deviceKey": "meter-001", "id": "c-01JD3K9QZ7X4N2V8M5T6R1B0AC", "code": 0, "message": "ok" } ] }
+```
+
+按 `id` 去重、过期不执行（`code = -1`）、回执字段规则与直连完全相同。平台按子设备当前的接入方式选路：经网关在线发网关的 `down/sub/service`，直连在线发子设备自己的 `down/service`。路由在下发时刻确定，指令在途期间子设备切换了接入方式时，结果按「下发后设备掉线」处理（未下发或结果未知）。网关没有订阅 `down/sub/service` 时指令记为未下发（`NO_SUBSCRIBER`）。
+
+### 10.6 设备影子
+
+子设备的影子文档发到网关的 `down/sub/shadow`，报文是直连 `down/shadow`（7.1 节）加上 `deviceKey`：
+
+```json
+{ "deviceKey": "meter-001", "version": 7, "desired": { "relay": 1 }, "ts": 1764800000000 }
+```
+
+确认、拒绝与 `get` 发到 `up/sub/shadow`，报文是直连 `up/shadow`（7.2 节）的条目加上 `deviceKey`：
+
+```json
+{ "devices": [
+  { "deviceKey": "meter-001", "method": "ack", "version": 7, "code": 0, "message": "ok" },
+  { "deviceKey": "meter-002", "method": "get" }
+] }
+```
+
+版本规则、整份原子应用、持久化已处理版本等要求按子设备分别遵守（第 7 节）。经网关的 `get` 由该网关收到回复，与子设备当前的在线来源无关；子设备经网关上线（`login`）后平台同样会补发未确认的影子。网关每次 `login` 子设备后宜为它们各发一次 `get`。
+
+### 10.7 直连与经网关切换
+
+- 一台设备绑定到网关后仍可用自己的密钥直连；两种来源的数据都被接受，落在同一个设备、同一条历史曲线上。
+- 切换在**下一次 `login` 或直连连接**时生效：在线状态记录「经哪条路在线」（直连或经某网关），上线事件把它改为自己的来源。
+- 下线只撤销同一来源的在线：直连断开不会让经网关在线的设备离线，网关掉线或 `logout` 也不会让直连在线的设备离线。
+- 解绑或改绑后，旧网关立即失去代理权，平台为子设备写一条经旧网关的下线；换到新网关的设备等新网关发 `login` 后上线。
+
+### 10.8 不支持的功能
+
+- 子设备经网关在线时，**不支持在线轮换密钥与 OTA 升级**：单台发起返回 409 `SUB_DEVICE_VIA_GATEWAY`，批量任务把这类设备记为跳过（原因相同）。子设备直连在线时照常可用。
+- 不支持网关自动注册子设备、多级网关、子设备事件（`up/event`）经网关上报、Sparkplug B。
+
+### 10.9 示例（paho-mqtt 2.x）
+
+```python
+import json, time
+import paho.mqtt.client as mqtt
+
+HOST, PORT = "<docker-host>", 1883
+GW_PK, GW_DK, SECRET = "<网关 productKey>", "<网关 deviceKey>", "<网关 deviceSecret>"
+CHILDREN = ["meter-001", "meter-002"]     # 已在平台绑定到本网关的子设备
+PREFIX = f"conduit/{GW_PK}/{GW_DK}/"
+pending = load_pending_from_local_storage()   # 批次 id -> 整批报文
+
+def on_connect(client, userdata, flags, reason_code, properties):
+    if not reason_code.is_failure:
+        client.subscribe(PREFIX + "down/#", qos=1)
+        # 每次（重）连接后都对在线子设备 login，平台不记忆重连前的状态
+        client.publish(PREFIX + "up/sub/login", json.dumps({"devices": online_children()}), qos=1)
+
+def on_message(client, userdata, message):
+    body = json.loads(message.payload)
+    if message.topic.endswith("/down/sub/ack"):
+        if pending.pop(body["id"], None) is not None:
+            persist_pending(pending)
+    elif message.topic.endswith("/down/sub/service"):
+        reply = execute_via_modbus(body["deviceKey"], body)   # 按 id 去重、过期回 -1，同 6.4 节
+        client.publish(PREFIX + "up/sub/reply",
+                       json.dumps({"devices": [dict(reply, deviceKey=body["deviceKey"])]}), qos=1)
+
+client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=GW_DK)
+client.username_pw_set(GW_DK, SECRET)
+client.on_connect = on_connect
+client.on_message = on_message
+client.connect(HOST, PORT, keepalive=60)
+client.loop_start()
+
+while True:
+    batch_id = next_monotonic_id()
+    now = int(time.time() * 1000)
+    entries = [{"deviceKey": dk, "ts": now, "params": read_meter(dk)} for dk in online_children()]
+    payload = {"id": batch_id, "devices": entries}           # 1～200 个条目，≤ 256 KiB
+    pending[batch_id] = payload
+    persist_pending(pending)                                 # 先持久保存，再发送
+    client.publish(PREFIX + "up/sub/property", json.dumps(payload), qos=1)
+    resend_expired_pending_unchanged()                       # 超时未回执的批次原样重发
+    time.sleep(60)
+```
+
+仓库模拟器的 `GatewaySimulator` 是同样逻辑的 Java 参考实现（每次连接后 login 与影子 get、批次可靠上报、指令与影子按 `deviceKey` 转交子设备）。
+
+### 10.10 演示
+
+演示租户华东电力有网关产品「配电房网关」与 2 台网关，名下各绑定若干台三相电表；模拟器按本节协议运行网关，其中一台网关每 10 分钟离线 2 分钟：期间名下电表全部离线，网关重连并 `login` 后恢复在线。在网关详情「子设备」标签查看绑定与在线状态，在电表详情查看「经网关」标识与连续的曲线，对经网关的电表下发 `selfTest` 由网关回执。
+
+## 11. 对接示例
 
 **命令行（mosquitto_pub）**
 
@@ -729,12 +909,12 @@ while True:
 
 仓库里的设备模拟器 `conduit-simulator` 是 Java 参考实现，使用 HiveMQ MQTT Client，支持业务回执、断线重连、超时重发与待确认队列背压。其待确认队列仅在内存中，不能直接照搬为生产设备的持久化方案。
 
-## 11. 核对结果
+## 12. 核对结果
 
 - **Web**：「设备」页能看到设备「在线」，「最后上报」时间在更新；进入设备详情，最新值表格每 5 秒刷新一次。
 - **API**：`GET /api/v1/devices/{deviceKey}/latest` 返回 `{deviceKey, values}`，`values` 每项为一个测点：`identifier`（测点标识）、`name`（物模型中的名称）、`value`、`ts`（采样时间）、`unit`、`decimals`、`enumLabel`（枚举值对应的名称）；测点在物模型中未定义时 `name`、`unit`、`decimals`、`enumLabel` 为 null。V0.1 中测点标识放在 `name` 字段，V0.2-A 起改为 `identifier`。
 
-## 12. 常见问题
+## 13. 常见问题
 
 **连接被拒绝（CONNACK 返回未授权）**
 
@@ -772,6 +952,8 @@ docker compose exec redis \
 | `INVALID_OTA` | `up/ota` 报文不合法：不是 JSON 对象、`method` 未知、版本号不合规、`step` 未知、`FAILED` 时 `code` 为 0、超长或含 NUL，见 9.1、9.3 |
 | `UNKNOWN_UPGRADE` | 升级进度的 `id` 找不到属于本设备的升级 |
 | `INVALID_SHADOW` | `up/shadow` 报文不合法：不是 JSON 对象、`method` 未知、`version` / `code` 缺失或类型不对、超长、含 NUL，或确认的 `version` 大于平台当前版本，见 7.2 |
+| `INVALID_GATEWAY_BATCH` | 网关 `up/sub/*` 整条报文不合格：超过 256 KiB、不是 JSON 对象、`devices` 缺失 / 为空 / 超过 200 个、条目形状不对、缺 `deviceKey` 或 Key 不合规，见 10.2 |
+| `SUB_DEVICE_NOT_BOUND` | 网关替未绑定给它的子设备上报或 login（未绑定、绑在别的网关、跨租户、网关停用或退役），见 10.1 |
 | `MALFORMED_ENVELOPE` | 总线上的消息缺少必要字段（平台内部问题，与设备 payload 无关） |
 | `PROCESSING_ERROR` | 平台内部处理异常，只影响这一条消息 |
 | `MAX_DELIVERY_EXCEEDED` | 同一条消息投递超过 5 次仍未处理成功 |
@@ -782,9 +964,10 @@ docker compose exec redis \
 
 PUBACK 不能证明消息已持久进入平台。设备继续保留本地副本，并在自己的回执超时后原样重发。Redis 或 transport 暂时不可用时也采用同一处理；收到业务回执后才可删除副本。
 
-## 13. 当前限制
+## 14. 当前限制
 
-- 上行只支持属性上报（`up/property`）、指令回执（`up/reply`）、影子确认 / 请求（`up/shadow`）、轮换确认（`up/credential`）与固件版本 / 升级进度（`up/ota`），事件上报尚未支持。
+- 上行只支持属性上报（`up/property`）、指令回执（`up/reply`）、影子确认 / 请求（`up/shadow`）、轮换确认（`up/credential`）、固件版本 / 升级进度（`up/ota`）与网关的 `up/sub/*`（第 10 节），事件上报尚未支持。
+- 网关：子设备须由平台绑定（不支持自动注册）、不支持多级网关；经网关在线的子设备不支持在线轮换密钥与 OTA；子设备上下线时间取平台接收时间，网关重连后子设备要等网关 `login` 才恢复在线；解绑或删除网关时写下线失败（Redis 不可用），子设备可能停留在「经旧网关在线」，直到它的下一次上下线或数据。
 - 指令只对在线设备下发，不排队、不能取消；需要离线下发的设置请用设备影子（第 7 节）。批量下发见 V0.4-A3（[roadmap](roadmap-saas.md)）。
 - 设备影子整台设备一个版本号，不支持按属性分别计版本或多人编辑合并（并发修改以版本冲突拒绝）；期望值修改只记日志，没有修改历史页面。
 - 未启用 TLS，凭证在网络中明文传输，只适合内网和演示环境。
@@ -793,4 +976,4 @@ PUBACK 不能证明消息已持久进入平台。设备继续保留本地副本�
 - 批量导入只支持 CSV（不支持 Excel），每次最多 1000 行、整批全有或全无，不能在导入时预置期望值；不支持动态注册、出厂身份认领与 X.509 证书认证。
 - OTA 只支持整包升级（不支持差分包）、一台设备一个可升级固件（不支持模块级多固件）；平台不验签、不做密钥管理；不支持按固件版本圈选、维护窗口与定时升级；通知丢失不自动重发（2 分钟后记为结果未知，可重新发起）；单包上限 64 MiB，文件存 PostgreSQL，海量设备同时下载大文件的场景留到对象存储（V0.8）。
 - OTA 下载走平台的 web 入口（HTTP，未启用 TLS），设备必须能访问 `CONDUIT_OTA_DOWNLOAD_BASE_URL`；令牌只防止越权下载，不能代替传输加密，固件完整性靠设备校验 SHA-256 与签名。
-- 只支持 MQTT 直连；HTTP、Modbus TCP 等协议计划在 V1.1 提供。
+- 只支持 MQTT（直连或经网关）；HTTP、Modbus TCP 等协议计划在 V1.1 提供。

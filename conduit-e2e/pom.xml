@@ -21,6 +21,12 @@
       <scope>test</scope>
     </dependency>
     <dependency>
+      <!-- 网关场景按 BusSlots 算子设备所在的流，找出持有子设备流较多的 server -->
+      <groupId>dev.conduit</groupId>
+      <artifactId>conduit-common</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>

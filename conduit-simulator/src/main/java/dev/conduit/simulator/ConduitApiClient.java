@@ -192,6 +192,22 @@ public class ConduitApiClient implements AutoCloseable {
         }
     }
 
+    /**
+     * 新建产品（不按名称复用），返回 productKey。
+     *
+     * @param nodeType 节点类型 DIRECT / GATEWAY（V0.4-D）
+     */
+    public String createProduct(String name, String codec, String nodeType) {
+        return send("POST", "/api/v1/products", Map.of("name", name, "codec", codec, "nodeType", nodeType), 201)
+                .get("productKey").asText();
+    }
+
+    /** 把一批设备绑定为网关的子设备（V0.4-D，POST /devices/{gatewayKey}/sub-devices），返回本次绑定的台数。 */
+    public int bindSubDevices(String gatewayKey, List<String> deviceKeys) {
+        return send("POST", "/api/v1/devices/" + encode(gatewayKey) + "/sub-devices",
+                Map.of("deviceKeys", deviceKeys), 200).path("bound").asInt();
+    }
+
     /** 全部启用中的租户（平台管理员）：请求带 status=ACTIVE，并按返回项的 status 再过滤一次。 */
     public List<TenantSummary> listActiveTenants() {
         List<TenantSummary> tenants = new ArrayList<>();

@@ -102,6 +102,19 @@ class DownlinkRouteTest {
     }
 
     @Test
+    void disabledOrRetiredGatewayOrInactiveTenantFallsBackToDirect() {
+        // 终审 I2：网关停用 / 退役、或网关所在租户停用时不再经它下发
+        for (String status : new String[]{"DISABLED", "RETIRED"}) {
+            when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(
+                    new DeviceIdentity(9L, "gw-1", 1L, status, "v", "s", "gw-pk", "ACTIVE", null, null, null, null)));
+            assertThat(router.forPresence(viaGw("gw-1"), "m1", 1L, 9L)).isEqualTo(DownlinkRoute.DIRECT);
+        }
+        when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(
+                new DeviceIdentity(9L, "gw-1", 1L, "ENABLED", "v", "s", "gw-pk", "DISABLED", null, null, null, null)));
+        assertThat(router.forPresence(viaGw("gw-1"), "m1", 1L, 9L)).isEqualTo(DownlinkRoute.DIRECT);
+    }
+
+    @Test
     void currentChecksBindingFromChildIdentity() {
         when(presence.get("m1")).thenReturn(viaGw("gw-1"));
         when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(gateway("gw-1", "gw-pk")));

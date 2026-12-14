@@ -23,13 +23,14 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 网关掉线级联与解绑下线（V0.4-D spec 7）：网关的 EMQX 断开事件生效后，为它的每台子设备写一条下线到子设备所在的流，
  * 只有经该网关在线的子设备离线；网关快速重连后子设备重新 login，迟到的级联因 since 更早被拒；重投的断开再次级联是幂等的，
  * 不生效的（网关已重连后才处理到的）断开照样级联，没重新 login 的子设备随之离线；只有代理过子设备的网关进网关 Key 集合；
- * 解绑与删除网关后写出来源为旧网关的下线，旧网关随即失去代理权。
+ * 解绑与删除网关后写出来源为旧网关的下线，旧网关随即失去代理权；停用 / 退役网关同样写出下线（绑定保留，终审 I2）。
  */
 class GatewayCascadeIT extends IntegrationTestBase {
 
@@ -282,5 +283,53 @@ class GatewayCascadeIT extends IntegrationTestBase {
         assertThat(deadCount()).isEqualTo(dead);
         // 删除的网关移出网关 Key 集合
         assertThat(redis.opsForSet().isMember(GatewayKeyRegistry.KEY, gw.deviceKey())).isFalse();
+    }
+
+    @Test
+    void gatewayDisableOfflinesViaGatewayChildrenAndKeepsBinding() throws Exception {
+        // 终审 I2：停用网关后，经它在线的子设备离线（来源为该网关的 unbind 下线），直连在线的不受影响，绑定保留
+        loginVia(c1, now);
+        loginVia(c2, now);
+        emqxEvent(c3, true, now);
+        drain();
+        assertThat(List.of(c1, c2, c3)).allMatch(this::online);
+        long dead = deadCount();
+
+        mvc.perform(put("/api/v1/devices/{d}", gw.deviceKey())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(loginAsAdmin()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"停用的网关\",\"status\":\"DISABLED\"}"))
+                .andExpect(status().isOk());
+        drain();
+
+        assertThat(online(c1)).isFalse();
+        assertThat(online(c2)).isFalse();
+        assertThat(online(c3)).isTrue();
+        assertThat(disconnectsFor(c1, "unbind")).singleElement()
+                .satisfies(v -> assertThat(v.get("attr.gateway")).isEqualTo(gw.deviceKey()));
+        assertThat(deadCount()).isEqualTo(dead);
+        Long bound = jdbc.queryForObject("select count(*) from device where gateway_device_id = "
+                + "(select id from device where device_key = ?)", Long.class, gw.deviceKey());
+        assertThat(bound).isEqualTo(4L);
+
+        // 停用网关不能再代理：再 login 进死信，子设备保持离线
+        loginVia(c1, System.currentTimeMillis() + 1000);
+        drain();
+        assertThat(online(c1)).isFalse();
+    }
+
+    @Test
+    void gatewayRetireOfflinesViaGatewayChildren() throws Exception {
+        loginVia(c1, now);
+        drain();
+        assertThat(online(c1)).isTrue();
+
+        mvc.perform(post("/api/v1/devices/{d}/retire", gw.deviceKey())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(loginAsAdmin())))
+                .andExpect(status().isOk());
+        drain();
+
+        assertThat(online(c1)).isFalse();
+        assertThat(disconnectsFor(c1, "unbind")).hasSize(1);
     }
 }

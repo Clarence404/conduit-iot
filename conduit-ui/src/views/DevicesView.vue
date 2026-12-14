@@ -21,7 +21,7 @@ import { useAuthStore } from '@/stores/auth'
 import { canManageBatch } from '@/utils/permissions'
 import { problemMessage } from '@/api/errors'
 import type { DeviceStatus, DeviceView, ProductView, SiteView } from '@/api/types'
-import { accessKind } from '@/utils/gateway'
+import { accessKind, HIDDEN_GATEWAY_TEXT } from '@/utils/gateway'
 import { PAGE_SIZES } from '@/utils/pagination'
 import {
   dayRangeToMillis,
@@ -368,8 +368,11 @@ onMounted(() => {
             <template #default="{ row }">
               <span data-test="access-cell">
                 <template v-if="accessOf(row) === 'sub'">
-                  经网关
-                  <router-link v-if="row.gatewayKey" :to="{ name: 'device-detail', params: { deviceKey: row.gatewayKey } }">{{ row.gatewayName ?? row.gatewayKey }}</router-link>
+                  <template v-if="row.gatewayKey">
+                    经网关
+                    <router-link :to="{ name: 'device-detail', params: { deviceKey: row.gatewayKey } }">{{ row.gatewayName ?? row.gatewayKey }}</router-link>
+                  </template>
+                  <template v-else>{{ HIDDEN_GATEWAY_TEXT }}</template>
                 </template>
                 <template v-else-if="accessOf(row) === 'gateway'">网关</template>
                 <template v-else>直连</template>

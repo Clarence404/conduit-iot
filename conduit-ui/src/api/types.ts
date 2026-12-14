@@ -190,6 +190,8 @@ export interface DeviceView {
   gatewayName?: string | null
   /** 在线来源：direct（设备自己连 MQTT）或 gateway:{网关 deviceKey}（经网关）；离线或没有记录为 null（V0.4-D） */
   onlineVia?: string | null
+  /** 是否绑定了网关，不按授权范围过滤：为 true 而 gatewayKey 为空表示网关不在调用者范围内（V0.4-D） */
+  hasGateway?: boolean
 }
 
 /* ---------- OTA 固件升级（V0.4-C，与服务端 OtaDtos 一致） ---------- */

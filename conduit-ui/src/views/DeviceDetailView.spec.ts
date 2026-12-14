@@ -476,6 +476,17 @@ describe('DeviceDetailView', () => {
     wrapper.unmount()
   })
 
+  it('shows 经网关（无权查看） when the gateway is outside the caller\'s scope', async () => {
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ gatewayKey: null, gatewayName: null, hasGateway: true }))
+    const { wrapper } = await mountAt('/devices/dk1')
+
+    const access = wrapper.find('[data-test="access-info"]')
+    expect(access.text()).toContain('经网关（无权查看）')
+    expect(access.text()).not.toContain('直连')
+    expect(access.find('a').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows 直连 for a direct device and no 经网关 mark when it is online by itself', async () => {
     vi.mocked(deviceApi.get).mockResolvedValue(device({ onlineVia: 'direct' }))
     const { wrapper } = await mountAt('/devices/dk1')

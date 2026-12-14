@@ -104,14 +104,17 @@ class GatewayBindingApiIT extends IntegrationTestBase {
                 .andExpect(jsonPath("$.items[1].deviceKey").value(m1));
         mvc.perform(get("/api/v1/devices/{d}", m1).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.gatewayKey").value(gateway))
-                .andExpect(jsonPath("$.gatewayName").value("1号网关"));
+                .andExpect(jsonPath("$.gatewayName").value("1号网关"))
+                .andExpect(jsonPath("$.hasGateway").value(true));
         mvc.perform(get("/api/v1/devices/{d}", gateway).header(HttpHeaders.AUTHORIZATION, auth))
-                .andExpect(jsonPath("$.gatewayKey").doesNotExist());
+                .andExpect(jsonPath("$.gatewayKey").doesNotExist())
+                .andExpect(jsonPath("$.hasGateway").value(false));
 
         unbind(gateway, m1).andExpect(status().isOk()).andExpect(jsonPath("$.unbound").value(1));
         children(gateway).andExpect(jsonPath("$.total").value(1));
         mvc.perform(get("/api/v1/devices/{d}", m1).header(HttpHeaders.AUTHORIZATION, auth))
-                .andExpect(jsonPath("$.gatewayKey").doesNotExist());
+                .andExpect(jsonPath("$.gatewayKey").doesNotExist())
+                .andExpect(jsonPath("$.hasGateway").value(false));
     }
 
     /** 在线来源 onlineVia：离线为空，直连为 direct，经网关为 gateway:{网关 Key}（详情与列表同口径）。 */

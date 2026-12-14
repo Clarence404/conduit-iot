@@ -132,4 +132,20 @@ class GatewayBindingApiEnforceIT extends IntegrationTestBase {
         assertThat(jdbc.queryForObject("select gateway_device_id is not null from device where device_key = ?",
                 Boolean.class, childInA)).isTrue();
     }
+
+    /** 子设备的网关不在调用者范围内：gatewayKey / gatewayName 为空，hasGateway 仍为 true（界面显示「经网关（无权查看）」）。 */
+    @Test
+    void outOfScopeGatewayHiddenButHasGatewayKept() throws Exception {
+        bind(admin, gateway, childInB).andExpect(status().isOk());
+        String viewerB = boundTo("VIEWER", siteB);
+
+        mvc.perform(get("/api/v1/devices/{d}", childInB).header(HttpHeaders.AUTHORIZATION, viewerB))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gatewayKey").doesNotExist())
+                .andExpect(jsonPath("$.gatewayName").doesNotExist())
+                .andExpect(jsonPath("$.hasGateway").value(true));
+        mvc.perform(get("/api/v1/devices/{d}", childInB).header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.gatewayKey").value(gateway))
+                .andExpect(jsonPath("$.hasGateway").value(true));
+    }
 }

@@ -509,13 +509,16 @@ describe('DevicesView', () => {
         device({ deviceKey: 'a', name: '直连表' }),
         device({ deviceKey: 'b', name: '子表', gatewayKey: 'gw1', gatewayName: '1号网关', onlineVia: 'gateway:gw1' }),
         device({ deviceKey: 'gw1', name: '1号网关', productKey: 'pk-gw' }),
+        // 网关不在调用者范围内：gatewayKey 为空、hasGateway 为 true
+        device({ deviceKey: 'c', name: '范围外网关的子表', gatewayKey: null, hasGateway: true }),
       ],
-      total: 3, page: 1, size: 10,
+      total: 4, page: 1, size: 10,
     })
     const { wrapper } = await mountView()
 
     const cells = wrapper.findAll('[data-test="access-cell"]')
-    expect(cells.map((c) => c.text())).toEqual(['直连', '经网关 1号网关', '网关'])
+    expect(cells.map((c) => c.text())).toEqual(['直连', '经网关 1号网关', '网关', '经网关（无权查看）'])
+    expect(cells[3].find('a').exists()).toBe(false)
     const link = cells[1].find('a')
     expect(link.exists()).toBe(true)
     expect(link.attributes('href')).toContain('/devices/gw1')

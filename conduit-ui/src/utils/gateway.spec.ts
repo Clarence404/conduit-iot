@@ -1,6 +1,6 @@
 /** gateway 工具测试（V0.4-D）：子设备容量、在线来源解析、节点类型与接入方式、错误码中文 */
 import { describe, expect, it } from 'vitest'
-import { accessKind, gatewayErrorText, MAX_SUB_DEVICES, nodeTypeLabel, onlineViaGateway, remainingCapacity } from './gateway'
+import { accessKind, gatewayErrorText, gatewayHidden, HIDDEN_GATEWAY_TEXT, MAX_SUB_DEVICES, nodeTypeLabel, onlineViaGateway, remainingCapacity } from './gateway'
 
 describe('gateway helpers', () => {
   it('computes the remaining capacity and never goes negative', () => {
@@ -25,6 +25,17 @@ describe('gateway helpers', () => {
     expect(accessKind({ gatewayKey: 'gw1' }, false)).toBe('sub')
     expect(accessKind({ gatewayKey: null }, true)).toBe('gateway')
     expect(accessKind({}, false)).toBe('direct')
+    // 网关不在调用者范围内：gatewayKey 为空但 hasGateway 为 true，仍是经网关
+    expect(accessKind({ gatewayKey: null, hasGateway: true }, false)).toBe('sub')
+    expect(accessKind({ gatewayKey: null, hasGateway: false }, false)).toBe('direct')
+  })
+
+  it('tells a hidden gateway apart from a direct device', () => {
+    expect(gatewayHidden({ gatewayKey: null, hasGateway: true })).toBe(true)
+    expect(gatewayHidden({ gatewayKey: 'gw1', hasGateway: true })).toBe(false)
+    expect(gatewayHidden({ gatewayKey: null, hasGateway: false })).toBe(false)
+    expect(gatewayHidden({})).toBe(false)
+    expect(HIDDEN_GATEWAY_TEXT).toBe('经网关（无权查看）')
   })
 
   it('maps error codes to Chinese and returns null otherwise', () => {

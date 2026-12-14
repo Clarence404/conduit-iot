@@ -46,6 +46,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -245,13 +246,20 @@ public class DeviceService {
      * 修改名称与启用状态。只更新这两列（以及更新时间），不会覆盖并发重置的密钥。事务内锁设备行：
      * 设备已退役一律 409 DEVICE_RETIRED（退役不可逆）；改为 DISABLED 时同一事务结束进行中的密钥轮换（CANCELLED / DISABLED）
      * 并清待生效密钥，进行中的固件升级同样 CANCELLED / DISABLED（令牌失效）。提交后，状态确有变化或结束了轮换时清除身份缓存（尽力而为，失败只记 WARN），使禁用 / 启用立即对鉴权生效。
+     * 停用网关设备时另为其子设备写来源为该网关的下线（见 {@link #releaseChildrenPresence}）。
      */
     public DeviceView update(String deviceKey, UpdateDeviceRequest request) {
         Device d = require(deviceKey);
+        List<String> children = new ArrayList<>();
         boolean evict = Boolean.TRUE.equals(tx.execute(status -> {
+            children.clear();
             Device locked = lockFresh(d.getId());
             boolean statusChanged = !locked.getStatus().equals(request.status());
             boolean disabling = Device.DISABLED.equals(request.status());
+            if (disabling && statusChanged) {
+                // 停用网关：提交后为其子设备写来源为该网关的下线（绑定保留，终审 I2）
+                children.addAll(childKeysOf(locked.getId()));
+            }
             if (disabling) {
                 OffsetDateTime now = OffsetDateTime.now(clock);
                 activeRotations.end(locked.getId(), CredentialRotation.CANCELLED, CredentialRotation.REASON_DISABLED,
@@ -270,7 +278,34 @@ public class DeviceService {
         if (evict) {
             bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         }
+        releaseChildrenPresence(d.getTenantId(), deviceKey, children, "disabled");
         return toViews(List.of(require(deviceKey))).getFirst();
+    }
+
+    /** 网关设备的子设备 Key（跨授权范围：子设备可能不在调用者的范围内）。 */
+    private List<String> childKeysOf(long gatewayId) {
+        return AuthorizationContext.unscoped(() -> devices.selectChildKeys(gatewayId)).stream()
+                .map(Device::getDeviceKey).toList();
+    }
+
+    /**
+     * 网关停用或退役提交后（终审 I2），为其子设备发布一条 {@link SubDeviceUnboundEvent}（不是删除），由
+     * {@link dev.conduit.server.device.gateway.GatewayPresenceCascade#onUnbound} 写来源为该网关的下线（source = unbind，
+     * 尽力而为，失败只记 WARN），使子设备不停留在「经已停用网关在线」。绑定关系保留；之后经该网关的上报被绑定校验拒绝
+     * （网关停用），子设备可直连上线。直连在线的子设备不受影响（下线按 via 匹配）。
+     */
+    private void releaseChildrenPresence(Long tenantId, String gatewayKey, List<String> children, String why) {
+        if (children.isEmpty()) {
+            return;
+        }
+        try {
+            events.publishEvent(new SubDeviceUnboundEvent(tenantId, children, gatewayKey, false));
+        } catch (RuntimeException e) {
+            log.warn("Failed to publish sub-device offline after gateway {}: gateway={}: {}", why, gatewayKey,
+                    e.toString());
+            return;
+        }
+        log.info("Gateway {}, sub-devices set offline: gateway={}, count={}", why, gatewayKey, children.size());
     }
 
     /**
@@ -361,11 +396,15 @@ public class DeviceService {
      * 退役设备（不可逆）：事务内锁行，已退役 409 DEVICE_RETIRED；{@code status = RETIRED}、当前哈希与盐改为占位值、
      * 结束进行中的轮换（CANCELLED / RETIRED，清待生效列）与进行中的固件升级（CANCELLED / RETIRED）、写 retired_at 与 retired_by_name。提交后清身份缓存与在线状态
      * （尽力而为），记一行 INFO（设备、操作人）。已连接的 MQTT 会话不会被踢下线，之后的上报进死信 DEVICE_DISABLED，下一次连接被拒。
+     * 退役网关设备时另为其子设备写来源为该网关的下线（见 {@link #releaseChildrenPresence}）。
      */
     public DeviceView retire(AuthPrincipal actor, String deviceKey) {
         Device d = require(deviceKey);
+        List<String> children = new ArrayList<>();
         tx.executeWithoutResult(status -> {
+            children.clear();
             Device locked = lockFresh(d.getId());
+            children.addAll(childKeysOf(locked.getId()));
             OffsetDateTime now = OffsetDateTime.now(clock);
             activeRotations.end(locked.getId(), CredentialRotation.CANCELLED, CredentialRotation.REASON_RETIRED, now);
             activeUpgrades.end(locked.getId(), OtaUpgrade.CANCELLED, OtaUpgrade.REASON_RETIRED, now);
@@ -381,6 +420,7 @@ public class DeviceService {
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         bestEffort(deviceKey, "presence", () -> presence.delete(deviceKey));
         log.info("Device retired: deviceKey={}, operator={}", deviceKey, actor == null ? null : actor.username());
+        releaseChildrenPresence(d.getTenantId(), deviceKey, children, "retired");
         return toViews(List.of(require(deviceKey))).getFirst();
     }
 
@@ -398,7 +438,7 @@ public class DeviceService {
             if (Device.RETIRED.equals(locked.getStatus())) {
                 tombstones.insert(locked.getDeviceKey(), TenantContext.require(), locked.getRetiredAt());
             }
-            List<String> children = AuthorizationContext.unscoped(() -> devices.selectChildKeys(locked.getId())).stream().map(Device::getDeviceKey).toList();
+            List<String> children = childKeysOf(locked.getId());
             devices.deleteById(locked.getId());
             return children;
         });
@@ -469,7 +509,7 @@ public class DeviceService {
         var authorization=dev.conduit.server.authorization.AuthorizationContext.current();
         Map<Long,Site> siteById=authorization==null ? Map.of() : sites.selectBatchIds(list.stream().map(Device::getSiteId).distinct().toList())
                 .stream().collect(Collectors.toMap(Site::getId,s->s));
-        // 所属网关：整页一次批量查询（按调用者的授权范围，网关不在范围内时视图里网关信息为空）
+        // 所属网关：整页一次批量查询（按调用者的授权范围，网关不在范围内时视图里网关信息为空，hasGateway 仍为 true）
         List<Long> gatewayIds = list.stream().map(Device::getGatewayDeviceId).filter(Objects::nonNull).distinct().toList();
         Map<Long, Device> gateways = gatewayIds.isEmpty() ? Map.of()
                 : devices.selectBatchIds(gatewayIds).stream().collect(Collectors.toMap(Device::getId, g -> g));
@@ -486,7 +526,8 @@ public class DeviceService {
                     d.getSecretUpdatedAt(), rotations.get(d.getId()), d.getFirmwareVersion(),
                     d.getFirmwareChangedAt(), upgrades.get(d.getId()),
                     gateway == null ? null : gateway.getDeviceKey(), gateway == null ? null : gateway.getName(),
-                    p != null && p.online() ? (p.via() == null ? PresenceStore.VIA_DIRECT : p.via()) : null);
+                    p != null && p.online() ? (p.via() == null ? PresenceStore.VIA_DIRECT : p.via()) : null,
+                    d.getGatewayDeviceId() != null);
         }).toList();
     }
 

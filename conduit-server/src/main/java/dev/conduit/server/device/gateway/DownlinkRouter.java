@@ -18,7 +18,7 @@ import java.util.Optional;
  * <p><b>下发前复核绑定</b>：「经网关在线」只是尽力维护的状态——解绑 / 删除网关时写出的下线失败只记 WARN，子设备可能停留在
  * 「经旧网关在线」；普通删除的网关 Key 不进保留表，可能被别的租户复用。所以经网关路由只在以下都成立时才采用：网关身份存在
  * （productKey 取身份缓存，未命中回源，见 {@link DeviceIdentityLookup#findForDownlink}）、与子设备同租户、子设备的
- * {@code gateway_device_id} 等于该网关的设备 id。任一不满足退回直连（子设备没有直连会话时 transport 得到 NO_SUBSCRIBER），
+ * {@code gateway_device_id} 等于该网关的设备 id、网关设备启用（停用 / 退役都不行）且网关所在租户启用（终审 I2）。任一不满足退回直连（子设备没有直连会话时 transport 得到 NO_SUBSCRIBER），
  * 记 DEBUG。不会把子设备的指令或文档发给它已不属于的网关，也不会跨租户。
  */
 @Component
@@ -75,6 +75,11 @@ public class DownlinkRouter {
         DeviceIdentity g = gw.get();
         if (g.tenantId() != tenantId || g.deviceId() == null || !Objects.equals(g.deviceId(), gatewayDeviceId)) {
             log.debug("Sub-device {} no longer bound to gateway {}, falling back to direct", deviceKey, gateway);
+            return DownlinkRoute.DIRECT;
+        }
+        if (!g.enabled() || !g.tenantActive()) {
+            log.debug("Gateway {} of sub-device {} disabled or its tenant inactive, falling back to direct", gateway,
+                    deviceKey);
             return DownlinkRoute.DIRECT;
         }
         return DownlinkRoute.viaGateway(g.productKey(), gateway);

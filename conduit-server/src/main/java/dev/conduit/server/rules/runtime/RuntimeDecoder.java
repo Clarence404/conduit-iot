@@ -11,6 +11,7 @@ import dev.conduit.server.pipeline.DecodeException;
 import dev.conduit.server.pipeline.GatewayBinding;
 import dev.conduit.server.pipeline.IngestSource;
 import dev.conduit.server.pipeline.TelemetryIngestor;
+import dev.conduit.server.presence.PresenceStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -35,8 +36,11 @@ import java.util.Set;
  * {@code disconnected_at}，其余与缺省时取平台接收时间；测点为空。所有类型都先校验身份（存在、租户启用、设备启用），
  * 因为事件需要可信的 tenantId。
  *
- * <p>经网关的子设备消息（V0.4-D spec 6.3）先做与入库相同的绑定校验（{@link GatewayBinding}，下线豁免），不合格跳过并计
+ * <p>经网关的子设备消息（V0.4-D spec 6.3）先做绑定校验（{@link GatewayBinding#verifyStrict}），不合格跳过并计
  * {@code skipped{SUB_DEVICE_NOT_BOUND}}，否则越权数据会进入规则状态与告警；通过后 productKey 取子设备身份，与直连同路处理。
+ * 与入库不同，经网关的下线<b>不豁免</b>绑定校验，只有 server 写出的级联 / 解绑下线（属性 {@code source} 为
+ * {@code cascade} / {@code unbind}）例外：入库的在线状态有 via 守护，规则状态没有（终审 I1）。
+ * 每个事件带 {@code via}（{@code direct} 或 {@code gateway:{gwDk}}），处理器据此区分来源。
  *
  * <p>身份查询的基础设施错误（Redis、数据库不可用）原样抛出，由调用方按可重试错误处理。
  */
@@ -117,7 +121,7 @@ public class RuntimeDecoder {
     private DecodedOrSkip decodeOne(String id, RawMessage raw, Map<String, DeviceIdentity> identities) {
         RawMessage m;
         try {
-            m = GatewayBinding.verify(raw, identities);
+            m = GatewayBinding.verifyStrict(raw, identities);
         } catch (DecodeException e) {
             return skip(id, raw.deviceKey(), SkipReason.SUB_DEVICE_NOT_BOUND);
         }
@@ -131,18 +135,20 @@ public class RuntimeDecoder {
         if (!identity.enabled()) {
             return skip(id, m.deviceKey(), SkipReason.DEVICE_DISABLED);
         }
+        String gw = GatewayBinding.gatewayKey(m);
+        String via = gw == null ? PresenceStore.VIA_DIRECT : PresenceStore.viaGateway(gw);
         if (m.type() == MessageType.PROPERTY) {
             try {
                 TelemetryIngestor.Prepared p = ingestor.prepare(id, m, IngestSource.RULES, identity);
                 return new DecodedOrSkip(id, m.deviceKey(), new DeviceEvent(id, identity.tenantId(),
                         identity.productKey(), identity.deviceKey(), m.type(), p.point().ts(), m.receivedAt(),
-                        p.point().fields(), false), null);
+                        p.point().fields(), false, via), null);
             } catch (DecodeException e) {
                 return skip(id, m.deviceKey(), reasonOf(e.reason()));
             }
         }
         return new DecodedOrSkip(id, m.deviceKey(), new DeviceEvent(id, identity.tenantId(), identity.productKey(),
-                identity.deviceKey(), m.type(), eventTime(m), m.receivedAt(), Map.of(), false), null);
+                identity.deviceKey(), m.type(), eventTime(m), m.receivedAt(), Map.of(), false, via), null);
     }
 
     /** 上下线事件取 EMQX 的事件时间（缺失、非数字或 payload 不是 JSON 时取平台接收时间）；其他类型取平台接收时间。 */

@@ -22,7 +22,9 @@ import java.util.Map;
  *       且与网关同租户；网关身份已不存在时也接受——删除网关后为子设备写出的下线必须生效。这样放宽没有越权风险：
  *       下线按来源匹配（spec 7），只能撤销经该网关的在线；网关身份为空只会出现在网关被删除之后（保留表只记录退役设备，
  *       普通删除后 Key 可以复用）；Key 被别的租户复用时网关身份存在、租户不同，仍按跨租户拒绝；被同租户复用时得到的权限
- *       不超过「网关身份存在」分支本来就允许的（同租户即可下线）；迟到的级联下线 since 更早，被在线状态脚本拒绝。</li>
+ *       不超过「网关身份存在」分支本来就允许的（同租户即可下线）；迟到的级联下线 since 更早，被在线状态脚本拒绝。
+ *       这条豁免只适用于流水线（在线状态有 via 守护）；规则运行时用 {@link #verifyStrict}，经网关的下线也要通过完整校验，
+ *       server 写出的级联 / 解绑下线除外。</li>
  *   <li>{@link MessageType#COMMAND_DISPATCH} 是 transport 自己写的发送报告（可信），不校验、原样返回。</li>
  * </ul>
  * 校验通过后返回 productKey 换成子设备身份中的值的消息（不信任 topic），之后与直连消息同路处理。
@@ -31,6 +33,12 @@ public final class GatewayBinding {
 
     /** 子设备消息上的网关 Key 属性名（transport 拆分时写入）。 */
     public static final String ATTR_GATEWAY = "gateway";
+    /** server 写出的级联 / 解绑下线上的来源属性名（transport 从不写这个属性）。 */
+    public static final String ATTR_SOURCE = "source";
+    /** source：网关掉线级联。 */
+    public static final String SOURCE_CASCADE = "cascade";
+    /** source：解绑、删除网关、停用或退役网关。 */
+    public static final String SOURCE_UNBIND = "unbind";
 
     private GatewayBinding() {
     }
@@ -85,6 +93,39 @@ public final class GatewayBinding {
             }
             return withProductKey(message, child.productKey());
         }
+        return checkBound(message, gwKey, child, gateway);
+    }
+
+    /**
+     * 与 {@link #verify} 相同，但经网关的 {@link MessageType#PRESENCE_DISCONNECTED} 也做完整绑定校验，除非它是 server 自己写出的
+     * 级联 / 解绑下线（属性 {@code source} 为 {@code cascade} 或 {@code unbind}）。规则运行时使用（V0.4-D 终审 I1）：
+     * 在线状态有 via 守护、放宽下线无害，规则状态没有这层守护，同租户任一设备发 {@code up/sub/logout} 或删除网关后的任意子设备
+     * Key 都不能进入规则。{@code source} 属性设备无法伪造：transport 构造 RawMessage 时只写固定的 {@code topic} /
+     * {@code gateway} / {@code gatewayProductKey}，不从报文取属性。
+     *
+     * @throws DecodeException 原因 {@link DeadReason#SUB_DEVICE_NOT_BOUND}
+     */
+    public static RawMessage verifyStrict(RawMessage message, Map<String, DeviceIdentity> identities) {
+        String gwKey = gatewayKey(message);
+        if (gwKey == null || message.type() != MessageType.PRESENCE_DISCONNECTED || serverSourced(message)) {
+            return verify(message, identities);
+        }
+        DeviceIdentity child = identities.get(message.deviceKey());
+        if (child == null) {
+            throw notBound(message, gwKey, "sub-device not found");
+        }
+        return checkBound(message, gwKey, child, identities.get(gwKey));
+    }
+
+    /** 是否为 server 写出的级联 / 解绑下线（属性 {@code source} 为 {@code cascade} 或 {@code unbind}）。 */
+    public static boolean serverSourced(RawMessage message) {
+        String source = message.attributes().get(ATTR_SOURCE);
+        return SOURCE_CASCADE.equals(source) || SOURCE_UNBIND.equals(source);
+    }
+
+    /** 完整绑定校验：网关存在、同租户、子设备绑定到该网关、网关与其租户启用。 */
+    private static RawMessage checkBound(RawMessage message, String gwKey, DeviceIdentity child,
+                                         DeviceIdentity gateway) {
         if (gateway == null) {
             throw notBound(message, gwKey, "gateway not found");
         }

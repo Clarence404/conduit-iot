@@ -200,13 +200,73 @@ class RuntimeDecoderTest {
         assertThat(skipped("SUB_DEVICE_NOT_BOUND")).isEqualTo(2.0);
     }
 
+    private static MapRecord<String, String, String> serverDisconnect(String id, String child, String gw,
+                                                                      String source) {
+        RawMessage m = new RawMessage(null, child, MessageType.PRESENCE_DISCONNECTED, new byte[0], 1760400000123L,
+                Map.of("gateway", gw, "source", source));
+        return StreamRecords.newRecord().in("conduit:stream:up:e1:0").withId(RecordId.of(id))
+                .ofMap(RawMessageCodec.toFields(m));
+    }
+
     @Test
-    void gatewayLogoutAfterUnbindPassesThrough() {
+    void boundGatewayLogoutAccepted() {
+        gatewaySetup();
+        List<RuntimeDecoder.DecodedOrSkip> out = runtimeDecoder.decode(List.of(
+                viaGateway("1-0", "m1", MessageType.PRESENCE_DISCONNECTED)));
+        assertThat(out.get(0).skip()).isNull();
+        assertThat(out.get(0).event().type()).isEqualTo(MessageType.PRESENCE_DISCONNECTED);
+        assertThat(out.get(0).event().via()).isEqualTo("gateway:gw");
+    }
+
+    @Test
+    void unboundSameTenantLogoutIsSkipped() {
+        // m2 与网关同租户但没有绑定到它：规则运行时不接受（入库靠 via 守护放行无害，规则状态没有这层守护）
         gatewaySetup();
         List<RuntimeDecoder.DecodedOrSkip> out = runtimeDecoder.decode(List.of(
                 viaGateway("1-0", "m2", MessageType.PRESENCE_DISCONNECTED)));
-        assertThat(out.get(0).skip()).isNull();
-        assertThat(out.get(0).event().type()).isEqualTo(MessageType.PRESENCE_DISCONNECTED);
-        assertThat(out.get(0).event().deviceKey()).isEqualTo("m2");
+        assertThat(out.get(0).skip()).isEqualTo(RuntimeDecoder.SkipReason.SUB_DEVICE_NOT_BOUND);
+        assertThat(skipped("SUB_DEVICE_NOT_BOUND")).isEqualTo(1.0);
+    }
+
+    @Test
+    void cascadeAndUnbindSourcedDisconnectsAccepted() {
+        // 解绑后（m2 已无绑定）server 写出的解绑下线、网关已删除后的级联 / 解绑下线都接受
+        gatewaySetup();
+        List<RuntimeDecoder.DecodedOrSkip> out = runtimeDecoder.decode(List.of(
+                serverDisconnect("1-0", "m2", "gw", "unbind"),
+                serverDisconnect("2-0", "m1", "gw", "cascade"),
+                serverDisconnect("3-0", "m2", "deleted-gw", "unbind")));
+        assertThat(out).allMatch(d -> d.skip() == null);
+        assertThat(out.get(0).event().via()).isEqualTo("gateway:gw");
+        assertThat(out.get(2).event().via()).isEqualTo("gateway:deleted-gw");
+        assertThat(out.get(2).event().productKey()).isEqualTo("pk");
+    }
+
+    @Test
+    void deletedGatewayLogoutNotFromServerIsSkipped() {
+        // 网关身份已不存在（已删除），不是 server 写出的下线：不接受
+        gatewaySetup();
+        RawMessage forged = new RawMessage(null, "m1", MessageType.PRESENCE_DISCONNECTED, new byte[0], 1760400000123L,
+                Map.of("gateway", "deleted-gw", "gatewayProductKey", "gw-pk", "topic", "t"));
+        List<RuntimeDecoder.DecodedOrSkip> out = runtimeDecoder.decode(List.of(
+                StreamRecords.newRecord().in("conduit:stream:up:e1:0").withId(RecordId.of("1-0"))
+                        .ofMap(RawMessageCodec.toFields(forged)),
+                serverDisconnect("2-0", "m1", "deleted-gw", "other")));
+        assertThat(out).extracting(RuntimeDecoder.DecodedOrSkip::skip).containsExactly(
+                RuntimeDecoder.SkipReason.SUB_DEVICE_NOT_BOUND, RuntimeDecoder.SkipReason.SUB_DEVICE_NOT_BOUND);
+    }
+
+    @Test
+    void eventsCarryVia() {
+        gatewaySetup();
+        List<RuntimeDecoder.DecodedOrSkip> out = runtimeDecoder.decode(List.of(
+                record("1-0", "d1", MessageType.PROPERTY, "{}"),
+                record("2-0", "d1", MessageType.PRESENCE_CONNECTED, "{}"),
+                viaGateway("3-0", "m1", MessageType.PROPERTY),
+                viaGateway("4-0", "m1", MessageType.PRESENCE_CONNECTED)));
+        assertThat(out).extracting(d -> d.event().via())
+                .containsExactly("direct", "direct", "gateway:gw", "gateway:gw");
+        // outOfOrder 副本保留 via
+        assertThat(out.get(2).event().withOutOfOrder(true).via()).isEqualTo("gateway:gw");
     }
 }

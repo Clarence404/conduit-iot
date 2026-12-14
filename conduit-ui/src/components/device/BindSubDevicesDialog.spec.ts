@@ -114,4 +114,23 @@ describe('BindSubDevicesDialog', () => {
     expect(gatewayApi.bind).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+
+  it('starts with an empty selection when reopened after a successful bind', async () => {
+    const wrapper = await mountDialog()
+    rowChecks()[0].click()
+    await settle()
+    submitButton().click()
+    await settle()
+    expect(gatewayApi.bind).toHaveBeenCalledTimes(1)
+
+    await wrapper.setProps({ modelValue: false })
+    await settle()
+    await wrapper.setProps({ modelValue: true })
+    await settle()
+
+    expect(document.body.textContent).toContain('已选 0 台')
+    expect(rowChecks().every((c) => !c.checked)).toBe(true)
+    expect(submitButton().disabled).toBe(true)
+    wrapper.unmount()
+  })
 })

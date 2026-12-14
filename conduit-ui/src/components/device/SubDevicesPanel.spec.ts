@@ -139,4 +139,25 @@ describe('SubDevicesPanel', () => {
     expect(wrapper.find('.el-table__body').text()).toContain('1号楼 电表01')
     wrapper.unmount()
   })
+
+  it('falls back to the previous page after unbinding the last row of a later page', async () => {
+    vi.mocked(gatewayApi.list).mockImplementation(async (_gw, p) =>
+      p === 2 ? (unbound ? { items: [], total: 10, page: 2, size: 10 } : { items: [dev({ deviceKey: 'm11', name: '末行' })], total: 11, page: 2, size: 10 })
+        : { items: [dev({ deviceKey: 'm1' })], total: unbound ? 10 : 11, page: 1, size: 10 })
+    let unbound = false
+    vi.mocked(gatewayApi.unbind).mockImplementation(async () => { unbound = true; return { unbound: 1 } })
+    const wrapper = await mountPanel()
+    const vm = wrapper.vm as unknown as { page: number }
+    await wrapper.find('.el-pagination .btn-next').trigger('click')
+    await settle()
+    expect(wrapper.find('.el-table__body').text()).toContain('末行')
+
+    await button(wrapper, '解绑')!.trigger('click')
+    await settle()
+
+    expect(vi.mocked(gatewayApi.list).mock.calls.at(-1)![1]).toBe(1)
+    expect(wrapper.find('.el-table__body').text()).toContain('1号楼 电表01')
+    expect(vm).toBeTruthy()
+    wrapper.unmount()
+  })
 })

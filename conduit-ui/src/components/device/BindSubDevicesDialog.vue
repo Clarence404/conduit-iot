@@ -3,6 +3,7 @@
  * 「绑定子设备」对话框（V0.4-D spec 9）：列出本租户直连产品（非网关产品）下尚未绑定任何网关的设备（接口 access=DIRECT），
  * 可按产品与关键字筛选、翻页，多选（reserve-selection，跨页保留）后一次提交。
  * 容量：每台网关最多 200 台子设备，选中数超过剩余容量（200 - currentCount）时显示提示并禁用提交，不发请求。
+ * 每次打开都清空选择（表格的 reserve-selection 另靠 clearSelection 清掉内部记录，对话框关闭后组件不销毁）。
  * 绑定成功后发出 bound 并关闭；失败按错误码给出中文（已绑定其他网关、超上限等）。
  */
 import { computed, reactive, ref, watch } from 'vue'
@@ -28,6 +29,7 @@ const productNames = computed(() => new Map(products.value.map((p) => [p.product
 const filters = reactive({ productKey: '', keyword: '' })
 const selected = ref<DeviceView[]>([])
 const submitting = ref(false)
+const tableRef = ref<{ clearSelection: () => void } | null>(null)
 
 const { items, total, page, size, loading, failed, load, search, onSizeChange, onPageChange } = useTable<DeviceView>((p, s) =>
   deviceApi.list({
@@ -54,6 +56,7 @@ watch(
     filters.productKey = ''
     filters.keyword = ''
     selected.value = []
+    tableRef.value?.clearSelection()
     void search()
     try {
       products.value = (await productApi.list(1, 100)).items
@@ -104,6 +107,7 @@ defineExpose({ productOptions, filters, search })
     </el-form>
 
     <el-table
+      ref="tableRef"
       v-loading="loading"
       :data="rows"
       row-key="deviceKey"

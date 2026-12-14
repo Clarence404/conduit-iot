@@ -265,4 +265,17 @@ describe('DeviceFirmwarePanel', () => {
     expect(text).toContain('1.0.0 → 1.1.0')
     wrapper.unmount()
   })
+
+  it('shows Chinese text for 409 SUB_DEVICE_VIA_GATEWAY when issuing (V0.4-D)', async () => {
+    vi.mocked(otaUpgradeApi.issue).mockRejectedValue(apiError(409, 'SUB_DEVICE_VIA_GATEWAY', 'x'))
+    const wrapper = await mountPanel()
+    await button(wrapper, '升级固件')!.trigger('click')
+    await settle()
+    await wrapper.find('[data-test="package-2"]').find('input').setValue(true)
+    await settle()
+    await wrapper.find('[data-test="upgrade-submit"]').trigger('click')
+    await settle()
+    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('经网关接入'))
+    wrapper.unmount()
+  })
 })

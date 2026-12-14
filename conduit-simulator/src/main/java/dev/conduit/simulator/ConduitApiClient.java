@@ -298,6 +298,11 @@ public class ConduitApiClient implements AutoCloseable {
         return new DeviceCredentials(productKey, deviceKey, body.get("deviceSecret").asText());
     }
 
+    /** 设备详情原文（GET /devices/{deviceKey}，含 online、onlineVia、gatewayKey 等字段）。 */
+    public JsonNode getDevice(String deviceKey) {
+        return send("GET", "/api/v1/devices/" + encode(deviceKey), null, 200);
+    }
+
     /** 设备当前是否在线（读设备详情的 online 字段，来自服务端 Redis 在线状态）。 */
     public boolean isDeviceOnline(String deviceKey) {
         return send("GET", "/api/v1/devices/" + encode(deviceKey), null, 200).path("online").asBoolean(false);

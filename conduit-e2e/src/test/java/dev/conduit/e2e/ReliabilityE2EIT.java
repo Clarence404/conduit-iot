@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,6 +31,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -377,7 +379,7 @@ class ReliabilityE2EIT {
                 String oldSecret = creds.secret();
                 CredentialE2eDevice d = new CredentialE2eDevice(env.mqttHost(), env.mqttPort(), creds);
                 device = d;
-                java.util.concurrent.atomic.AtomicInteger acknowledged = new java.util.concurrent.atomic.AtomicInteger();
+                AtomicInteger acknowledged = new AtomicInteger();
                 CompletableFuture<Void> sending = new CompletableFuture<>();
                 sender = Thread.ofPlatform().name("e2e-scenario12-sender").daemon().start(() -> {
                     try {
@@ -388,7 +390,7 @@ class ReliabilityE2EIT {
                             long ts = Math.max(System.currentTimeMillis(), lastTs + 1);
                             lastTs = ts;
                             String id = d.deviceKey() + "-" + seq;
-                            Map<String, Object> params = new java.util.LinkedHashMap<>();
+                            Map<String, Object> params = new LinkedHashMap<>();
                             params.put("Ua", 220 + seq / 100.0);
                             d.publishUntilPlatformAcked(topic, id,
                                     dev.conduit.simulator.PayloadFormat.STANDARD.encode(id, ts, params), () -> false);
@@ -487,7 +489,7 @@ class ReliabilityE2EIT {
                 DeviceCredentials creds = api.createDevice(productKey, "e2e 场景13 电表01");
                 OtaE2eDevice d = new OtaE2eDevice(env.mqttHost(), env.mqttPort(), creds, "1.0.0");
                 device = d;
-                java.util.concurrent.atomic.AtomicInteger acknowledged = new java.util.concurrent.atomic.AtomicInteger();
+                AtomicInteger acknowledged = new AtomicInteger();
                 CompletableFuture<Void> sending = new CompletableFuture<>();
                 sender = Thread.ofPlatform().name("e2e-scenario13-sender").daemon().start(() -> {
                     try {
@@ -498,7 +500,7 @@ class ReliabilityE2EIT {
                             long ts = Math.max(System.currentTimeMillis(), lastTs + 1);
                             lastTs = ts;
                             String id = d.deviceKey() + "-" + seq;
-                            Map<String, Object> params = new java.util.LinkedHashMap<>();
+                            Map<String, Object> params = new LinkedHashMap<>();
                             params.put("Ua", 220 + seq / 100.0);
                             d.publishUntilPlatformAcked(topic, id,
                                     dev.conduit.simulator.PayloadFormat.STANDARD.encode(id, ts, params), () -> false);
@@ -600,8 +602,12 @@ class ReliabilityE2EIT {
                 await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1)).untilAsserted(() ->
                         assertThat(childKeys.stream().filter(api::isDeviceOnline).count())
                                 .as("children online via the gateway after login").isEqualTo(GATEWAY_CHILDREN));
+                // 在线来源是网关（而不是被别的路径置为在线）
+                assertThat(api.getDevice(childKeys.get(0)).path("onlineVia").asText(null))
+                        .as("presence source of sub-device %s", childKeys.get(0))
+                        .isEqualTo("gateway:" + gw.deviceKey());
 
-                java.util.concurrent.atomic.AtomicInteger acknowledged = new java.util.concurrent.atomic.AtomicInteger();
+                AtomicInteger acknowledged = new AtomicInteger();
                 CompletableFuture<Void> sending = new CompletableFuture<>();
                 sender = Thread.ofPlatform().name("e2e-scenario17-gateway").daemon().start(() -> {
                     try {
@@ -609,10 +615,12 @@ class ReliabilityE2EIT {
                         long next = System.currentTimeMillis();
                         for (int seq = 1; seq <= GATEWAY_BATCHES; seq++) {
                             List<Map<String, Object>> entries = new ArrayList<>();
+                            // 本批第一个条目的 ts：不早于当前时间，且大于上一批最后一个条目；本批第 c 个条目取 lastTs + c，
+                            // 发完后 lastTs 停在本批最后一个条目上。这样每台子设备每批一个不同的 ts，重发同一批时 ts 不变
                             lastTs = Math.max(System.currentTimeMillis(), lastTs + 1);
                             for (int c = 0; c < childKeys.size(); c++) {
                                 long ts = lastTs + c;
-                                Map<String, Object> entry = new java.util.LinkedHashMap<>();
+                                Map<String, Object> entry = new LinkedHashMap<>();
                                 entry.put("deviceKey", childKeys.get(c));
                                 entry.put("ts", ts);
                                 entry.put("params", Map.of("Ua", 220 + seq / 100.0));
@@ -635,12 +643,18 @@ class ReliabilityE2EIT {
                 await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofMillis(200))
                         .until(() -> acknowledged.get() >= 20);
 
-                log.info("Scenario 17: killing transport 0 after {} acknowledged batches", acknowledged.get());
+                int beforeTransportKill = acknowledged.get();
+                assertThat(beforeTransportKill).as("batches acknowledged before the transport kill")
+                        .isPositive().isLessThan(GATEWAY_BATCHES);
+                log.info("Scenario 17: killing transport 0 after {} acknowledged batches", beforeTransportKill);
                 env.killTransport(0);
                 env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
 
                 int victim = serverHoldingMostStreamsOf(childKeys);
-                log.info("Scenario 17: killing server-{} after {} acknowledged batches", victim, acknowledged.get());
+                int beforeServerKill = acknowledged.get();
+                assertThat(beforeServerKill).as("batches acknowledged before the server kill")
+                        .isPositive().isLessThan(GATEWAY_BATCHES);
+                log.info("Scenario 17: killing server-{} after {} acknowledged batches", victim, beforeServerKill);
                 env.killServer(victim);
                 Thread.sleep(3_000);
                 env.startServer();
@@ -652,6 +666,11 @@ class ReliabilityE2EIT {
                         TimeUnit.MILLISECONDS);
                 log.info("Scenario 17: all {} batches acknowledged; gateway retransmissions = {}, logins = {}",
                         GATEWAY_BATCHES, g.retransmissions(), g.logins());
+                // 负载跨过了两次故障：每次强杀之后确认的批数都多于强杀之前（重发次数可能合法地为 0，不作断言）
+                assertThat(GATEWAY_BATCHES - beforeTransportKill).as("batches acknowledged after the transport kill "
+                        + "(before: %d)", beforeTransportKill).isGreaterThan(beforeTransportKill);
+                assertThat(GATEWAY_BATCHES - beforeServerKill).as("batches acknowledged after the server kill "
+                        + "(before: %d)", beforeServerKill).isGreaterThan(beforeServerKill);
 
                 Map<String, Long> expected = new TreeMap<>();
                 childKeys.forEach(k -> expected.put(k, (long) GATEWAY_BATCHES));
@@ -702,7 +721,7 @@ class ReliabilityE2EIT {
         Set<Integer> childStreams = new TreeSet<>();
         deviceKeys.forEach(k -> childStreams.add(dev.conduit.common.bus.BusSlots.streamOf(
                 dev.conduit.common.bus.BusSlots.slotOf(k), streams)));
-        Map<String, Integer> perOwner = new java.util.LinkedHashMap<>();
+        Map<String, Integer> perOwner = new LinkedHashMap<>();
         for (JsonNode s : status.path("streams")) {
             if (s.path("epoch").asLong() == epoch && childStreams.contains(s.path("index").asInt())
                     && s.hasNonNull("owner")) {

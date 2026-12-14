@@ -119,8 +119,25 @@ public class ConduitApiClient implements AutoCloseable {
     public record TenantSummary(String code, String name, String status) {
     }
 
-    /** 产品列表中模拟器关心的字段；propertyCount 为物模型属性数。 */
-    public record ProductSummary(String productKey, String name, String codec, int propertyCount) {
+    /**
+     * 产品列表中模拟器关心的字段；propertyCount 为物模型属性数，nodeType 为节点类型（DIRECT / GATEWAY，V0.4-D；
+     * 旧版服务端没有该字段时按 DIRECT）。
+     */
+    public record ProductSummary(String productKey, String name, String codec, int propertyCount, String nodeType) {
+
+        /** 直连产品。 */
+        public ProductSummary(String productKey, String name, String codec, int propertyCount) {
+            this(productKey, name, codec, propertyCount, "DIRECT");
+        }
+
+        /** 是否网关产品。 */
+        public boolean gateway() {
+            return "GATEWAY".equals(nodeType);
+        }
+    }
+
+    /** 网关子设备列表中模拟器关心的字段（V0.4-D）。 */
+    public record SubDeviceSummary(String deviceKey, String productKey, String status) {
     }
 
     public List<String> listDeviceKeys(String productKey) {
@@ -161,6 +178,20 @@ public class ConduitApiClient implements AutoCloseable {
         return devices;
     }
 
+    /** 网关的全部子设备（V0.4-D，GET /devices/{gatewayKey}/sub-devices，每页 100 条直到取完；含停用的，由调用方过滤）。 */
+    public List<SubDeviceSummary> listSubDevices(String gatewayKey) {
+        List<SubDeviceSummary> children = new ArrayList<>();
+        for (int page = 1; ; page++) {
+            JsonNode result = send("GET", "/api/v1/devices/" + encode(gatewayKey) + "/sub-devices?page=" + page
+                    + "&size=" + PAGE_SIZE, null, 200);
+            result.get("items").forEach(item -> children.add(new SubDeviceSummary(item.get("deviceKey").asText(),
+                    item.path("productKey").asText(""), item.path("status").asText("ENABLED"))));
+            if ((long) page * PAGE_SIZE >= result.get("total").asLong()) {
+                return children;
+            }
+        }
+    }
+
     /** 全部启用中的租户（平台管理员）：请求带 status=ACTIVE，并按返回项的 status 再过滤一次。 */
     public List<TenantSummary> listActiveTenants() {
         List<TenantSummary> tenants = new ArrayList<>();
@@ -198,7 +229,8 @@ public class ConduitApiClient implements AutoCloseable {
         for (int page = 1; ; page++) {
             JsonNode result = send("GET", "/api/v1/products?page=" + page + "&size=" + PAGE_SIZE, null, 200);
             result.get("items").forEach(item -> products.add(new ProductSummary(item.get("productKey").asText(),
-                    item.path("name").asText(""), item.path("codec").asText(""), item.path("propertyCount").asInt())));
+                    item.path("name").asText(""), item.path("codec").asText(""), item.path("propertyCount").asInt(),
+                    item.path("nodeType").asText("DIRECT"))));
             if ((long) page * PAGE_SIZE >= result.get("total").asLong()) {
                 return products;
             }

@@ -10,7 +10,7 @@ import java.util.Set;
 /**
  * 设备模拟器入口（演示/压测用，独立于平台进程）：通过 REST 准备演示产品、物模型与设备；配置了平台管理员密码时，
  * 再发现各租户有物模型的产品与启用设备（{@link SimulationPlanner}）；然后用各设备凭据经 MQTT 连接 EMQX 周期上报，
- * 驱动整条 设备 -> EMQX -> transport -> 总线 -> server 链路。
+ * 驱动整条 设备 -> EMQX -> transport -> 总线 -> server 链路。网关产品的设备按网关连接并代报名下子设备（{@link GatewayFleet}）。
  */
 public final class SimulatorApplication {
 
@@ -59,12 +59,18 @@ public final class SimulatorApplication {
             demo.forEach(d -> devices.add(SimulatedDevice.demo(d, format, true)));
             // 演示产品 Key 与设备数无关（deviceCount=0 时也要让发现跳过它）
             Set<String> demoProductKeys = Set.of(api.findOrCreateProduct(config.productName(), format.codec()));
-            devices.addAll(SimulationPlanner.tenantDevices(config, () -> new ConduitApiClient(config.apiUrl()),
-                    demoProductKeys));
+            SimulationPlanner.SimulationPlan plan = SimulationPlanner.tenantPlan(config,
+                    () -> new ConduitApiClient(config.apiUrl()), demoProductKeys);
+            devices.addAll(plan.devices());
 
-            new DeviceSimulator(config.mqttHost(), config.mqttPort(), config.interval(), config.messagesPerDevice(),
-                    DeviceSimulator.DEFAULT_COMPLETION_TIMEOUT, format, true, config.ackTimeout(),
-                    config.maxPending()).withOta(config.firmwareVersion(), config.otaUrlBase()).runDevices(devices);
+            // 网关（V0.4-D）在自己的守护线程上运行，与直连设备并行；直连模拟结束（或异常）时一并断开
+            try (GatewayFleet gateways = new GatewayFleet(config.mqttHost(), config.mqttPort(), config.ackTimeout(),
+                    config.maxPending())) {
+                gateways.start(plan.gateways());
+                new DeviceSimulator(config.mqttHost(), config.mqttPort(), config.interval(), config.messagesPerDevice(),
+                        DeviceSimulator.DEFAULT_COMPLETION_TIMEOUT, format, true, config.ackTimeout(),
+                        config.maxPending()).withOta(config.firmwareVersion(), config.otaUrlBase()).runDevices(devices);
+            }
         }
     }
 

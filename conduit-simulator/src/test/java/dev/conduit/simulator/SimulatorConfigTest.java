@@ -131,4 +131,14 @@ class SimulatorConfigTest {
                 "CONDUIT_ADMIN_PASSWORD", "pw", "SIM_MAX_PENDING", "0")))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("SIM_MAX_PENDING");
     }
+
+    @Test
+    void gatewaysAreSimulatedByDefaultAndCanBeTurnedOff() {
+        assertThat(SimulatorConfig.fromEnv(Map.of("CONDUIT_ADMIN_PASSWORD", "pw")).gatewaysEnabled()).isTrue();
+        assertThat(SimulatorConfig.fromEnv(Map.of("CONDUIT_ADMIN_PASSWORD", "pw", "SIM_GATEWAYS_ENABLED", " FALSE "))
+                .gatewaysEnabled()).isFalse();
+        assertThatThrownBy(() -> SimulatorConfig.fromEnv(Map.of("CONDUIT_ADMIN_PASSWORD", "pw",
+                "SIM_GATEWAYS_ENABLED", "yes")))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("SIM_GATEWAYS_ENABLED");
+    }
 }

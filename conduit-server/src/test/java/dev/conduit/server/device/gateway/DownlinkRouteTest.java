@@ -29,7 +29,20 @@ class DownlinkRouteTest {
     private final DownlinkRouter router = new DownlinkRouter(presence, identities);
 
     private static DeviceIdentity gateway(String dk, String pk) {
-        return new DeviceIdentity(9L, dk, 1L, "ENABLED", "v", "s", pk, "ACTIVE", null, null, null, null);
+        return gateway(dk, pk, 1L);
+    }
+
+    private static DeviceIdentity gateway(String dk, String pk, long tenantId) {
+        return new DeviceIdentity(9L, dk, tenantId, "ENABLED", "v", "s", pk, "ACTIVE", null, null, null, null);
+    }
+
+    private static DeviceIdentity child(String dk, long tenantId, Long gatewayId) {
+        return new DeviceIdentity(5L, dk, tenantId, "ENABLED", "v", "s", "meter-pk", "ACTIVE", null, null, null,
+                gatewayId);
+    }
+
+    private static Optional<Presence> viaGw(String gw) {
+        return Optional.of(new Presence(true, 1L, "", PresenceStore.viaGateway(gw)));
     }
 
     @Test
@@ -50,19 +63,60 @@ class DownlinkRouteTest {
     }
 
     @Test
-    void routerPicksGatewayOnlyWhenOnlineViaGateway() {
-        when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(gateway("gw-1", "gw-pk")));
-
-        assertThat(router.forPresence(Optional.of(new Presence(true, 1L, "", PresenceStore.viaGateway("gw-1")))))
-                .isEqualTo(DownlinkRoute.viaGateway("gw-pk", "gw-1"));
-        assertThat(router.forPresence(Optional.of(new Presence(true, 1L, "")))).isEqualTo(DownlinkRoute.DIRECT);
-        assertThat(router.forPresence(Optional.of(new Presence(false, 1L, "", PresenceStore.viaGateway("gw-1")))))
-                .isEqualTo(DownlinkRoute.DIRECT);
-        assertThat(router.forPresence(Optional.empty())).isEqualTo(DownlinkRoute.DIRECT);
+    void gatewayPayloadKeepsNumericTextVerbatim() {
+        DownlinkRoute r = DownlinkRoute.viaGateway("gw-pk", "gw-1");
+        String payload = "{\"id\":\"c-1\",\"params\":{\"u\":220.10,\"eps\":1e-7,\"big\":12345678901234567890},\"ts\":1}";
+        assertThat(r.payload(payload, "m1", JSON)).isEqualTo(
+                "{\"id\":\"c-1\",\"params\":{\"u\":220.10,\"eps\":1e-7,\"big\":12345678901234567890},\"ts\":1,"
+                        + "\"deviceKey\":\"m1\"}");
+        assertThat(r.payload("{}", "m1", JSON)).isEqualTo("{\"deviceKey\":\"m1\"}");
     }
 
     @Test
-    void directDevicesNeverLookUpGatewayIdentity() {
+    void routerPicksGatewayOnlyWhenOnlineViaGatewayAndStillBound() {
+        when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(gateway("gw-1", "gw-pk")));
+
+        assertThat(router.forPresence(viaGw("gw-1"), "m1", 1L, 9L)).isEqualTo(DownlinkRoute.viaGateway("gw-pk", "gw-1"));
+        assertThat(router.forPresence(Optional.of(new Presence(true, 1L, "")), "m1", 1L, 9L))
+                .isEqualTo(DownlinkRoute.DIRECT);
+        assertThat(router.forPresence(Optional.of(new Presence(false, 1L, "", PresenceStore.viaGateway("gw-1"))),
+                "m1", 1L, 9L)).isEqualTo(DownlinkRoute.DIRECT);
+        assertThat(router.forPresence(Optional.empty(), "m1", 1L, 9L)).isEqualTo(DownlinkRoute.DIRECT);
+    }
+
+    @Test
+    void unboundButStillOnlineViaOldGatewayFallsBackToDirect() {
+        // 解绑后写出的下线失败：在线状态仍是「经 gw-1」，但子设备已未绑定 / 改绑到别的网关
+        when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(gateway("gw-1", "gw-pk")));
+
+        assertThat(router.forPresence(viaGw("gw-1"), "m1", 1L, null)).isEqualTo(DownlinkRoute.DIRECT);
+        assertThat(router.forPresence(viaGw("gw-1"), "m1", 1L, 77L)).isEqualTo(DownlinkRoute.DIRECT);
+    }
+
+    @Test
+    void gatewayKeyReusedByAnotherTenantFallsBackToDirect() {
+        // 网关被删除、Key 被租户 2 的新设备复用：不能按它的 productKey 拼 topic
+        when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(gateway("gw-1", "other-pk", 2L)));
+
+        assertThat(router.forPresence(viaGw("gw-1"), "m1", 1L, 9L)).isEqualTo(DownlinkRoute.DIRECT);
+    }
+
+    @Test
+    void currentChecksBindingFromChildIdentity() {
+        when(presence.get("m1")).thenReturn(viaGw("gw-1"));
+        when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(gateway("gw-1", "gw-pk")));
+        when(identities.findForDownlink("m1")).thenReturn(Optional.of(child("m1", 1L, 9L)));
+        assertThat(router.current("m1")).isEqualTo(DownlinkRoute.viaGateway("gw-pk", "gw-1"));
+
+        when(identities.findForDownlink("m1")).thenReturn(Optional.of(child("m1", 1L, null)));
+        assertThat(router.current("m1")).isEqualTo(DownlinkRoute.DIRECT);
+
+        when(identities.findForDownlink("m1")).thenReturn(Optional.empty());
+        assertThat(router.current("m1")).isEqualTo(DownlinkRoute.DIRECT);
+    }
+
+    @Test
+    void directDevicesNeverLookUpIdentities() {
         when(presence.get("d1")).thenReturn(Optional.of(new Presence(true, 1L, "")));
 
         assertThat(router.current("d1")).isEqualTo(DownlinkRoute.DIRECT);
@@ -73,7 +127,7 @@ class DownlinkRouteTest {
     void missingGatewayIdentityFallsBackToDirect() {
         when(identities.findForDownlink("gone")).thenReturn(Optional.empty());
 
-        assertThat(router.forGateway("gone")).isEqualTo(DownlinkRoute.DIRECT);
+        assertThat(router.forPresence(viaGw("gone"), "m1", 1L, 9L)).isEqualTo(DownlinkRoute.DIRECT);
     }
 
     @Test

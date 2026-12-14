@@ -118,6 +118,8 @@ class ShadowPublisherTest {
         when(presence.get("dk")).thenReturn(Optional.of(new Presence(true, 1L, "", PresenceStore.viaGateway("gw-1"))));
         when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(new DeviceIdentity(99L, "gw-1", 1L,
                 "ENABLED", "v", "s", "gw-pk", "ACTIVE", null, null, null, null)));
+        when(identities.findForDownlink("dk")).thenReturn(Optional.of(new DeviceIdentity(11L, "dk", 1L,
+                "ENABLED", "v", "s", "pk", "ACTIVE", null, null, null, 99L)));
         when(store.markSent(any(Long.class), any(Long.class), any(), any())).thenReturn(true);
 
         assertThat(publisher.publish(row(2, 1L, NOW.minusSeconds(100), 0), "pk", "dk", Map.of(), NOW,
@@ -130,6 +132,21 @@ class ShadowPublisherTest {
         JsonNode body = new ObjectMapper().readTree(sent.getValue().payload());
         assertThat(body.fieldNames()).toIterable().containsExactly("version", "desired", "ts", "deviceKey");
         assertThat(body.get("deviceKey").asText()).isEqualTo("dk");
+    }
+
+    @Test
+    void resendToChildUnboundFromOldGatewayGoesDirect() {
+        when(presence.get("dk")).thenReturn(Optional.of(new Presence(true, 1L, "", PresenceStore.viaGateway("gw-1"))));
+        when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(new DeviceIdentity(99L, "gw-1", 1L,
+                "ENABLED", "v", "s", "gw-pk", "ACTIVE", null, null, null, null)));
+        when(identities.findForDownlink("dk")).thenReturn(Optional.of(new DeviceIdentity(11L, "dk", 1L,
+                "ENABLED", "v", "s", "pk", "ACTIVE", null, null, null, null)));
+
+        publish(row(2, 1L, NOW.minusSeconds(100), 0));
+
+        ArgumentCaptor<DownlinkCommand> sent = ArgumentCaptor.forClass(DownlinkCommand.class);
+        verify(downlink).publish(sent.capture());
+        assertThat(sent.getValue().fullTopic()).isNull();
     }
 
     @Test

@@ -130,6 +130,21 @@ class GatewayShadowIT extends IntegrationTestBase {
     }
 
     @Test
+    void desiredChangeToUnboundChildStillOnlineViaOldGatewayGoesDirect() throws Exception {
+        presence.apply(child.deviceKey(), true, System.currentTimeMillis(), "",
+                PresenceStore.viaGateway(gw.deviceKey()));
+        jdbc.update("update device set gateway_device_id = null where device_key = ?", child.deviceKey());
+        identityCache.evict(child.deviceKey());
+
+        patchDesired(50);
+
+        assertThat(downlinkFor(child.deviceKey())).singleElement().satisfies(c -> {
+            assertThat(c.fullTopic()).isNull();
+            assertThat(JSON.readTree(c.payload()).has("deviceKey")).isFalse();
+        });
+    }
+
+    @Test
     void gatewayLoginTriggersReconnectViaGateway() throws Exception {
         // 离线时修改只保存；网关 login 后上线补发经该网关
         mvc.perform(patch("/api/v1/devices/{dk}/shadow/desired", child.deviceKey())

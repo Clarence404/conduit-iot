@@ -131,6 +131,21 @@ class GatewayCommandIT extends IntegrationTestBase {
     }
 
     @Test
+    void unboundChildStillOnlineViaOldGatewayIsSentDirect() throws Exception {
+        // 解绑写出的下线失败的情形：在线状态仍是「经旧网关」，设备行已没有网关 → 退回直连，不发给旧网关
+        onlineViaGateway(child);
+        jdbc.update("update device set gateway_device_id = null where device_key = ?", child.deviceKey());
+        identityCache.evict(child.deviceKey());
+
+        issue(child);
+
+        assertThat(downlinkFor(child.deviceKey())).singleElement().satisfies(c -> {
+            assertThat(c.fullTopic()).isNull();
+            assertThat(JSON.readTree(c.payload()).has("deviceKey")).isFalse();
+        });
+    }
+
+    @Test
     void commandToDirectChildUnchanged() throws Exception {
         // 已绑定的子设备当前直连在线：走直连 topic，报文不加 deviceKey
         presence.apply(child.deviceKey(), true, System.currentTimeMillis(), "10.0.0.1");

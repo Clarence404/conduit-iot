@@ -1,9 +1,7 @@
 package dev.conduit.server.device.gateway;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
  * 一次下行的路由（V0.4-D spec 8）：直连，或经某台网关。
@@ -52,7 +50,9 @@ public record DownlinkRoute(String gatewayProductKey, String gatewayKey) {
     }
 
     /**
-     * 下行报文：直连原样返回；经网关在 JSON 对象末尾加 {@code deviceKey}（已有同名字段时覆盖为子设备 Key）。
+     * 下行报文：直连原样返回；经网关在 JSON 对象末尾的 {@code }} 之前追加 {@code ,"deviceKey":"…"}。
+     * 只做文本拼接、不重新序列化：报文里的数值（如 220.10、1e-7）保持原文本，其余字段逐字节不变。
+     * 报文由调用方序列化、不含同名字段。
      *
      * @param payload   直连报文（JSON 对象文本）
      * @param deviceKey 目标子设备 Key
@@ -62,13 +62,14 @@ public record DownlinkRoute(String gatewayProductKey, String gatewayKey) {
         if (!viaGateway()) {
             return payload;
         }
+        String body = payload.strip();
+        if (!body.startsWith("{") || !body.endsWith("}")) {
+            throw new IllegalStateException("downlink payload is not a JSON object");
+        }
+        String inner = body.substring(1, body.length() - 1).strip();
         try {
-            JsonNode node = json.readTree(payload);
-            if (!(node instanceof ObjectNode body)) {
-                throw new IllegalStateException("downlink payload is not a JSON object");
-            }
-            body.put("deviceKey", deviceKey);
-            return json.writeValueAsString(body);
+            String field = "\"deviceKey\":" + json.writeValueAsString(deviceKey);
+            return "{" + inner + (inner.isEmpty() ? "" : ",") + field + "}";
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot add deviceKey to downlink payload", e);
         }

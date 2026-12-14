@@ -182,13 +182,15 @@ public class CommandService {
         if (!state.map(Presence::online).orElse(false)) {
             return new Attempt(IssueOutcome.of(IssueOutcome.Kind.OFFLINE), null, null);
         }
-        // 路由在下发时刻按在线来源确定（V0.4-D spec 8）：经网关在线的子设备走网关的 down/sub/service
-        DownlinkRoute route = router.forPresence(state);
         String productKey = productKey(device);
         ServiceDefinition def = serviceDefinitions.find(productKey, request.service())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "服务不存在: " + request.service(),
                         "SERVICE_NOT_FOUND"));
         Map<String, Object> params = CommandParamValidator.validate(def.getInputParams(), request.params());
+        // 路由在下发时刻按在线来源确定（V0.4-D spec 8），放在服务与参数校验之后（400 / 404 不触发网关身份回源）：
+        // 经网关在线且绑定复核通过（同租户、设备行的 gateway_device_id 等于该网关）的子设备走网关的 down/sub/service
+        DownlinkRoute route = router.forPresence(state, device.getDeviceKey(), device.getTenantId(),
+                device.getGatewayDeviceId());
 
         // 截到毫秒：协议里的 ts / expiresAt 是毫秒，库里的 created_at / expires_at 与之严格一致
         Instant createdAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);

@@ -133,6 +133,7 @@ class CommandServiceTest {
         when(presence.get("dk1")).thenReturn(Optional.of(new Presence(true, 1L, "", PresenceStore.viaGateway("gw-1"))));
         when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(new DeviceIdentity(99L, "gw-1", 1L,
                 Device.ENABLED, "v", "s", "gw-pk", "ACTIVE", null, null, null, null)));
+        device.setGatewayDeviceId(99L);
 
         service.issue(admin, "dk1", request("setValve", "{\"open\":true}"));
 
@@ -149,6 +150,31 @@ class CommandServiceTest {
                 .containsExactly("id", "service", "params", "ts", "expiresAt", "deviceKey");
         assertThat(payload.get("deviceKey").asText()).isEqualTo("dk1");
         assertThat(payload.get("params").toString()).isEqualTo("{\"open\":true}");
+    }
+
+    @Test
+    void unboundChildStillOnlineViaOldGatewayIsSentDirect() throws Exception {
+        // 解绑写出的下线失败：在线状态仍是「经 gw-1」，设备行已没有网关
+        when(presence.get("dk1")).thenReturn(Optional.of(new Presence(true, 1L, "", PresenceStore.viaGateway("gw-1"))));
+        when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(new DeviceIdentity(99L, "gw-1", 1L,
+                Device.ENABLED, "v", "s", "gw-pk", "ACTIVE", null, null, null, null)));
+
+        service.issue(admin, "dk1", request("setValve", "{\"open\":true}"));
+
+        ArgumentCaptor<DownlinkCommand> sent = ArgumentCaptor.forClass(DownlinkCommand.class);
+        verify(downlink).publish(sent.capture());
+        assertThat(sent.getValue().fullTopic()).isNull();
+        assertThat(JSON.readTree(sent.getValue().payload()).has("deviceKey")).isFalse();
+    }
+
+    @Test
+    void validationErrorsDoNotResolveGatewayRoute() {
+        when(presence.get("dk1")).thenReturn(Optional.of(new Presence(true, 1L, "", PresenceStore.viaGateway("gw-1"))));
+
+        assertThrows(ApiException.class, () -> service.issue(admin, "dk1", request("nope", "{}")));
+        assertThrows(ApiException.class, () -> service.issue(admin, "dk1", request("setValve", "{\"open\":5}")));
+
+        verify(identities, never()).findForDownlink(anyString());
     }
 
     @Test

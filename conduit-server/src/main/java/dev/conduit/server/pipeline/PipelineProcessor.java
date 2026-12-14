@@ -701,7 +701,7 @@ public class PipelineProcessor {
         List<PendingProperty> updated = timed("latest", () -> updateLatest(candidates));
 
         List<Delivery> acks = new ArrayList<>();
-        Map<String, Long> reportedAt = new LinkedHashMap<>();
+        Map<String, PresenceStore.DataSeen> reportedAt = new LinkedHashMap<>();
         for (PendingProperty item : updated) {
             TelemetryPoint p = item.prepared().point();
             try {
@@ -718,7 +718,8 @@ public class PipelineProcessor {
                 acks.add(item.delivery());
                 long receivedAt = item.delivery().message().receivedAt();
                 recordIngestLatency(receivedAt);
-                reportedAt.merge(p.deviceKey(), receivedAt, Math::max);
+                reportedAt.merge(p.deviceKey(), new PresenceStore.DataSeen(receivedAt, PresenceStore.VIA_DIRECT),
+                        (a, b) -> a.ts() >= b.ts() ? a : b);
             } catch (ProcessingAbortedException e) {
                 throw e;
             } catch (RuntimeException e) {
@@ -805,7 +806,7 @@ public class PipelineProcessor {
      * 必须在 ACK 之后执行；这是尽力而为的附带动作，Redis 失败只在每批记一次 WARN，不重试、不影响 ACK。
      * 遥测重放不走这条路径：重放的是旧数据，会把已离线设备误标为在线（spec 4.3）。
      */
-    private void markOnline(Map<String, Long> reportedAt) {
+    private void markOnline(Map<String, PresenceStore.DataSeen> reportedAt) {
         if (reportedAt.isEmpty()) {
             return;
         }

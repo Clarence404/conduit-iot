@@ -160,7 +160,8 @@ class PipelineProcessorTest {
         processor.process(List.of(deliveryAt("1-0", "d1", 100), deliveryAt("2-0", "d1", 300),
                 deliveryAt("3-0", "d2", 200)));
 
-        verify(presence, times(1)).applyDataBatch(Map.of("d1", 300L, "d2", 200L));
+        verify(presence, times(1)).applyDataBatch(Map.of("d1", new PresenceStore.DataSeen(300L, PresenceStore.VIA_DIRECT),
+                "d2", new PresenceStore.DataSeen(200L, PresenceStore.VIA_DIRECT)));
     }
 
     @Test
@@ -171,7 +172,7 @@ class PipelineProcessorTest {
 
         InOrder order = inOrder(bus, presence);
         order.verify(bus).ack(eq(GROUP), acked("1-0"));
-        order.verify(presence).applyDataBatch(Map.of("d1", 100L));
+        order.verify(presence).applyDataBatch(Map.of("d1", new PresenceStore.DataSeen(100L, PresenceStore.VIA_DIRECT)));
     }
 
     @Test

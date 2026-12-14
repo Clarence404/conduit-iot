@@ -8,6 +8,13 @@ package dev.conduit.server.presence;
  *                 由数据产生的状态（无记录时推断上线、离线后超过宽限期重新上线）取 transport 接收时间。
  *                 数据永远不会推进已在线记录的 since，所以它不是「最近上报时间」
  * @param clientIp 事件中携带的客户端 IP，未知（或仅由数据推断上线）为空串
+ * @param via      在线来源：{@link PresenceStore#VIA_DIRECT}（设备自己连 MQTT）或 {@code gateway:{网关 deviceKey}}
+ *                 （经网关）；旧记录没有该字段，读取时视为 direct。下线事件只撤销同来源的在线状态
  */
-public record Presence(boolean online, long since, String clientIp) {
+public record Presence(boolean online, long since, String clientIp, String via) {
+
+    /** 来源缺省为直连，供不关心来源的调用方与旧测试使用。 */
+    public Presence(boolean online, long since, String clientIp) {
+        this(online, since, clientIp, PresenceStore.VIA_DIRECT);
+    }
 }

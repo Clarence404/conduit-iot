@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -39,7 +40,11 @@ import java.util.function.BooleanSupplier;
  * 由 EMQX 重投。OutOfMemoryError 由 JVM 参数 -XX:+ExitOnOutOfMemoryError 直接退出进程、由容器重启策略拉起，
  * 不在这里续命。
  *
- * <p>线程模型：{@link #submit} 可被任意线程并发调用；批的组装、写入、重试与回调都在唯一的批提交线程上串行执行，
+ * <p>原子组（V0.4-D 网关批量报文）：{@link #submitGroup} 提交的一组消息（一条 MQTT 报文拆出的 N 条）作为一个条目，
+ * 整组写入同一批（组比 batchSize 大也不拆开，batchSize 按消息条数计、可被最后一组略微超出），组内每条都写入成功后才回调一次；
+ * 部分失败时只重提组内失败的那几条，在它们成功之前不回调（不回 PUBACK、不发批次回执）；会话停止时整组放弃、不回调。
+ *
+ * <p>线程模型：{@link #submit} / {@link #submitGroup} 可被任意线程并发调用；批的组装、写入、重试与回调都在唯一的批提交线程上串行执行，
  * 因此回调顺序就是提交顺序，同一连接的 PUBACK 保持到达顺序。
  */
 public final class SharedBatcher implements AutoCloseable {
@@ -49,8 +54,13 @@ public final class SharedBatcher implements AutoCloseable {
     /** close 等待批提交线程退出的上限：线程可能卡在一次无响应的总线调用里，不能让关闭跟着卡住。 */
     private static final Duration CLOSE_JOIN_TIMEOUT = Duration.ofSeconds(1);
 
-    /** 一条待提交的消息及其会话有效性判断与提交成功后的回调。 */
-    private record Entry(RawMessage message, BooleanSupplier live, Runnable onCommitted) {
+    /** 一个待提交的条目：一条或一组（原子）消息，及其会话有效性判断与全部写入成功后的回调。 */
+    private record Entry(List<RawMessage> messages, BooleanSupplier live, Runnable onCommitted) {
+
+        /** 日志用：组内第一条的设备 Key。 */
+        String deviceKey() {
+            return messages.getFirst().deviceKey();
+        }
     }
 
     private final MessageBus bus;
@@ -111,11 +121,39 @@ public final class SharedBatcher implements AutoCloseable {
      * @param onCommitted 写入成功后在批提交线程上按提交顺序调用；抛出的异常只记日志，不影响其他回调
      */
     public void submit(RawMessage message, BooleanSupplier live, Runnable onCommitted) {
+        submitGroup(List.of(message), live, onCommitted);
+    }
+
+    /**
+     * 提交一组必须一起确认的消息（一条网关批量报文拆出的 N 条），立即返回（线程安全）。整组进同一批写入，
+     * 组内全部写入成功后才调用一次 onCommitted；部分失败只重提失败的几条，期间不回调；会话停止则整组放弃。
+     * 提交器已关闭时直接丢弃。
+     *
+     * @param messages    组内消息（至少一条）
+     * @param live        所属会话是否仍有效
+     * @param onCommitted 组内全部写入成功后在批提交线程上调用一次
+     * @throws IllegalArgumentException messages 为空
+     */
+    public void submitGroup(List<RawMessage> messages, BooleanSupplier live, Runnable onCommitted) {
+        if (messages.isEmpty()) {
+            throw new IllegalArgumentException("message group must not be empty");
+        }
         if (closed) {
-            log.debug("Bus batcher closed, dropping message of device {} without ack", message.deviceKey());
+            log.debug("Bus batcher closed, dropping {} message(s) of device {} without ack",
+                    messages.size(), messages.getFirst().deviceKey());
             return;
         }
-        queue.add(new Entry(message, live, onCommitted));
+        queue.add(new Entry(List.copyOf(messages), live, onCommitted));
+    }
+
+    /**
+     * 绕过合批直接写一条原始消息的死信记录（在调用线程上同步执行，见 {@link MessageBus#recordRawDead}）。
+     * 用于 transport 判定无效的网关批量报文：死信写入成功后调用方才回 PUBACK。
+     *
+     * @throws RuntimeException 写入失败（调用方不 ACK，退避重试）
+     */
+    public void recordRawDead(RawMessage raw, String reason, Map<String, String> details) {
+        bus.recordRawDead(raw, reason, details);
     }
 
     /** 迄今的意外错误次数（放弃整批或回调抛出 Error）。 */
@@ -159,7 +197,7 @@ public final class SharedBatcher implements AutoCloseable {
                 commit(batch);
             } catch (Throwable t) {
                 failures.incrementAndGet();
-                log.error("Bus batcher dropped a batch of {} messages without ack after an unexpected error",
+                log.error("Bus batcher dropped a batch of {} entries without ack after an unexpected error",
                         batch.size(), t);
             }
         }
@@ -167,28 +205,31 @@ public final class SharedBatcher implements AutoCloseable {
     }
 
     /**
-     * 阻塞到第一条到达，然后继续收集直到攒满 batchSize 或自第一条起过了 batchDelay。
+     * 阻塞到第一个条目到达，然后继续收集直到消息条数攒满 batchSize 或自第一条起过了 batchDelay。
+     * 按消息条数计：组整体加入，最后一组可让本批略超 batchSize（组不拆开）。
      *
      * @throws InterruptedException 提交器关闭
      */
     private List<Entry> nextBatch() throws InterruptedException {
-        List<Entry> batch = new ArrayList<>(batchSize);
-        batch.add(queue.take());
+        List<Entry> batch = new ArrayList<>();
+        Entry first = queue.take();
+        batch.add(first);
+        int count = first.messages().size();
         long deadline = System.nanoTime() + batchDelay.toNanos();
-        while (batch.size() < batchSize) {
-            queue.drainTo(batch, batchSize - batch.size());
-            if (batch.size() >= batchSize) {
-                break;
-            }
-            long remaining = deadline - System.nanoTime();
-            if (remaining <= 0) {
-                break;
-            }
-            Entry next = queue.poll(remaining, TimeUnit.NANOSECONDS);
+        while (count < batchSize) {
+            Entry next = queue.poll();
             if (next == null) {
-                break;
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    break;
+                }
+                next = queue.poll(remaining, TimeUnit.NANOSECONDS);
+                if (next == null) {
+                    break;
+                }
             }
             batch.add(next);
+            count += next.messages().size();
         }
         return batch;
     }
@@ -203,7 +244,7 @@ public final class SharedBatcher implements AutoCloseable {
             return; // 提交器关闭，一条都不回调
         }
         if (!written.isEmpty()) {
-            log.debug("Published batch of {} messages to bus", written.size());
+            log.debug("Published batch of {} entries to bus", written.size());
         }
         for (Entry e : written) {
             if (!e.live().getAsBoolean()) {
@@ -212,39 +253,47 @@ public final class SharedBatcher implements AutoCloseable {
             try {
                 e.onCommitted().run();
             } catch (RuntimeException ex) {
-                log.warn("Commit callback for device {} failed: {}", e.message().deviceKey(), ex.toString());
+                log.warn("Commit callback for device {} failed: {}", e.deviceKey(), ex.toString());
             } catch (Error err) {
                 // 已写入总线的其他条目照常回调，不能因一条回调出错而全部不 ACK
                 failures.incrementAndGet();
-                log.error("Commit callback for device {} failed with an error", e.message().deviceKey(), err);
+                log.error("Commit callback for device {} failed with an error", e.deviceKey(), err);
             }
         }
     }
 
     /**
      * 把整批写入总线并重试到全部成功：整体抛异常（下游不可用）与逐条失败都按退避重试，
-     * 每轮只重新提交「尚未成功」的条目，已成功的不会重复写入；每轮写入前先丢弃会话已停止的条目。
+     * 每轮只重新提交「尚未成功」的消息，已成功的不会重复写入；每轮写入前先丢弃会话已停止的条目（含部分写入的组）。
      *
      * <p>绝不能留下未 ACK 的条目而继续处理后面的：EMQX 的 mqtt.retry_interval 默认为 infinity，
      * 已发出未 ACK 的在途消息不会重传，只在客户端重连时才重投；一条失败后放着不管就永久占住一个 inflight 槽位，
      * 攒满窗口后 EMQX 不再投递，整条接入链路停摆。所以逐条失败也在此阻塞重试，直到成功、条目所属会话停止或提交器关闭。
      *
-     * @return 写入成功的条目，按提交顺序（不含写入前已丢弃的条目）；提交器关闭时返回 null
+     * @return 组内全部消息都写入成功的条目，按提交顺序（不含写入前已丢弃的条目）；提交器关闭时返回 null
      */
     private List<Entry> publishAllWithRetry(List<Entry> batch) {
-        int n = batch.size();
+        // 把各条目的消息摊平：flat[k] = {条目下标, 组内下标}
+        List<int[]> flat = new ArrayList<>();
+        for (int i = 0; i < batch.size(); i++) {
+            for (int j = 0; j < batch.get(i).messages().size(); j++) {
+                flat.add(new int[]{i, j});
+            }
+        }
+        int n = flat.size();
         boolean[] done = new boolean[n];
         List<Integer> remaining = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) {
-            remaining.add(i);
+        for (int k = 0; k < n; k++) {
+            remaining.add(k);
         }
         for (int attempt = 0; !closed; attempt++) {
-            remaining = remaining.stream().filter(i -> batch.get(i).live().getAsBoolean()).toList();
+            remaining = remaining.stream().filter(k -> batch.get(flat.get(k)[0]).live().getAsBoolean()).toList();
             if (remaining.isEmpty()) {
-                return collectDone(batch, done);
+                return collectDone(batch, flat, done);
             }
             List<Integer> current = remaining;
-            List<RawMessage> messages = current.stream().map(i -> batch.get(i).message()).toList();
+            List<RawMessage> messages = current.stream()
+                    .map(k -> batch.get(flat.get(k)[0]).messages().get(flat.get(k)[1])).toList();
             String failure;
             try {
                 // 每次尝试都是一次独立的 bus.publish 调用，总线按调用开始时的上行布局（epoch）写入；
@@ -252,18 +301,18 @@ public final class SharedBatcher implements AutoCloseable {
                 List<PublishResult> results = bus.publish(messages);
                 List<Integer> stillFailing = new ArrayList<>();
                 String lastError = null;
-                for (int k = 0; k < current.size(); k++) {
-                    PublishResult r = results.get(k);
+                for (int c = 0; c < current.size(); c++) {
+                    PublishResult r = results.get(c);
                     if (r.succeeded()) {
-                        done[current.get(k)] = true;
+                        done[current.get(c)] = true;
                     } else {
-                        stillFailing.add(current.get(k));
+                        stillFailing.add(current.get(c));
                         lastError = r.failure().getMessage();
                     }
                 }
                 remaining = stillFailing;
                 if (remaining.isEmpty()) {
-                    return collectDone(batch, done);
+                    return collectDone(batch, flat, done);
                 }
                 failure = lastError;
             } catch (RuntimeException e) {
@@ -285,11 +334,18 @@ public final class SharedBatcher implements AutoCloseable {
         return null;
     }
 
-    /** 取出已写入成功的条目，保持提交顺序。 */
-    private static List<Entry> collectDone(List<Entry> batch, boolean[] done) {
+    /** 取出组内全部消息都已写入成功的条目，保持提交顺序；部分写入的组（会话已停止）不在其中。 */
+    private static List<Entry> collectDone(List<Entry> batch, List<int[]> flat, boolean[] done) {
+        boolean[] complete = new boolean[batch.size()];
+        java.util.Arrays.fill(complete, true);
+        for (int k = 0; k < flat.size(); k++) {
+            if (!done[k]) {
+                complete[flat.get(k)[0]] = false;
+            }
+        }
         List<Entry> written = new ArrayList<>();
         for (int i = 0; i < batch.size(); i++) {
-            if (done[i]) {
+            if (complete[i]) {
                 written.add(batch.get(i));
             }
         }

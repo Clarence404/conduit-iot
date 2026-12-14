@@ -58,6 +58,41 @@ class TopicParserTest {
     }
 
     @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "login, PRESENCE_CONNECTED",
+            "logout, PRESENCE_DISCONNECTED",
+            "property, PROPERTY",
+            "reply, COMMAND_REPLY",
+            "shadow, SHADOW"
+    })
+    void gatewaySubTopicsAreGateway(String sub, MessageType type) {
+        assertThat(TopicParser.parse("conduit/gwpk/gw1/up/sub/" + sub))
+                .contains(new ParsedTopic("gwpk", "gw1", type, true));
+    }
+
+    @Test
+    void directTopicsAreNotGateway() {
+        assertThat(TopicParser.parse("conduit/pk1/dk1/up/property"))
+                .hasValueSatisfying(t -> assertThat(t.gateway()).isFalse());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "conduit/gwpk/gw1/up/sub/event",
+            "conduit/gwpk/gw1/up/sub/credential",
+            "conduit/gwpk/gw1/up/sub/ota",
+            "conduit/gwpk/gw1/up/sub/",
+            "conduit/gwpk/gw1/up/sub",
+            "conduit/gwpk/gw1/up/sub/property/extra",
+            "conduit/gwpk/gw1/down/sub/property",
+            "conduit//gw1/up/sub/property",
+            "conduit/gwpk//up/sub/property"
+    })
+    void rejectsUnknownGatewayTopics(String topic) {
+        assertThat(TopicParser.parse(topic)).isEmpty();
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {
             "conduit/pk1/dk1/up/unknown",
             "conduit/pk1/dk1/down/command",

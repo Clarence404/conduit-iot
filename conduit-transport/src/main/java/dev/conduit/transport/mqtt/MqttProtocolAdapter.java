@@ -30,6 +30,7 @@ import org.slf4j.LoggerFactory;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -47,6 +48,7 @@ import java.util.function.BooleanSupplier;
  * MQTT 协议适配器：以固定 clientId、cleanStart=false 的会话普通订阅设备上行 topic 与 EMQX 的 $SYS 上下线 topic，
  * 把收到的消息交给实例级的 {@link SharedBatcher}，与本实例其他连接的消息合批 XADD；写入成功后才回 PUBACK（手动 ACK），
  * 保证至少一次投递；属性报文带 id 时还向设备发送“平台已持久接收”的业务回执（指令回执 up/reply 不发）。
+ * 网关批量 topic {@code up/sub/*}（V0.4-D）由 {@link GatewayBatchSplitter} 拆成每台子设备一条，作为原子组提交，全部写入后才 PUBACK。
  * 下行指令经 {@link #publishDownlink} 用同一连接以 QoS 1 发布。
  * EMQX 使用内存持久会话（磁盘持久会话已关闭，原因见 CLAUDE.md 决定记录）：transport 离线期间的消息进入内存队列 mqueue
  * （容量有限，溢出按 mqueue_dropped 计数），下次 start（本实例或接手该身份的其他实例）时补发；EMQX 重启则不保留未投递消息，
@@ -71,6 +73,11 @@ public class MqttProtocolAdapter implements ProtocolAdapter {
     private static final Duration DISCONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final long MISSING_TS_WARN_INTERVAL_MS = Duration.ofMinutes(1).toMillis();
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** 网关批量报文拆分失败的死信原因（detail 字段给出具体原因码）。 */
+    static final String GATEWAY_BATCH_DEAD_REASON = "INVALID_GATEWAY_BATCH";
+    /** 死信写入失败后的首次重试间隔与上限。 */
+    static final Duration DEAD_LETTER_INITIAL_BACKOFF = Duration.ofMillis(100);
+    static final Duration DEAD_LETTER_MAX_BACKOFF = Duration.ofSeconds(30);
 
     private final MqttTransportProperties props;
     /** 本实例所有连接共用的合批提交器：写总线、重试与提交后的回调都在它的线程上执行。 */
@@ -446,6 +453,10 @@ public class MqttProtocolAdapter implements ProtocolAdapter {
             return;
         }
         ParsedTopic t = parsed.get();
+        if (t.gateway()) {
+            onGatewayPublish(s, publish, t, topic);
+            return;
+        }
         if (isPresence(t.type()) && t.deviceKey().startsWith(props.ownClientPrefix())) {
             log.debug("Ignoring presence of platform client {}", t.deviceKey());
             acknowledge(publish);
@@ -472,6 +483,96 @@ public class MqttProtocolAdapter implements ProtocolAdapter {
             } finally {
                 // 回执出任何异常都照样 PUBACK：已写入总线，不 ACK 只会永久占住 inflight 槽位直到重连
                 acknowledge(publish);
+            }
+        });
+    }
+
+    /**
+     * 处理网关批量 topic {@code up/sub/*}（V0.4-D spec 6.1，在投递线程上执行）：拆成每台子设备一条，作为一个原子组交给合批器，
+     * 组内全部写入总线成功后才回 PUBACK；属性批次带有效 id 时先向网关发 {@code down/sub/ack} 再 PUBACK。
+     * 拆分失败时整条报文写一条死信 {@code INVALID_GATEWAY_BATCH}（detail 为原因码）后 PUBACK，避免网关无限重发坏报文；
+     * 死信写入失败则不 PUBACK、退避重试，直到成功或会话停止（见 {@link #deadLetterGatewayBatch}）。
+     */
+    private void onGatewayPublish(Session s, Mqtt5Publish publish, ParsedTopic t, String topic) {
+        byte[] payload = publish.getPayloadAsBytes();
+        long receivedAt = clock.millis();
+        if (log.isTraceEnabled()) {
+            log.trace("MQTT gateway payload of {}: {}", t.deviceKey(), preview(payload));
+        }
+        GatewayBatchSplitter.SplitResult result = GatewayBatchSplitter.split(t, payload, receivedAt);
+        if (!result.ok()) {
+            log.warn("Invalid gateway batch from {} on {} ({} bytes): {}", t.deviceKey(), topic, payload.length,
+                    result.reason());
+            RawMessage raw = new RawMessage(t.productKey(), t.deviceKey(), t.type(), payload, receivedAt,
+                    Map.of("topic", topic));
+            deadLetterGatewayBatch(s, publish, raw, result.reason());
+            return;
+        }
+        List<RawMessage> messages = result.messages();
+        log.debug("MQTT gateway batch: gateway={} type={} entries={} payloadBytes={}", t.deviceKey(), t.type(),
+                messages.size(), payload.length);
+        batcher.submitGroup(messages, () -> !s.stopping, () -> {
+            try {
+                result.batchId().ifPresent(id -> sendGatewayBatchAck(s, t, id, receivedAt));
+            } finally {
+                // 与直连一致：组内全部已写入总线，回执出任何异常都照样 PUBACK
+                acknowledge(publish);
+            }
+        });
+    }
+
+    /**
+     * 写拆分失败的死信并在成功后 PUBACK。写入失败不 ACK（不 ACK 的消息会一直占住 inflight 槽位，所以就地退避重试，
+     * 间隔 {@link #DEAD_LETTER_INITIAL_BACKOFF} 起翻倍、封顶 {@link #DEAD_LETTER_MAX_BACKOFF}），会话停止即放弃，
+     * 由接管该身份的连接重新收到。重试期间本会话的投递线程被占住，与总线不可用时合批器停滞的效果相同。
+     */
+    private void deadLetterGatewayBatch(Session s, Mqtt5Publish publish, RawMessage raw, String detail) {
+        Map<String, String> details = Map.of("detail", detail, "gateway", raw.deviceKey());
+        Duration delay = DEAD_LETTER_INITIAL_BACKOFF;
+        for (int attempt = 1; !s.stopping; attempt++) {
+            try {
+                batcher.recordRawDead(raw, GATEWAY_BATCH_DEAD_REASON, details);
+                acknowledge(publish);
+                return;
+            } catch (RuntimeException e) {
+                log.warn("Dead-lettering invalid gateway batch from {} failed (attempt {}), retrying in {} ms: {}",
+                        raw.deviceKey(), attempt, delay.toMillis(), describe(e));
+            }
+            try {
+                // 会话停止时 stopSignal 完成，立即醒来
+                s.stopSignal.get(delay.toMillis(), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException ignored) {
+                // 到时重试
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (ExecutionException e) {
+                return;
+            }
+            delay = delay.multipliedBy(2).compareTo(DEAD_LETTER_MAX_BACKOFF) > 0
+                    ? DEAD_LETTER_MAX_BACKOFF : delay.multipliedBy(2);
+        }
+        log.debug("Session stopped, leaving invalid gateway batch from {} unacknowledged", raw.deviceKey());
+    }
+
+    /** 网关批次全部写入总线后，向网关发 QoS 0 {@code down/sub/ack} {"id","ts"}。发送失败只记日志，网关会按批重发。 */
+    private void sendGatewayBatchAck(Session s, ParsedTopic t, String id, long receivedAt) {
+        String ackTopic = "conduit/%s/%s/down/sub/ack".formatted(t.productKey(), t.deviceKey());
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("id", id);
+        body.put("ts", receivedAt);
+        byte[] payload;
+        try {
+            payload = JSON.writeValueAsBytes(body);
+        } catch (JsonProcessingException e) {
+            log.warn("Could not encode gateway batch ack for {}: {}", t.deviceKey(), e.getMessage());
+            return;
+        }
+        publishReliableAck(s, ackTopic, payload).whenComplete((ignored, error) -> {
+            if (error != null) {
+                log.warn("Gateway batch ack send failed for {}: {}", t.deviceKey(), describe(error));
+            } else {
+                log.debug("Gateway batch ack sent: gateway={} id={}", t.deviceKey(), id);
             }
         });
     }

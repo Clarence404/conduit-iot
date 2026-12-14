@@ -214,6 +214,147 @@ class MqttProtocolAdapterTest {
         reliable.stop();
     }
 
+    static final String GW_PROPERTY = "conduit/gwpk/gw-0001/up/sub/property";
+    static final String GW_BATCH = """
+            {"id":"b-1","devices":[
+              {"deviceKey":"meter-001","ts":1760400000000,"params":{"Ua":220.1}},
+              {"deviceKey":"meter-002","ts":1760400000000,"params":{"Ua":219.9}},
+              {"deviceKey":"meter-003","ts":1760400000000,"params":{"Ua":221.0}}
+            ]}""";
+
+    @Test
+    void gatewayBatchIsSplitAndWrittenAsOneGroup() {
+        AckCapturingAdapter reliable = new AckCapturingAdapter(batcher);
+        Mqtt5Publish gw = publishOf("conduit/gwpk/gw-0001/up/sub/login", "{\"devices\":[\"meter-001\",\"meter-002\"]}");
+
+        reliable.onPublish(reliable.openSession(), gw);
+
+        verify(gw, timeout(2000)).acknowledge();
+        // 合批器 batchSize 为 1，一条网关报文的 2 条仍在同一次写入里
+        assertThat(bus.calls()).singleElement().satisfies(call -> {
+            assertThat(call).extracting(RawMessage::deviceKey).containsExactly("meter-001", "meter-002");
+            assertThat(call).allSatisfy(m -> {
+                assertThat(m.type()).isEqualTo(MessageType.PRESENCE_CONNECTED);
+                assertThat(m.attributes()).containsEntry("gateway", "gw-0001");
+            });
+        });
+        assertThat(reliable.ackTopic).isNull();
+        reliable.stop();
+    }
+
+    @Test
+    void batchIdAckSentAfterAllWritten() {
+        AckCapturingAdapter reliable = new AckCapturingAdapter(batcher);
+        Mqtt5Publish gw = publishOf(GW_PROPERTY, GW_BATCH);
+        List<Integer> callsAtAck = Collections.synchronizedList(new ArrayList<>());
+        doAnswer(inv -> callsAtAck.add(bus.callCount())).when(gw).acknowledge();
+
+        reliable.onPublish(reliable.openSession(), gw);
+
+        verify(gw, timeout(2000)).acknowledge();
+        assertThat(callsAtAck).containsExactly(1);
+        assertThat(bus.calls().getFirst()).hasSize(3);
+        assertThat(reliable.ackTopic).isEqualTo("conduit/gwpk/gw-0001/down/sub/ack");
+        assertThat(new String(reliable.ackPayload, StandardCharsets.UTF_8))
+                .isEqualTo("{\"id\":\"b-1\",\"ts\":1}");
+        reliable.stop();
+    }
+
+    @Test
+    void partialPublishFailureHoldsPuback() {
+        // Review Focus 4：第一次写入 meter-002 失败（Redis 抖动），在它重试成功之前不回 PUBACK、不发 down/sub/ack
+        AckCapturingAdapter reliable = new AckCapturingAdapter(batcher);
+        bus.respondWith((call, batch) -> {
+            List<dev.conduit.common.bus.PublishResult> results = new ArrayList<>(FakeMessageBus.okResults(batch));
+            if (call == 0) {
+                results.set(1, dev.conduit.common.bus.PublishResult.failed(new IllegalStateException("blip")));
+            }
+            return results;
+        });
+        Mqtt5Publish gw = publishOf(GW_PROPERTY, GW_BATCH);
+        List<String> seenAtAck = Collections.synchronizedList(new ArrayList<>());
+        doAnswer(inv -> seenAtAck.add(bus.callCount() + ":" + reliable.ackTopic)).when(gw).acknowledge();
+
+        reliable.onPublish(reliable.openSession(), gw);
+
+        verify(gw, timeout(2000)).acknowledge();
+        assertThat(seenAtAck).containsExactly("2:conduit/gwpk/gw-0001/down/sub/ack");
+        assertThat(bus.calls().get(1)).extracting(RawMessage::deviceKey).containsExactly("meter-002");
+        reliable.stop();
+    }
+
+    @Test
+    void partialPublishFailureOfAStoppedSessionNeverAcks() throws Exception {
+        AckCapturingAdapter reliable = new AckCapturingAdapter(batcher);
+        bus.respondWith((call, batch) -> {
+            List<dev.conduit.common.bus.PublishResult> results = new ArrayList<>(FakeMessageBus.okResults(batch));
+            for (int i = 0; i < batch.size(); i++) {
+                if (batch.get(i).deviceKey().equals("meter-002")) {
+                    results.set(i, dev.conduit.common.bus.PublishResult.failed(new IllegalStateException("down")));
+                }
+            }
+            return results;
+        });
+        Mqtt5Publish gw = publishOf(GW_PROPERTY, GW_BATCH);
+
+        reliable.onPublish(reliable.openSession(), gw);
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(2)).until(() -> bus.callCount() >= 1);
+        reliable.stop();
+        awaitMarker(batcher);
+
+        verify(gw, never()).acknowledge();
+        assertThat(reliable.ackTopic).isNull();
+    }
+
+    @Test
+    void invalidBatchDeadLetteredAndAcked() {
+        AckCapturingAdapter reliable = new AckCapturingAdapter(batcher);
+        Mqtt5Publish gw = publishOf(GW_PROPERTY, "{\"id\":\"b-2\",\"devices\":[]}");
+
+        reliable.onPublish(reliable.openSession(), gw);
+
+        verify(gw, timeout(2000)).acknowledge();
+        assertThat(bus.callCount()).isZero();
+        assertThat(reliable.ackTopic).isNull();
+        assertThat(bus.deadCalls()).singleElement().satisfies(d -> {
+            assertThat(d.reason()).isEqualTo("INVALID_GATEWAY_BATCH");
+            assertThat(d.details()).containsEntry("detail", "EMPTY_DEVICES").containsEntry("gateway", "gw-0001");
+            assertThat(d.raw().deviceKey()).isEqualTo("gw-0001");
+            assertThat(d.raw().productKey()).isEqualTo("gwpk");
+            assertThat(d.raw().attributes()).containsEntry("topic", GW_PROPERTY);
+            assertThat(new String(d.raw().payload(), StandardCharsets.UTF_8)).contains("b-2");
+        });
+        reliable.stop();
+    }
+
+    @Test
+    void deadLetterWriteFailureRetriesBeforeAck() {
+        bus.failDeadRecords(1);
+        Mqtt5Publish gw = publishOf(GW_PROPERTY, "not json");
+        List<Integer> deadAtAck = Collections.synchronizedList(new ArrayList<>());
+        doAnswer(inv -> deadAtAck.add(bus.deadCalls().size())).when(gw).acknowledge();
+
+        adapter.onPublish(adapter.openSession(), gw);
+
+        verify(gw, timeout(3000)).acknowledge();
+        assertThat(deadAtAck).containsExactly(2);
+    }
+
+    @Test
+    void deadLetterThatKeepsFailingIsNotAckedOnceStopped() throws Exception {
+        bus.failDeadRecords(-1);
+        Mqtt5Publish gw = publishOf(GW_PROPERTY, "not json");
+        MqttProtocolAdapter.Session session = adapter.openSession();
+        Thread delivery = Thread.ofPlatform().start(() -> adapter.onPublish(session, gw));
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(2)).until(() -> bus.deadCalls().size() >= 1);
+
+        adapter.stop();
+        delivery.join(3000);
+
+        assertThat(delivery.isAlive()).isFalse();
+        verify(gw, never()).acknowledge();
+    }
+
     @Test
     void publishDownlinkFailsWhenNotConnected() {
         assertThat(adapter.publishDownlink("conduit/pk1/dk1/down/service", new byte[]{1}, 5))

@@ -677,6 +677,11 @@ class DownlinkDispatcherTest {
         }
 
         @Override
+        public void recordRawDead(RawMessage raw, String reason, java.util.Map<String, String> details) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public List<Delivery> range(String streamKey, String startId, String endId, int count) {
             throw new UnsupportedOperationException();
         }

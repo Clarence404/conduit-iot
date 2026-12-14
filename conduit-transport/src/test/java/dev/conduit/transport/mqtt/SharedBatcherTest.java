@@ -301,6 +301,67 @@ class SharedBatcherTest {
     }
 
     /** 提交一条以 id 为 deviceKey 的消息，回调时把 id 记入 committed。 */
+    @Test
+    void groupLargerThanBatchSizeIsWrittenWhole() {
+        batcher = new SharedBatcher(bus, 2, Duration.ofMillis(5), FAST_BACKOFF);
+        batcher.submitGroup(List.of(message("g1"), message("g2"), message("g3")), LIVE, () -> committed.add("g"));
+
+        await().atMost(Duration.ofSeconds(2)).until(() -> committed.size() == 1);
+        assertThat(bus.calls()).hasSize(1);
+        assertThat(bus.calls().get(0)).extracting(RawMessage::deviceKey).containsExactly("g1", "g2", "g3");
+    }
+
+    @Test
+    void groupCallbackWaitsUntilEveryMemberIsWritten() {
+        // 第一次只有 g2 失败：组内已成功的不重写，只重提 g2，回调在 g2 写入后才执行且只执行一次
+        bus.respondWith((call, batch) -> {
+            List<PublishResult> results = new ArrayList<>(FakeMessageBus.okResults(batch));
+            if (call == 0) {
+                results.set(1, PublishResult.failed(new IllegalStateException("redis blip")));
+            }
+            return results;
+        });
+        List<Integer> callsAtCommit = Collections.synchronizedList(new ArrayList<>());
+        batcher = new SharedBatcher(bus, 64, Duration.ofMillis(5), FAST_BACKOFF);
+        batcher.submitGroup(List.of(message("g1"), message("g2"), message("g3")), LIVE,
+                () -> callsAtCommit.add(bus.callCount()));
+
+        await().atMost(Duration.ofSeconds(2)).until(() -> callsAtCommit.size() == 1);
+        assertThat(callsAtCommit).containsExactly(2);
+        assertThat(bus.calls().get(1)).extracting(RawMessage::deviceKey).containsExactly("g2");
+    }
+
+    @Test
+    void partiallyWrittenGroupOfAStoppedSessionIsNeverCommitted() throws Exception {
+        AtomicBoolean live = new AtomicBoolean(true);
+        bus.respondWith((call, batch) -> {
+            List<PublishResult> results = new ArrayList<>(FakeMessageBus.okResults(batch));
+            for (int i = 0; i < batch.size(); i++) {
+                if (batch.get(i).deviceKey().equals("g2")) {
+                    results.set(i, PublishResult.failed(new IllegalStateException("redis blip")));
+                }
+            }
+            return results;
+        });
+        batcher = new SharedBatcher(bus, 64, Duration.ofMillis(5), Duration.ofMillis(20));
+        batcher.submitGroup(List.of(message("g1"), message("g2")), live::get, () -> committed.add("g"));
+        await().atMost(Duration.ofSeconds(2)).until(() -> bus.callCount() >= 1);
+
+        live.set(false);
+        CountDownLatch marker = new CountDownLatch(1);
+        batcher.submit(message("marker"), LIVE, marker::countDown);
+
+        assertThat(marker.await(2, TimeUnit.SECONDS)).isTrue();
+        assertThat(committed).isEmpty();
+    }
+
+    @Test
+    void emptyGroupIsRejected() {
+        batcher = new SharedBatcher(bus, 2, Duration.ofMillis(5), FAST_BACKOFF);
+        assertThatThrownBy(() -> batcher.submitGroup(List.of(), LIVE, () -> { }))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private void submit(String id, BooleanSupplier live) {
         batcher.submit(message(id), live, () -> committed.add(id));
     }

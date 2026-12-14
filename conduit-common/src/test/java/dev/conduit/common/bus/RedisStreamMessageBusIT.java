@@ -191,6 +191,28 @@ class RedisStreamMessageBusIT {
     }
 
     @Test
+    void recordRawDeadWritesTruncatedPayloadWithoutTouchingUplink() {
+        byte[] big = new byte[10 * 1024];
+        java.util.Arrays.fill(big, (byte) 'x');
+        RawMessage raw = new RawMessage("gwpk", "gw-0001", MessageType.PROPERTY, big, 42L,
+                Map.of("topic", "conduit/gwpk/gw-0001/up/sub/property"));
+
+        bus.recordRawDead(raw, "INVALID_GATEWAY_BATCH", Map.of("detail", "TOO_MANY_ENTRIES", "gateway", "gw-0001"));
+
+        var dead = redis.opsForStream().range("test:dead", org.springframework.data.domain.Range.unbounded());
+        assertThat(dead).singleElement().satisfies(r -> {
+            assertThat(r.getValue()).containsEntry("reason", "INVALID_GATEWAY_BATCH");
+            assertThat(r.getValue()).containsEntry("detail", "TOO_MANY_ENTRIES");
+            assertThat(r.getValue()).containsEntry("gateway", "gw-0001");
+            assertThat(r.getValue()).containsEntry("dk", "gw-0001");
+            assertThat(r.getValue()).containsEntry("attr.topic", "conduit/gwpk/gw-0001/up/sub/property");
+            assertThat(r.getValue()).containsEntry("payloadTruncated", "true");
+            assertThat(java.util.Base64.getDecoder().decode((String) r.getValue().get("payload"))).hasSize(4096);
+        });
+        assertThat(bus.read(GROUP, "c1", 10, Duration.ofMillis(50))).isEmpty();
+    }
+
+    @Test
     void readReturnsEmptyListWhenNothingArrives() {
         assertThat(bus.read(GROUP, "c1", 10, Duration.ofMillis(50))).isEmpty();
     }

@@ -20,6 +20,7 @@ import java.util.Map;
  *       客户端命令超时，否则阻塞读会被客户端当作超时报错。</li>
  *   <li>{@link #claimStale} 在服务端按空闲时间过滤，返回的 deliveryCount 为此前投递次数 + 1。
  *       已被 MAXLEN 裁剪掉的条目不会再出现在结果中（见设计文档 9.3 已知限制）。</li>
+ *   <li>{@link #recordRawDead} 不经过上行流，直接为传输层判定无效的原始报文写死信（payload 截断）。</li>
  *   <li>{@link #deadLetter} 先写死信流再 ack 原消息；两步之间崩溃会产生重复死信，属于至少一次语义可接受。</li>
  *   <li>{@link #recordDead} 只写死信流、不确认原消息，用于原消息已部分处理成功、仍需留痕的情况。</li>
  *   <li>{@link #range} 只读、不进消费组、不改变待确认列表，返回的 deliveryCount 为 0。</li>
@@ -71,6 +72,18 @@ public interface MessageBus {
 
     /** 写一条死信记录（原始字段 + details + reason/stream/originalId/deliveryCount/failedAt），不 ack。 */
     void recordDead(Delivery delivery, String reason, Map<String, String> details);
+
+    /**
+     * 把一条尚未写入上行流的原始消息直接写成死信记录（transport 拆分网关批量报文失败时用，见 V0.4-D spec 6.1）。
+     * 字段 = 原始消息编码（payload 只存前 {@value #RAW_DEAD_PAYLOAD_LIMIT} 字节）+ details + 标准字段
+     * reason / failedAt / payloadBytes（原始长度）/ payloadTruncated，标准字段不可被 details 覆盖。不要求复制确认。
+     *
+     * @throws RuntimeException 写入失败（调用方不得确认原消息，应重试）
+     */
+    void recordRawDead(RawMessage raw, String reason, Map<String, String> details);
+
+    /** {@link #recordRawDead} 保存的 payload 上限（字节）。 */
+    int RAW_DEAD_PAYLOAD_LIMIT = 4096;
 
     /**
      * 按条目 id 区间读取指定上行流的原始条目（XRANGE，两端均含），最多 count 条，按 id 升序返回。

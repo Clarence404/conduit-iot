@@ -32,10 +32,12 @@ import java.util.Set;
  * 会漏掉「login 已在流里、尚未处理」的子设备（login 之后被处理就会停在在线），写给全部子设备则由 since 正确排序。
  *
  * <ul>
- *   <li><b>级联</b>（{@link #cascade}）：流水线处理网关自己的 EMQX 断开事件、且该事件真正生效时调用；
+ *   <li><b>级联</b>（{@link #cascade}）：流水线处理直连 EMQX 断开事件时，先用 {@link #gateways} 经 {@link GatewayKeyRegistry}
+ *       （Redis，不查库）筛出网关，只对网关调用。<b>不要求断开事件生效</b>：网关重连之后才处理到的断开（含写出失败后的重投）
+ *       照样级联——重新 login 的子设备 since 更晚、拒绝迟到的级联，没有重新 login 的本来就该离线；只看生效会让它们停在在线。
  *       时间 = 网关断开事件时间（EMQX 时钟），productKey = 子设备产品。网关快速重连后子设备的 login（接收时间更晚）
  *       先被处理时，迟到的级联因 since 更早被拒。</li>
- *   <li><b>解绑</b>（{@link #onUnbound}）：显式解绑或删除网关提交后，为子设备写一条来源为旧网关的下线；时间 = server 当前时间，
+ *   <li><b>解绑</b>（{@link #onUnbound}）：显式解绑或删除网关提交后，为本次解除的子设备写来源为旧网关的下线（一次 publish）；时间 = server 当前时间，
  *       尽力而为（失败只记 WARN，子设备可能停在「经旧网关在线」直到下一次上下线或数据事件）。</li>
  * </ul>
  */
@@ -57,9 +59,9 @@ public class GatewayPresenceCascade {
     private static final int PUBLISH_CHUNK = 1000;
 
     /**
-     * 一次生效的网关（候选）断开事件。
+     * 一次网关的 EMQX 断开事件。
      *
-     * @param gatewayKey 断开的设备 Key（不一定是网关：流水线不知道，查不到子设备即无事可做）
+     * @param gatewayKey 断开的网关 Key（经 {@link #gateways} 筛出；已没有子设备时无事可做）
      * @param eventTime  断开事件时间（毫秒，EMQX 时钟），即写出的下线消息的 receivedAt
      */
     public record Disconnect(String gatewayKey, long eventTime) {
@@ -67,17 +69,38 @@ public class GatewayPresenceCascade {
 
     private final MessageBus bus;
     private final GatewayChildrenMapper children;
+    private final GatewayKeyRegistry registry;
     private final Clock clock;
 
-    public GatewayPresenceCascade(MessageBus bus, GatewayChildrenMapper children, Clock clock) {
+    public GatewayPresenceCascade(MessageBus bus, GatewayChildrenMapper children, GatewayKeyRegistry registry,
+                                  Clock clock) {
         this.bus = bus;
         this.children = children;
+        this.registry = registry;
         this.clock = clock;
     }
 
     /**
-     * 为一批生效的直连断开事件级联子设备下线。一次跨租户查询（{@code callAsSystem("gateway-cascade")}，每次调用一行 INFO；
-     * 流水线只在本批有生效的直连断开时调用）取出其中网关的子设备，每个事件 × 每台子设备一条消息，分块 publish。
+     * 从断开的直连设备 Key 中筛出网关（一次 Redis {@code SMISMEMBER}，不查库）；筛不出的断开调用方直接确认。
+     *
+     * @throws RuntimeException Redis 异常原样抛出（可恢复，由调用方退避）
+     */
+    public Set<String> gateways(Collection<String> deviceKeys) {
+        return registry.members(deviceKeys);
+    }
+
+    /**
+     * 记下本批经绑定校验确认的网关 Key（流水线在写子设备在线状态的同一批内调用），使它们之后的断开会级联。
+     *
+     * @throws RuntimeException Redis 异常原样抛出（可恢复，由调用方退避）
+     */
+    public void registerGateways(Collection<String> gatewayKeys) {
+        registry.addAll(gatewayKeys);
+    }
+
+    /**
+     * 为一批网关的断开事件级联子设备下线。一次跨租户查询（{@code callAsSystem("gateway-cascade")}，每次调用一行 INFO；
+     * 流水线只在本批确有网关断开时调用）取出子设备，每个事件 × 每台子设备一条消息，分块 publish。
      * 同一网关在一批里断开多次时每个事件各级联一次（时间不同，由 since 排序）。
      *
      * @return 至少一条下线未能写出的网关 Key（调用方不确认这些断开事件，重投时再次级联；重复的下线是空操作）
@@ -121,21 +144,34 @@ public class GatewayPresenceCascade {
     }
 
     /**
-     * 子设备解绑（显式解绑或删除网关）提交后，为它写一条来源为旧网关的下线（spec 7），使它不停留在「经旧网关在线」。
+     * 一次解绑请求或删除网关提交后，为本次解除的全部子设备写来源为旧网关的下线（spec 7，一次 publish），使它们不停留在
+     * 「经旧网关在线」；删除网关时另把网关 Key 移出 {@link GatewayKeyRegistry}。
      * 事件在提交后同步发布，这里抛出会让已提交的请求返回 500，因此任何失败只记 WARN、不抛出。
      */
     @EventListener
     public void onUnbound(SubDeviceUnboundEvent event) {
+        long now = clock.millis();
+        List<RawMessage> messages = event.childKeys().stream()
+                .map(child -> disconnect(null, child, event.oldGatewayKey(), now, SOURCE_UNBIND)).toList();
         try {
-            RawMessage message = disconnect(null, event.childKey(), event.oldGatewayKey(), clock.millis(),
-                    SOURCE_UNBIND);
-            PublishResult result = bus.publish(List.of(message)).getFirst();
-            if (!result.succeeded()) {
-                throw result.failure();
+            List<PublishResult> results = bus.publish(messages);
+            long failed = messages.size() - results.stream().filter(PublishResult::succeeded).count();
+            if (failed > 0) {
+                log.warn("Failed to publish {} of {} unbind disconnect(s), those sub-devices may stay online via old "
+                        + "gateway until their next presence event: gateway={}", failed, messages.size(),
+                        event.oldGatewayKey());
             }
         } catch (RuntimeException e) {
-            log.warn("Failed to publish unbind disconnect, sub-device may stay online via old gateway until its next "
-                    + "presence event: deviceKey={}, gateway={}: {}", event.childKey(), event.oldGatewayKey(), e.toString());
+            log.warn("Failed to publish {} unbind disconnect(s), sub-devices may stay online via old gateway until their "
+                    + "next presence event: gateway={}: {}", messages.size(), event.oldGatewayKey(), e.toString());
+        }
+        if (event.gatewayDeleted()) {
+            try {
+                registry.remove(event.oldGatewayKey());
+            } catch (RuntimeException e) {
+                log.warn("Failed to remove deleted gateway from gateway key set (harmless, costs one lookup per "
+                        + "disconnect of a device reusing the key): gateway={}: {}", event.oldGatewayKey(), e.toString());
+            }
         }
     }
 

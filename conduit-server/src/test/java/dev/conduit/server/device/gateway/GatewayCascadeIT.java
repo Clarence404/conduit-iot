@@ -27,7 +27,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 网关掉线级联与解绑下线（V0.4-D spec 7）：网关的 EMQX 断开事件生效后，为它的每台子设备写一条下线到子设备所在的流，
- * 只有经该网关在线的子设备离线；网关快速重连后子设备重新 login，迟到的级联因 since 更早被拒；重投的断开再次级联是幂等的；
+ * 只有经该网关在线的子设备离线；网关快速重连后子设备重新 login，迟到的级联因 since 更早被拒；重投的断开再次级联是幂等的，
+ * 不生效的（网关已重连后才处理到的）断开照样级联，没重新 login 的子设备随之离线；只有代理过子设备的网关进网关 Key 集合；
  * 解绑与删除网关后写出来源为旧网关的下线，旧网关随即失去代理权。
  */
 class GatewayCascadeIT extends IntegrationTestBase {
@@ -136,6 +137,9 @@ class GatewayCascadeIT extends IntegrationTestBase {
         emqxEvent(c4, true, now);
         drain();
         assertThat(List.of(c1, c2, c3, c4)).allMatch(this::online);
+        // 经绑定校验的子设备 login 把网关登记进网关 Key 集合；直连设备不在其中
+        assertThat(redis.opsForSet().isMember(GatewayKeyRegistry.KEY, gw.deviceKey())).isTrue();
+        assertThat(redis.opsForSet().isMember(GatewayKeyRegistry.KEY, c4.deviceKey())).isFalse();
         long dead = deadCount();
 
         emqxEvent(gw, false, now + 1000);
@@ -195,16 +199,40 @@ class GatewayCascadeIT extends IntegrationTestBase {
         assertThat(online(c1)).isFalse();
         assertThat(online(c2)).isFalse();
 
-        // 子设备之后经网关重新上线（网关已重连）；再迟到一份旧的断开事件：网关自身不再生效，也就不再级联
+        // 子设备之后经网关重新上线（网关已重连）；再迟到一份旧的断开事件：网关自身不再生效，仍照样级联，
+        // 但重新 login 的子设备 since 更晚，拒绝这次迟到的级联
         emqxEvent(gw, true, now + 2000);
         loginVia(c1, now + 3000);
         drain();
         emqxEvent(gw, false, now + 1000);
         drain();
 
-        assertThat(disconnectsFor(c1, "cascade")).hasSize(2);
+        assertThat(disconnectsFor(c1, "cascade")).hasSize(3);
         assertThat(online(c1)).isTrue();
         assertThat(online(gw)).isTrue();
+        assertThat(deadCount()).isEqualTo(dead);
+    }
+
+    @Test
+    void redeliveredNonAppliedDisconnectStillCascades() {
+        emqxEvent(gw, true, now);
+        loginVia(c1, now);
+        loginVia(c2, now);
+        drain();
+        long dead = deadCount();
+
+        // 网关断开（now+1000）的级联写出失败、等重投期间，网关已重连（now+1500）并只对仍在线的 c1 重新 login（now+2000）
+        emqxEvent(gw, true, now + 1500);
+        loginVia(c1, now + 2000);
+        drain();
+        // 重投的断开：网关自身已不生效（上线更晚），但仍须级联，否则已离线的 c2 会一直停在「经网关在线」
+        emqxEvent(gw, false, now + 1000);
+        drain();
+
+        assertThat(online(gw)).isTrue();
+        assertThat(online(c1)).isTrue();
+        assertThat(online(c2)).isFalse();
+        assertThat(disconnectsFor(c2, "cascade")).hasSize(1);
         assertThat(deadCount()).isEqualTo(dead);
     }
 
@@ -252,5 +280,7 @@ class GatewayCascadeIT extends IntegrationTestBase {
         assertThat(disconnectsFor(c1, "unbind")).hasSize(1);
         assertThat(disconnectsFor(c3, "unbind")).hasSize(1);
         assertThat(deadCount()).isEqualTo(dead);
+        // 删除的网关移出网关 Key 集合
+        assertThat(redis.opsForSet().isMember(GatewayKeyRegistry.KEY, gw.deviceKey())).isFalse();
     }
 }

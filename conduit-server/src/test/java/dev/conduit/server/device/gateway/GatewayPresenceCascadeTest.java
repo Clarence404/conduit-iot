@@ -38,7 +38,8 @@ class GatewayPresenceCascadeTest {
 
     MessageBus bus = mock(MessageBus.class);
     GatewayChildrenMapper mapper = mock(GatewayChildrenMapper.class);
-    GatewayPresenceCascade cascade = new GatewayPresenceCascade(bus, mapper,
+    GatewayKeyRegistry registry = mock(GatewayKeyRegistry.class);
+    GatewayPresenceCascade cascade = new GatewayPresenceCascade(bus, mapper, registry,
             Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
 
     @SuppressWarnings("unchecked")
@@ -138,27 +139,56 @@ class GatewayPresenceCascadeTest {
     }
 
     @Test
-    void unbindPublishesDisconnectFromOldGateway() {
+    void unbindPublishesAllChildrenInOneCall() {
         when(bus.publish(anyList())).thenAnswer(inv -> ok(inv.<List<?>>getArgument(0).size()));
 
-        cascade.onUnbound(new SubDeviceUnboundEvent(7L, "m1", "gw"));
+        cascade.onUnbound(new SubDeviceUnboundEvent(7L, List.of("m1", "m2", "m3"), "gw", false));
 
+        // 一次请求一次 publish（不是每台一次）
+        verify(bus, org.mockito.Mockito.times(1)).publish(anyList());
         List<RawMessage> messages = published();
-        assertThat(messages).hasSize(1);
-        RawMessage m = messages.getFirst();
-        assertThat(m.deviceKey()).isEqualTo("m1");
-        assertThat(m.type()).isEqualTo(MessageType.PRESENCE_DISCONNECTED);
-        assertThat(m.receivedAt()).isEqualTo(NOW);
-        assertThat(m.attributes()).isEqualTo(Map.of("gateway", "gw", "source", "unbind"));
+        assertThat(messages).extracting(RawMessage::deviceKey).containsExactly("m1", "m2", "m3");
+        assertThat(messages).allSatisfy(m -> {
+            assertThat(m.type()).isEqualTo(MessageType.PRESENCE_DISCONNECTED);
+            assertThat(m.receivedAt()).isEqualTo(NOW);
+            assertThat(m.attributes()).isEqualTo(Map.of("gateway", "gw", "source", "unbind"));
+        });
+        verify(registry, never()).remove(any());
+    }
+
+    @Test
+    void gatewayDeleteRemovesKeyFromRegistry() {
+        when(bus.publish(anyList())).thenAnswer(inv -> ok(inv.<List<?>>getArgument(0).size()));
+
+        cascade.onUnbound(new SubDeviceUnboundEvent(7L, List.of("m1"), "gw", true));
+
+        verify(registry).remove("gw");
+    }
+
+    @Test
+    void gatewaysAndRegisterDelegateToRegistry() {
+        when(registry.members(List.of("a", "gw"))).thenReturn(Set.of("gw"));
+
+        assertThat(cascade.gateways(List.of("a", "gw"))).containsExactly("gw");
+        cascade.registerGateways(List.of("gw"));
+
+        verify(registry).addAll(List.of("gw"));
+        verify(mapper, never()).findChildren(any());
     }
 
     @Test
     void unbindFailureIsSwallowed() {
         when(bus.publish(anyList())).thenThrow(new IllegalStateException("redis down"));
-        assertThatCode(() -> cascade.onUnbound(new SubDeviceUnboundEvent(7L, "m1", "gw"))).doesNotThrowAnyException();
+        assertThatCode(() -> cascade.onUnbound(new SubDeviceUnboundEvent(7L, List.of("m1"), "gw", false)))
+                .doesNotThrowAnyException();
 
         org.mockito.Mockito.doReturn(List.of(PublishResult.failed(new IllegalStateException("x"))))
                 .when(bus).publish(anyList());
-        assertThatCode(() -> cascade.onUnbound(new SubDeviceUnboundEvent(7L, "m1", "gw"))).doesNotThrowAnyException();
+        assertThatCode(() -> cascade.onUnbound(new SubDeviceUnboundEvent(7L, List.of("m1"), "gw", false)))
+                .doesNotThrowAnyException();
+
+        org.mockito.Mockito.doThrow(new IllegalStateException("redis down")).when(registry).remove("gw");
+        assertThatCode(() -> cascade.onUnbound(new SubDeviceUnboundEvent(7L, List.of("m1"), "gw", true)))
+                .doesNotThrowAnyException();
     }
 }

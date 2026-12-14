@@ -41,7 +41,7 @@ import java.util.stream.Collectors;
  * <p>并发：绑定在事务内先锁网关设备行再计数，使同一网关的并发绑定串行，上限不会被突破；
  * 子设备的占用靠条件 UPDATE（{@code gateway_device_id is null}）兜底。
  * <p>范围：网关与子设备都经受租户与授权范围限定的查询取得，范围外与不存在一样返回 404；上限计数则不受范围限定。
- * <p>提交后：清子设备的身份缓存（绑定关系是缓存的一部分，旧网关须立即失去代理权），并为每台被解绑的子设备发布
+ * <p>提交后：清子设备的身份缓存（绑定关系是缓存的一部分，旧网关须立即失去代理权），并为本次被解绑的子设备发布一条
  * {@link SubDeviceUnboundEvent}（缓存清除失败只记 WARN，缓存最长在一个 TTL 内过时）。
  */
 @Service
@@ -156,8 +156,8 @@ public class GatewayBindingService {
             return new Changed(bound.stream().map(Device::getDeviceKey).toList());
         });
         evictCache(gatewayKey, changed.keys());
-        for (String key : changed.keys()) {
-            events.publishEvent(new SubDeviceUnboundEvent(gateway.getTenantId(), key, gatewayKey));
+        if (!changed.keys().isEmpty()) {
+            events.publishEvent(new SubDeviceUnboundEvent(gateway.getTenantId(), changed.keys(), gatewayKey, false));
         }
         return new UnbindResult(changed.keys().size());
     }

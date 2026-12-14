@@ -258,7 +258,7 @@ class GatewayBindingApiIT extends IntegrationTestBase {
     }
 
     @Test
-    void unbindPublishesEventPerChild() throws Exception {
+    void unbindPublishesOneEventPerRequest() throws Exception {
         String m1 = createDevice(directProduct, "电表1");
         String m2 = createDevice(directProduct, "电表2");
         bind(gateway, m1, m2).andExpect(status().isOk());
@@ -266,10 +266,11 @@ class GatewayBindingApiIT extends IntegrationTestBase {
 
         unbind(gateway, m1, m2).andExpect(status().isOk());
 
-        assertThat(events.stream(SubDeviceUnboundEvent.class).map(SubDeviceUnboundEvent::childKey).toList())
-                .containsExactlyInAnyOrder(m1, m2);
-        assertThat(events.stream(SubDeviceUnboundEvent.class).map(SubDeviceUnboundEvent::oldGatewayKey).distinct()
-                .toList()).containsExactly(gateway);
+        assertThat(events.stream(SubDeviceUnboundEvent.class)).singleElement().satisfies(e -> {
+            assertThat(e.childKeys()).containsExactlyInAnyOrder(m1, m2);
+            assertThat(e.oldGatewayKey()).isEqualTo(gateway);
+            assertThat(e.gatewayDeleted()).isFalse();
+        });
         // 解绑未绑在该网关的设备是空操作，不发事件
         long before = events.stream(SubDeviceUnboundEvent.class).count();
         unbind(gateway, m1).andExpect(status().isOk()).andExpect(jsonPath("$.unbound").value(0));
@@ -289,6 +290,7 @@ class GatewayBindingApiIT extends IntegrationTestBase {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.gatewayKey").doesNotExist());
         assertThat(cache.get(m1)).isEmpty();
         assertThat(events.stream(SubDeviceUnboundEvent.class)
-                .filter(e -> e.childKey().equals(m1) && e.oldGatewayKey().equals(gateway)).count()).isEqualTo(1);
+                .filter(e -> e.childKeys().equals(java.util.List.of(m1)) && e.oldGatewayKey().equals(gateway)
+                        && e.gatewayDeleted()).count()).isEqualTo(1);
     }
 }

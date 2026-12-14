@@ -386,7 +386,7 @@ public class DeviceService {
 
     /**
      * 删除设备。事务内锁行；退役设备同一事务把 deviceKey 写入保留表 device_key_tombstone（该 Key 永不复用），轮换记录随外键级联消失。
-     * 删除网关设备时其子设备由外键置空而回到直连，提交后为每台子设备清身份缓存并发布 {@link SubDeviceUnboundEvent}。
+     * 删除网关设备时其子设备由外键置空而回到直连，提交后为这些子设备清身份缓存并发布一条 {@link SubDeviceUnboundEvent}。
      * 提交后尽力清理 Redis（身份缓存、最新值、在线状态），失败只记告警，不影响删除结果。InfluxDB 历史数据不删，随保留期过期。
      */
     public void delete(String deviceKey) {
@@ -404,9 +404,7 @@ public class DeviceService {
         });
         if (freedChildren != null && !freedChildren.isEmpty()) {
             bestEffort(deviceKey, "auth", () -> identityCache.evictAll(freedChildren));
-            for (String child : freedChildren) {
-                events.publishEvent(new SubDeviceUnboundEvent(tenantId, child, deviceKey));
-            }
+            events.publishEvent(new SubDeviceUnboundEvent(tenantId, freedChildren, deviceKey, true));
             log.info("Gateway deleted, sub-devices released: gateway={}, count={}", deviceKey, freedChildren.size());
         }
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));

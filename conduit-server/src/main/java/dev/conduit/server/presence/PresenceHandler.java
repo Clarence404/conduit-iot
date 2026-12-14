@@ -11,7 +11,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.util.OptionalLong;
 
 /**
  * 处理上下线事件并更新在线状态：EMQX $SYS 事件以事件自带时间为准、来源 direct；
@@ -34,11 +33,11 @@ public class PresenceHandler {
      * 解析 PRESENCE_CONNECTED / PRESENCE_DISCONNECTED 消息的 JSON 并更新在线状态。
      * 事件时间取 connected_at / disconnected_at，缺失或非数字时退回平台接收时间。
      *
-     * @return 事件真正写入时返回事件时间（流水线据此对生效的断开触发网关掉线级联，V0.4-D）；
-     *         过期被丢弃、或下线来源与当前在线来源不同时为 empty。重投的同一事件（since 相同）仍算写入
+     * @return 解析出的事件时间（无论是否写入；流水线据此为网关的断开做掉线级联，V0.4-D——级联不要求断开生效，见
+     *         {@link dev.conduit.server.device.gateway.GatewayPresenceCascade}）
      * @throws DecodeException payload 不是合法 JSON 对象（原因 MALFORMED_JSON，由流水线送入死信）
      */
-    public OptionalLong handle(RawMessage message) {
+    public long handle(RawMessage message) {
         JsonNode root;
         try {
             root = objectMapper.readTree(message.payload());
@@ -55,8 +54,8 @@ public class PresenceHandler {
         // 是否真正写入由 PresenceStore 记录（DEBUG）；这里只在 TRACE 留解析出的事件细节
         log.trace("Presence event parsed: deviceKey={} online={} eventTime={} clientIp={}", message.deviceKey(),
                 online, eventTime, clientIp);
-        boolean applied = store.apply(message.deviceKey(), online, eventTime, clientIp, PresenceStore.VIA_DIRECT);
-        return applied ? OptionalLong.of(eventTime) : OptionalLong.empty();
+        store.apply(message.deviceKey(), online, eventTime, clientIp, PresenceStore.VIA_DIRECT);
+        return eventTime;
     }
 
     /**

@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * 系统模式下按网关 deviceKey 跨租户查子设备（V0.4-D 网关掉线级联专用，须经
  * {@code TenantContext.callAsSystem("gateway-cascade", …)} 调用）。流水线处理 EMQX 断开事件时没有租户上下文，
- * 也不知道断开的设备是不是网关，因此按全局唯一的 deviceKey 一次查出本批全部候选网关的子设备；
+ * 先经 Redis 网关 Key 集合筛出网关（普通设备不到这里），再按全局唯一的 deviceKey 一次查出本批断开的网关的子设备；
  * 子设备与网关同租户由组合外键保证，连接条件里另带 {@code tenant_id} 以使用部分索引 {@code idx_device_gateway}。
  */
 @Mapper

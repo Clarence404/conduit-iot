@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 790 270" role="img" aria-labelledby="title desc">
   <title id="title">Conduit Java 模块依赖</title>
-  <desc id="desc">箭头由使用方指向被依赖模块。conduit-transport 和 conduit-server 依赖 conduit-common；conduit-e2e 在测试作用域依赖 conduit-simulator。transport 与 server 无直接代码依赖。V0.5-A 的槽哈希、总线布局与租约配额工具都放在 conduit-common，未新增模块间依赖。</desc>
+  <desc id="desc">箭头由使用方指向被依赖模块。conduit-transport 和 conduit-server 依赖 conduit-common；conduit-e2e 在测试作用域依赖 conduit-simulator 与 conduit-common（V0.4-D 起用 BusSlots 计算子设备所在的流）。transport 与 server 无直接代码依赖。V0.5-A 的槽哈希、总线布局与租约配额工具都放在 conduit-common，未新增模块间依赖。</desc>
   <style>
     :root {
       --fg:#1a1a2e; --muted:#6b7280; --bg:#f8f9fc; --card:#ffffff; --border:#e2e8f0;
@@ -44,4 +44,6 @@
   <line class="flow" x1="395" y1="144" x2="395" y2="174" marker-end="url(#arrow)"/>
   <line class="flow" x1="655" y1="144" x2="655" y2="174" marker-end="url(#arrow)"/>
   <text class="sub" x="670" y="162">test scope</text>
+  <path class="flow" d="M585 144 V162 H450 V174" marker-end="url(#arrow)"/>
+  <text class="sub" x="470" y="156">test scope</text>
 </svg>

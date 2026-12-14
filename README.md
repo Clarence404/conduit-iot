@@ -2,9 +2,9 @@
 
 Conduit IoT 以建设面向工业、能源、园区与设备运营场景的生产级多租户 IoT SaaS 平台为目标。当前版本已跑通「设备 MQTT 直连 → 接入 → 总线 → 处理 → 时序存储 → Web 展示」主链路，正在按 SaaS Roadmap 补齐安全隔离、设备控制、规则引擎、资产与仪表盘、开放生态、云原生和商业化能力；生产就绪状态以阶段验收与测试报告为准。
 
-功能：产品与设备管理、租户内客户/项目/站点/资产组织模型与管理界面、设备组织归属（V0.3-B1）、MQTT 接入与鉴权、物模型逐测点校验与可插拔解码（V0.2-A）、设备历史曲线（V0.2-B：设备详情「历史」标签页，按时间范围自动聚合，多测点联动缩放）、前端体验优化（首页总览、分组侧栏与面包屑、设备指标卡片与迷你趋势线、暗色模式与侧栏风格切换）、多租户与用户管理（V0.2-C：平台管理员管理租户并可进入租户代为操作，租户管理员管理本租户的产品、设备与用户，只读用户只能查看）、可靠性加固（V0.2-R/R2；transport 身份池多活：多个实例同时工作、在线调大身份池；设备收到平台持久接收回执前保留并重发本地副本；模拟器按物模型模拟各演示租户的设备）、单设备指令（V0.4-A1：物模型「服务」定义，设备详情「控制」标签对在线设备下发，设备回执后显示结果，并区分「未下发」与「结果未知」）、设备影子（V0.4-A2：物模型属性可标为「可写」，设备详情「影子」标签设置期望值，设备离线时保存、上线后自动补发，按版本确认，并与上报值对比显示是否已同步）、批量任务（V0.4-A3：按产品加项目 / 站点 / 资产圈选设备，批量设期望值或批量调用服务；速率限制、灰度首批、失败率阈值自动暂停、暂停 / 继续 / 取消，已下发的不撤回；每台设备的结果可追溯，多实例以租约接力执行）、设备开通与凭据（V0.4-B：CSV 批量导入设备并一次性下载密钥，自定义 deviceKey；设备详情「凭据」标签在线轮换密钥——新密钥加密后经 MQTT 下发，设备用新密钥连上即完成、旧密钥失效；批量轮换密钥作为批量任务的第三种类型；设备退役不可逆，记录与历史保留）、OTA 固件升级（V0.4-C：产品详情「固件」标签上传固件包，平台计算 SHA-256、可附厂商签名；设备详情「固件」标签对一台在线设备发起升级，经 MQTT 下发升级通知、设备经 HTTP 带一次性令牌下载（支持断点续传），按步骤上报进度，以设备重连后上报的版本等于目标版本判成功；设备列表显示固件版本；批量升级固件作为批量任务的第四种类型，已是目标版本的设备跳过）。
+功能：产品与设备管理、租户内客户/项目/站点/资产组织模型与管理界面、设备组织归属（V0.3-B1）、MQTT 接入与鉴权、物模型逐测点校验与可插拔解码（V0.2-A）、设备历史曲线（V0.2-B：设备详情「历史」标签页，按时间范围自动聚合，多测点联动缩放）、前端体验优化（首页总览、分组侧栏与面包屑、设备指标卡片与迷你趋势线、暗色模式与侧栏风格切换）、多租户与用户管理（V0.2-C：平台管理员管理租户并可进入租户代为操作，租户管理员管理本租户的产品、设备与用户，只读用户只能查看）、可靠性加固（V0.2-R/R2；transport 身份池多活：多个实例同时工作、在线调大身份池；设备收到平台持久接收回执前保留并重发本地副本；模拟器按物模型模拟各演示租户的设备）、单设备指令（V0.4-A1：物模型「服务」定义，设备详情「控制」标签对在线设备下发，设备回执后显示结果，并区分「未下发」与「结果未知」）、设备影子（V0.4-A2：物模型属性可标为「可写」，设备详情「影子」标签设置期望值，设备离线时保存、上线后自动补发，按版本确认，并与上报值对比显示是否已同步）、批量任务（V0.4-A3：按产品加项目 / 站点 / 资产圈选设备，批量设期望值或批量调用服务；速率限制、灰度首批、失败率阈值自动暂停、暂停 / 继续 / 取消，已下发的不撤回；每台设备的结果可追溯，多实例以租约接力执行）、设备开通与凭据（V0.4-B：CSV 批量导入设备并一次性下载密钥，自定义 deviceKey；设备详情「凭据」标签在线轮换密钥——新密钥加密后经 MQTT 下发，设备用新密钥连上即完成、旧密钥失效；批量轮换密钥作为批量任务的第三种类型；设备退役不可逆，记录与历史保留）、OTA 固件升级（V0.4-C：产品详情「固件」标签上传固件包，平台计算 SHA-256、可附厂商签名；设备详情「固件」标签对一台在线设备发起升级，经 MQTT 下发升级通知、设备经 HTTP 带一次性令牌下载（支持断点续传），按步骤上报进度，以设备重连后上报的版本等于目标版本判成功；设备列表显示固件版本；批量升级固件作为批量任务的第四种类型，已是目标版本的设备跳过）、网关与子设备（V0.4-D：产品分直连设备 / 网关两种节点类型，管理员把电表等设备绑定到网关；网关一条报文批量代报多台子设备，子设备的数据、在线状态、指令与影子与直连设备一致，网关掉线时名下子设备随之离线；网关详情「子设备」标签、设备列表「接入方式」列）。
 
-当前产品路线：[`docs/roadmap-saas.md`](docs/roadmap-saas.md)。历史与专项设计文档：`docs/superpowers/specs/2026-10-14-conduit-v0.1-design.md`（V0.1）、`docs/superpowers/specs/2026-10-15-conduit-v0.2a-thing-model-design.md`（V0.2-A 物模型与编解码）、`docs/superpowers/specs/2026-10-15-conduit-v0.2b-history-design.md`（V0.2-B 历史查询与曲线）、`docs/superpowers/specs/2026-10-15-conduit-ui-refresh-design.md`（前端体验优化）、`docs/superpowers/specs/2026-10-16-conduit-v0.2c-tenants-users-design.md`（V0.2-C 多租户与用户管理）、`docs/superpowers/specs/2026-10-16-conduit-v0.2r-reliability-design.md`（V0.2-R 可靠性加固）、`docs/superpowers/specs/2026-10-20-conduit-reliable-uplink-design.md`（V0.2-R2 端到端可靠上报）、`docs/superpowers/specs/2026-11-25-conduit-v0.4a1-device-commands-design.md`（V0.4-A1 单设备指令）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a2-device-shadow-design.md`（V0.4-A2 设备影子）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a3-batch-jobs-design.md`（V0.4-A3 批量任务）、`docs/superpowers/specs/2026-12-04-conduit-v0.4b-device-provisioning-design.md`（V0.4-B 设备开通与凭据）、`docs/superpowers/specs/2026-12-04-conduit-v0.4c-ota-design.md`（V0.4-C OTA 固件升级）。
+当前产品路线：[`docs/roadmap-saas.md`](docs/roadmap-saas.md)。历史与专项设计文档：`docs/superpowers/specs/2026-10-14-conduit-v0.1-design.md`（V0.1）、`docs/superpowers/specs/2026-10-15-conduit-v0.2a-thing-model-design.md`（V0.2-A 物模型与编解码）、`docs/superpowers/specs/2026-10-15-conduit-v0.2b-history-design.md`（V0.2-B 历史查询与曲线）、`docs/superpowers/specs/2026-10-15-conduit-ui-refresh-design.md`（前端体验优化）、`docs/superpowers/specs/2026-10-16-conduit-v0.2c-tenants-users-design.md`（V0.2-C 多租户与用户管理）、`docs/superpowers/specs/2026-10-16-conduit-v0.2r-reliability-design.md`（V0.2-R 可靠性加固）、`docs/superpowers/specs/2026-10-20-conduit-reliable-uplink-design.md`（V0.2-R2 端到端可靠上报）、`docs/superpowers/specs/2026-11-25-conduit-v0.4a1-device-commands-design.md`（V0.4-A1 单设备指令）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a2-device-shadow-design.md`（V0.4-A2 设备影子）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a3-batch-jobs-design.md`（V0.4-A3 批量任务）、`docs/superpowers/specs/2026-12-04-conduit-v0.4b-device-provisioning-design.md`（V0.4-B 设备开通与凭据）、`docs/superpowers/specs/2026-12-04-conduit-v0.4c-ota-design.md`（V0.4-C OTA 固件升级）、`docs/superpowers/specs/2026-12-14-conduit-v0.4d-gateway-subdevices-design.md`（V0.4-D 网关与子设备）。
 
 设备接入指南（流程、连接参数、上报格式、接收平台指令、示例代码、排错）：[`docs/device-integration.md`](docs/device-integration.md)
 
@@ -45,6 +45,8 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 **OTA 固件升级（V0.4-C）**：固件包（≤ 64 MiB，版本号、SHA-256、可选厂商签名）存 PostgreSQL，产品内版本唯一。发起升级时插入升级记录（NOTIFIED）并生成一次性下载令牌（只存哈希），提交后把升级通知写入同一下行流（条目种类 OTA）；transport 发布到 `down/ota` 后直接 ack，不写发送报告。设备经 web 入口（`CONDUIT_OTA_DOWNLOAD_BASE_URL`）以 `GET /api/v1/ota/download/{id}` + `Authorization: Bearer <令牌>` 下载，支持单段 `Range` 续传；令牌在升级结束、取消、被取代或过期时失效（一律 404）。设备按步骤把进度发到 `up/ota`，重启后以 `inform` 上报当前版本，沿上行链路回到流水线：版本等于目标版本即成功，2 分钟内没有响应或有效期内没有结果记为结果未知（之后上报目标版本仍改写为成功，仅限该设备最新一次升级）。平台不比较版本大小、不验签、不撤回已开始的安装。批量升级是批量任务的第四种类型 `UPGRADE_FIRMWARE`，已是目标版本的设备跳过、固件包被删除时任务暂停且不能继续（须取消后用新包重建）。`CONDUIT_OTA_DOWNLOAD_BASE_URL` 未设置时单台与批量升级都返回 503（部署包不兜底）。升级时先 transport 后 server（详见 spec 第 12 节）。
 
+**网关与子设备（V0.4-D）**：产品节点类型分直连设备与网关；管理员把子设备绑定到网关（每台网关最多 200 台，不支持多级网关与自动注册），绑定即授权，子设备不需要连 MQTT。网关按普通设备鉴权，在自己的 `conduit/{网关产品}/{网关设备}/up/sub/*` 上发子设备上下线、批量属性、回执与影子确认；transport 只拆外层结构，把一条报文拆成每台子设备一条、按子设备写入它所属的上行流，整组写成功才回 PUBACK（批次带 `id` 时另回 `down/sub/ack`），拆不开的整条进死信 `INVALID_GATEWAY_BATCH`。server 流水线与规则运行时逐条校验「子设备绑定到这台网关、同租户、网关与租户启用」，不合格进死信 `SUB_DEVICE_NOT_BOUND`（规则运行时跳过），通过后按子设备身份与直连数据同路处理，历史、最新值、规则不区分接入方式。在线状态记录接入来源 `via`（直连或经某网关），下线只撤销同一来源的在线；网关掉线时，server 用 Redis 网关 Key 集合 `conduit:gateway:keys` 筛出网关、按绑定查出子设备，为每台写一条下线到其所属的流（级联离线），普通设备的断开不查数据库。指令与影子对经网关在线的子设备复核租户与绑定后，在下行条目里写明网关的 `down/sub/*` 完整 topic（`fullTopic`），transport 照此发布；经网关在线的子设备不支持在线轮换与 OTA（409 `SUB_DEVICE_VIA_GATEWAY`，批量任务跳过）。升级时先 server 后 transport；Flyway 为 V24 / V25，须在 V0.5-B 之后合入。接入规范见[设备接入指南](docs/device-integration.md)第 10 节，设计见 [spec](docs/superpowers/specs/2026-12-14-conduit-v0.4d-gateway-subdevices-design.md)。
+
 **按设备分区与规则运行时（V0.5-A）**：上行总线按设备分区。设备按 `murmur3(deviceKey) mod 1024` 落到固定的 1024 个槽之一（永不改变），槽再按 `槽 mod S` 落到 S 条上行流 `conduit:stream:up:e{epoch}:{i}`（S 起步 16，取 2 的幂）。布局存在 Redis `conduit:bus:layout`（`epoch`、`streams`，切换中另有上一布局）。transport 同一批按流分组、在一个 pipeline 中写入，每 2 秒刷新一次布局；入库流水线读当前与上一 epoch 的全部流，处理逻辑与 ack 语义不变；全部流的 `MAXLEN` 合计仍为 100 万条。规则运行时在每个 server 进程内（`CONDUIT_RULES_RUNTIME_ENABLED`，缺省开启）：
 - 按 PostgreSQL 中的流租约（带栅栏号，时间取数据库 `now()`）把流分给存活的 server，每条流只由一个实例不经消费组顺序读取；
 - 按槽保存「设备 × 处理器 × 实例」的状态，每 5 秒或 5 万条带租约栅栏存档到 PostgreSQL；换主后从存档恢复并重放，副作用以确定性键去重；
@@ -68,7 +70,7 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 仓库根目录即 Maven 父工程 `dev.conduit:conduit-iot`（展示名 `Conduit IoT`），Java 模块与前端 `conduit-ui` 平铺在顶层。Java 模块之间的依赖关系：
 
-![Conduit Java 模块依赖：transport 和 server 依赖 common，e2e 测试依赖 simulator](docs/images/module-dependencies.svg)
+![Conduit Java 模块依赖：transport 和 server 依赖 common，e2e 测试依赖 simulator 与 common](docs/images/module-dependencies.svg)
 
 `transport` 和 `server` 之间没有代码依赖，只通过 `common` 里定义的消息格式和 Redis Streams 通信。
 
@@ -78,14 +80,14 @@ conduit/
 ├── conduit-common/                  dev.conduit.common
 │   ├── message/                     RawMessage：协议无关的统一消息，及其与 Stream 字段的编解码
 │   ├── bus/                         MessageBus 接口和 Redis Streams 实现（按设备分流写入、多流读取、消费组、认领、死信）；槽哈希 BusSlots、总线布局与持有者
-│   ├── lease/  redis/               租约配额计算（transport 身份池与规则运行时共用）；Lua 脚本加载
-│   └── command/                     下行流 DownlinkBus 与 Redis 实现（指令 / 影子 / 凭据三种条目）、发送报告消息
+│   ├── lease/  redis/  device/      租约配额计算（transport 身份池与规则运行时共用）；Lua 脚本加载；设备 Key 规则 DeviceKeyRules（server 与 transport 共用）
+│   └── command/                     下行流 DownlinkBus 与 Redis 实现（指令 / 影子 / 凭据 / OTA 四种条目，可带完整 topic fullTopic）、发送报告消息
 ├── conduit-transport/               dev.conduit.transport（端口 8081）
 │   ├── adapter/                     ProtocolAdapter 接口；新增协议就是新增一个实现
 │   ├── allocation/                  身份池多活：Redis 租约分配身份、按配额抢占与让出、健康检查 allocation
 │   ├── monitor/                     经 EMQX REST API 监控本实例持有的会话与 EMQX 主机内存
-│   ├── downlink/                    消费下行流，经已连接的身份以 QoS 1 发布设备指令（写回发送报告）、影子文档与加密的新密钥
-│   └── mqtt/                        MQTT 适配器：固定 clientId 的持久会话 + 共享订阅、实例内合批写总线成功后才确认、topic 解析
+│   ├── downlink/                    消费下行流，经已连接的身份以 QoS 1 发布设备指令（写回发送报告）、影子文档、加密的新密钥与升级通知；条目带 fullTopic 时照它发布（经网关）
+│   └── mqtt/                        MQTT 适配器：固定 clientId 的持久会话 + 共享订阅、实例内合批写总线成功后才确认、topic 解析、网关批量报文拆分
 ├── conduit-server/                  dev.conduit.server（端口 8080），按业务领域分包
 │   ├── auth/                        登录、JWT、权限矩阵、强制改密码、个人接口、代入留痕
 │   ├── authorization/               权限目录、预置角色、作用域绑定与 SQL 数据范围过滤
@@ -93,7 +95,7 @@ conduit/
 │   ├── user/                        租户用户管理（/api/v1/users）
 │   ├── platform/                    平台管理员接口：平台概况、租户管理、进入租户
 │   ├── organization/                客户、项目、站点、资产与设备组织归属
-│   ├── product/  device/            产品、设备的增删改查和接口；device/imports 为 CSV 批量导入；退役与 Key 保留表
+│   ├── product/  device/            产品、设备的增删改查和接口；device/imports 为 CSV 批量导入；退役与 Key 保留表；device/gateway 为网关绑定、级联离线与下行路由
 │   ├── credential/                  在线轮换密钥：发起 / 取消 / 查询接口、加密下发、确认处理、鉴权提升协作、过期清扫
 │   ├── mqttauth/                    EMQX 鉴权回调
 │   ├── pipeline/                    数据流水线：消费总线（全部上行流）、按物模型逐测点校验、重试、死信
@@ -111,8 +113,8 @@ conduit/
 │   ├── overview/                    首页总览接口：按租户统计设备、在线与最近 1 小时死信
 │   ├── security/  bootstrap/        密钥生成与哈希；启动时创建默认租户、租户管理员与平台管理员
 │   └── config/  web/                框架配置；统一错误响应、分页
-├── conduit-simulator/               dev.conduit.simulator：演示产品 + 各租户的物模型产品，按周期上报，响应平台指令、设备影子、在线轮换密钥与 OTA 升级（真实下载、校验、断点续传、新版本重连），演示间歇在线
-├── conduit-e2e/                     端到端测试（-Pe2e 时才参与构建）：临时环境中 2 个 server、3 个 transport 的 16 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、规则运行时换主 / 扩容 / 升级）
+├── conduit-simulator/               dev.conduit.simulator：演示产品 + 各租户的物模型产品，按周期上报，响应平台指令、设备影子、在线轮换密钥与 OTA 升级（真实下载、校验、断点续传、新版本重连），演示间歇在线；演示网关批量代报名下电表
+├── conduit-e2e/                     端到端测试（-Pe2e 时才参与构建）：临时环境中 2 个 server、3 个 transport 的 17 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、网关批量上报、规则运行时换主 / 扩容 / 升级）
 ├── conduit-ui/                      Vue 3 + TypeScript + Element Plus（独立 npm 工程）
 │   └── src/  api/  stores/  router/  layouts/  views/  components/  composables/  utils/  styles/
 ├── deploy/

@@ -2,6 +2,14 @@
 
 部署方式见 [`README.md`](README.md)。按时间倒序排列；从旧版本连跳多个版本时由旧到新逐节检查。没有列出的版本只需在应用主机换上新包后 `docker compose up -d --build`，EMQX 主机不动。
 
+## 升级到网关与子设备（V0.4-D，2026-12-14）
+
+应用主机换上新包后**先升级 server，再升级 transport**（`docker compose up -d --build conduit-server`，再 `docker compose up -d --build`）。EMQX 主机不需要改动。
+
+- 新 server 认识新的死信原因与可选的下行字段 `fullTopic`；旧 transport 收到网关的 `up/sub/*` 只当作无法解析的 topic 丢弃，旧 server 不会收到拆分出的子设备消息。全部 transport 升级完成之前不要绑定子设备、不要让网关开始批量上报。
+- Flyway V24（表结构）/ V25（演示数据）随 server 启动执行。
+- 回滚：先解绑全部子设备再回滚 server 与 transport；绑定列与节点类型不被旧版读取。
+
 ## 升级到按设备分区（V0.5-A，2026-12-10）
 
 上行总线从一条流 `conduit:stream:up` 改为按设备分成 S 条流 `conduit:stream:up:e{epoch}:{i}`（起步 16），server 内新增规则运行时。设计见 `docs/superpowers/specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md` 第 9 节。

@@ -15,6 +15,8 @@ import dev.conduit.server.command.CommandDtos.IssueCommandRequest;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.device.DeviceService;
+import dev.conduit.server.device.gateway.DownlinkRoute;
+import dev.conduit.server.device.gateway.DownlinkRouter;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.product.Product;
@@ -38,6 +40,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -71,12 +74,13 @@ public class CommandService {
     private final Clock clock;
     private final CommandProperties props;
     private final BatchLeaseFence fence;
+    private final DownlinkRouter router;
 
     public CommandService(DeviceService devices, DeviceMapper deviceMapper, ProductMapper products,
                           ServiceDefinitionService serviceDefinitions, ServiceDefinitionMapper serviceMapper,
                           PresenceStore presence, DeviceCommandMapper commands, DownlinkBus downlink,
                           TransactionTemplate tx, ObjectMapper json, Clock clock, CommandProperties props,
-                          BatchLeaseFence fence) {
+                          BatchLeaseFence fence, DownlinkRouter router) {
         this.devices = devices;
         this.deviceMapper = deviceMapper;
         this.products = products;
@@ -90,15 +94,19 @@ public class CommandService {
         this.clock = clock;
         this.props = props;
         this.fence = fence;
+        this.router = router;
     }
 
     /**
      * 向一台设备下发指令。
-     * <p>顺序：取设备（范围外 404）→ 已退役 409 DEVICE_RETIRED → 停用 409 DEVICE_DISABLED → 不在线（无在线记录或 online=false）409 DEVICE_OFFLINE
+     * <p>顺序：取设备（范围外 404）→ 已退役 409 DEVICE_RETIRED → 停用 409 DEVICE_DISABLED → 不在线（无在线记录或 online=false，
+     * 不论来源）409 DEVICE_OFFLINE
      * → 服务不存在 404 SERVICE_NOT_FOUND → 参数不合格 400 → 事务内锁设备行、数未结束（PENDING / SENT）指令，
      * 达到上限 409 TOO_MANY_PENDING，否则插入 PENDING 记录 → 提交后写下行流。前面任一步失败都不建记录。
      * <p>写下行流抛异常时无法确定是否已写入（如客户端超时但 Redis 已执行）：记录保持 PENDING（由超时清扫处理），
      * 记 WARN 并抛 503 COMMAND_DISPATCH_UNCERTAIN。每条已建记录的指令记一行 INFO（id、设备、服务、操作人，不记参数）。
+     * <p>路由（V0.4-D spec 8）：在线状态的来源为网关时，下行条目带网关的完整 topic {@code down/sub/service}，报文末尾加子设备
+     * {@code deviceKey}；直连在线时条目与报文与之前逐字节相同。指令记录与发送报告仍属于子设备。
      *
      * @param actor 发起人；用户名与是否代入租户写入记录快照
      * @return PENDING 状态的指令记录
@@ -169,9 +177,13 @@ public class CommandService {
         if (!Device.ENABLED.equals(device.getStatus())) {
             throw new ApiException(HttpStatus.CONFLICT, "设备已停用，不能下发指令", "DEVICE_DISABLED");
         }
-        if (!presence.get(device.getDeviceKey()).map(Presence::online).orElse(false)) {
+        // 「只对在线设备下发」取设备自己的在线状态，不论来源（直连或经网关）
+        Optional<Presence> state = presence.get(device.getDeviceKey());
+        if (!state.map(Presence::online).orElse(false)) {
             return new Attempt(IssueOutcome.of(IssueOutcome.Kind.OFFLINE), null, null);
         }
+        // 路由在下发时刻按在线来源确定（V0.4-D spec 8）：经网关在线的子设备走网关的 down/sub/service
+        DownlinkRoute route = router.forPresence(state);
         String productKey = productKey(device);
         ServiceDefinition def = serviceDefinitions.find(productKey, request.service())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "服务不存在: " + request.service(),
@@ -183,7 +195,8 @@ public class CommandService {
         Instant expiresAt = createdAt.plusSeconds(def.getTimeoutSeconds());
         DeviceCommand row = newRow(actor, operatorName, batchJobId, device, productKey, def.getIdentifier(), params,
                 createdAt, expiresAt);
-        String payload = payload(row.getId(), def.getIdentifier(), params, createdAt, expiresAt);
+        String payload = route.payload(payload(row.getId(), def.getIdentifier(), params, createdAt, expiresAt),
+                device.getDeviceKey(), json);
 
         Boolean inserted = tx.execute(status -> {
             // 批量调用：先锁任务行确认租约仍属于本执行者（锁顺序 任务行 → 设备行），失效则回滚、不建记录
@@ -215,7 +228,7 @@ public class CommandService {
 
         try {
             downlink.publish(new DownlinkCommand(row.getId(), productKey, device.getDeviceKey(), SERVICE_TOPIC,
-                    payload, expiresAt.toEpochMilli()));
+                    payload, expiresAt.toEpochMilli(), DownlinkCommand.Kind.COMMAND, route.topic(SERVICE_TOPIC)));
         } catch (RuntimeException e) {
             log.warn("Command dispatch uncertain, left PENDING: id={} deviceKey={}", row.getId(),
                     device.getDeviceKey(), e);

@@ -11,8 +11,11 @@ import dev.conduit.server.batch.BatchLeaseLostException;
 import dev.conduit.server.command.CommandDtos.CommandView;
 import dev.conduit.server.command.CommandDtos.IssueCommandRequest;
 import dev.conduit.server.device.Device;
+import dev.conduit.server.device.DeviceIdentity;
+import dev.conduit.server.device.DeviceIdentityLookup;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.device.DeviceService;
+import dev.conduit.server.device.gateway.DownlinkRouter;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.product.Product;
@@ -41,15 +44,16 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** {@link CommandService} 的单元测试（依赖全部替身）：下发前置检查顺序、事务提交后才写下行流、写流失败 503。 */
@@ -64,6 +68,7 @@ class CommandServiceTest {
     private ServiceDefinitionService serviceDefinitions;
     private ServiceDefinitionMapper serviceMapper;
     private PresenceStore presence;
+    private final DeviceIdentityLookup identities = mock(DeviceIdentityLookup.class);
     private DeviceCommandMapper commands;
     private DownlinkBus downlink;
     private TransactionTemplate tx;
@@ -88,7 +93,8 @@ class CommandServiceTest {
         fence = mock(BatchLeaseFence.class);
         service = new CommandService(deviceService, deviceMapper, productMapper, serviceDefinitions, serviceMapper,
                 presence, commands, downlink, tx, JSON, Clock.fixed(NOW, ZoneOffset.UTC),
-                new CommandProperties(5, Duration.ofSeconds(30), Duration.ofDays(90), Duration.ofSeconds(2)), fence);
+                new CommandProperties(5, Duration.ofSeconds(30), Duration.ofDays(90), Duration.ofSeconds(2)), fence,
+                new DownlinkRouter(presence, identities));
 
         device = new Device();
         device.setId(11L);
@@ -120,6 +126,40 @@ class CommandServiceTest {
     private static void assertCode(ApiException e, HttpStatus status, String code) {
         assertThat(e.status()).isEqualTo(status);
         assertThat(e.code()).isEqualTo(code);
+    }
+
+    @Test
+    void commandToGatewayChildUsesGatewayTopic() throws Exception {
+        when(presence.get("dk1")).thenReturn(Optional.of(new Presence(true, 1L, "", PresenceStore.viaGateway("gw-1"))));
+        when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(new DeviceIdentity(99L, "gw-1", 1L,
+                Device.ENABLED, "v", "s", "gw-pk", "ACTIVE", null, null, null, null)));
+
+        service.issue(admin, "dk1", request("setValve", "{\"open\":true}"));
+
+        ArgumentCaptor<DownlinkCommand> sent = ArgumentCaptor.forClass(DownlinkCommand.class);
+        verify(downlink).publish(sent.capture());
+        DownlinkCommand d = sent.getValue();
+        // 条目仍属于子设备（发送报告按子设备回写），完整 topic 指向网关的 down/sub/service
+        assertThat(d.productKey()).isEqualTo("pk1");
+        assertThat(d.deviceKey()).isEqualTo("dk1");
+        assertThat(d.topic()).isEqualTo("down/service");
+        assertThat(d.fullTopic()).isEqualTo("conduit/gw-pk/gw-1/down/sub/service");
+        JsonNode payload = JSON.readTree(d.payload());
+        assertThat(payload.fieldNames()).toIterable()
+                .containsExactly("id", "service", "params", "ts", "expiresAt", "deviceKey");
+        assertThat(payload.get("deviceKey").asText()).isEqualTo("dk1");
+        assertThat(payload.get("params").toString()).isEqualTo("{\"open\":true}");
+    }
+
+    @Test
+    void commandToDirectChildUnchanged() throws Exception {
+        service.issue(admin, "dk1", request("setValve", "{\"open\":true}"));
+
+        ArgumentCaptor<DownlinkCommand> sent = ArgumentCaptor.forClass(DownlinkCommand.class);
+        verify(downlink).publish(sent.capture());
+        assertThat(sent.getValue().fullTopic()).isNull();
+        assertThat(JSON.readTree(sent.getValue().payload()).has("deviceKey")).isFalse();
+        verify(identities, never()).findForDownlink(anyString());
     }
 
     @Test

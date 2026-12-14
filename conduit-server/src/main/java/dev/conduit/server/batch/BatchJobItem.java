@@ -34,6 +34,8 @@ public class BatchJobItem {
     public static final String REASON_ALREADY_AT_VERSION = "ALREADY_AT_VERSION";
     /** 原因码：设备已停用。 */
     public static final String REASON_DEVICE_DISABLED = "DEVICE_DISABLED";
+    /** 原因码：ROTATE_SECRET / UPGRADE_FIRMWARE 的设备当前经网关在线，本期不支持经网关轮换密钥与升级固件（V0.4-D）。 */
+    public static final String REASON_SUB_DEVICE_VIA_GATEWAY = "SUB_DEVICE_VIA_GATEWAY";
 
     @TableId(type = IdType.AUTO)
     private Long id;

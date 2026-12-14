@@ -40,4 +40,30 @@ class RedisDownlinkBusTest {
         });
         assertThat(malformed).containsExactly("2-0", "3-0");
     }
+
+    @Test
+    void entryWithoutFullTopicKeepsTheOldFieldSet() {
+        DownlinkCommand c = new DownlinkCommand("c-1", "pk1", "dk1", "down/service", "{}", 99L);
+
+        Map<String, String> fields = DownlinkCodec.toFields(c);
+
+        assertThat(fields).containsOnlyKeys("cid", "pk", "dk", "topic", "payload", "expiresAt");
+        assertThat(c.fullTopic()).isNull();
+        assertThat(DownlinkCodec.fromFields(fields)).isEqualTo(c);
+    }
+
+    @Test
+    void fullTopicRoundTripsAndOldEntriesDecodeWithoutIt() {
+        DownlinkCommand viaGateway = new DownlinkCommand("c-2", "pk1", "child-1", "down/service",
+                "{\"deviceKey\":\"child-1\"}", 99L, DownlinkCommand.Kind.COMMAND, "conduit/gwpk/gw-1/down/sub/service");
+
+        Map<String, String> fields = DownlinkCodec.toFields(viaGateway);
+
+        assertThat(fields).containsEntry("fullTopic", "conduit/gwpk/gw-1/down/sub/service");
+        assertThat(DownlinkCodec.fromFields(fields)).isEqualTo(viaGateway);
+        // 旧版写出的条目（没有 fullTopic 字段）照旧解码，fullTopic 为空
+        Map<String, String> old = new LinkedHashMap<>(fields);
+        old.remove("fullTopic");
+        assertThat(DownlinkCodec.fromFields(old).fullTopic()).isNull();
+    }
 }

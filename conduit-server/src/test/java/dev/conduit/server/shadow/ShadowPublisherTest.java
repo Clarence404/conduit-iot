@@ -1,8 +1,17 @@
 package dev.conduit.server.shadow;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.common.command.DownlinkBus;
+import dev.conduit.common.command.DownlinkCommand;
+import dev.conduit.server.device.DeviceIdentity;
+import dev.conduit.server.device.DeviceIdentityLookup;
+import dev.conduit.server.device.gateway.DownlinkRoute;
+import dev.conduit.server.device.gateway.DownlinkRouter;
+import dev.conduit.server.presence.Presence;
+import dev.conduit.server.presence.PresenceStore;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -10,6 +19,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -28,8 +38,11 @@ class ShadowPublisherTest {
     private static final Instant NOW = Instant.parse("2026-12-03T08:00:00Z");
 
     ShadowStore store = mock(ShadowStore.class);
+    PresenceStore presence = mock(PresenceStore.class);
+    DeviceIdentityLookup identities = mock(DeviceIdentityLookup.class);
     DownlinkBus downlink = mock(DownlinkBus.class);
-    ShadowPublisher publisher = new ShadowPublisher(store, downlink, new ObjectMapper(), ShadowProperties.defaults());
+    ShadowPublisher publisher = new ShadowPublisher(store, downlink, new ObjectMapper(), ShadowProperties.defaults(),
+            new DownlinkRouter(presence, identities));
 
     private static DeviceShadow row(long version, Long lastSentVersion, Instant lastSentAt, int attempts) {
         DeviceShadow s = new DeviceShadow();
@@ -96,6 +109,54 @@ class ShadowPublisherTest {
         assertThat(publisher.publish(acked, "pk", "dk", Map.of(), NOW, ShadowPublisher.Mode.RECONNECT)).isFalse();
         assertThat(publisher.publish(rejected, "pk", "dk", Map.of(), NOW, ShadowPublisher.Mode.RECONNECT)).isFalse();
         verify(store, never()).markSent(any(Long.class), any(Long.class), any(), any());
+    }
+
+    // ---- 路由（V0.4-D spec 8） ----
+
+    @Test
+    void resendAndReconnectRouteByCurrentViaGateway() throws Exception {
+        when(presence.get("dk")).thenReturn(Optional.of(new Presence(true, 1L, "", PresenceStore.viaGateway("gw-1"))));
+        when(identities.findForDownlink("gw-1")).thenReturn(Optional.of(new DeviceIdentity(99L, "gw-1", 1L,
+                "ENABLED", "v", "s", "gw-pk", "ACTIVE", null, null, null, null)));
+        when(store.markSent(any(Long.class), any(Long.class), any(), any())).thenReturn(true);
+
+        assertThat(publisher.publish(row(2, 1L, NOW.minusSeconds(100), 0), "pk", "dk", Map.of(), NOW,
+                ShadowPublisher.Mode.RECONNECT)).isTrue();
+
+        ArgumentCaptor<DownlinkCommand> sent = ArgumentCaptor.forClass(DownlinkCommand.class);
+        verify(downlink).publish(sent.capture());
+        assertThat(sent.getValue().deviceKey()).isEqualTo("dk");
+        assertThat(sent.getValue().fullTopic()).isEqualTo("conduit/gw-pk/gw-1/down/sub/shadow");
+        JsonNode body = new ObjectMapper().readTree(sent.getValue().payload());
+        assertThat(body.fieldNames()).toIterable().containsExactly("version", "desired", "ts", "deviceKey");
+        assertThat(body.get("deviceKey").asText()).isEqualTo("dk");
+    }
+
+    @Test
+    void directRouteKeepsEntryUnchanged() throws Exception {
+        when(presence.get("dk")).thenReturn(Optional.of(new Presence(true, 1L, "")));
+
+        publish(row(2, 1L, NOW.minusSeconds(100), 0));
+
+        ArgumentCaptor<DownlinkCommand> sent = ArgumentCaptor.forClass(DownlinkCommand.class);
+        verify(downlink).publish(sent.capture());
+        assertThat(sent.getValue().fullTopic()).isNull();
+        assertThat(new ObjectMapper().readTree(sent.getValue().payload()).fieldNames()).toIterable()
+                .containsExactly("version", "desired", "ts");
+    }
+
+    @Test
+    void forceRepliesViaGetSourceNotPresence() {
+        // 在线状态显示直连，但 get 来自网关：按 get 的来源回复，不读在线状态
+        when(store.markSent(any(Long.class), any(Long.class), any(), any())).thenReturn(true);
+
+        assertThat(publisher.publish(row(2, 2L, NOW.minusSeconds(60), 0), "pk", "dk", WRITABLE, NOW,
+                ShadowPublisher.Mode.FORCE, DownlinkRoute.viaGateway("gw-pk", "gw-1"))).isTrue();
+
+        ArgumentCaptor<DownlinkCommand> sent = ArgumentCaptor.forClass(DownlinkCommand.class);
+        verify(downlink).publish(sent.capture());
+        assertThat(sent.getValue().fullTopic()).isEqualTo("conduit/gw-pk/gw-1/down/sub/shadow");
+        verify(presence, never()).get(any());
     }
 
     // ---- 设备 get（FORCE）：节流与无可写属性 ----

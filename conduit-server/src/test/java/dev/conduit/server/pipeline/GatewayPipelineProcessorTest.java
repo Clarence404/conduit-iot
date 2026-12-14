@@ -10,6 +10,7 @@ import dev.conduit.server.command.CommandStatusUpdater;
 import dev.conduit.server.credential.CredentialAckHandler;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.device.DeviceIdentityLookup;
+import dev.conduit.server.device.gateway.DownlinkRoute;
 import dev.conduit.server.ota.OtaInformHandler;
 import dev.conduit.server.ota.OtaProgressHandler;
 import dev.conduit.server.pipeline.codec.DecodeContext;
@@ -18,6 +19,7 @@ import dev.conduit.server.pipeline.codec.DecoderRegistry;
 import dev.conduit.server.pipeline.codec.PayloadDecoder;
 import dev.conduit.server.presence.PresenceHandler;
 import dev.conduit.server.presence.PresenceStore;
+import dev.conduit.server.shadow.ShadowMessage;
 import dev.conduit.server.shadow.ShadowUplinkHandler;
 import dev.conduit.server.telemetry.LatestValueStore;
 import dev.conduit.server.telemetry.TelemetryPoint;
@@ -280,7 +282,27 @@ class GatewayPipelineProcessorTest {
         processor.process(List.of(viaGateway("1-0", "m2", MessageType.SHADOW, "{\"method\":\"get\"}", 100)));
 
         verifyDead("1-0", "SUB_DEVICE_NOT_BOUND");
-        verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any());
+        verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    void shadowGetViaGatewayRepliesViaGateway() {
+        processor.process(List.of(viaGateway("1-0", "m1", MessageType.SHADOW, "{\"method\":\"get\"}", 100)));
+
+        // get 按来源回复：经网关来的经该网关（productKey 取网关可信身份），身份与 productKey 取子设备
+        verify(shadows).handle(7L, "meter-pk", "m1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null),
+                DownlinkRoute.viaGateway("gw-pk", "gw"));
+        verify(bus).ack(eq(GROUP), acked("1-0"));
+    }
+
+    @Test
+    void directShadowGetRepliesDirect() {
+        RawMessage m = new RawMessage("pk", "d1", MessageType.SHADOW,
+                "{\"method\":\"get\"}".getBytes(StandardCharsets.UTF_8), 100, Map.of());
+        processor.process(List.of(new Delivery(STREAM, "1-0", RawMessageCodec.toFields(m), 1)));
+
+        verify(shadows).handle(7L, "pk", "d1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null),
+                DownlinkRoute.DIRECT);
     }
 
     @Test

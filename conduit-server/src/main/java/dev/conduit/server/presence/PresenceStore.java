@@ -1,11 +1,11 @@
 package dev.conduit.server.presence;
 
+import dev.conduit.common.redis.LuaScripts;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.connection.ReturnType;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import dev.conduit.common.redis.LuaScripts;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
@@ -48,7 +48,20 @@ public class PresenceStore {
 
     /** 在线来源：经网关（网关 deviceKey 为 gwDk）。 */
     public static String viaGateway(String gwDk) {
-        return "gateway:" + gwDk;
+        return VIA_GATEWAY_PREFIX + gwDk;
+    }
+
+    /** 经网关来源的前缀。 */
+    private static final String VIA_GATEWAY_PREFIX = "gateway:";
+
+    /**
+     * 来源对应的网关 deviceKey（V0.4-D 下行路由用）：{@code gateway:{gwDk}} 返回 gwDk；直连、空值或前缀后为空返回 null。
+     */
+    public static String gatewayKeyOf(String via) {
+        if (via == null || !via.startsWith(VIA_GATEWAY_PREFIX) || via.length() == VIA_GATEWAY_PREFIX.length()) {
+            return null;
+        }
+        return via.substring(VIA_GATEWAY_PREFIX.length());
     }
 
     /**

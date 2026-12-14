@@ -150,6 +150,15 @@ class OtaUpgradeServiceTest {
     }
 
     @Test
+    void otaRejectedWhenViaGateway() {
+        when(presence.get("dk1")).thenReturn(Optional.of(new Presence(true, 1L, "", PresenceStore.viaGateway("gw-1"))));
+
+        assertCode(catchIssue(service(), new IssueRequest(31L, 60)), HttpStatus.CONFLICT, "SUB_DEVICE_VIA_GATEWAY");
+        verify(upgrades, never()).insert(any(OtaUpgrade.class));
+        verify(downlink, never()).publish(any());
+    }
+
+    @Test
     void issueChecksInSpecOrder() {
         IssueRequest ok = new IssueRequest(31L, 60);
         when(deviceService.require("nope")).thenThrow(ApiException.notFound("设备不存在: nope"));

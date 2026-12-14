@@ -13,7 +13,9 @@ import dev.conduit.server.batch.BatchContext;
 import dev.conduit.server.batch.BatchLeaseFence;
 import dev.conduit.server.batch.BatchLeaseLostException;
 import dev.conduit.server.device.Device;
+import dev.conduit.server.device.DeviceIdentityLookup;
 import dev.conduit.server.device.DeviceService;
+import dev.conduit.server.device.gateway.DownlinkRouter;
 import dev.conduit.server.organization.SiteMapper;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
@@ -50,7 +52,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -58,6 +59,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -110,7 +112,8 @@ class ShadowServiceTest {
             }
         });
         service = new ShadowService(deviceService, products, mock(SiteMapper.class), thingModels, store,
-                new ShadowPublisher(store, downlink, JSON, ShadowProperties.defaults()), presence, latest, tx, JSON,
+                new ShadowPublisher(store, downlink, JSON, ShadowProperties.defaults(),
+                        new DownlinkRouter(presence, mock(DeviceIdentityLookup.class))), presence, latest, tx, JSON,
                 Clock.fixed(NOW, ZoneOffset.UTC), fence);
 
         device = new Device();

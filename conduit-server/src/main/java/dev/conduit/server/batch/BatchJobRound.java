@@ -9,6 +9,7 @@ import dev.conduit.server.credential.CredentialRotationService;
 import dev.conduit.server.credential.RotationOutcome;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.device.gateway.DownlinkRouter;
 import dev.conduit.server.ota.OtaPackage;
 import dev.conduit.server.ota.OtaPackageService;
 import dev.conduit.server.ota.OtaUpgradeService;
@@ -31,6 +32,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +66,8 @@ import java.util.stream.Collectors;
  * 已退役 → SKIPPED(DEVICE_RETIRED)；停用 → SKIPPED(DEVICE_DISABLED)；enforce 下执行身份对该设备无任务类型的目标权限点
  * （{@link BatchJobType#targetPermission()}）→ SKIPPED(PERMISSION_REVOKED)；
  * UPGRADE_FIRMWARE 设备已上报的版本等于目标版本 → SKIPPED(ALREADY_AT_VERSION)；
+ * ROTATE_SECRET、UPGRADE_FIRMWARE 的设备读在线状态时经网关在线 → SKIPPED(SUB_DEVICE_VIA_GATEWAY)（V0.4-D，复用离线检查的那次读，
+ * 见 {@link BatchJobType#supportsGatewayRoute()}；调用时才变成经网关的，单台逻辑返回 409 同码，同样记 SKIPPED）；
  * 服务已删除 → FAILED(SERVICE_NOT_FOUND)；属性已不可写 → FAILED(PROPERTY_NOT_WRITABLE)；ROTATE_SECRET、UPGRADE_FIRMWARE 没有设备级的载荷检查
  * （升级包是否存在在任务级检查）。
  * <p><b>令牌</b>（spec 5.4）：令牌只由真正调用了 A1 / A2 的设备消耗。预检结论（跳过 / 失败）、离线推后、A1 返回离线或
@@ -472,7 +476,7 @@ public class BatchJobRound {
                 return;
             }
             Prechecks checks = precheck(job, who, due, targetVersion);
-            Set<String> online = null;
+            Map<String, Presence> online = null;
             if (invoke) {
                 List<BatchJobItem> candidates = due.stream().filter(i -> checks.verdict(i) == null).toList();
                 if (!candidates.isEmpty()) {
@@ -494,8 +498,18 @@ public class BatchJobRound {
                     }
                     continue;
                 }
-                if (online != null && !online.contains(item.getDeviceKey())) {
+                if (online != null && !online.containsKey(item.getDeviceKey())) {
                     offline.add(item.getId());
+                    continue;
+                }
+                if (online != null && !job.getType().supportsGatewayRoute()
+                        && DownlinkRouter.onlineViaGateway(Optional.ofNullable(online.get(item.getDeviceKey())))) {
+                    // 经网关在线的子设备不支持轮换密钥 / 升级固件：与预检结论一样直接结束，占一个名额、不耗令牌
+                    if (slots > 0) {
+                        finishPending(job, owner, item,
+                                new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_SUB_DEVICE_VIA_GATEWAY));
+                        slots--;
+                    }
                     continue;
                 }
                 if (slots <= 0) {
@@ -519,15 +533,18 @@ public class BatchJobRound {
         }
     }
 
-    /** 批量读在线状态（一次 Redis 管道），返回在线的 deviceKey；口径与 A1 相同（有记录且 online）。读失败返回 null。 */
-    private Set<String> onlineKeys(BatchJob job, List<BatchJobItem> candidates) {
+    /**
+     * 批量读在线状态（一次 Redis 管道），返回在线设备的 deviceKey → 在线状态（含来源 via，供经网关检查）；
+     * 口径与 A1 相同（有记录且 online）。读失败返回 null。
+     */
+    private Map<String, Presence> onlineKeys(BatchJob job, List<BatchJobItem> candidates) {
         try {
             Map<String, Presence> states = presence.getAll(candidates.stream().map(BatchJobItem::getDeviceKey)
                     .distinct().toList());
-            Set<String> online = new HashSet<>();
+            Map<String, Presence> online = new HashMap<>();
             states.forEach((k, p) -> {
                 if (p.online()) {
-                    online.add(k);
+                    online.put(k, p);
                 }
             });
             return online;
@@ -833,6 +850,10 @@ public class BatchJobRound {
         }
         if (BatchJobItem.REASON_DEVICE_RETIRED.equals(code)) {
             return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_RETIRED);
+        }
+        if (BatchJobItem.REASON_SUB_DEVICE_VIA_GATEWAY.equals(code)) {
+            // 预检之后设备改为经网关在线：轮换 / 升级的单台逻辑返回 409 同码
+            return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_SUB_DEVICE_VIA_GATEWAY);
         }
         if (REASON_SERVICE_NOT_FOUND.equals(code)) {
             return new Verdict(BatchItemState.FAILED, REASON_SERVICE_NOT_FOUND);

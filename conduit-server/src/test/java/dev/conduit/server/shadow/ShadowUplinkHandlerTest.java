@@ -6,9 +6,12 @@ import com.fasterxml.jackson.databind.node.IntNode;
 import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.common.command.DownlinkCommand;
 import dev.conduit.server.device.Device;
+import dev.conduit.server.device.DeviceIdentityLookup;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.device.gateway.DownlinkRouter;
 import dev.conduit.server.pipeline.DeadReason;
 import dev.conduit.server.pipeline.DecodeException;
+import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.thingmodel.DataType;
 import dev.conduit.server.thingmodel.ProductProfile;
@@ -50,13 +53,16 @@ class ShadowUplinkHandlerTest {
 
     DeviceMapper devices = mock(DeviceMapper.class);
     ShadowStore store = mock(ShadowStore.class);
+    PresenceStore presence = mock(PresenceStore.class);
+    DeviceIdentityLookup identities = mock(DeviceIdentityLookup.class);
     DownlinkBus downlink = mock(DownlinkBus.class);
     ThingModelCache thingModels = mock(ThingModelCache.class);
     ShadowUplinkHandler handler;
 
     @BeforeEach
     void setUp() {
-        ShadowPublisher publisher = new ShadowPublisher(store, downlink, JSON, ShadowProperties.defaults());
+        ShadowPublisher publisher = new ShadowPublisher(store, downlink, JSON, ShadowProperties.defaults(),
+                new DownlinkRouter(presence, identities));
         handler = new ShadowUplinkHandler(devices, store, publisher, thingModels, Clock.fixed(NOW, ZoneOffset.UTC));
         Device d = new Device();
         d.setId(11L);

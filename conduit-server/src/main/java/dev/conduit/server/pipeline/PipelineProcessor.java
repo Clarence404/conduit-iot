@@ -11,10 +11,11 @@ import dev.conduit.server.credential.CredentialAckHandler;
 import dev.conduit.server.credential.CredentialAckParser;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.device.DeviceIdentityLookup;
-import dev.conduit.server.device.gateway.GatewayPresenceCascade;
+import dev.conduit.server.device.gateway.DownlinkRoute;
 import dev.conduit.server.device.gateway.GatewayPresenceCascade.Disconnect;
-import dev.conduit.server.ota.OtaInformHandler;
+import dev.conduit.server.device.gateway.GatewayPresenceCascade;
 import dev.conduit.server.ota.OtaInformHandler.InformItem;
+import dev.conduit.server.ota.OtaInformHandler;
 import dev.conduit.server.ota.OtaMessage;
 import dev.conduit.server.ota.OtaMessageParser;
 import dev.conduit.server.ota.OtaProgressHandler;
@@ -627,7 +628,25 @@ public class PipelineProcessor {
         if (!identity.enabled()) {
             throw new DecodeException(DeadReason.DEVICE_DISABLED, message.deviceKey());
         }
-        return shadows.handle(identity.tenantId(), identity.productKey(), identity.deviceKey(), parsed);
+        return shadows.handle(identity.tenantId(), identity.productKey(), identity.deviceKey(), parsed,
+                getSource(message, identities));
+    }
+
+    /**
+     * 影子报文的来源路由（V0.4-D spec 8，{@code get} 据此回复）：直连为 DIRECT；经网关为该网关，productKey 取已通过绑定校验的
+     * 网关可信身份（不取 transport 写的 gatewayProductKey 属性）。
+     */
+    private static DownlinkRoute getSource(RawMessage message, Map<String, DeviceIdentity> identities) {
+        String gatewayKey = GatewayBinding.gatewayKey(message);
+        if (gatewayKey == null) {
+            return DownlinkRoute.DIRECT;
+        }
+        DeviceIdentity gateway = identities.get(gatewayKey);
+        if (gateway == null) {
+            // verify 已确认网关身份存在；缺失说明数据异常，按意外错误进 PROCESSING_ERROR
+            throw new IllegalStateException("gateway identity missing for " + gatewayKey);
+        }
+        return DownlinkRoute.viaGateway(gateway.productKey(), gatewayKey);
     }
 
     /**

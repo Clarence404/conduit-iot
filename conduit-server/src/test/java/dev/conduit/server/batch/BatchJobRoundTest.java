@@ -2,9 +2,9 @@ package dev.conduit.server.batch;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.auth.AuthPrincipal;
-import dev.conduit.server.command.CommandService;
 import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.authorization.AuthorizedScope;
+import dev.conduit.server.command.CommandService;
 import dev.conduit.server.command.IssueOutcome;
 import dev.conduit.server.credential.CredentialRotationService;
 import dev.conduit.server.credential.RotationOutcome;
@@ -599,6 +599,60 @@ class BatchJobRoundTest {
         verify(upgrades).issueForBatch(any(), eq("k2"), eq(11L), eq(30), eq(current.getTrackingUntil().toInstant()));
         verify(items).setRef(2L, "u-2", false);
         assertThat(limiter.acquire(9L, 100, NOW.toEpochMilli())).isEqualTo(9);
+    }
+
+    private static Presence viaGateway() {
+        return new Presence(true, 1L, "", PresenceStore.viaGateway("gw-1"));
+    }
+
+    @Test
+    void rotateAndUpgradeSkipSubDevicesOnlineViaGateway() {
+        for (BatchJob j : List.of(rotateJob(), upgradeJob(11L))) {
+            org.mockito.Mockito.clearInvocations(items, rotations, upgrades);
+            current = j;
+            dueItems(2);
+            when(presence.getAll(any())).thenReturn(Map.of("k1", viaGateway(), "k2", on()));
+            when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+            when(rotations.issueForBatch(any(), eq("k2"), any()))
+                    .thenReturn(new RotationOutcome(RotationOutcome.Kind.ISSUED, "r-2"));
+            when(upgrades.issueForBatch(any(), eq("k2"), anyLong(), anyInt(), any()))
+                    .thenReturn(new UpgradeOutcome(UpgradeOutcome.Kind.ISSUED, "u-2"));
+            BatchRateLimiter limiter = limiter(10);
+
+            round.run(9L, 1L, "me", limiter);
+
+            // 经网关在线：复用离线检查那次在线状态读，直接 SKIPPED，不认领、不调用、不耗令牌
+            verify(items).transition(eq(1L), eq("PENDING"), eq("SKIPPED"), eq("SUB_DEVICE_VIA_GATEWAY"), any(), any());
+            verify(items, never()).claim(eq(1L), any());
+            verify(rotations, never()).issueForBatch(any(), eq("k1"), any());
+            verify(upgrades, never()).issueForBatch(any(), eq("k1"), anyLong(), anyInt(), any());
+            verify(items, never()).deferPending(anyLong(), any(), anyString(), any());
+            assertThat(limiter.acquire(9L, 100, NOW.toEpochMilli())).isEqualTo(9);
+        }
+    }
+
+    @Test
+    void invokeServiceStillCallsSubDevicesOnlineViaGateway() {
+        current = invokeJob();
+        dueItems(1);
+        when(presence.getAll(any())).thenReturn(Map.of("k1", viaGateway()));
+        when(commands.issueForBatch(any(), anyString(), any()))
+                .thenReturn(new IssueOutcome(IssueOutcome.Kind.ISSUED, "c-1"));
+
+        round.run(9L, 1L, "me", limiter(10));
+
+        verify(commands).issueForBatch(any(), eq("k1"), any());
+        verify(items).setRef(1L, "c-1", false);
+    }
+
+    @Test
+    void viaGatewayAnswerFromCallIsSkipped() {
+        assertThat(BatchJobRound.rejectedByCall(BatchJobType.ROTATE_SECRET,
+                new ApiException(HttpStatus.CONFLICT, "经网关", "SUB_DEVICE_VIA_GATEWAY")))
+                .isEqualTo(new BatchJobRound.Verdict(BatchItemState.SKIPPED, "SUB_DEVICE_VIA_GATEWAY"));
+        assertThat(BatchJobRound.rejectedByCall(BatchJobType.UPGRADE_FIRMWARE,
+                new ApiException(HttpStatus.CONFLICT, "经网关", "SUB_DEVICE_VIA_GATEWAY")))
+                .isEqualTo(new BatchJobRound.Verdict(BatchItemState.SKIPPED, "SUB_DEVICE_VIA_GATEWAY"));
     }
 
     @Test

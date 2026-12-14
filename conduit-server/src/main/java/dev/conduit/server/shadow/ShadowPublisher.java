@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.common.command.DownlinkCommand;
 import dev.conduit.server.command.CommandIds;
+import dev.conduit.server.device.gateway.DownlinkRoute;
+import dev.conduit.server.device.gateway.DownlinkRouter;
 import dev.conduit.server.thingmodel.PropertySpec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,6 +39,10 @@ import java.util.Map;
  *   有影子行才认领；无影子行（从未设过期望值）时，产品至少有一个可写属性才下发 version 0、desired 为空对象的文档（不建行、不记录），
  *   否则什么也不发。</li>
  * </ul>
+ * <p><b>路由</b>（V0.4-D spec 8）：RESEND 与 RECONNECT 认领成功后按设备当前在线状态的来源选路由（{@link DownlinkRouter#current}，
+ * 多一次 Redis 读）——经网关在线时条目带网关的完整 topic {@code down/sub/shadow}、文档末尾加子设备 {@code deviceKey}；
+ * FORCE 不看在线状态，按 {@code get} 的来源回复（调用方传入，经网关的 get 经该网关回复）。直连时条目与文档与之前逐字节相同。
+ * 读在线状态失败按写下行流失败处理（认领已生效，由清扫补发）。
  * <p>RESEND 与 RECONNECT 的认领都比较读到的 last_sent_at（乐观并发）：若读行之后别的实例（清扫、另一个上线事件、修改）已下发，
  * 认领失败、不重复下发；多个实例对同一行同时调用只有一个成功，即使各自的 now 略有先后。
  */
@@ -58,12 +64,15 @@ public class ShadowPublisher {
     private final DownlinkBus downlink;
     private final ObjectMapper json;
     private final ShadowProperties props;
+    private final DownlinkRouter router;
 
-    public ShadowPublisher(ShadowStore store, DownlinkBus downlink, ObjectMapper json, ShadowProperties props) {
+    public ShadowPublisher(ShadowStore store, DownlinkBus downlink, ObjectMapper json, ShadowProperties props,
+                           DownlinkRouter router) {
         this.store = store;
         this.downlink = downlink;
         this.json = json;
         this.props = props;
+        this.router = router;
     }
 
     /** 下发模式，见类注释。 */
@@ -98,6 +107,17 @@ public class ShadowPublisher {
      */
     public boolean publish(DeviceShadow shadow, String productKey, String deviceKey, Map<String, PropertySpec> model,
                            Instant now, Mode mode) {
+        return publish(shadow, productKey, deviceKey, model, now, mode, DownlinkRoute.DIRECT);
+    }
+
+    /**
+     * 同 {@link #publish(DeviceShadow, String, String, Map, Instant, Mode)}，另指定 FORCE（设备 {@code get}）的回复路由。
+     *
+     * @param getSource FORCE 时按它下发（{@code get} 的来源：直连为 {@link DownlinkRoute#DIRECT}，经网关为该网关）；
+     *                  RESEND / RECONNECT 忽略它，按设备当前在线状态的来源选路由
+     */
+    public boolean publish(DeviceShadow shadow, String productKey, String deviceKey, Map<String, PropertySpec> model,
+                           Instant now, Mode mode, DownlinkRoute getSource) {
         long version = shadow.getVersion() == null ? 0 : shadow.getVersion();
         boolean hasRow = shadow.getDeviceId() != null && version > 0;
         if (mode != Mode.FORCE) {
@@ -121,12 +141,14 @@ public class ShadowPublisher {
                 return false;
             }
         }
-        String payload = payload(shadow, version, model, now);
+        DownlinkRoute route = mode == Mode.FORCE ? getSource : router.current(deviceKey);
+        String payload = route.payload(payload(shadow, version, model, now), deviceKey, json);
         downlink.publish(new DownlinkCommand(ID_PREFIX + CommandIds.next().substring(CommandIds.PREFIX.length()),
                 productKey, deviceKey, SHADOW_TOPIC, payload, now.plus(ENTRY_TTL).toEpochMilli(),
-                DownlinkCommand.Kind.SHADOW));
+                DownlinkCommand.Kind.SHADOW, route.topic(SHADOW_TOPIC)));
         if (log.isDebugEnabled()) {
-            log.debug("Shadow published: deviceKey={} version={} mode={}", deviceKey, version, mode);
+            log.debug("Shadow published: deviceKey={} version={} mode={} gateway={}", deviceKey, version, mode,
+                    route.gatewayKey());
         }
         return true;
     }

@@ -55,6 +55,7 @@
 2. `conduit-transport` 各实例同时工作，持有身份的连接收到上报后组装为 `RawMessage`，实例内合批写入 Redis Streams：按设备分区（V0.5-A），设备 → 1024 个固定槽 → 当前布局的 S 条上行流 `conduit:stream:up:e{epoch}:{i}`，同一批按流分组、一个 pipeline 提交。
 3. server 以消费组拉取全部上行流（当前 epoch 与切换中的上一 epoch），解码、校验后写入 InfluxDB 3 的 `property` 表和 Redis 最新值。
 4. 规则运行时（V0.5-A，server 进程内的旁路）按 PostgreSQL 流租约独占各条流，不经消费组顺序读取同一份上行数据，按槽保存设备状态并带栅栏存档；不写时序库，不影响入库。
+5. 告警处理器（V0.5-B）是规则运行时里的三个处理器（阈值持续、离线超时、按日累计），开启 / 恢复告警经副作用事务写 PostgreSQL（效果键行 → 告警 → 时间线 → 发件箱行），从不直接发邮件；server 内的发件箱发送器认领待发行、按（规则，设备）10 分钟合并后经 SMTP 发出，清理任务恢复不再适用的告警。
 
 **下行链路**（设备指令，V0.4-A1）
 1. REST 接口写指令记录（PENDING），事务提交后写 Redis 下行流 `conduit:stream:down`。
@@ -78,8 +79,8 @@
 
 **存储与前端**
 - Redis 还存在线状态、设备身份缓存（只存密钥校验值，见「设备开通与凭据」）与总线布局 `conduit:bus:layout`。
-- PostgreSQL 存租户、用户、组织、产品（含物模型属性、可写标记与服务）、设备（含待生效密钥与固件版本）、设备指令、设备影子、密钥轮换记录、退役设备 Key 保留表、固件包（1 MiB 分块）与升级记录、批量任务与设备执行记录、邀请、会话，以及规则运行时的成员、流租约、流存档与槽状态（V0.5-A）。
-- Vue 前端调用同一 server 的 REST 接口。邀请邮件经 `InvitationNotificationChannel` 发往 SMTP，演示环境由 Mailpit 收取。
+- PostgreSQL 存租户、用户、组织、产品（含物模型属性、可写标记与服务）、设备（含待生效密钥与固件版本）、设备指令、设备影子、密钥轮换记录、退役设备 Key 保留表、固件包（1 MiB 分块）与升级记录、批量任务与设备执行记录、邀请、会话，规则运行时的成员、流租约、流存档与槽状态（V0.5-A），以及告警规则、告警与时间线、告警效果键、通知发件箱（V0.5-B）。
+- Vue 前端调用同一 server 的 REST 接口。邀请邮件经 `InvitationNotificationChannel`、告警邮件经 `AlarmNotificationChannel` 发往同一 SMTP，演示环境由 Mailpit 收取。
 
 ![Conduit 租户内组织模型与设备归属](docs/images/organization-model.svg)
 
@@ -87,10 +88,10 @@
 |---|---|
 | `conduit-common` | `MessageBus` 接口与 Redis Streams 实现（按设备分流写入、多流读取与按流确认）、槽哈希 `BusSlots`、总线布局 `BusLayout` / `BusLayoutHolder`、租约配额 `Shares`、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子 / 凭据 / OTA 四种条目）与发送报告 `CommandDispatch` |
 | `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批、按布局分流写入总线，每 2 秒刷新布局并登记已切换；消费下行流、经已连接的身份发布设备指令、影子文档、加密的新密钥（`down/credential`）与升级通知（`down/ota`），识别轮换确认 `up/credential` 与固件版本 / 升级进度 `up/ota`；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
-| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口） |
-| `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）、设备影子（按版本应用）、在线轮换密钥（解密、确认、新密钥重连、失败回退）与 OTA 升级（连上即上报版本、HTTP 下载校验、报进度、重连上报新版本）；间歇在线设备演示离线补发 |
-| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则运行时」（布局、扩容、流与实例、设备自检） |
-| `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，2 个 server、3 个 transport，16 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、规则流换主、S 翻倍、从旧单流升级）不丢数据、指令不重复执行、规则计数守恒 |
+| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口）；规则与告警（规则接口与规则缓存、三个告警处理器、效果键恰好一次写库、告警查询与确认、清理任务、邮件发件箱发送与合并、收件人计算、用户告警邮箱） |
+| `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）、设备影子（按版本应用）、在线轮换密钥（解密、确认、新密钥重连、失败回退）与 OTA 升级（连上即上报版本、HTTP 下载校验、报进度、重连上报新版本）；间歇在线设备演示离线补发；一台变压器温控器周期越限演示阈值告警 |
+| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则运行时」（布局、扩容、流与实例、设备自检）；「告警中心」「规则管理」、产品「规则」与设备「告警」标签、个人告警邮箱 |
+| `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，2 个 server、3 个 transport，17 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、规则流换主、S 翻倍、告警跨换主恰好一次、从旧单流升级）不丢数据、指令不重复执行、规则计数守恒、告警不重不漏 |
 | `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`distributed/` 三节点分布式部署、`demo/` 演示初始化脚本、`package.sh` 打包 |
 
 ### 1.2 关键设计决定
@@ -107,7 +108,7 @@
 *跨租户访问*
 - 跨租户 Mapper 只能放在 `dev.conduit.server.tenant.system` 包，并标注 `@InterceptorIgnore`。
 - 调用必须经 `TenantContext.callAsSystem(purpose, …)`，每次进入记一行 INFO。
-- 唯一例外：周期性维护任务用 `callAsSystemQuietly`，进入只记 DEBUG，确有改动时由调用方记一行 INFO。目前只有五处使用：指令超时清扫（每 2 秒一轮，`command-sweep`）、影子重发清扫（每 10 秒一轮，`shadow-sweep`）、批量任务执行器的认领 / 续租 / 保留期清理（每 2 秒与每 10 秒，`batch-claim` / `batch-heartbeat` / `batch-retention`）、密钥轮换过期清扫（每 10 秒一轮，`credential-sweep`）、OTA 升级超时清扫（每 10 秒一轮，`ota-sweep`）；请求路径与一次性管理操作不得使用。单个批量任务的执行在该任务租户的上下文中进行，不进入系统模式。
+- 唯一例外：周期性维护任务用 `callAsSystemQuietly`，进入只记 DEBUG，确有改动时由调用方记一行 INFO。目前只有八处使用：指令超时清扫（每 2 秒一轮，`command-sweep`）、影子重发清扫（每 10 秒一轮，`shadow-sweep`）、批量任务执行器的认领 / 续租 / 保留期清理（每 2 秒与每 10 秒，`batch-claim` / `batch-heartbeat` / `batch-retention`）、密钥轮换过期清扫（每 10 秒一轮，`credential-sweep`）、OTA 升级超时清扫（每 10 秒一轮，`ota-sweep`）、告警规则缓存的版本轮询与重载（每 5 秒，`alarm-rule-cache`）、告警发件箱认领与发送（每 2 秒，`alarm-notify`）、告警清理与保留期删除（每 60 秒，`alarm-reconcile`）；请求路径与一次性管理操作不得使用。单个批量任务的执行在该任务租户的上下文中进行，不进入系统模式。
 - 鉴权时的待生效密钥提升走普通的 `callAsSystem("credential-promote")`（每次进入一行 INFO，每次轮换通常只一次）；批量导入预览的跨租户 Key 占用检查为 `callAsSystem("device-import-key-check")`；OTA 固件下载按升级 id 查升级与租户为 `callAsSystem("ota-download")`（属于请求路径，每次下载请求一行 INFO，不得用 quiet 变体）。
 - 一个事务只服务一个租户；已绑定租户的事务不得切换租户或进入系统模式。
 
@@ -362,7 +363,7 @@
 - Testcontainers 临时环境，EMQX 使用内存持久会话，宿主机端口取 20000～29999 间的随机固定值，容器重启后端口不变。
 - 本地以 jar 启动 2 个 server（都开规则运行时与副作用探针 `probe-effects`）和 3 个 transport，初始 K = 16（与部署默认相同）；口令每次随机生成，另建随机口令的平台管理员。
 
-*场景*（16 个）
+*场景*（17 个）
 - 设备连内部监听器被拒。
 - 故障：杀 server、杀任一 transport、杀全部 transport、重启 EMQX、可靠上报途中强杀 EMQX，各发 500 条。重启 EMQX 的两个场景使用带 `id` 的设备。
 - 扩缩容：负载下从 1 个实例扩到 3 个、从 3 个缩到 1 个、同时杀 2 个、把 K 从 16 调到 32。
@@ -370,10 +371,11 @@
 - 在线轮换（V0.4-B）：对一台会处理轮换的可靠上报设备发起轮换后强杀一个 transport，断言轮换 COMPLETED、设备确认的轮换 id 不重复、旧密钥被拒、新密钥可连、上报计数守恒。
 - OTA 升级（V0.4-C）：上传随机 3 MiB 固件包，对一台会处理升级的可靠上报设备发起升级，设备收到通知后立即强杀一个 transport，断言升级 SUCCEEDED、设备只收到这一个升级 id、下载内容的 SHA-256 等于包的值、设备上报新版本、上报计数守恒。server 设 `CONDUIT_OTA_DOWNLOAD_BASE_URL` 指向本地端口。
 - 规则运行时（V0.5-A）：负载下强杀持有规则流较多的 server 再重启（约 31 秒接手）；负载下把 S 从 16 扩到 32（2 分钟内封口、32 条新流有持有者、16 条旧流全部交接，实测约 32～36 秒）；从旧单流升级（旧版 server 与 transport 写旧单流，换新版 server、逐个重启 transport，等旧单流封口）。三者都断言入库守恒、自检计数之和等于 InfluxDB 点数、副作用探针键无重复无遗漏。升级场景中新旧 transport 只混跑约 2 秒（没有暂不读布局的开关）；旧单流数据的「只入一次」按全部入库、无多余、无待确认、无死信判定。
+- 告警恰好一次（V0.5-B，场景 17）：另一产品 10 台设备背景负载下，对一台设备的阈值规则（N = M = 0）反复越限 / 回落；等到告警的开启（恢复）时刻已写库后立即强杀持有该设备所在流的 server，并核对存档 `resume_id` 早于这条消息（保证幸存者必定重放它，否则换一轮，每个强杀点最多 3 轮）。断言每次越限恰好一条告警，开启 / 恢复时刻与设备记下的 ts 逐一相等，每条告警时间线只有 OPENED、RECOVERED 各一条、开启 / 恢复通知行各一条，效果键无重复、无 NOTE；入库与自检计数守恒。单独约 10 分钟。
 - 断言：计数恰好、无死信、全部上行流无待确认；最终全部身份都有存活实例持有，各实例持有数相差不超过 1。指令全部 SUCCEEDED，设备对每个 id 只执行一次。
 
 *运行*
-- 需设置 `E2E_DEV_HOST`。先执行 `mvn -B -DskipTests install`，再执行 `mvn -B verify -Pe2e -pl conduit-e2e`。全量约 30 分钟（2026-12-10：16/16，1809 秒）。
+- 需设置 `E2E_DEV_HOST`。先执行 `mvn -B -DskipTests install`，再执行 `mvn -B verify -Pe2e -pl conduit-e2e`。全量约 40 分钟（2026-12-10 的 16 个场景 1809 秒，场景 17 单独约 10 分钟；V0.5-B 全量结果见其测试报告）。
 
 **服务端流水线吞吐**
 
@@ -446,6 +448,7 @@
 - Flyway V14：演示产品的可写属性与 6 台设备的期望值（见「设备影子」）；演示属性数因此为 38。
 - Flyway V17：每个演示租户 1 台已退役演示设备（演示设备数因此为 178）与西北新能源的批量轮换示例任务（见「设备开通与凭据」）；V16 只含表结构。
 - Flyway V19：演示租户智能水表与光伏逆变器的固件包 `1.0.0` / `1.1.0` 与西北新能源的批量升级示例任务（见「OTA 固件升级」）；V18 只含表结构。
+- Flyway V23：演示租户三条告警规则（阈值持续、离线超时、按日累计）与演示用户邮箱（见「规则与告警」）；V22 只含表结构。
 
 **模拟器**
 
@@ -458,10 +461,11 @@
 - 按物模型规则生成，满足上下限与小数位；日曲线按系统时区。
 - 光伏模型（含 eday / etotal / pv / solar / 辐照度等测点）：功率按日照曲线，夜间为 0，并累加成日发电量。
 - 有多个功率测点时取最大的一个，不求和。
+- 周期越限（V0.5-B）：「变压器温控器」按设备 Key 排序第一台每 10 分钟有 4 分钟绕组温度 `oilTemp` 由 92 线性升到 95 ℃（相位按 Key 错开、由读数 ts 决定），触发演示阈值告警；其余设备正常取值约 28～65 ℃。
 
 #### 规则运行时
 
-**规则运行时**（V0.5-A，`2026-12-10-conduit-v0.5a-device-partitioning-design.md`；包 `dev.conduit.server.rules.runtime`，规则与告警本身在 V0.5-B）
+**规则运行时**（V0.5-A，`2026-12-10-conduit-v0.5a-device-partitioning-design.md`；包 `dev.conduit.server.rules.runtime`；规则与告警见下一小节）
 
 *归属*
 - server 进程内的组件，`conduit.rules.runtime.enabled`（缺省 true）；关掉的实例不注册成员、不领流，入库与接口照常。
@@ -472,8 +476,9 @@
 *处理*
 - 每条持有的流一个虚拟线程，从存档位置之后用**不阻塞的 `XREAD`**（每批 `batch` 2000 条，读空休眠 200 毫秒）读取：阻塞读会长期占住共享 Redis 连接池（server 16 条），持有流多时饿死入库。休眠与等待用 `ReentrantLock` + `Condition`，不用 `synchronized` + `Object.wait`（JDK 21 上后者钉住载体线程，几百条空闲流会占满调度器、拖停入库的虚拟线程）。每批读与每次存档前确认栅栏号仍被持有。
 - 解码复用入库的身份缓存、解码器与物模型缓存（来源 `RULES`，不计 `rejected_fields`），**不写死信**，跳过的计 `skipped{reason}`。
-- 状态按槽：`SlotState` = 槽内「设备 × 处理器 × 实例键」的状态、定时器队列与 `applied_id`；处理器接口 `KeyedProcessor`（`id`、`instanceKeys`、`onMessage`、`onTimer`、`configVersion`、`onConfigChanged`、`encode` / `decode`），配置版本变化时在该设备下一条消息前调用 `onConfigChanged`。时间以数据 ts 为准，ts 不大于已处理最大值的标 `outOfOrder`；定时器 `fireAt` 必须由事件数据算出。V0.5-B 上线前允许改接口与存档格式。
-- 处理器 `onMessage` 抛异常只跳过这一条（`skipped{PROCESSOR_ERROR}`），`onTimer` 抛异常只跳过这个定时器。
+- 状态按槽：`SlotState` = 槽内「设备 × 处理器 × 实例键」的状态、定时器队列与 `applied_id`；处理器接口 `KeyedProcessor`（`id`、`instanceKeys`、`onMessage`、`onTimer`、`configVersion`、`onConfigChanged`、`encode` / `decode`），配置版本变化时在该设备下一条消息前调用 `onConfigChanged`。时间以数据 ts 为准，ts 不大于已处理最大值的标 `outOfOrder`；定时器 `fireAt` 必须由事件数据算出。处理器状态编码自带格式版本，V0.5-B 已上线，改编码须能读出已有存档。
+- **定时器只在追上流尾时触发**（V0.5-B 先修）：本批读到的条数少于 `batch`（含读空）时才 `fireDue`，换主重放与积压追赶期间不触发，重放不会按重放时的墙上时钟多开告警；积压期间的定时类告警因此推迟到追上为止。一次 `fireDue` 先取出全部到期定时器再回调，回调中新登记的（即使已到期）留到下一次，不会无限循环；回调抛异常时未回调的放回槽。到期时状态已不存在的孤儿定时器删除并计 `timers.orphaned`。
+- 处理器 `onMessage` 抛异常只跳过这一条（`skipped{PROCESSOR_ERROR}`），`onTimer` 抛异常只跳过这个定时器。`SlotStateCodec` 解码前按剩余字节数校验每个长度与计数，损坏的存档不会触发超大分配。
 
 *存档与副作用*
 - 每 `checkpoint-interval`（5 秒）或 `checkpoint-messages`（5 万条）一个事务：锁租约行校验 `owner` 与 `lease_token` → upsert 有变化的槽到 `rule_slot_state`（条件 `epoch <= 本流 epoch`）→ upsert `rule_stream_checkpoint`（`resume_id` = 各槽 `applied_id` 最小值）。恢复时从 `resume_id` 之后读，每条只应用到 `applied_id` 更小的槽。
@@ -486,13 +491,13 @@
 
 *积压、告警与界面*
 - 积压按时间：`lagMs` = 流尾 id 毫秒 − 已应用位置毫秒，`windowMs` = Redis 当前毫秒 − 流首 id 毫秒，比例 = 两者之比（等价于占 MAXLEN 的比例）。
-- 指标前缀 `conduit.rules.runtime.`：`streams.held`、`lag{stream}`、`lag.ratio{stream}`、`checkpoint.age{stream}`、`checkpoint.duration`、`state.bytes`、`gap`、`late_epoch`、`skipped{reason}`、`handoff.waiting`。健康组件 `rulesRuntime` 恒为 UP（规则出问题不摘入库实例）。
-- 告警（每 10 秒检查本实例持有的流，同类 WARN 每 10 分钟最多一条）：积压比例 ≥ 50 %、存档超过 60 秒未成功、`gap` / `late_epoch` 增加。
+- 指标前缀 `conduit.rules.runtime.`：`streams.held`、`lag{stream}`、`lag.ratio{stream}`、`checkpoint.age{stream}`、`checkpoint.duration`、`state.bytes`、`gap`、`late_epoch`、`skipped{reason}`（V0.5-B 增加 `LATE_FOR_DAY`、`FUTURE_TS`）、`handoff.waiting`、`timers.orphaned`。健康组件 `rulesRuntime` 恒为 UP（规则出问题不摘入库实例）。
+- 告警（每 10 秒检查本实例持有的流，同类 WARN 每 10 分钟最多一条）：积压比例 ≥ 50 %、存档超过 60 秒未成功（年龄在 SQL 中以 `now() - updated_at` 计算，不受应用主机时钟偏差影响）、`gap` / `late_epoch` 增加。
 - 接口（平台管理员）：`GET /api/v1/platform/rules-runtime`（布局、流、实例，只读数据库与 Redis 布局）、`POST /api/v1/platform/bus/layout`（扩容，错误码见「消息总线」）、`GET /api/v1/platform/rules-runtime/devices/{deviceKey}/counter`（自检计数；没有数据 404，本实例关了运行时 503 `RUNTIME_DISABLED`）。
 - 界面「系统管理 → 规则运行时」（`/platform/rules-runtime`）：布局卡（epoch、S、无切换 / 进行中 / 已封口与旧流最早删除时间）与「扩容」（确认框写明实例上限变化与切换期间规则延迟约 30～60 秒；切换中隐藏）、流表格（每页 20 条，积压显示秒与比例，≥ 50 % 警示色）、实例表格、设备自检查询；可见时每 5 秒轮询。
 
 *内置处理器*
-- `builtin.device-counter`（总是注册）：按设备累计消息条数、按（设备，ts）去重的属性条数、最大 ts、上下线次数与未去重原始条数；**计数只存在存档里**，查询按槽读存档解码，最多落后一个存档间隔。去重窗口为数据时间 2 分钟（最多 4096 个 ts；2026-12-11 由 10 分钟改小，状态改为变长差值编码，存档写入量约降为 1/14），晚到 2 分钟以上的重复会再计一次。
+- `builtin.device-counter`（总是注册）：按设备累计消息条数、按（设备，ts）去重的属性条数、最大 ts、上下线次数与未去重原始条数；**计数只存在存档里**，查询按槽读存档解码，最多落后一个存档间隔。去重窗口为数据时间 2 分钟（最多 4096 个 ts；2026-12-11 由 10 分钟改小，状态改为变长差值编码，存档写入量按估算约降为 1/14，实测见 V0.5-A 测试报告第 5.9 节），晚到 2 分钟以上的重复会再计一次。
 - `builtin.effect-probe`（`conduit.rules.runtime.probe-effects=true` 才注册，缺省关）：每台设备每 100 条去重属性消息写一行 `rule_runtime_probe_effect`（确定性键），只给 e2e 验收副作用去重用。
 
 *配置* `conduit.rules.runtime.*`：`enabled` true、`poll` 2s、`heartbeat` 5s、`member-ttl` 15s、`lease` 30s、`batch` 2000、`checkpoint-interval` 5s、`checkpoint-messages` 50000、`probe-effects` false；数值非正或不满足 `heartbeat < member-ttl < lease` 启动失败。
@@ -503,7 +508,60 @@
 
 *已知限制*
 - 规则运行时与入库各解码一次；单槽过热无法再分；跨设备关联规则需另一层分区；切换期间规则延迟约 1 分钟；S 只增不减。
-- 拆分部署压测（入库 TPS / p99 对比基线、存档写库量）待执行。
+- 拆分部署压测：真实画像 2.5 万台合格；每秒 1 条 8,000 台开着运行时不合格、待按基线条件复测（见第 4 节 2026-12-11 回归与 V0.5-A 测试报告）。
+
+#### 规则与告警
+
+**规则与告警**（V0.5-B，`2026-12-11-conduit-v0.5b-rules-alarms-design.md`；包 `dev.conduit.server.alarm`，处理器在 `alarm.processor`，通知在 `alarm.notify`）
+
+*规则*
+- 规则属于一个产品，可选限定到一个项目或站点（不选 = 该产品全部设备），只对启用设备生效。字段：名称 ≤ 64、类型、级别 CRITICAL / MAJOR / MINOR（紧急 / 重要 / 次要）、启用、类型参数 `params`（jsonb，严格读取，未知字段 400 `UNKNOWN_FIELD`、取值不合格 400 `INVALID_RULE_PARAMS`）、另填邮箱 `extraEmails` 0～10 个（≤ 254，400 `INVALID_EMAIL`）、说明 ≤ 256。每次修改 `version + 1`；产品与类型不可改；并发修改 409 `RULE_VERSION_CONFLICT`。上限每租户 200 条、每产品 50 条（409 `TOO_MANY_RULES`）。属性须在物模型中且类型适用（400 `RULE_PROPERTY_INVALID`）；之后属性被删除时规则保留但不再触发，视图 `propertyMissing`。
+- 阈值持续 `THRESHOLD` `{property, op, value, durationMinutes, recoverMinutes}`：DOUBLE / INT 可用 GT GE LT LE EQ NE，BOOL / ENUM 只能 EQ / NE；N、M 为 0～1440 分钟。完全由数据驱动、不用定时器：满足起点 = 第一条满足的 ts，`ts − 起点 ≥ N` 开（时刻 = 本条 ts）；告警开着时不满足同理累计 M 后恢复；**缺测不改变任何状态**，乱序消息不改状态。持续时间只能由数据证明：上报间隔 15 分钟、N = 5 要到第二条满足的数据才开。DOUBLE 的 EQ / NE 为精确比较。
+- 离线超时 `OFFLINE` `{offlineMinutes}`（1～1440）：只依据 EMQX 上下线事件（不依据「没数据」）；下线登记定时器 `fireAt = 下线 ts + N`，到期仍离线开（时刻 = fireAt），上线事件取消定时器、开着则恢复（时刻 = 上线 ts）。规则创建时已离线的设备不回溯；N 改大后旧定时器到期按「下线起点 + 新 N」重新登记，N 改小在旧的较晚时刻才开。
+- 按日累计 `DAILY` `{property, method, direction, limit}`：DOUBLE / INT；`SUM`（当天上报值求和，同一 ts 只加一次，去重窗口同自检计数器）或 `DEVICE_TOTAL`（当日 ts 最大那条的值，如 `eday`）；「一天」按站点时区（缺省 Asia/Shanghai）、数据 ts 落入哪一天。`ABOVE` 超过即开、当天结束（次日 0 点）恢复、次日重新累计；`BELOW` 在 `次日 0 点 + 10 分钟` 定时器判定，低于（含当天无数据）开、时刻 = 次日 0 点，连续不达标每天记一行 NOTE「仍未达标」，某天达标恢复。**部分观测日**（规则或状态在当天中途才开始、或当天改过规则）不判低于（不开、不 NOTE、不恢复），ABOVE 照常。已判定日的晚到数据计 `skipped{LATE_FOR_DAY}`；`ts − receivedAt > 24 小时` 的超前时间戳计 `skipped{FUTURE_TS}` 并忽略。
+
+*处理器与恰好一次*
+- 三个 `KeyedProcessor`：`rule.threshold`、`rule.offline`、`rule.daily`，实例键 = 规则 id，`configVersion` = 规则版本；`onConfigChanged` 保留「开着」标记、重置计时状态（参数修改不结束活跃告警）。`instanceKeys` 取设备映射或规则失败时**抛异常、从存档重放**，不返回空集合；只有设备不存在才返回空。
+- 定时器回调自己复核规则：规则已删除、停用或参数类型不符 → 丢弃状态、不开告警；**版本已变 → 在回调里应用配置变更**（保留开着的告警，按日累计当天记为部分观测日），继续判定。状态各自带 `tenantId` 与格式版本，阈值 34 字节、离线 26 字节，按日累计另有去重窗口。
+- 开启 / 恢复 / NOTE 经 `Effects.sideEffect` 在事件所属租户上下文写库（不进系统模式）：effectKey = `alarm:{ruleId}:{deviceKey}:{OPENED|RECOVERED|NOTE}:{告警时刻毫秒}`，**事务第一条写入是 `alarm_effect_key` 键行**（`on conflict do nothing`，0 行即已做过、跳过其余），之后才写告警、时间线与发件箱行；告警插入也是 `on conflict do nothing`，保证「每（规则，设备）一条活跃」部分唯一索引永远不抛 `DuplicateKeyException`。以数据库为准：开启时已有活跃告警只在其时间线记 NOTE「重复开启已忽略」、不发通知；恢复时没有活跃告警只写键行。告警 id 取序列（恰好一次由键行保证）。
+- 清理任务 `AlarmReconciler`（守护线程，`callAsSystemQuietly("alarm-reconcile")`，每 60 秒）按顺序把不再适用的活跃告警记为已恢复（恢复时刻 = 发现时刻）：规则已删除、规则已停用、设备已停用、设备已退役、设备已不在规则范围（产品、站点、项目）；集合式 UPDATE + RECOVERED / CLOSED 事件，**不写通知**；规则与设备接口不在自己的事务里改告警。处理器状态仍「开着」而库中已被清理恢复时，要等数据先不满足一次才会再开。
+
+*告警*
+- 状态：活跃 → 已恢复；确认是独立标记，已恢复且已确认 = 已关闭（关闭时刻取两者较晚）。恢复后再触发开新告警。时间线事件 OPENED / RECOVERED / ACKNOWLEDGED / CLOSED / NOTE。设备删除时告警级联删除；**产品被规则引用时不能删除**（通用 409，须先删规则）。
+- 保留：已关闭超过 `retention`（90 天）的告警（事件、通知级联）与同龄的效果键每天删除一次（每批 5000），活跃与待确认的不删。
+
+*通知*
+- 运行时只写发件箱行 `alarm_notification`（PENDING / SENT / FAILED / MERGED，另有 DIGEST 合并邮件行），从不在处理器或副作用事务里发邮件。发送器 `AlarmNotificationSender`（SmartLifecycle 守护线程，`callAsSystemQuietly("alarm-notify")`，每 2 秒）以 `for update skip locked` 每次认领 ≤ 100 行，并把 `next_attempt_at` 推后 5 分钟作租约与认领令牌（结果写回都比对它，失去租约的旧持有者写不进去）；一批处理到租约一半即停、释放其余行。认领提交后在事务外发送：**邮件至少一次**（发送后、记结果前进程退出，租约到期重发；SMTP 按收件人逐封提交，部分失败整次重试）。
+- 失败退避 1 分钟起翻倍、封顶 30 分钟，库中 `attempts` 达 8 次 FAILED；`last_error` 与日志只记异常类型与去掉地址的说明，WARN 每分钟最多一条。没有收件人记 SENT + `NO_RECIPIENTS`（同样占用合并窗口）。没有 SMTP（`spring.mail.host` 未配置）时不启动发送器、行留在 PENDING，告警详情显示「邮件通道未配置」。
+- 合并：同一（规则，设备）在 `merge-window`（10 分钟，从上一封 SENT 起算）内、或有更早的行仍 PENDING、或已有待发 DIGEST 时，新行标 MERGED 并 upsert 一封 DIGEST 排在窗口结束；到点写明期间开启 X 次、恢复 Y 次与当前状态（查告警表），最终状态一定送达。MERGED 行的 `sent_at` 表示「已在哪封合并邮件里报告」。
+- 收件人在发送时计算：本租户对该设备有 `alarm.read`（`AuthorizationService.userAllowedAt`；shadow 模式下全部租户用户）、账号与租户启用、已填邮箱、`alarm_email_enabled` 开启的用户，并上规则另填邮箱，按小写去重。邮件含级别、规则、设备名与 Key、产品、站点、说明、站点时区时刻；`conduit.notification.public-url`（部署变量 `CONDUIT_PUBLIC_URL`）非空才带详情链接；不含密钥或令牌。
+- 用户邮箱：`app_user.email`（可空、≤ 254、不要求唯一）与 `alarm_email_enabled`（缺省 true）；`PUT /api/v1/me` 与 `PUT /api/v1/users/{username}` **只在请求体带该字段时修改**（显式 null 清除），`/me` 的 `displayName` 同此规则；接受邀请时以邀请邮箱回填。
+
+*规则缓存*
+- `AlarmRuleCache`（SmartLifecycle 守护线程）：启动时全量加载，每 `rule-poll`（5 秒）经 `callAsSystemQuietly("alarm-rule-cache")` 查各租户变更戳（条数、版本和、最大更新时间），有变化按租户重载，另有全局按规则 id 的索引（`configVersion` 只有实例键）；修改到各实例生效最长约 10 秒。从未加载成功时调用抛异常（不当作没有规则）。设备 → 项目 / 站点 / 时区映射 `DeviceScopeCache`：改站点与删除时按设备失效，否则 `device-cache-ttl`（5 分钟）过期；站点时区或所属项目变更只靠过期生效。
+
+*权限与接口*
+- 新权限点 `alarm.read`（全部内置角色）、`alarm.ack`（OPERATOR 及以上）、`rule.manage`（TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN）。全产品规则要求租户级 `rule.manage`，限定项目 / 站点的要求该范围的；规则列表按调用者范围过滤，视图 `activeAlarmCount` 只数调用者 `alarm.read` 范围内的告警。告警按设备范围在 SQL 中过滤，详情范围外 404。shadow 模式沿用旧路径矩阵（租户管理员可管理规则与确认，只读可看）。
+- `/api/v1/alarm-rules`：`GET`（`productKey`、`type`、分页）、`POST`、`GET|PUT|DELETE /{id}`、`POST /{id}/enable|disable`；单条与创建越权 404。
+- `/api/v1/alarms`：`GET`（`state` = `OPEN_OR_UNACKED`（缺省）/ `ACTIVE` / `UNACKED` / `CLOSED` / `ALL`，`severity`、`type`、`productKey`、`deviceKey`、`from` / `to` 按开启时刻毫秒，分页；视图带行级 `canAck`）、`GET /{id}`（告警、时间线、通知记录、`channelConfigured`）、`POST /ack` `{ids, note}`（1～100 个，超过 400 `TOO_MANY_IDS`；范围外或不存在的进 `skipped`、已确认的进 `alreadyAcked`，确认已恢复的同时关闭；每次一行 INFO）。规则增删改各记一行 INFO。
+
+*界面*
+- 菜单「告警」组：「告警中心」（`/alarms`，默认活跃与待确认，筛选状态 / 级别 / 类型 / 产品 / 设备 / 时间，行内与批量确认带备注，可见时每 10 秒刷新）、告警详情 `/alarms/:id`（说明、时间线、通知记录）、「规则管理」（`/alarm-rules`，新建 / 编辑对话框按类型显示参数与判断说明，属性下拉来自物模型，BOOL / ENUM 只给等于 / 不等于）；产品详情「规则」标签 `?tab=rules`、设备详情「告警」标签 `?tab=alarms`（无 `alarm.read` 时隐藏）；「个人设置」告警邮箱与「接收告警邮件」开关，用户管理页邮箱列与编辑。只读身份隐藏写按钮。
+
+*配置与部署*
+- `conduit.alarm.*`：`rule-poll` 5s、`device-cache-ttl` 5m、`notify-poll` 2s、`merge-window` 10m、`reconcile-interval` 60s、`retention` 90d；非正启动失败。发送器租约 5 分钟、每次认领 100 行、退避与 8 次上限为代码常量。SMTP 复用邀请邮件的 `spring.mail.*` 与 `conduit.notification.email.from`。
+- Flyway V22 表结构（5 张告警表都带 `tenant_id`、受租户过滤、组合外键，不进 `TENANT_FREE_TABLES`；`app_user` 两列）、V23 演示数据。只改 server 与 web，transport 不变；升级顺序 server → web，滚动期间旧 server 不注册新处理器，无害。回滚到 V22 之前：数据留在库中不再使用。
+
+*演示*
+- V23（只在演示租户、按规则名称存在即跳过）：华东电力「变压器温控器」绕组温度 `oilTemp` > 90 ℃ 持续 3 分钟（紧急）；华南水务「智能水表」离线超过 1 分钟（重要，间歇在线水表每 10 分钟离线 2 分钟）；西北新能源「光伏逆变器」日发电量 `eday`（设备当日累计）超过 50 kWh（次要，约 9 点后可见）。演示租户中邮箱为空或空白的用户补 `<用户名>@demo.conduit.local`；每条规则另填 `<租户编码>-alarm@demo.conduit.local`（全新安装执行 V23 时还没有用户）。
+- 模拟器：变压器温控器按 Key 排序第一台每 10 分钟有 4 分钟绕组温度 92→95 ℃（周期越限）。预期：约 10 分钟内告警中心出现三类告警，Mailpit 收到开启 / 恢复邮件，确认后已恢复的告警变为已关闭。详见 `deploy/demo/README.md`。
+
+*已知限制*
+- 定时类告警在积压追赶期间推迟；离线规则不回溯规则创建前已离线的设备；阈值持续只能由数据证明，上报稀疏的设备开得晚。
+- 按日累计：超前 24 小时以内的错误时钟仍会推动换日；补判超过 366 天直接从新日重新开始（不补 ABOVE 恢复）；0 点到 0 点 10 分之间改规则会把刚结束的那天标为部分观测日；新规则追赶积压时每个无数据日写一条开启 / NOTE，之后缓冲的数据计晚到。
+- 邮件至少一次；合并邮件吸收退避中的行时若另一实例正发送，会多一封；租约、退避与窗口按应用时钟，多实例须时钟同步。
+- 规则缓存失效只在本实例（其他实例最长约 10 秒）；站点时区 / 项目变更最长 5 分钟生效；清理任务的 UPDATE 不分批。
+- 产品被规则引用时删除产品返回通用 409（无专门错误码）。其余延后项见 `docs/backlog.md`。
 
 #### 设备控制
 
@@ -930,7 +988,7 @@
 
 当前路线见 `docs/roadmap-saas.md`：V0.3 SaaS 基座与安全边界 → V0.4 设备生命周期与控制 → V0.5 规则引擎与告警 → V0.6 资产与仪表盘 → V0.7 开放平台 → V0.8 云原生与高可用 → V0.9 商业化 → V1.0 SaaS GA。
 
-V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）。V0.5 拆为 V0.5-A 按设备分区与规则运行时（2026-12-10 已实施，压测待执行）与 V0.5-B 规则与告警。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog.md`。
+V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）。V0.5 拆为 V0.5-A 按设备分区与规则运行时（2026-12-10 已实施，回归压测见其测试报告）与 V0.5-B 规则与告警（阈值持续、离线超时、按日累计三类规则，告警开启 / 恢复 / 确认与邮件通知，2026-12-14 已实施）；计算字段、跨设备关联、可视化规则链、Webhook 等第二批事项见 `docs/roadmap-saas.md` V0.5。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog.md`。
 
 ### 1.4 SaaS 升级约束（规划）
 
@@ -1038,6 +1096,8 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-07：固件包上传改为「选中即上传」：选中文件即传到服务端暂存（`STAGED` 包，按块写入），文件行显示进度；「保存」只提交版本等元数据、把暂存行改为正式包，不复制内容；暂存对业务查询不可见，24 小时未保存由 OTA 清扫删除（`staging-ttl`）；一次性 multipart 上传保留；V20 只含表结构。原因：所有者实测时以为选完文件就在上传，界面不动被认为卡住（`2026-12-07-conduit-ota-staged-upload-design.md`、`docs/test-reports/2026-12-04-v0.4c-ota.md` 第 5 节）。
 - 2026-12-04 V0.4-C 终审修复：部署包的下载地址不再兜底（未设置即 503 `OTA_NOT_CONFIGURED`），批量升级在创建 / 预览时就 503；`inform` 只改写设备最新一次升级的 TIMED_OUT；下载另要求租户 ACTIVE，写出中途的任何意外错误中断连接；因 `PACKAGE_DELETED` 暂停的任务「继续」409 `PACKAGE_DELETED`；明确下行流条目含明文令牌（spec 第 14 节、测试报告「终审修复」一节）。
 - 2026-12-10 V0.5-A：按设备分区与规则运行时。上行总线按设备 → 1024 个固定槽（murmur3）→ S 条带 epoch 的流（起步 16，布局存 Redis，只能翻倍），transport 每 2 秒刷新布局并登记切换，server 判封口（全部存活 transport 已切换 + 30 秒）、先清 prev 再删旧流（入库确认完毕后保留 24 小时）；入库读全部流、语义不变；server 内规则运行时用 PostgreSQL 流租约（栅栏号、数据库时钟）独占各流，非阻塞 XREAD，按槽状态每 5 秒带栅栏存档、换主重放、副作用以唯一键去重，S 翻倍时逐槽交接；积压按时间度量，有运行时成员时积压 > 10 % 拒绝扩容；平台接口与「系统管理 → 规则运行时」页；Flyway V21；e2e 增至 2 个 server、16 个场景；升级先 server 后 transport。终审修复：transport 先读到布局（读到或确认没有）才抢身份，从未读成功时发布失败、不写旧单流，旧单流封口后不得再启动旧版 transport；切换未清除期间每轮原子续报 switched 集合；处理线程等待改用 Condition 不钉住载体线程；`stream-key` 不支持自定义；重放等布局就绪才认领；扩容另要求存档 60 秒内更新（`2026-12-10-conduit-v0.5a-device-partitioning-design.md` 第 13 节、`docs/test-reports/2026-12-10-v0.5a-device-partitioning.md`「最终审查修复」）。
+- 2026-12-11：自检计数器状态改为变长差值编码、按（设备，ts）去重窗口由数据时间 10 分钟改为 2 分钟，按估算存档写入量约降为 1/14；实测待 V0.5-A 测试报告第 5.9 节（`4fbd7db`）。
+- 2026-12-14 V0.5-B：规则与告警。三类规则各为规则运行时里的一个处理器（`rule.threshold` / `rule.offline` / `rule.daily`，实例键 = 规则 id），阈值持续完全由数据驱动、缺测不改状态，离线只依据 EMQX 上下线事件，按日累计按站点时区、低于下限在次日 0 点 + 10 分钟判定；开启 / 恢复经副作用事务先写 `alarm_effect_key` 键行（`on conflict do nothing`）再写告警、时间线与发件箱，告警以数据库为准、id 取序列；定时器只在追上流尾时触发（重放不按墙上时钟多开告警）；实施中裁定：部分观测日不判低于、定时器回调遇版本变化自己应用配置变更、超前 24 小时的时间戳忽略、离线 N 改大按新 N 重新登记、清理任务恢复不发通知、`NO_RECIPIENTS` 也占合并窗口、邮件至少一次、产品被规则引用时不能删除；邮件经发件箱与 server 内发送器（`skip locked` 认领、5 分钟租约令牌、8 次退避、同一（规则，设备）10 分钟合并、最终状态必达），收件人 = 对设备有 `alarm.read` 且开着告警邮件的用户 + 规则另填邮箱；新权限点 `alarm.read` / `alarm.ack` / `rule.manage`；`callAsSystemQuietly` 使用者增至八处；Flyway V22 表结构、V23 演示；e2e 增至 17 个场景（告警跨换主恰好一次）；只改 server 与 web（`2026-12-11-conduit-v0.5b-rules-alarms-design.md`、`docs/test-reports/2026-12-11-v0.5b-rules-alarms.md`）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

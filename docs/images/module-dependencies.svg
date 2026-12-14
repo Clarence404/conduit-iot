@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 790 270" role="img" aria-labelledby="title desc">
   <title id="title">Conduit Java 模块依赖</title>
-  <desc id="desc">箭头由使用方指向被依赖模块。conduit-transport 和 conduit-server 依赖 conduit-common；conduit-e2e 在测试作用域依赖 conduit-simulator。transport 与 server 无直接代码依赖。V0.5-A 的槽哈希、总线布局与租约配额工具都放在 conduit-common，未新增模块间依赖。</desc>
+  <desc id="desc">箭头由使用方指向被依赖模块。conduit-transport 和 conduit-server 依赖 conduit-common；conduit-e2e 在测试作用域依赖 conduit-simulator 与 conduit-common（V0.5-B 告警场景用槽哈希定位设备所在流）。transport 与 server 无直接代码依赖。V0.5-A 的槽哈希、总线布局与租约配额工具都放在 conduit-common，未新增模块间依赖；V0.5-B 的规则与告警全部在 conduit-server 内。</desc>
   <style>
     :root {
       --fg:#1a1a2e; --muted:#6b7280; --bg:#f8f9fc; --card:#ffffff; --border:#e2e8f0;
@@ -30,7 +30,7 @@
   <text class="sub" x="135" y="121" text-anchor="middle">协议接入</text>
   <rect class="box" x="290" y="70" width="210" height="70" rx="10"/>
   <text class="name" x="395" y="98" text-anchor="middle">conduit-server</text>
-  <text class="sub" x="395" y="121" text-anchor="middle">平台服务</text>
+  <text class="sub" x="395" y="121" text-anchor="middle">平台服务 · 规则运行时与告警</text>
   <rect class="box" x="550" y="70" width="210" height="70" rx="10"/>
   <text class="name" x="655" y="98" text-anchor="middle">conduit-e2e</text>
   <text class="sub" x="655" y="121" text-anchor="middle">端到端测试</text>
@@ -44,4 +44,6 @@
   <line class="flow" x1="395" y1="144" x2="395" y2="174" marker-end="url(#arrow)"/>
   <line class="flow" x1="655" y1="144" x2="655" y2="174" marker-end="url(#arrow)"/>
   <text class="sub" x="670" y="162">test scope</text>
+  <path class="flow" d="M600 144 V162 H522 V213 H506" marker-end="url(#arrow)"/>
+  <text class="sub" x="594" y="156" text-anchor="end">test scope</text>
 </svg>

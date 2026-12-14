@@ -76,3 +76,4 @@
 |---|---|---|---|---|---|
 | 12-10 | V0.5-A 按设备分区与规则运行时 | [设计](specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md) | [计划](plans/2026-12-10-conduit-v0.5a-device-partitioning.md) | 已实施（2026-12-10），压测待执行 | [v0.5a-device-partitioning](../test-reports/2026-12-10-v0.5a-device-partitioning.md) |
 | 12-11 | V0.5-B 规则与告警 | [设计](specs/2026-12-11-conduit-v0.5b-rules-alarms-design.md) | [计划](plans/2026-12-11-conduit-v0.5b-rules-alarms.md) | 实施中 | — |
+| 12-14 | V0.4-D 网关与子设备 | [设计](specs/2026-12-14-conduit-v0.4d-gateway-subdevices-design.md) | [计划](plans/2026-12-14-conduit-v0.4d-gateway-subdevices.md) | 待实施 | — |

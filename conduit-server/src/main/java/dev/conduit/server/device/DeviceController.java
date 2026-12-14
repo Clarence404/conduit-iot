@@ -41,7 +41,7 @@ public class DeviceController {
     /**
      * 分页列出设备。可选筛选：productKey、keyword（名称或 deviceKey）、status（ENABLED|DISABLED|RETIRED）、
      * online（true|false）、reported（RECENT|STALE|NEVER，RECENT 为最近 1 小时内有上报）、
-     * createdFrom（毫秒，含）、createdTo（毫秒，不含）。非法参数返回 400；online / reported 依赖 Redis，Redis 不可用时返回 503。
+     * createdFrom（毫秒，含）、createdTo（毫秒，不含）、access（DIRECT|GATEWAY，V0.4-D：未绑定 / 已绑定网关）。非法参数返回 400；online / reported 依赖 Redis，Redis 不可用时返回 503。
      */
     @GetMapping
     public PageView<DeviceView> list(@RequestParam(required = false) String productKey,
@@ -51,9 +51,10 @@ public class DeviceController {
                                      @RequestParam(required = false) String reported,
                                      @RequestParam(required = false) String createdFrom,
                                      @RequestParam(required = false) String createdTo,
+                                     @RequestParam(required = false) String access,
                                      @RequestParam(defaultValue = "1") @Min(1) int page,
                                      @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
-        return service.list(DeviceFilter.parse(productKey, keyword, status, online, reported, createdFrom, createdTo),
+        return service.list(DeviceFilter.parse(productKey, keyword, status, online, reported, createdFrom, createdTo, access),
                 page, size);
     }
 

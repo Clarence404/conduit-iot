@@ -2,9 +2,11 @@ package dev.conduit.server.device.imports;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceKeyPolicy;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.device.gateway.GatewayBindingService;
 import dev.conduit.server.device.imports.DeviceCsvParser.CsvRecord;
 import dev.conduit.server.device.imports.DeviceCsvParser.ParsedCsv;
 import dev.conduit.server.device.imports.DeviceImportDtos.CreatedDevice;
@@ -17,6 +19,7 @@ import dev.conduit.server.organization.AssetMapper;
 import dev.conduit.server.organization.Site;
 import dev.conduit.server.organization.SiteMapper;
 import dev.conduit.server.product.Product;
+import dev.conduit.server.product.ProductMapper;
 import dev.conduit.server.product.ProductService;
 import dev.conduit.server.security.KeyGenerator;
 import dev.conduit.server.security.SecretHasher;
@@ -35,6 +38,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.TreeMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -44,7 +48,11 @@ import java.util.stream.Collectors;
  * 设备 CSV 批量导入（V0.4-B）：预览（dryRun）与提交共用同一套校验，全部行校验完才返回；提交时只要有任一行错误就整批不创建，
  * 全部合格则在一个事务中创建并一次性返回明文密钥。
  * <p>
- * 查询方式：一次查出文件涉及的站点、资产、Key（不逐行查库）。站点与资产按当前授权上下文查询（enforce 下范围外与不存在同样查不到，
+ * 可选列 gatewayKey（V0.4-D）：导入即把该行设备绑定为网关的子设备。网关须是本租户、范围内、属于 GATEWAY 产品的设备，
+* 目标产品本身不能是 GATEWAY 产品，每台网关连同已有子设备不超过 {@value GatewayBindingService#MAX_SUB_DEVICES} 台；
+* 都按行错误报告。提交时先锁网关行再重新计数，并发绑定不会突破上限。
+* <p>
+* 查询方式：一次查出文件涉及的站点、资产、Key、网关（不逐行查库）。站点与资产按当前授权上下文查询（enforce 下范围外与不存在同样查不到，
  * 统一报「站点不存在或无权限」，不透露站点是否存在）；Key 是否已被任意租户占用经系统模式的专用 Mapper 查询，
  * 只报「设备 Key 已被占用」，不透露属于哪个租户。
  * <p>
@@ -64,7 +72,7 @@ public class DeviceImportService {
     /** 名称最大长度（与单台创建一致）。 */
     static final int MAX_NAME = 128;
     /** 允许的列名（小写）。 */
-    private static final Set<String> COLUMNS = Set.of("name", "sitecode", "assetcode", "devicekey");
+    private static final Set<String> COLUMNS = Set.of("name", "sitecode", "assetcode", "devicekey", "gatewaykey");
 
     static final String SITE_UNAVAILABLE = "站点不存在或无权限";
 
@@ -72,6 +80,7 @@ public class DeviceImportService {
     private final SiteMapper sites;
     private final AssetMapper assets;
     private final DeviceMapper devices;
+    private final ProductMapper productMapper;
     private final DeviceKeyPolicy keyPolicy;
     private final DeviceKeyLookupMapper keyLookup;
     private final KeyGenerator keys;
@@ -80,12 +89,13 @@ public class DeviceImportService {
     private final Clock clock;
 
     public DeviceImportService(ProductService products, SiteMapper sites, AssetMapper assets, DeviceMapper devices,
-                               DeviceKeyPolicy keyPolicy, DeviceKeyLookupMapper keyLookup, KeyGenerator keys,
+                               ProductMapper productMapper, DeviceKeyPolicy keyPolicy, DeviceKeyLookupMapper keyLookup, KeyGenerator keys,
                                SecretHasher hasher, TransactionTemplate tx, Clock clock) {
         this.products = products;
         this.sites = sites;
         this.assets = assets;
         this.devices = devices;
+        this.productMapper = productMapper;
         this.keyPolicy = keyPolicy;
         this.keyLookup = keyLookup;
         this.keys = keys;
@@ -94,8 +104,8 @@ public class DeviceImportService {
         this.clock = clock;
     }
 
-    /** 通过校验的一行：解析结果加已解析的站点与资产。 */
-    private record ValidRow(int line, String name, Site site, Asset asset, String deviceKey) {
+    /** 通过校验的一行：解析结果加已解析的站点、资产与网关（gateway 为空表示直连）。 */
+    private record ValidRow(int line, String name, Site site, Asset asset, String deviceKey, Device gateway) {
     }
 
     /** 校验结果：行总数、全部行错误、通过的行与预览行。 */
@@ -119,7 +129,7 @@ public class DeviceImportService {
         if (file.length > MAX_FILE_BYTES) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "CSV 文件不能超过 1 MiB", "FILE_TOO_LARGE");
         }
-        Validation v = validate(DeviceCsvParser.parse(file));
+        Validation v = validate(product, DeviceCsvParser.parse(file));
         if (dryRun) {
             log.debug("Device import preview: product={}, rows={}, errors={}", productKey, v.total(), v.errors().size());
             return new ImportPreview(v.total(), v.valid().size(), v.errors(), v.preview());
@@ -134,7 +144,7 @@ public class DeviceImportService {
     }
 
     /** 列检查、行数检查与逐行校验（站点 / 资产 / Key 各只批量查一次）。 */
-    private Validation validate(ParsedCsv csv) {
+    private Validation validate(Product product, ParsedCsv csv) {
         List<String> header = csv.header();
         if (header.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "CSV 文件为空", "EMPTY_FILE");
@@ -142,7 +152,7 @@ public class DeviceImportService {
         List<String> unknown = header.stream().filter(c -> !COLUMNS.contains(c)).toList();
         if (!unknown.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "CSV 含未声明的列：" + String.join("、", unknown) + "（可用列：name、siteCode、assetCode、deviceKey）",
+                    "CSV 含未声明的列：" + String.join("、", unknown) + "（可用列：name、siteCode、assetCode、deviceKey、gatewayKey）",
                     "UNKNOWN_COLUMN");
         }
         if (!header.contains("name")) {
@@ -160,11 +170,13 @@ public class DeviceImportService {
         int siteIdx = header.indexOf("sitecode");
         int assetIdx = header.indexOf("assetcode");
         int keyIdx = header.indexOf("devicekey");
+        int gatewayIdx = header.indexOf("gatewaykey");
 
         // 一次批量查出涉及的站点、资产与 Key
         Set<String> siteCodes = new HashSet<>();
         Set<String> assetCodes = new HashSet<>();
         Set<String> customKeys = new HashSet<>();
+        Set<String> gatewayKeys = new HashSet<>();
         boolean needDefaultSite = false;
         for (CsvRecord r : records) {
             String site = cell(r, siteIdx);
@@ -180,6 +192,9 @@ public class DeviceImportService {
             if (!key.isEmpty() && keyPolicy.checkCustom(key) == null) {
                 customKeys.add(key);
             }
+            if (!cell(r, gatewayIdx).isEmpty()) {
+                gatewayKeys.add(cell(r, gatewayIdx));
+            }
         }
         Map<String, Site> siteByCode = siteCodes.isEmpty() ? Map.of() : sites.selectList(
                 new LambdaQueryWrapper<Site>().in(Site::getCode, siteCodes)).stream()
@@ -189,6 +204,21 @@ public class DeviceImportService {
         Map<String, Asset> assetByCode = assetCodes.isEmpty() ? Map.of() : assets.selectList(
                 new LambdaQueryWrapper<Asset>().in(Asset::getCode, assetCodes)).stream()
                 .collect(Collectors.toMap(Asset::getCode, a -> a));
+        // 网关：按 deviceKey 批量读（受租户与授权范围限定），连同产品节点类型与已有子设备数
+        Map<String, Device> gatewayByKey = gatewayKeys.isEmpty() ? Map.of() : devices.selectList(
+                new LambdaQueryWrapper<Device>().in(Device::getDeviceKey, gatewayKeys)).stream()
+                .collect(Collectors.toMap(Device::getDeviceKey, d -> d));
+        Map<Long, String> nodeTypeByProduct = gatewayByKey.isEmpty() ? Map.of()
+                : productMapper.selectBatchIds(gatewayByKey.values().stream().map(Device::getProductId).distinct().toList())
+                .stream().collect(Collectors.toMap(Product::getId, Product::getNodeType));
+        Map<Long, Integer> existingChildren = new HashMap<>();
+        if (!gatewayByKey.isEmpty()) {
+            List<Long> gatewayIds = gatewayByKey.values().stream().map(Device::getId).toList();
+            for (Map<String, Object> row : AuthorizationContext.unscoped(() -> devices.countChildrenByGateway(gatewayIds))) {
+                existingChildren.put(((Number) row.get("gid")).longValue(), ((Number) row.get("cnt")).intValue());
+            }
+        }
+        Map<Long, Integer> acceptedChildren = new HashMap<>();
         Set<String> reserved = keyPolicy.tombstoned(customKeys);
         Set<String> occupied = customKeys.isEmpty() ? Set.of() : new HashSet<>(TenantContext.callAsSystem(
                 "device-import-key-check", () -> keyLookup.findExisting(customKeys)));
@@ -203,8 +233,9 @@ public class DeviceImportService {
             String siteCode = cell(r, siteIdx);
             String assetCode = cell(r, assetIdx);
             String key = cell(r, keyIdx);
+            String gatewayKey = cell(r, gatewayIdx);
             if (preview.size() < PREVIEW_ROWS) {
-                preview.add(new PreviewRow(r.line(), name, siteCode, assetCode, key));
+                preview.add(new PreviewRow(r.line(), name, siteCode, assetCode, key, gatewayKey));
             }
             if (name.isEmpty()) {
                 errors.add(new RowError(r.line(), "name", "名称不能为空"));
@@ -240,8 +271,32 @@ public class DeviceImportService {
                     errors.add(new RowError(r.line(), "deviceKey", "设备 Key 已被占用"));
                 }
             }
+            Device gateway = null;
+            if (!gatewayKey.isEmpty()) {
+                gateway = gatewayByKey.get(gatewayKey);
+                if (Product.GATEWAY.equals(product.getNodeType())) {
+                    errors.add(new RowError(r.line(), "gatewayKey", "网关产品下的设备不能绑定到网关"));
+                    gateway = null;
+                } else if (gateway == null) {
+                    errors.add(new RowError(r.line(), "gatewayKey", "网关不存在或无权限"));
+                } else if (!Product.GATEWAY.equals(nodeTypeByProduct.get(gateway.getProductId()))) {
+                    errors.add(new RowError(r.line(), "gatewayKey", "该设备不是网关（所属产品不是网关类型）"));
+                    gateway = null;
+                }
+            }
             if (errors.size() == before) {
-                valid.add(new ValidRow(r.line(), name, site, asset, key.isEmpty() ? null : key));
+                if (gateway != null) {
+                    // 上限按「已有子设备 + 本文件中此前通过校验的行」判断
+                    int count = existingChildren.getOrDefault(gateway.getId(), 0)
+                            + acceptedChildren.getOrDefault(gateway.getId(), 0);
+                    if (count >= GatewayBindingService.MAX_SUB_DEVICES) {
+                        errors.add(new RowError(r.line(), "gatewayKey",
+                                "该网关的子设备已达上限 " + GatewayBindingService.MAX_SUB_DEVICES + " 台"));
+                        continue;
+                    }
+                    acceptedChildren.merge(gateway.getId(), 1, Integer::sum);
+                }
+                valid.add(new ValidRow(r.line(), name, site, asset, key.isEmpty() ? null : key, gateway));
             }
         }
         return new Validation(records.size(), errors, valid, preview);
@@ -271,6 +326,7 @@ public class DeviceImportService {
                         || devices.exists(new LambdaQueryWrapper<Device>().in(Device::getDeviceKey, all))) {
                     throw keyConflict();
                 }
+                lockGatewaysAndRecount(rows);
                 List<CreatedDevice> out = new ArrayList<>();
                 OffsetDateTime now = OffsetDateTime.now(clock);
                 for (ValidRow r : rows) {
@@ -281,6 +337,7 @@ public class DeviceImportService {
                     d.setSiteId(r.site().getId());
                     d.setAssetId(r.asset() == null ? null : r.asset().getId());
                     d.setDeviceKey(keyByLine.get(r.line()));
+                    d.setGatewayDeviceId(r.gateway() == null ? null : r.gateway().getId());
                     d.setName(r.name());
                     d.setSecretSalt(salt);
                     d.setSecretHash(hasher.hash(secret, salt));
@@ -298,7 +355,32 @@ public class DeviceImportService {
         }
     }
 
-    private static ApiException keyConflict() {
+    /**
+ * 提交事务内：按 id 升序锁定本次涉及的网关行（固定顺序避免与并发绑定死锁），再按全部子设备重新计数，
+ * 已有子设备加本文件新增的超过上限则 400 TOO_MANY_SUB_DEVICES、整批回滚；网关已被并发删除则 409 GATEWAY_NOT_FOUND。
+ * 校验阶段的计数不加锁，只作预览提示，上限以这里为准。
+ */
+private void lockGatewaysAndRecount(List<ValidRow> rows) {
+    Map<Long, Integer> newChildren = new TreeMap<>();
+    for (ValidRow r : rows) {
+        if (r.gateway() != null) {
+            newChildren.merge(r.gateway().getId(), 1, Integer::sum);
+        }
+    }
+    for (Map.Entry<Long, Integer> e : newChildren.entrySet()) {
+        if (devices.lockById(e.getKey()) == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "网关刚被删除，整批未导入，请重新预览", "GATEWAY_NOT_FOUND");
+        }
+        if (AuthorizationContext.unscoped(() -> devices.countChildren(e.getKey())) + e.getValue()
+                    > GatewayBindingService.MAX_SUB_DEVICES) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "每台网关最多 " + GatewayBindingService.MAX_SUB_DEVICES + " 台子设备，整批未导入",
+                    "TOO_MANY_SUB_DEVICES");
+        }
+    }
+}
+
+private static ApiException keyConflict() {
         return new ApiException(HttpStatus.CONFLICT, "设备 Key 刚被占用（并发导入或新建），整批未导入，请重新预览", "DEVICE_KEY_CONFLICT");
     }
 }

@@ -46,6 +46,8 @@ public class Device {
     private String firmwareVersion;
     /** 固件版本最近一次变化的时刻；同版本的重复 inform 不写。 */
     private OffsetDateTime firmwareChangedAt;
+    /** 所属网关的设备 id（V0.4-D）；直连设备为 null，网关设备被删除时由外键置空。 */
+    private Long gatewayDeviceId;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

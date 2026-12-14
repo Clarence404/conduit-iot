@@ -71,6 +71,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                     case "reset-secret" -> { if(seg.length==6) return "device.secret.rotate"; }
                     // 退役（不可逆）按设备管理权限
                     case "retire" -> { if(seg.length==6) return "device.manage"; }
+                    // 网关的子设备（V0.4-D）：列表 device.read，绑定与解绑（POST）device.manage；网关与子设备都须在范围内
+                    case "sub-devices" -> { return read ? "device.read" : "device.manage"; }
                     // 在线轮换密钥：发起与取消（含 /{id}/cancel）device.secret.rotate，查询轮换记录 device.read
                     case "credential-rotations" -> { return read ? "device.read" : "device.secret.rotate"; }
                     // 单台固件升级：发起与取消（含 /{id}/cancel）device.command，查询升级记录 device.read

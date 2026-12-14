@@ -9,6 +9,17 @@ public final class AuthorizationContext {
     public static void set(AuthorizedScope scope,String permission) { CURRENT.set(new State(scope,permission)); }
     public static void clear() { CURRENT.remove(); }
     /**
+     * 在不带授权范围的状态下执行查询，结束后恢复原状态（租户过滤不受影响）。
+     * 只给「数值本身属于某个资源、不应随调用者可见范围变化」的计数类查询使用，例如网关的子设备数上限：
+     * 受限账号按自己看到的子设备计数会绕过上限。查询结果不得把范围外资源的内容带回给调用者。
+     */
+    public static <T> T unscoped(java.util.function.Supplier<T> query) {
+        State saved=CURRENT.get();
+        CURRENT.remove();
+        try { return query.get(); }
+        finally { if(saved!=null) CURRENT.set(saved); }
+    }
+    /**
      * 当前请求在给定项目 / 站点上实际持有的权限码（租户级绑定 + 该项目绑定 + 该站点绑定；只读模式只留 {@code .read}）。
      * 未设置请求范围（shadow 授权模式或后台线程）时返回 null。
      * <p><b>不只是界面提示</b>：也用于授权判定——{@code ShadowService.canReadLatest} 据此决定影子视图是否带上报值与同步状态。

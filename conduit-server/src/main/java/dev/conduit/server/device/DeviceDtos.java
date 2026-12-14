@@ -35,12 +35,25 @@ public final class DeviceDtos {
      * @param firmwareVersion 设备最近上报的固件版本，未上报为 null（V0.4-C）
      * @param firmwareChangedAt 固件版本最近一次变化的时刻（V0.4-C）
      * @param activeUpgrade 进行中的固件升级（NOTIFIED / IN_PROGRESS），没有为 null（V0.4-C）
+     * @param gatewayKey 所属网关的 deviceKey，直连设备为 null（V0.4-D；网关不在调用者范围内时同样为 null）
+     * @param gatewayName 所属网关的名称，同 gatewayKey
      */
     public record DeviceView(String deviceKey, String name, String productKey, String status,
                              boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
                              OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation,
                              String firmwareVersion, OffsetDateTime firmwareChangedAt,
-                             ActiveUpgradeView activeUpgrade) {
+                             ActiveUpgradeView activeUpgrade,
+                             String gatewayKey, String gatewayName) {
+
+        /** V0.4-D 之前的构造（不带网关信息）。 */
+        public DeviceView(String deviceKey, String name, String productKey, String status, boolean online,
+                          Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
+                          OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation,
+                          String firmwareVersion, OffsetDateTime firmwareChangedAt, ActiveUpgradeView activeUpgrade) {
+            this(deviceKey, name, productKey, status, online, lastReportAt, createdAt, permissions, secretUpdatedAt,
+                    activeRotation, firmwareVersion, firmwareChangedAt, activeUpgrade, null, null);
+        }
+
         public DeviceView(String deviceKey,String name,String productKey,String status,boolean online,Long lastReportAt,OffsetDateTime createdAt) {
             this(deviceKey,name,productKey,status,online,lastReportAt,createdAt,null);
         }

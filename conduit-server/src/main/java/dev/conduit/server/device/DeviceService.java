@@ -11,9 +11,11 @@ import dev.conduit.server.device.DeviceDtos.DeviceView;
 import dev.conduit.server.device.DeviceDtos.SecretView;
 import dev.conduit.server.device.DeviceDtos.UpdateDeviceRequest;
 import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.credential.ActiveRotations;
 import dev.conduit.server.credential.CredentialRotation;
 import dev.conduit.server.credential.CredentialDtos.ActiveRotationView;
+import dev.conduit.server.device.gateway.SubDeviceUnboundEvent;
 import dev.conduit.server.ota.ActiveUpgrades;
 import dev.conduit.server.ota.OtaDtos.ActiveUpgradeView;
 import dev.conduit.server.ota.OtaUpgrade;
@@ -34,6 +36,7 @@ import dev.conduit.server.web.ApiException;
 import dev.conduit.server.web.PageView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -72,6 +75,7 @@ public class DeviceService {
     private final DeviceKeyTombstoneMapper tombstones;
     private final ActiveRotations activeRotations;
     private final ActiveUpgrades activeUpgrades;
+    private final ApplicationEventPublisher events;
     private final TransactionTemplate tx;
 
     public DeviceService(DeviceMapper devices, ProductMapper products, ProductService productService,
@@ -79,7 +83,8 @@ public class DeviceService {
                          LatestValueStore latest, PresenceStore presence, Clock clock,
                          SiteMapper sites, OrganizationService organizations, DeviceKeyPolicy keyPolicy,
                          DeviceKeyTombstoneMapper tombstones, ActiveRotations activeRotations,
-                         ActiveUpgrades activeUpgrades, TransactionTemplate tx) {
+                         ActiveUpgrades activeUpgrades, ApplicationEventPublisher events,
+                         TransactionTemplate tx) {
         this.devices = devices;
         this.products = products;
         this.productService = productService;
@@ -95,6 +100,7 @@ public class DeviceService {
         this.tombstones = tombstones;
         this.activeRotations = activeRotations;
         this.activeUpgrades = activeUpgrades;
+        this.events = events;
         this.tx = tx;
     }
 
@@ -159,6 +165,14 @@ public class DeviceService {
         }
         if (filter.createdTo() != null) {
             query.lt(Device::getCreatedAt, utc(filter.createdTo()));
+        }
+        if (filter.access() != null) {
+            // V0.4-D：GATEWAY = 已绑定网关（经网关接入），DIRECT = 未绑定网关
+            if (filter.access() == DeviceFilter.Access.GATEWAY) {
+                query.isNotNull(Device::getGatewayDeviceId);
+            } else {
+                query.isNull(Device::getGatewayDeviceId);
+            }
         }
         if (!filter.needsRedis()) {
             Page<Device> result = devices.selectPage(new Page<>(page, size), query);
@@ -372,17 +386,29 @@ public class DeviceService {
 
     /**
      * 删除设备。事务内锁行；退役设备同一事务把 deviceKey 写入保留表 device_key_tombstone（该 Key 永不复用），轮换记录随外键级联消失。
+     * 删除网关设备时其子设备由外键置空而回到直连，提交后为每台子设备清身份缓存并发布 {@link SubDeviceUnboundEvent}。
      * 提交后尽力清理 Redis（身份缓存、最新值、在线状态），失败只记告警，不影响删除结果。InfluxDB 历史数据不删，随保留期过期。
      */
     public void delete(String deviceKey) {
         Device d = require(deviceKey);
-        tx.executeWithoutResult(status -> {
+        Long tenantId = d.getTenantId();
+        // 网关设备的子设备：外键 on delete set null 使它们回到直连，须在同一事务内取出以便提交后清缓存、发布解绑事件
+        List<String> freedChildren = tx.execute(status -> {
             Device locked = lockFreshAllowRetired(d.getId());
             if (Device.RETIRED.equals(locked.getStatus())) {
                 tombstones.insert(locked.getDeviceKey(), TenantContext.require(), locked.getRetiredAt());
             }
+            List<String> children = AuthorizationContext.unscoped(() -> devices.selectChildKeys(locked.getId())).stream().map(Device::getDeviceKey).toList();
             devices.deleteById(locked.getId());
+            return children;
         });
+        if (freedChildren != null && !freedChildren.isEmpty()) {
+            bestEffort(deviceKey, "auth", () -> identityCache.evictAll(freedChildren));
+            for (String child : freedChildren) {
+                events.publishEvent(new SubDeviceUnboundEvent(tenantId, child, deviceKey));
+            }
+            log.info("Gateway deleted, sub-devices released: gateway={}, count={}", deviceKey, freedChildren.size());
+        }
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         bestEffort(deviceKey, "latest", () -> latest.delete(deviceKey));
         bestEffort(deviceKey, "presence", () -> presence.delete(deviceKey));
@@ -408,6 +434,13 @@ public class DeviceService {
             throw ApiException.notFound("设备不存在: " + deviceKey);
         }
         return d;
+    }
+
+    /**
+     * 把一页设备实体转为响应视图（含在线状态、最近上报、网关信息等），供其他服务复用（如网关的子设备列表）。
+     */
+    public List<DeviceView> views(List<Device> list) {
+        return toViews(list);
     }
 
     /**
@@ -438,8 +471,13 @@ public class DeviceService {
         var authorization=dev.conduit.server.authorization.AuthorizationContext.current();
         Map<Long,Site> siteById=authorization==null ? Map.of() : sites.selectBatchIds(list.stream().map(Device::getSiteId).distinct().toList())
                 .stream().collect(Collectors.toMap(Site::getId,s->s));
+        // 所属网关：整页一次批量查询（按调用者的授权范围，网关不在范围内时视图里网关信息为空）
+        List<Long> gatewayIds = list.stream().map(Device::getGatewayDeviceId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, Device> gateways = gatewayIds.isEmpty() ? Map.of()
+                : devices.selectBatchIds(gatewayIds).stream().collect(Collectors.toMap(Device::getId, g -> g));
         return list.stream().map(d -> {
             Presence p = presenceByDevice.get(d.getDeviceKey());
+            Device gateway = d.getGatewayDeviceId() == null ? null : gateways.get(d.getGatewayDeviceId());
             java.util.Set<String> permissions=null;
             if(authorization!=null) {
                 Site site=siteById.get(d.getSiteId());
@@ -448,7 +486,8 @@ public class DeviceService {
             return new DeviceView(d.getDeviceKey(), d.getName(), productKeys.get(d.getProductId()), d.getStatus(),
                     p != null && p.online(), lastReports.get(d.getDeviceKey()), d.getCreatedAt(), permissions,
                     d.getSecretUpdatedAt(), rotations.get(d.getId()), d.getFirmwareVersion(),
-                    d.getFirmwareChangedAt(), upgrades.get(d.getId()));
+                    d.getFirmwareChangedAt(), upgrades.get(d.getId()),
+                    gateway == null ? null : gateway.getDeviceKey(), gateway == null ? null : gateway.getName());
         }).toList();
     }
 

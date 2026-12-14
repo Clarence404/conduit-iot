@@ -8,7 +8,24 @@
 
 - 新 server 认识新的死信原因与可选的下行字段 `fullTopic`；旧 transport 收到网关的 `up/sub/*` 只当作无法解析的 topic 丢弃，旧 server 不会收到拆分出的子设备消息。全部 transport 升级完成之前不要绑定子设备、不要让网关开始批量上报。
 - Flyway V24（表结构）/ V25（演示数据）随 server 启动执行。
-- 回滚：先解绑全部子设备再回滚 server 与 transport；绑定列与节点类型不被旧版读取。
+- 回滚：见下面「回滚到 V0.4-D 之前的版本」；绑定列与节点类型不被旧版读取。
+
+**回滚到 V0.4-D 之前的版本**（顺序与升级相反，先 transport 后 server）：
+
+1. 先解绑全部子设备（网关详情「子设备」标签，或 `POST /api/v1/devices/<网关>/sub-devices/unbind`），并停掉网关的批量上报。
+2. **先回滚 transport**（旧包 `docker compose up -d --build --no-deps conduit-transport conduit-transport-2`）。
+3. 等上行流与下行流排空：上行流按「回滚到 V0.5-A 之前的版本」第 2 步的命令，每条 `conduit:stream:up*` 都要 `pending=0` 且 `lag=0`（`lag=未知` 不算 0）；下行流 `conduit:stream:down` 的消费组 `conduit-transport-down` 同样 `pending=0`、`lag=0`：
+   ```bash
+   docker exec conduit-redis redis-cli XINFO GROUPS conduit:stream:down
+   ```
+4. **再回滚 server**（旧包 `docker compose up -d --build`）。
+5. 之后**要再次升级到 V0.4-D 时，升级前**先在应用主机上删掉在线状态里残留的 `via` 字段（只用 `SCAN`，不得用 `KEYS`，不阻塞 Redis）：
+   ```bash
+   docker exec conduit-redis sh -c "redis-cli --scan --pattern 'conduit:presence:*' --count 1000 \
+     | awk '{print \"HDEL\", \$0, \"via\"}' | redis-cli > /dev/null"
+   ```
+
+为什么是这个顺序：旧 server 不认识绑定，收到经网关的 `up/sub/shadow` 等子设备消息时只按 deviceKey 认身份，不校验网关是否有权代理，所以 server 必须在新 transport 停止拆分、流里拆分出的子设备消息处理完之后才回滚。旧版的在线状态脚本不认识 `via`，不会清除也不会更新它；残留的 `via` 在重新升级后会被当作设备当前的接入来源（例如直连设备的断开被当作「来源不同」而忽略），所以重新升级前要先删掉。
 
 ## 升级到按设备分区（V0.5-A，2026-12-10）
 

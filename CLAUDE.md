@@ -457,7 +457,7 @@
 - Flyway V14：演示产品的可写属性与 6 台设备的期望值（见「设备影子」）；演示属性数因此为 38。
 - Flyway V17：每个演示租户 1 台已退役演示设备（演示设备数因此为 178）与西北新能源的批量轮换示例任务（见「设备开通与凭据」）；V16 只含表结构。
 - Flyway V19：演示租户智能水表与光伏逆变器的固件包 `1.0.0` / `1.1.0` 与西北新能源的批量升级示例任务（见「OTA 固件升级」）；V18 只含表结构。
-- Flyway V25：华东电力运维的网关产品「配电房网关」、2 台网关与 20 台经网关的三相电表（见「网关与子设备」）；演示产品数因此为 9、设备数 180；V24 只含表结构。
+- Flyway V25：华东电力运维的网关产品「配电房网关」、2 台网关与 16 台经网关的三相电表（另 4 台直连）（见「网关与子设备」）；演示产品数因此为 9、设备数 180；V24 只含表结构。
 
 **模拟器**
 
@@ -821,7 +821,7 @@
 - 产品节点类型 `product.node_type`：`DIRECT`（缺省）/ `GATEWAY`，创建时选，有设备后改变 409 `NODE_TYPE_LOCKED`。网关是普通设备：有密钥、照常直连 MQTT、可有自己的物模型属性；任何 `DIRECT` 产品的设备都可作子设备。
 - 绑定 `device.gateway_device_id`（`(tenant_id, gateway_device_id)` 组合外键，删除网关时置空）：被指向的必须是网关产品的设备（400 `NOT_A_GATEWAY`）、网关不能作子设备（400 `GATEWAY_CANNOT_BE_CHILD`，无多级）、一台子设备最多一个网关（已绑别处 409 `ALREADY_BOUND`，须先解绑，不支持直接改绑）、每台网关最多 200 台（400 `TOO_MANY_SUB_DEVICES`）。先锁网关行再计数，条件 UPDATE 兜底并发，一次请求全有或全无。子设备可与网关不在同一站点。
 - 绑定只是授权：不改子设备的 Key、密钥、物模型、站点；子设备保留密钥，绑定期间也可直连，两种来源都接受。绑定 / 解绑在提交后清子设备身份缓存（身份缓存带 `gatewayDeviceId`），旧网关立即失去代理权。
-- 接口 `/api/v1/devices/{gatewayKey}/sub-devices`：`GET` 分页（`device.read`）、`POST {"deviceKeys"}` 绑定、`POST …/unbind` 解绑（`device.manage`，enforce 下网关与子设备都须在范围内，越界 404）；每次请求一行 INFO（网关、台数、操作人）。批量导入增加可选列 `gatewayKey`（网关不存在 / 范围外 / 非网关 / 目标产品是网关 / 超 200 台都是行错误；提交事务内锁网关重新计数，网关被并发删除 409 `GATEWAY_NOT_FOUND`）。设备视图增加 `gatewayKey` / `gatewayName` / `onlineVia`，列表筛选 `access=DIRECT|GATEWAY`。
+- 接口 `/api/v1/devices/{gatewayKey}/sub-devices`：`GET` 分页（`device.read`）、`POST {"deviceKeys"}` 绑定、`POST …/unbind` 解绑（`device.manage`，enforce 下网关与子设备都须在范围内，越界 404）；每次请求一行 INFO（网关、台数、操作人）。批量导入增加可选列 `gatewayKey`（网关不存在 / 范围外 / 非网关 / 目标产品是网关 / 超 200 台都是行错误；提交事务内锁网关重新计数，网关被并发删除 409 `GATEWAY_NOT_FOUND`）。设备视图增加 `gatewayKey` / `gatewayName`（按调用者范围过滤，网关不在范围内时为 null）、`hasGateway`（是否绑定了网关，不按范围过滤，只透露有无）与 `onlineVia`，列表筛选 `access=DIRECT|GATEWAY`。
 
 *上行与拆分*
 - 网关在自己的 topic 下发 `up/sub/login|logout|property|reply|shadow`，EMQX ACL 不变。login / logout `{"devices":["k1",…]}`；批量属性 `{"id","devices":[{"deviceKey","ts","params"},…]}`，条目规则与直连 `up/property` 相同（按子设备产品的解码器）；回执 / 影子为直连报文加 `deviceKey`。1～200 个条目、整条 ≤ 256 KiB。
@@ -830,32 +830,36 @@
 
 *server 校验*（`GatewayBinding`，流水线与规则运行时共用）
 - 带 `gateway` 属性的消息**逐条**校验：子设备存在、`gateway_device_id` 等于该网关、同租户、网关设备 ENABLED、网关租户 ACTIVE；不满足（含未绑定、绑到别的网关、跨租户、网关停用 / 退役、子设备 Key 不存在）进死信 `SUB_DEVICE_NOT_BOUND`，只影响该条。通过后 productKey 取子设备身份，与直连同路处理。子设备停用 / 退役按 `DEVICE_DISABLED`（经网关上线也拦）。
-- 下线消息（网关 logout、级联、解绑）豁免绑定校验，只要求子设备存在且与网关同租户；网关已被删除时子设备仍在租户内即接受。原因：下线只能撤销同一来源的在线，无越权风险。
-- 经网关的上下线也回源查身份，可恢复错误原地退避、不 ack。规则运行时（`RuntimeDecoder`）同样校验，不合格跳过计 `skipped{SUB_DEVICE_NOT_BOUND}`、不写死信。
+- 流水线中下线消息（网关 logout、级联、解绑）豁免绑定校验，只要求子设备存在且与网关同租户；网关已被删除时子设备仍在租户内即接受。原因：在线状态的下线只能撤销同一来源（via）的在线，无越权风险。
+- 经网关的上下线也回源查身份，可恢复错误原地退避、不 ack。
+- 规则运行时（`RuntimeDecoder`，`GatewayBinding.verifyStrict`）同样校验，不合格跳过计 `skipped{SUB_DEVICE_NOT_BOUND}`、不写死信；**经网关的下线不豁免**：规则状态没有 via 守护，只接受通过完整绑定校验的、或属性 `source` 为 `cascade` / `unbind` 的（server 自己写出；transport 构造 RawMessage 时只写固定的 `topic` / `gateway` / `gatewayProductKey`，设备无法设置属性）。否则同租户任一设备发 `up/sub/logout`、或删除网关后用任意子设备 Key 都能伪造下线进入规则。
+- 规则事件 `DeviceEvent` 带 `via`（`direct` / `gateway:{gwDk}`，与在线状态同一取值）。**V0.5-B 合入时（合并任务）**：离线类处理器须记下设备当前的 via，忽略 via 不同的下线（直连断开不代表经网关承载的设备离线，反之亦然），否则级联与旁路来源的下线会误判离线。
 
 *在线来源与级联*
 - 在线状态 hash 增加 `via`（`direct` / `gateway:{gwDk}`），规则见「在线状态」。网关 login / logout 的时间取 transport 接收时间，IP 为空。
 - 网关掉线级联（`GatewayPresenceCascade`）：Redis set `conduit:gateway:keys`（`GatewayKeyRegistry`）记「代理过子设备的网关」，流水线在处理经校验的子设备 login / 属性的同一批内 SADD，删除网关时移除；直连断开每批一次 `SMISMEMBER`，**普通设备的断开从不碰 PostgreSQL**。是网关才经 `callAsSystem("gateway-cascade")` 一次跨租户查子设备（`tenant.system.GatewayChildrenMapper`），为每台写一条下线到其所属的流（属性 `gateway`、`source=cascade`，时间 = 网关断开事件时间），不预先按在线状态过滤；级联不要求断开生效（重新 login 的子设备 since 更晚、拒绝它）。
 - 级联在本批属性写库并确认之后执行、不原地退避：查询或写出暂时失败的网关断开不确认、不进死信，由认领重投（重复下线是空操作），超过 5 次投递进 `MAX_DELIVERY_EXCEEDED`、级联丢失。网关 Key 集合在 Redis，与在线状态同一故障域，原地退避。
 - 解绑 / 删除网关：提交后由 `SubDeviceUnboundEvent`（每次请求一条）一次 publish 写出全部子设备来源为旧网关的下线（`source=unbind`，时间取 server 当前时间），**尽力而为**：失败只记 WARN。网关重连不自动恢复子设备在线，等网关 login 或下一批数据复活。
+- 停用 / 退役网关（终审 I2）：提交后同样发布 `SubDeviceUnboundEvent`（`gatewayDeleted = false`），为全部子设备写来源为该网关的 `source=unbind` 下线，**绑定保留**；之后经它的上报被绑定校验拒绝，经网关在线的子设备随之离线，直连在线的不受影响。
 
 *下行路由*（`DownlinkRouter`）
-- 指令（A1）与影子 RESEND / RECONNECT（A2）按在线状态选路：经网关在线时**复核**网关身份与子设备同租户、子设备仍绑定该网关（身份缓存未命中经 `callAsSystem("downlink-route")` 回源），通过才写下行条目字段 `fullTopic` = 网关的 `down/sub/service|shadow`、报文末尾按文本追加 `deviceKey`（不重新序列化，数值原文不变）；复核不过或直连在线走原 topic（无会话即 `NO_SUBSCRIBER`）。路由在下发时刻确定，排队或认领重发期间切换接入方式按现有语义得到 `NO_SUBSCRIBER` / 结果未知。
+- 指令（A1）与影子 RESEND / RECONNECT（A2）按在线状态选路：经网关在线时**复核**网关身份与子设备同租户、子设备仍绑定该网关、网关设备 ENABLED 且其租户 ACTIVE（身份缓存未命中经 `callAsSystem("downlink-route")` 回源），通过才写下行条目字段 `fullTopic` = 网关的 `down/sub/service|shadow`、报文末尾按文本追加 `deviceKey`（不重新序列化，数值原文不变）；复核不过或直连在线走原 topic（无会话即 `NO_SUBSCRIBER`）。路由在下发时刻确定，排队或认领重发期间切换接入方式按现有语义得到 `NO_SUBSCRIBER` / 结果未知。
 - 流字段叫 `fullTopic`，不复用存后缀的 `topic`：旧 transport 不认识它，会发到子设备直连 topic、得到无害的 `NO_SUBSCRIBER`；直连条目字段集逐字节不变。transport 照它发布，发送报告仍按子设备 + 指令 id 回写。
 - 影子 `get`（FORCE）按 get 的来源回复（经网关的 get 经该网关，来源取已校验的绑定）。发送报告语义不变：网关未订阅即 `NO_SUBSCRIBER`。
 - 凭据轮换与 OTA：子设备当前经网关在线时 409 `SUB_DEVICE_VIA_GATEWAY`（离线检查之后判断），直连在线照常；批量 `ROTATE_SECRET` / `UPGRADE_FIRMWARE` 对这类设备 SKIPPED(`SUB_DEVICE_VIA_GATEWAY`)，不耗令牌（`BatchJobType.supportsGatewayRoute()` 穷举 switch），调用时才返回该 409 的同样记 SKIPPED。
 
 *界面*
-- 产品表单「节点类型」（有设备后只读）、产品列表与详情显示类型；网关设备详情「子设备」标签（`?tab=subdevices`，非网关产品回退）：列表、「绑定子设备」（列出未绑定任何网关的设备，按产品筛选、多选）、「解绑」；子设备信息卡「经网关 X 接入」（链接网关）或「直连」，在线状态旁标「经网关」；设备列表「接入方式」列与筛选；导入模板加 `gatewayKey`；死信原因与 409 文案中文化。只读身份隐藏写操作。
+- 产品表单「节点类型」（有设备后只读）、产品列表与详情显示类型；网关设备详情「子设备」标签（`?tab=subdevices`，非网关产品回退）：列表、「绑定子设备」（列出未绑定任何网关的设备，按产品筛选、多选）、「解绑」；子设备信息卡「经网关 X 接入」（链接网关）、「经网关（无权查看）」（`hasGateway` 为 true 而网关不在调用者范围内）或「直连」，在线状态旁标「经网关」；设备列表「接入方式」列与筛选（同样区分无权查看）；导入模板加 `gatewayKey`；死信原因与 409 文案中文化。只读身份隐藏写操作。
 
 *部署*
 - Flyway V24 只含表结构（`product.node_type`、`device.gateway_device_id` + 组合外键与部分索引），V25 为演示数据。**版本跳过 V22 / V23（V0.5-B 已占用），合入 main 须先 V0.5-B 后 V0.4-D**，否则 Flyway 拒绝补跑低版本迁移。
-- 升级先 server（认识新死信原因、`fullTopic` 可选）后 transport（开始识别 `up/sub/*` 与 `fullTopic`）；旧 transport 收到 `up/sub/*` 解析失败丢弃。回滚：解绑全部子设备后可回滚，绑定列不被旧版读取。
+- 升级先 server（认识新死信原因、`fullTopic` 可选）后 transport（开始识别 `up/sub/*` 与 `fullTopic`）；旧 transport 收到 `up/sub/*` 解析失败丢弃。
+- 回滚（步骤见两个部署包 `UPGRADING.md`）：先解绑全部子设备 → **先回滚 transport** → 等上行与下行流排空（`pending` / `lag` 为 0）→ 再回滚 server；再次升级前用 `SCAN` + `HDEL` 删掉 `conduit:presence:*` 里的 `via` 字段（不得用 `KEYS`）。原因：旧 server 收到 `up/sub/shadow` 等经网关消息只按 deviceKey 认身份（不校验绑定）；旧版在线状态脚本不认识 `via`，会留下过时的 via，重新升级后被当作当前来源。
 - 网关不需要新的 EMQX 配置；鉴权照常按设备（见「MQTT 鉴权」）。
 
 *演示*
-- V25（只在华东电力运维、存在即跳过、不覆盖人工绑定）：网关产品「配电房网关」与 `demo-gw-01` / `demo-gw-02`，「三相电表（华东）」按 Key 排序前 10 台绑 gw-01、后 10 台绑 gw-02（只绑未绑定的，不顺延）；演示产品数因此为 9、设备数 180。
-- 模拟器（`SIM_GATEWAYS_ENABLED`，缺省 true）：网关连上即 login，每 60 秒把名下电表合成一批（带批次 id，`down/sub/ack` 才删、超时原样重发），处理经网关的指令与影子；被绑定的电表不再直连、不重置密钥；`demo-gw-02` 每 10 分钟离线 2 分钟演示级联。网关自身不处理轮换与 OTA 协议（演示限制，见 `deploy/demo/README.md`）。
+- V25（只在华东电力运维、存在即跳过、不覆盖人工绑定）：网关产品「配电房网关」与 `demo-gw-01` / `demo-gw-02`，「三相电表（华东）」按 Key 排序第 1～8 台绑 gw-01、第 9～16 台绑 gw-02、最后 4 台保持直连作对照（只绑未绑定的，不顺延）；演示产品数因此为 9、设备数 180。
+- 模拟器（`SIM_GATEWAYS_ENABLED`，缺省 true）：网关连上即 login，每 60 秒把名下电表合成一批（带批次 id，`down/sub/ack` 才删、超时原样重发），处理经网关的指令与影子；被绑定的电表不再直连、不重置密钥；某台网关按重试策略仍连不上时记 WARN 跳过、不拖垮模拟器；`demo-gw-02` 每 10 分钟离线 2 分钟演示级联。网关自身不处理轮换与 OTA 协议（演示限制，见 `deploy/demo/README.md`）。
 - 预期现象见 `deploy/demo/README.md`「网关与子设备演示」。
 
 *已知限制*
@@ -864,7 +868,8 @@
 - 解绑 / 删除网关写下线失败只记 WARN，子设备可能停留在「经旧网关在线」；网关断开事件重投超过最大投递次数时级联丢失。
 - 网关第一次出现时子设备在线写入与网关 Key 登记之间有毫秒级窗口，窗口内同一网关在别的 worker 上断开不级联；先解绑全部子设备再删除的网关，其 Key 残留在集合里（被普通设备复用时每次断开多一次查询，结果正确）。
 - 网关断开时即使已没有子设备也会查一次库、记一行 INFO；断连风暴时 INFO 与查询随网关断开数增长，未压测。
-- 规则运行时会读到发给全部子设备的级联下线（含直连在线、不经该网关的），自检计数计入上下线次数；V0.5-B 的离线类规则须按来源判断。
+- 规则运行时会读到发给全部子设备的级联 / 解绑下线（含直连在线、不经该网关的），自检计数计入上下线次数；V0.5-B 的离线类规则须按事件 `via` 判断（见「server 校验」）。
+- login / logout 取平台接收时间：多个 transport 实例时，同一子设备在约 1 秒内反复 login / logout 的先后不保证（接入文档第 10 节已提示）。
 - 影子 RESEND / RECONNECT 经网关路由取身份缓存的绑定，清缓存失败时最长 5 分钟过时；每次重发多一次在线状态读。
 - e2e 只有一个网关场景（1 台网关 × 20 台子设备）；网关模拟器未对真实 EMQX 单独集成测试（由 e2e 与演示部署覆盖）；直连回归压测、演示部署核对、全量 e2e 待执行（见测试报告）。
 
@@ -1107,6 +1112,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-04 V0.4-C 终审修复：部署包的下载地址不再兜底（未设置即 503 `OTA_NOT_CONFIGURED`），批量升级在创建 / 预览时就 503；`inform` 只改写设备最新一次升级的 TIMED_OUT；下载另要求租户 ACTIVE，写出中途的任何意外错误中断连接；因 `PACKAGE_DELETED` 暂停的任务「继续」409 `PACKAGE_DELETED`；明确下行流条目含明文令牌（spec 第 14 节、测试报告「终审修复」一节）。
 - 2026-12-10 V0.5-A：按设备分区与规则运行时。上行总线按设备 → 1024 个固定槽（murmur3）→ S 条带 epoch 的流（起步 16，布局存 Redis，只能翻倍），transport 每 2 秒刷新布局并登记切换，server 判封口（全部存活 transport 已切换 + 30 秒）、先清 prev 再删旧流（入库确认完毕后保留 24 小时）；入库读全部流、语义不变；server 内规则运行时用 PostgreSQL 流租约（栅栏号、数据库时钟）独占各流，非阻塞 XREAD，按槽状态每 5 秒带栅栏存档、换主重放、副作用以唯一键去重，S 翻倍时逐槽交接；积压按时间度量，有运行时成员时积压 > 10 % 拒绝扩容；平台接口与「系统管理 → 规则运行时」页；Flyway V21；e2e 增至 2 个 server、16 个场景；升级先 server 后 transport。终审修复：transport 先读到布局（读到或确认没有）才抢身份，从未读成功时发布失败、不写旧单流，旧单流封口后不得再启动旧版 transport；切换未清除期间每轮原子续报 switched 集合；处理线程等待改用 Condition 不钉住载体线程；`stream-key` 不支持自定义；重放等布局就绪才认领；扩容另要求存档 60 秒内更新（`2026-12-10-conduit-v0.5a-device-partitioning-design.md` 第 13 节、`docs/test-reports/2026-12-10-v0.5a-device-partitioning.md`「最终审查修复」）。
 - 2026-12-14 V0.4-D：网关与子设备。产品节点类型 DIRECT / GATEWAY，管理员绑定子设备（每网关 ≤ 200 台、无多级、不自动注册，绑定即授权、子设备无需密钥）；网关在自己的 `up/sub/*` 批量上报，transport 只拆外层、按子设备写入各自的流、整组写成功才 PUBACK，坏报文 `INVALID_GATEWAY_BATCH`；server 与规则运行时逐条校验绑定（`SUB_DEVICE_NOT_BOUND`，下线豁免）；在线状态加来源 `via`、下线只撤销同来源的在线；网关掉线经 Redis 网关 Key 集合筛选后跨租户查子设备级联下线（`gateway-cascade`），失败等认领重投；解绑写下线尽力而为；指令与影子经网关时复核租户与绑定后在下行条目写 `fullTopic`（`downlink-route`）；子设备经网关在线时轮换与 OTA 409 `SUB_DEVICE_VIA_GATEWAY`、批量 SKIPPED；Flyway V24 / V25（跳过 V0.5-B 的 V22 / V23，须先合 V0.5-B）；升级先 server 后 transport；全量 e2e、演示核对与直连回归压测待执行（`2026-12-14-conduit-v0.4d-gateway-subdevices-design.md`、`docs/test-reports/2026-12-14-v0.4d-gateway-subdevices.md`）。
+- 2026-12-14 V0.4-D 终审修复：规则运行时对经网关的下线不再豁免绑定校验（只接受通过绑定校验或 `source=cascade|unbind` 的 server 写出下线），`DeviceEvent` 带 `via`，V0.5-B 合入时离线处理器须按 via 过滤下线；停用 / 退役网关时为子设备写 unbind 下线（绑定保留），下行路由在网关停用或租户停用时退回直连；设备视图加 `hasGateway`（不按范围过滤）区分「直连」与「经网关（无权查看）」；V25 改为两台网关各绑 8 台、留 4 台直连；回滚改为先 transport、排空、后 server，重升级前 SCAN + HDEL 清在线状态的 `via`；模拟器单台网关连不上只 WARN 跳过（spec 第 14 节、`docs/test-reports/2026-12-14-v0.4d-gateway-subdevices.md`「终审修复」）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

@@ -8,6 +8,7 @@ import dev.conduit.common.message.RawMessageCodec;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.pipeline.DeadReason;
 import dev.conduit.server.pipeline.DecodeException;
+import dev.conduit.server.pipeline.GatewayBinding;
 import dev.conduit.server.pipeline.IngestSource;
 import dev.conduit.server.pipeline.TelemetryIngestor;
 import org.slf4j.Logger;
@@ -34,6 +35,9 @@ import java.util.Set;
  * {@code disconnected_at}，其余与缺省时取平台接收时间；测点为空。所有类型都先校验身份（存在、租户启用、设备启用），
  * 因为事件需要可信的 tenantId。
  *
+ * <p>经网关的子设备消息（V0.4-D spec 6.3）先做与入库相同的绑定校验（{@link GatewayBinding}，下线豁免），不合格跳过并计
+ * {@code skipped{SUB_DEVICE_NOT_BOUND}}，否则越权数据会进入规则状态与告警；通过后 productKey 取子设备身份，与直连同路处理。
+ *
  * <p>身份查询的基础设施错误（Redis、数据库不可用）原样抛出，由调用方按可重试错误处理。
  */
 @Component
@@ -51,7 +55,9 @@ public class RuntimeDecoder {
         /** 设备已停用或退役。 */
         DEVICE_DISABLED,
         /** 信封损坏、产品不一致、解码失败或全部测点被拒。 */
-        DECODE_FAILED
+        DECODE_FAILED,
+        /** 经网关上报的子设备消息未通过绑定校验（V0.4-D，规则同入库，见 {@link GatewayBinding}）。 */
+        SUB_DEVICE_NOT_BOUND
     }
 
     /**
@@ -92,7 +98,7 @@ public class RuntimeDecoder {
             }
             messages.add(m);
             if (m != null) {
-                keys.add(m.deviceKey());
+                GatewayBinding.collectKeys(m, keys);
             }
         }
         Map<String, DeviceIdentity> identities = keys.isEmpty() ? Map.of() : ingestor.findIdentities(keys);
@@ -102,13 +108,20 @@ public class RuntimeDecoder {
             RawMessage m = messages.get(i);
             DecodedOrSkip result = m == null
                     ? skip(id, null, SkipReason.DECODE_FAILED)
-                    : decodeOne(id, m, identities.get(m.deviceKey()));
+                    : decodeOne(id, m, identities);
             out.add(result);
         }
         return out;
     }
 
-    private DecodedOrSkip decodeOne(String id, RawMessage m, DeviceIdentity identity) {
+    private DecodedOrSkip decodeOne(String id, RawMessage raw, Map<String, DeviceIdentity> identities) {
+        RawMessage m;
+        try {
+            m = GatewayBinding.verify(raw, identities);
+        } catch (DecodeException e) {
+            return skip(id, raw.deviceKey(), SkipReason.SUB_DEVICE_NOT_BOUND);
+        }
+        DeviceIdentity identity = identities.get(m.deviceKey());
         if (identity == null) {
             return skip(id, m.deviceKey(), SkipReason.UNKNOWN_DEVICE);
         }

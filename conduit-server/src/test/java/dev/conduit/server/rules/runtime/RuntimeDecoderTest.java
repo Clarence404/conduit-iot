@@ -157,4 +157,56 @@ class RuntimeDecoderTest {
         assertThat(out.get(2).event().type()).isEqualTo(MessageType.COMMAND_REPLY);
         assertThat(out.get(2).event().ts()).isEqualTo(1760400000123L);
     }
+
+    // ---- V0.4-D 经网关的子设备消息 ----
+
+    private static MapRecord<String, String, String> viaGateway(String id, String child, MessageType type) {
+        RawMessage m = new RawMessage(null, child, type, "{}".getBytes(StandardCharsets.UTF_8), 1760400000123L,
+                Map.of("gateway", "gw", "gatewayProductKey", "gw-pk", "topic", "t"));
+        return StreamRecords.newRecord().in("conduit:stream:up:e1:0").withId(RecordId.of(id))
+                .ofMap(RawMessageCodec.toFields(m));
+    }
+
+    private void gatewaySetup() {
+        known.put("gw", new DeviceIdentity(900L, "gw", 7L, "ENABLED", "v", "s", "gw-pk", "ACTIVE", null, null, null,
+                null));
+        known.put("m1", new DeviceIdentity(1L, "m1", 7L, "ENABLED", "v", "s", "pk", "ACTIVE", null, null, null, 900L));
+        known.put("m2", new DeviceIdentity(2L, "m2", 7L, "ENABLED", "v", "s", "pk", "ACTIVE", null, null, null, null));
+    }
+
+    @Test
+    void boundChildIsDecodedWithProductKeyFromIdentity() {
+        gatewaySetup();
+        List<RuntimeDecoder.DecodedOrSkip> out = runtimeDecoder.decode(List.of(
+                viaGateway("1-0", "m1", MessageType.PROPERTY),
+                viaGateway("2-0", "m1", MessageType.PRESENCE_CONNECTED)));
+        assertThat(out).allMatch(d -> d.skip() == null);
+        assertThat(out.get(0).event().deviceKey()).isEqualTo("m1");
+        assertThat(out.get(0).event().productKey()).isEqualTo("pk");
+        assertThat(out.get(0).event().properties()).containsEntry("Ua", 220.5);
+        // 网关上下线没有 payload 时间，取平台接收时间
+        assertThat(out.get(1).event().ts()).isEqualTo(1760400000123L);
+    }
+
+    @Test
+    void unboundChildIsSkippedAndCounted() {
+        gatewaySetup();
+        List<RuntimeDecoder.DecodedOrSkip> out = runtimeDecoder.decode(List.of(
+                viaGateway("1-0", "m2", MessageType.PROPERTY),
+                viaGateway("2-0", "ghost", MessageType.PRESENCE_CONNECTED),
+                viaGateway("3-0", "m1", MessageType.PROPERTY)));
+        assertThat(out).extracting(RuntimeDecoder.DecodedOrSkip::skip).containsExactly(
+                RuntimeDecoder.SkipReason.SUB_DEVICE_NOT_BOUND, RuntimeDecoder.SkipReason.SUB_DEVICE_NOT_BOUND, null);
+        assertThat(skipped("SUB_DEVICE_NOT_BOUND")).isEqualTo(2.0);
+    }
+
+    @Test
+    void gatewayLogoutAfterUnbindPassesThrough() {
+        gatewaySetup();
+        List<RuntimeDecoder.DecodedOrSkip> out = runtimeDecoder.decode(List.of(
+                viaGateway("1-0", "m2", MessageType.PRESENCE_DISCONNECTED)));
+        assertThat(out.get(0).skip()).isNull();
+        assertThat(out.get(0).event().type()).isEqualTo(MessageType.PRESENCE_DISCONNECTED);
+        assertThat(out.get(0).event().deviceKey()).isEqualTo("m2");
+    }
 }

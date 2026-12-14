@@ -12,7 +12,10 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 
-/** 处理 EMQX $SYS 上下线事件：以事件自带时间为准更新在线状态。 */
+/**
+ * 处理上下线事件并更新在线状态：EMQX $SYS 事件以事件自带时间为准、来源 direct；
+ * 经网关的子设备上下线（V0.4-D）以平台接收时间为准、来源 gateway:{gwDk}。
+ */
 @Component
 public class PresenceHandler {
 
@@ -50,5 +53,21 @@ public class PresenceHandler {
         log.trace("Presence event parsed: deviceKey={} online={} eventTime={} clientIp={}", message.deviceKey(),
                 online, eventTime, clientIp);
         store.apply(message.deviceKey(), online, eventTime, clientIp, PresenceStore.VIA_DIRECT);
+    }
+
+    /**
+     * 经网关的子设备上下线（V0.4-D spec 7，网关 {@code up/sub/login|logout} 拆出，或级联 / 解绑写出的下线）：
+     * 没有 payload，事件时间取平台接收时间，来源 {@code gateway:{gwDk}}，不带 IP（上线时保留原 IP）。
+     * 调用方须先完成绑定校验（下线豁免，见 {@link dev.conduit.server.pipeline.GatewayBinding}）；
+     * 下线只在当前来源等于该网关时生效，由 {@link PresenceStore} 判断。
+     *
+     * @param message    子设备的 PRESENCE_CONNECTED / PRESENCE_DISCONNECTED 消息
+     * @param gatewayKey 网关的 deviceKey
+     */
+    public void handleGateway(RawMessage message, String gatewayKey) {
+        boolean online = message.type() == MessageType.PRESENCE_CONNECTED;
+        log.trace("Gateway presence: deviceKey={} online={} eventTime={} gateway={}", message.deviceKey(), online,
+                message.receivedAt(), gatewayKey);
+        store.apply(message.deviceKey(), online, message.receivedAt(), "", PresenceStore.viaGateway(gatewayKey));
     }
 }

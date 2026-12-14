@@ -66,6 +66,9 @@ import java.util.stream.Collectors;
  * {@code inform} 先收集，循环结束后一次交给 {@link OtaInformHandler#applyAll}（集中重连时每台都会发，每租户每批固定两条语句），
  * 成功才 ACK 这些投递，可恢复错误全部不 ACK、等认领重投；不合法进死信 INVALID_OTA。
  * 未处理的消息类型进死信 UNSUPPORTED_TYPE。
+ * 经网关拆出的子设备消息（带 {@code gateway} 属性，V0.4-D）：子设备与网关的身份随本批一起批量预取，属性、上下线、回执与影子
+ * 每条经 {@link GatewayBinding} 校验绑定（下线豁免），不合格进死信 SUB_DEVICE_NOT_BOUND，只影响该条；通过后 productKey
+ * 取子设备身份，与直连同路处理，在线状态的来源记为 {@code gateway:{gwDk}}。直连消息的行为不变。
  * 重复投递由 InfluxDB 同 ts 覆盖与最新值按 ts 比较吸收；指令状态改写只在允许的源状态下生效，同样幂等。
  */
 @Component
@@ -81,8 +84,12 @@ public class PipelineProcessor {
      */
     static final List<String> STAGES = List.of("total", "identity", "decode", "influx", "latest", "ack");
 
-    /** 已通过解码与校验、等待批量写库的属性消息：原投递与处理结果。 */
-    private record PendingProperty(Delivery delivery, Prepared prepared) {
+    /**
+     * 已通过解码与校验、等待批量写库的属性消息：原投递、处理结果与数据来源。
+     *
+     * @param via 在线状态的来源：直连为 {@link PresenceStore#VIA_DIRECT}，经网关为 {@code gateway:{gwDk}}
+     */
+    private record PendingProperty(Delivery delivery, Prepared prepared, String via) {
     }
 
     /** 等本批属性写库并 ACK 之后再处理的指令、影子、凭据确认与 OTA 消息（COMMAND_REPLY / COMMAND_DISPATCH / SHADOW / CREDENTIAL_ACK / OTA）。 */
@@ -217,7 +224,7 @@ public class PipelineProcessor {
      * EVENT 暂不支持、未处理的类型，进 UNSUPPORTED_TYPE；影子报文不合法进 INVALID_SHADOW；凭据确认不合法进 INVALID_CREDENTIAL_ACK、
      * 找不到轮换进 UNKNOWN_ROTATION；OTA 上报不合法进 INVALID_OTA、进度找不到升级进 UNKNOWN_UPGRADE；
      * 回执不合法进 INVALID_REPLY，发送报告字段不合法进 MALFORMED_ENVELOPE，
-     * 找不到对应指令进 UNKNOWN_COMMAND；DecodeException 按其原因进死信；其他运行时异常只让该条进 PROCESSING_ERROR，
+     * 找不到对应指令进 UNKNOWN_COMMAND；经网关的子设备消息绑定不合格进 SUB_DEVICE_NOT_BOUND；DecodeException 按其原因进死信；其他运行时异常只让该条进 PROCESSING_ERROR，
      * 不影响同批其他消息。
      *
      * @throws ProcessingAbortedException 线程在退避重试中被中断；已读取但未处理的投递保持未 ACK，之后重新认领
@@ -249,12 +256,12 @@ public class PipelineProcessor {
             try {
                 switch (message.type()) {
                     case PROPERTY -> properties.add(new PendingProperty(delivery,
-                            backoff.run("lookup", () -> prepareProperty(delivery, message, known))));
+                            backoff.run("lookup", () -> prepareProperty(delivery, message, known)), via(message)));
                     case PRESENCE_CONNECTED, PRESENCE_DISCONNECTED -> {
                         log.debug("Presence message {}: deviceKey={} type={}", delivery.id(), message.deviceKey(),
                                 message.type());
                         backoff.run("presence", () -> {
-                            presenceHandler.handle(message);
+                            handlePresence(message, known);
                             return null;
                         });
                         immediateAcks.add(delivery);
@@ -386,15 +393,19 @@ public class PipelineProcessor {
             Delivery delivery = item.delivery();
             RawMessage message = item.message();
             try {
-                if (lookupFailure != null && !identities.containsKey(message.deviceKey())) {
+                if (lookupFailure != null && !GatewayBinding.hasIdentities(message, identities)) {
                     // 身份查询暂时失败：先做解析，格式错误照旧进死信；格式正确的留给重投
                     validateCommand(message);
                     deferred++;
                     continue;
                 }
-                if (lookupEach && !identities.containsKey(message.deviceKey())) {
-                    identities.putAll(ingestor.findIdentities(List.of(message.deviceKey())));
+                if (lookupEach && !GatewayBinding.hasIdentities(message, identities)) {
+                    Set<String> keys = new LinkedHashSet<>();
+                    GatewayBinding.collectKeys(message, keys);
+                    identities.putAll(ingestor.findIdentities(keys));
                 }
+                // 经网关的回执 / 影子逐条校验绑定（不合格抛 SUB_DEVICE_NOT_BOUND），之后按子设备身份与直连同路处理
+                message = GatewayBinding.verify(message, identities);
                 String type;
                 if (message.type() == MessageType.SHADOW) {
                     if (handleShadow(message, identities)) {
@@ -468,19 +479,23 @@ public class PipelineProcessor {
     }
 
     /**
-     * 指令消息设备的可信身份：属性预取里已有的直接用，其余一次批量查询（不退避；可恢复错误抛给调用方，使这些消息留待重投）。
+     * 指令消息设备（经网关的另含网关）的可信身份：属性预取里已有的直接用，其余一次批量查询
+     * （不退避；可恢复错误抛给调用方，使这些消息留待重投）。
      */
     private Map<String, DeviceIdentity> commandIdentities(List<PendingCommand> pending,
                                                           Map<String, DeviceIdentity> known) {
         Map<String, DeviceIdentity> result = new java.util.HashMap<>();
         Set<String> missing = new LinkedHashSet<>();
         for (PendingCommand item : pending) {
-            String deviceKey = item.message().deviceKey();
-            DeviceIdentity identity = known == null ? null : known.get(deviceKey);
-            if (identity != null) {
-                result.put(deviceKey, identity);
-            } else {
-                missing.add(deviceKey);
+            Set<String> keys = new LinkedHashSet<>();
+            GatewayBinding.collectKeys(item.message(), keys);
+            for (String key : keys) {
+                DeviceIdentity identity = known == null ? null : known.get(key);
+                if (identity != null) {
+                    result.put(key, identity);
+                } else {
+                    missing.add(key);
+                }
             }
         }
         if (!missing.isEmpty()) {
@@ -618,6 +633,7 @@ public class PipelineProcessor {
     /**
      * 先扫一遍本批，把 PROPERTY 消息的 deviceKey 去重后一次批量查出（一次 MGET，未命中的才回源数据库），
      * 把每条消息一次 Redis GET 降为每批一次往返。超限、信封损坏等稍后会被死信的投递不参与。
+     * 经网关的消息（V0.4-D）另加网关 Key，经网关的上下线也在这里查（绑定校验需要子设备与网关的身份）。
      * 指令消息的设备不在这里查：这里原地退避，只发指令消息的设备若缓存未命中、恰逢 PostgreSQL 故障，会拖住遥测入库；
      * 它们在属性写完后由 {@link #processCommands} 另查（不退避）。
      * 可恢复错误原地退避重试；不可恢复的错误（如某设备的数据库查询永久失败）不能拖垮整批，
@@ -632,7 +648,10 @@ public class PipelineProcessor {
             try {
                 RawMessage message = delivery.message();
                 if (message.type() == MessageType.PROPERTY) {
-                    deviceKeys.add(message.deviceKey());
+                    GatewayBinding.collectKeys(message, deviceKeys);
+                } else if (isPresence(message) && GatewayBinding.gatewayKey(message) != null) {
+                    // 经网关的上下线要校验绑定，与属性一起预取（可恢复错误同样原地退避）；直连上下线不查身份
+                    GatewayBinding.collectKeys(message, deviceKeys);
                 }
             } catch (IllegalArgumentException e) {
                 // 信封损坏，主循环会进 MALFORMED_ENVELOPE
@@ -656,6 +675,12 @@ public class PipelineProcessor {
      * known 为 null（批量查询失败）时退回逐条查询。
      */
     private Prepared prepareProperty(Delivery delivery, RawMessage message, Map<String, DeviceIdentity> known) {
+        if (GatewayBinding.gatewayKey(message) != null) {
+            // 经网关：先校验绑定（不合格 SUB_DEVICE_NOT_BOUND），productKey 换成子设备身份的值，再按直连规则解码
+            Map<String, DeviceIdentity> ids = known != null ? known : lookupOne(message);
+            RawMessage verified = GatewayBinding.verify(message, ids);
+            return ingestor.prepare(delivery.id(), verified, IngestSource.LIVE, ids.get(verified.deviceKey()));
+        }
         if (known == null) {
             return ingestor.prepare(delivery.id(), message, IngestSource.LIVE);
         }
@@ -664,6 +689,43 @@ public class PipelineProcessor {
             throw new DecodeException(DeadReason.UNKNOWN_DEVICE, message.deviceKey());
         }
         return ingestor.prepare(delivery.id(), message, IngestSource.LIVE, identity);
+    }
+
+    /** 批量预取失败（known 为 null）时逐条查一条消息需要的身份（设备，经网关的另加网关）。 */
+    private Map<String, DeviceIdentity> lookupOne(RawMessage message) {
+        Set<String> keys = new LinkedHashSet<>();
+        GatewayBinding.collectKeys(message, keys);
+        return ingestor.findIdentities(keys);
+    }
+
+    /**
+     * 处理一条上下线消息。直连（EMQX 事件）交给 {@link PresenceHandler#handle}，不查身份，行为与 V0.4-D 之前相同。
+     * 经网关（V0.4-D spec 6.3 / 7）：先校验绑定（下线只要求同租户，见 {@link GatewayBinding}），上线时子设备停用 / 退役进
+     * DEVICE_DISABLED（停用的设备不应显示在线；下线不拦），再以来源 {@code gateway:{gwDk}}、平台接收时间写在线状态。
+     * 身份取批量预取结果，预取失败时逐条查；查询的可恢复错误由调用方的退避原地重试，该条不 ACK、不进死信。
+     */
+    private void handlePresence(RawMessage message, Map<String, DeviceIdentity> known) {
+        String gatewayKey = GatewayBinding.gatewayKey(message);
+        if (gatewayKey == null) {
+            presenceHandler.handle(message);
+            return;
+        }
+        Map<String, DeviceIdentity> ids = known != null ? known : lookupOne(message);
+        RawMessage verified = GatewayBinding.verify(message, ids);
+        if (verified.type() == MessageType.PRESENCE_CONNECTED && !ids.get(verified.deviceKey()).enabled()) {
+            throw new DecodeException(DeadReason.DEVICE_DISABLED, verified.deviceKey());
+        }
+        presenceHandler.handleGateway(verified, gatewayKey);
+    }
+
+    private static boolean isPresence(RawMessage message) {
+        return message.type() == MessageType.PRESENCE_CONNECTED || message.type() == MessageType.PRESENCE_DISCONNECTED;
+    }
+
+    /** 属性数据的在线来源：带 gateway 属性为 {@code gateway:{gwDk}}，否则 direct。 */
+    private static String via(RawMessage message) {
+        String gatewayKey = GatewayBinding.gatewayKey(message);
+        return gatewayKey == null ? PresenceStore.VIA_DIRECT : PresenceStore.viaGateway(gatewayKey);
     }
 
     /**
@@ -718,8 +780,9 @@ public class PipelineProcessor {
                 acks.add(item.delivery());
                 long receivedAt = item.delivery().message().receivedAt();
                 recordIngestLatency(receivedAt);
-                reportedAt.merge(p.deviceKey(), new PresenceStore.DataSeen(receivedAt, PresenceStore.VIA_DIRECT),
-                        (a, b) -> a.ts() >= b.ts() ? a : b);
+                // 同一设备本批出现多次：取 receivedAt 最大的一条的来源；相同时取批内靠后的（同一设备可能经直连与网关两种来源）
+                reportedAt.merge(p.deviceKey(), new PresenceStore.DataSeen(receivedAt, item.via()),
+                        (earlier, later) -> later.ts() >= earlier.ts() ? later : earlier);
             } catch (ProcessingAbortedException e) {
                 throw e;
             } catch (RuntimeException e) {

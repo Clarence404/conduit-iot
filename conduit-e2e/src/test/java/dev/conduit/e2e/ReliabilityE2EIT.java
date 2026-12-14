@@ -649,6 +649,12 @@ class ReliabilityE2EIT {
                 log.info("Scenario 17: killing transport 0 after {} acknowledged batches", beforeTransportKill);
                 env.killTransport(0);
                 env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
+                // 强杀 transport、身份重新分完之后仍有批次得到回执：负载跨过了这次故障
+                await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofMillis(200))
+                        .untilAsserted(() -> assertThat(acknowledged.get())
+                                .as("batches acknowledged after the transport kill (before: %d)", beforeTransportKill)
+                                .isGreaterThan(beforeTransportKill));
+                log.info("Scenario 17: {} batches acknowledged after the transport kill", acknowledged.get());
 
                 int victim = serverHoldingMostStreamsOf(childKeys);
                 int beforeServerKill = acknowledged.get();
@@ -656,6 +662,12 @@ class ReliabilityE2EIT {
                         .isPositive().isLessThan(GATEWAY_BATCHES);
                 log.info("Scenario 17: killing server-{} after {} acknowledged batches", victim, beforeServerKill);
                 env.killServer(victim);
+                // server 停着期间仍有批次得到回执（回执由 transport 写总线后发出，不经 server）：负载跨过了这次故障
+                await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(200))
+                        .untilAsserted(() -> assertThat(acknowledged.get())
+                                .as("batches acknowledged after the server kill (before: %d)", beforeServerKill)
+                                .isGreaterThan(beforeServerKill));
+                log.info("Scenario 17: {} batches acknowledged while server-{} was down", acknowledged.get(), victim);
                 Thread.sleep(3_000);
                 env.startServer();
                 assertThat(sending.isDone()).as("the gateway must still be sending when both faults have been handled "
@@ -666,11 +678,6 @@ class ReliabilityE2EIT {
                         TimeUnit.MILLISECONDS);
                 log.info("Scenario 17: all {} batches acknowledged; gateway retransmissions = {}, logins = {}",
                         GATEWAY_BATCHES, g.retransmissions(), g.logins());
-                // 负载跨过了两次故障：每次强杀之后确认的批数都多于强杀之前（重发次数可能合法地为 0，不作断言）
-                assertThat(GATEWAY_BATCHES - beforeTransportKill).as("batches acknowledged after the transport kill "
-                        + "(before: %d)", beforeTransportKill).isGreaterThan(beforeTransportKill);
-                assertThat(GATEWAY_BATCHES - beforeServerKill).as("batches acknowledged after the server kill "
-                        + "(before: %d)", beforeServerKill).isGreaterThan(beforeServerKill);
 
                 Map<String, Long> expected = new TreeMap<>();
                 childKeys.forEach(k -> expected.put(k, (long) GATEWAY_BATCHES));

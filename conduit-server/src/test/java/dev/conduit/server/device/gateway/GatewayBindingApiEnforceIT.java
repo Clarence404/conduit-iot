@@ -24,6 +24,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "conduit.authorization.mode=enforce")
 class GatewayBindingApiEnforceIT extends IntegrationTestBase {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    dev.conduit.server.presence.PresenceStore presenceStore;
+
     String admin;
     String projectCode;
     String siteA;
@@ -147,5 +150,23 @@ class GatewayBindingApiEnforceIT extends IntegrationTestBase {
         mvc.perform(get("/api/v1/devices/{d}", childInB).header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(jsonPath("$.gatewayKey").value(gateway))
                 .andExpect(jsonPath("$.hasGateway").value(true));
+    }
+
+    /** 子设备经网关在线、网关不在调用者范围内：onlineVia 只有 gateway，不含网关 Key；有权者仍见 gateway:{Key}。 */
+    @Test
+    void outOfScopeGatewayKeyNotExposedInOnlineVia() throws Exception {
+        bind(admin, gateway, childInB).andExpect(status().isOk());
+        presenceStore.apply(childInB, true, System.currentTimeMillis(), null,
+                dev.conduit.server.presence.PresenceStore.viaGateway(gateway));
+        String viewerB = boundTo("VIEWER", siteB);
+
+        String body = mvc.perform(get("/api/v1/devices/{d}", childInB).header(HttpHeaders.AUTHORIZATION, viewerB))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.online").value(true))
+                .andExpect(jsonPath("$.onlineVia").value("gateway"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain(gateway);
+        mvc.perform(get("/api/v1/devices/{d}", childInB).header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.onlineVia").value("gateway:" + gateway));
     }
 }

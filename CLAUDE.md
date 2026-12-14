@@ -821,7 +821,7 @@
 - 产品节点类型 `product.node_type`：`DIRECT`（缺省）/ `GATEWAY`，创建时选，有设备后改变 409 `NODE_TYPE_LOCKED`。网关是普通设备：有密钥、照常直连 MQTT、可有自己的物模型属性；任何 `DIRECT` 产品的设备都可作子设备。
 - 绑定 `device.gateway_device_id`（`(tenant_id, gateway_device_id)` 组合外键，删除网关时置空）：被指向的必须是网关产品的设备（400 `NOT_A_GATEWAY`）、网关不能作子设备（400 `GATEWAY_CANNOT_BE_CHILD`，无多级）、一台子设备最多一个网关（已绑别处 409 `ALREADY_BOUND`，须先解绑，不支持直接改绑）、每台网关最多 200 台（400 `TOO_MANY_SUB_DEVICES`）。先锁网关行再计数，条件 UPDATE 兜底并发，一次请求全有或全无。子设备可与网关不在同一站点。
 - 绑定只是授权：不改子设备的 Key、密钥、物模型、站点；子设备保留密钥，绑定期间也可直连，两种来源都接受。绑定 / 解绑在提交后清子设备身份缓存（身份缓存带 `gatewayDeviceId`），旧网关立即失去代理权。
-- 接口 `/api/v1/devices/{gatewayKey}/sub-devices`：`GET` 分页（`device.read`）、`POST {"deviceKeys"}` 绑定、`POST …/unbind` 解绑（`device.manage`，enforce 下网关与子设备都须在范围内，越界 404）；每次请求一行 INFO（网关、台数、操作人）。批量导入增加可选列 `gatewayKey`（网关不存在 / 范围外 / 非网关 / 目标产品是网关 / 超 200 台都是行错误；提交事务内锁网关重新计数，网关被并发删除 409 `GATEWAY_NOT_FOUND`）。设备视图增加 `gatewayKey` / `gatewayName`（按调用者范围过滤，网关不在范围内时为 null）、`hasGateway`（是否绑定了网关，不按范围过滤，只透露有无）与 `onlineVia`，列表筛选 `access=DIRECT|GATEWAY`。
+- 接口 `/api/v1/devices/{gatewayKey}/sub-devices`：`GET` 分页（`device.read`）、`POST {"deviceKeys"}` 绑定、`POST …/unbind` 解绑（`device.manage`，enforce 下网关与子设备都须在范围内，越界 404）；每次请求一行 INFO（网关、台数、操作人）。批量导入增加可选列 `gatewayKey`（网关不存在 / 范围外 / 非网关 / 目标产品是网关 / 超 200 台都是行错误；提交事务内锁网关重新计数，网关被并发删除 409 `GATEWAY_NOT_FOUND`）。设备视图增加 `gatewayKey` / `gatewayName`（按调用者范围过滤，网关不在范围内时为 null）、`hasGateway`（是否绑定了网关，不按范围过滤，只透露有无）与 `onlineVia`（`direct` / `gateway:{网关 Key}`；网关不在范围内时只有 `gateway`、不含 Key），列表筛选 `access=DIRECT|GATEWAY`。
 
 *上行与拆分*
 - 网关在自己的 topic 下发 `up/sub/login|logout|property|reply|shadow`，EMQX ACL 不变。login / logout `{"devices":["k1",…]}`；批量属性 `{"id","devices":[{"deviceKey","ts","params"},…]}`，条目规则与直连 `up/property` 相同（按子设备产品的解码器）；回执 / 影子为直连报文加 `deviceKey`。1～200 个条目、整条 ≤ 256 KiB。

@@ -37,7 +37,7 @@ public final class DeviceDtos {
      * @param activeUpgrade 进行中的固件升级（NOTIFIED / IN_PROGRESS），没有为 null（V0.4-C）
      * @param gatewayKey 所属网关的 deviceKey，直连设备为 null（V0.4-D；网关不在调用者范围内时同样为 null）
      * @param gatewayName 所属网关的名称，同 gatewayKey
-     * @param onlineVia 在线来源：{@code direct}（设备自己连 MQTT）或 {@code gateway:{网关 deviceKey}}（经网关）；离线或没有在线记录为 null（V0.4-D）
+     * @param onlineVia 在线来源：{@code direct}（设备自己连 MQTT）或 {@code gateway:{网关 deviceKey}}（经网关）；离线或没有在线记录为 null；经网关但网关不在调用者授权范围内时只返回 {@code gateway}（不含 Key，与 gatewayKey 为 null 一致）（V0.4-D）
      * @param hasGateway 是否绑定了网关（V0.4-D 终审）：<b>不按授权范围过滤</b>，使界面能区分「直连」与「经网关但网关不在调用者范围内」
      *                   （后者 gatewayKey / gatewayName 为 null、hasGateway 为 true）；只透露有无绑定，不透露网关身份
      */

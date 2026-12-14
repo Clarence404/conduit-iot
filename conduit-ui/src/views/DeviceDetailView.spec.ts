@@ -487,6 +487,15 @@ describe('DeviceDetailView', () => {
     wrapper.unmount()
   })
 
+  it('shows a plain 经网关 tag without name or link when onlineVia is a bare "gateway" (gateway out of scope)', async () => {
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ gatewayKey: null, gatewayName: null, hasGateway: true, onlineVia: 'gateway' }))
+    const { wrapper } = await mountAt('/devices/dk1')
+
+    expect(wrapper.find('[data-test="via-gateway"]').text()).toBe('经网关')
+    expect(wrapper.find('[data-test="access-info"]').find('a').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows 直连 for a direct device and no 经网关 mark when it is online by itself', async () => {
     vi.mocked(deviceApi.get).mockResolvedValue(device({ onlineVia: 'direct' }))
     const { wrapper } = await mountAt('/devices/dk1')

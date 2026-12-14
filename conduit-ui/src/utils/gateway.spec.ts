@@ -1,6 +1,6 @@
 /** gateway 工具测试（V0.4-D）：子设备容量、在线来源解析、节点类型与接入方式、错误码中文 */
 import { describe, expect, it } from 'vitest'
-import { accessKind, gatewayErrorText, gatewayHidden, HIDDEN_GATEWAY_TEXT, MAX_SUB_DEVICES, nodeTypeLabel, onlineViaGateway, remainingCapacity } from './gateway'
+import { accessKind, gatewayErrorText, gatewayHidden, HIDDEN_GATEWAY_TEXT, isOnlineViaGateway, MAX_SUB_DEVICES, nodeTypeLabel, onlineViaGateway, remainingCapacity } from './gateway'
 
 describe('gateway helpers', () => {
   it('computes the remaining capacity and never goes negative', () => {
@@ -16,6 +16,15 @@ describe('gateway helpers', () => {
     expect(onlineViaGateway('gateway:')).toBeNull()
     expect(onlineViaGateway(null)).toBeNull()
     expect(onlineViaGateway(undefined)).toBeNull()
+  })
+
+  it('treats a bare "gateway" (gateway out of scope, no key) as online via gateway without a key', () => {
+    expect(isOnlineViaGateway('gateway')).toBe(true)
+    expect(isOnlineViaGateway('gateway:gw1')).toBe(true)
+    expect(isOnlineViaGateway('direct')).toBe(false)
+    expect(isOnlineViaGateway(null)).toBe(false)
+    expect(isOnlineViaGateway(undefined)).toBe(false)
+    expect(onlineViaGateway('gateway')).toBeNull()
   })
 
   it('labels node types and access kinds', () => {

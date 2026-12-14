@@ -526,9 +526,21 @@ public class DeviceService {
                     d.getSecretUpdatedAt(), rotations.get(d.getId()), d.getFirmwareVersion(),
                     d.getFirmwareChangedAt(), upgrades.get(d.getId()),
                     gateway == null ? null : gateway.getDeviceKey(), gateway == null ? null : gateway.getName(),
-                    p != null && p.online() ? (p.via() == null ? PresenceStore.VIA_DIRECT : p.via()) : null,
+                    visibleOnlineVia(p, gateway),
                     d.getGatewayDeviceId() != null);
         }).toList();
+    }
+
+    /**
+     * 视图的在线来源：离线为 null，直连为 direct，经网关为 gateway:{Key}；
+     * 经网关但网关不在调用者范围内（视图里查不到网关）时只返回 gateway，不透露网关 Key。
+     */
+    static String visibleOnlineVia(Presence p, Device visibleGateway) {
+        if (p == null || !p.online()) {
+            return null;
+        }
+        String via = p.via() == null ? PresenceStore.VIA_DIRECT : p.via();
+        return visibleGateway == null && via.startsWith("gateway:") ? "gateway" : via;
     }
 
     private Site defaultSite() {

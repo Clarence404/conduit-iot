@@ -2,7 +2,7 @@
 /**
  * 设备信息卡（设备详情页顶部）：图标、名称、在线状态、启用状态标签；下方一行为所属产品（链接）、设备 Key（可复制）、
  * 最后上报（相对时间）、创建日期；右侧「连接参数」「编辑」按钮分别发出 connection、edit；canEdit 为 false（只读身份、已退役设备）时不显示「编辑」。
- * V0.4-D：在线状态旁，经网关在线（onlineVia = gateway:…）时标「经网关」；信息行有「接入方式」：已绑定网关的子设备显示「经网关 X 接入」（X 链接到网关详情），否则「直连」。
+ * V0.4-D：在线状态旁，经网关在线（onlineVia = gateway:… 或网关不可见时的 gateway）时标「经网关」，不带网关名与链接；信息行有「接入方式」：已绑定网关的子设备显示「经网关 X 接入」（X 链接到网关详情），否则「直连」。
  * 状态标签含 V0.4-B 的「已退役」（灰色描边）；默认插槽 actions-extra 放在按钮区末尾（详情页的「更多」菜单）。
  */
 import { computed } from 'vue'
@@ -12,7 +12,7 @@ import type { DeviceView } from '@/api/types'
 import { copyText } from '@/utils/clipboard'
 import { deviceStatusMeta } from '@/utils/deviceFilters'
 import { formatDateTime } from '@/utils/format'
-import { HIDDEN_GATEWAY_TEXT, onlineViaGateway } from '@/utils/gateway'
+import { HIDDEN_GATEWAY_TEXT, isOnlineViaGateway } from '@/utils/gateway'
 import OnlineDot from './OnlineDot.vue'
 import RelativeTime from './RelativeTime.vue'
 
@@ -25,7 +25,7 @@ const emit = defineEmits<{ connection: []; edit: [] }>()
 const createdDate = computed(() => formatDateTime(props.device.createdAt).slice(0, 10))
 
 /** 经网关在线（而不是设备自己连 MQTT） */
-const viaGateway = computed(() => onlineViaGateway(props.device.onlineVia) !== null)
+const viaGateway = computed(() => isOnlineViaGateway(props.device.onlineVia))
 
 /** 复制设备 Key 到剪贴板并提示结果 */
 async function copyKey() {

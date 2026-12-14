@@ -19,6 +19,13 @@ export function onlineViaGateway(onlineVia: string | null | undefined): string |
   return onlineVia && onlineVia.startsWith(VIA_PREFIX) && onlineVia.length > VIA_PREFIX.length ? onlineVia.slice(VIA_PREFIX.length) : null
 }
 
+/**
+ * 是否经网关在线：onlineVia 为 gateway:{Key}（网关可见），或不带 Key 的 gateway（网关不在调用者授权范围内，服务端不透露 Key）。
+ */
+export function isOnlineViaGateway(onlineVia: string | null | undefined): boolean {
+  return onlineVia === 'gateway' || onlineViaGateway(onlineVia) !== null
+}
+
 /** 产品节点类型的中文 */
 export function nodeTypeLabel(nodeType: NodeType | string | null | undefined): string {
   return nodeType === 'GATEWAY' ? '网关' : '直连设备'

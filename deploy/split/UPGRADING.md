@@ -2,6 +2,16 @@
 
 部署方式见 [`README.md`](README.md)。按时间倒序排列；从旧版本连跳多个版本时由旧到新逐节检查。没有列出的版本只需在应用主机换上新包后 `docker compose up -d --build`，EMQX 主机不动。
 
+## 升级到规则与告警（V0.5-B，2026-12-14）
+
+只改 server 与 web，transport 不变；Flyway V22（告警表结构）、V23（演示规则）随 server 启动执行。设计见 `docs/superpowers/specs/2026-12-11-conduit-v0.5b-rules-alarms-design.md` 第 11 节。
+
+应用主机换上新包后常规升级即可（`cd deploy/split/app && docker compose up -d --build`），EMQX 主机不动。
+
+注意：
+- **有多个 server 实例时（如分布式部署）尽快升完全部 server**：V0.5-A 的 server 不认识告警处理器 `rule.*`，滚动期间它接手某条流时，会把存档里的告警状态与定时器丢掉（下一次存档就不在了）。新 server 再接手时从头开始：进行中的持续计时、离线定时器与当日累计丢失，告警可能推迟或漏开一次。本部署包只有一个 server，升级时规则运行时整体停顿，不受影响。
+- 回滚到 V0.5-A：告警数据留在库中不再使用。回滚后再升级：回滚期间规则状态已丢失，**开着的阈值告警要等条件再次触发、恢复判定重新累计后才会恢复**；离线告警要等设备之后某次离线满 N 分钟再上线（或来数据）时才恢复；也可在「告警中心」确认，或停用再启用规则（清理任务按规则停用恢复）。
+
 ## 升级到按设备分区（V0.5-A，2026-12-10）
 
 上行总线从一条流 `conduit:stream:up` 改为按设备分成 S 条流 `conduit:stream:up:e{epoch}:{i}`（起步 16），server 内新增规则运行时。设计见 `docs/superpowers/specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md` 第 9 节。

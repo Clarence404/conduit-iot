@@ -234,4 +234,29 @@ class PermissionGateFilterTest {
         assertThat(response.getStatus()).isEqualTo(403);
         verifyNoInteractions(chain);
     }
+    /** V0.6-A：多设备最新值是 POST，但按读请求处理：映射 telemetry.latest.read，只读授权模式（不可写）下照常放行。 */
+    @Test void latestBatchIsReadForReadOnlyMode() throws Exception {
+        assertThat(PermissionGateFilter.permission("/api/v1/telemetry/latest/batch",true)).isEqualTo("telemetry.latest.read");
+        var actor=actor();
+        var service=mock(AuthorizationService.class);
+        when(service.enforcing()).thenReturn(true);
+        // OPERATOR 持有 alarm.ack：只读模式下 /alarms/ack 被拒只能是因为不可写
+        var operator=new AuthorizedScope.Grant("OPERATOR","TENANT",null,null,PermissionCatalog.ROLES.get("OPERATOR").permissions());
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(operator),false));
+        var chain=mock(FilterChain.class);
+        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var batch=new MockHttpServletRequest("POST","/api/v1/telemetry/latest/batch");
+        var ok=new MockHttpServletResponse();
+        filter.doFilter(batch,ok,chain);
+        assertThat(ok.getStatus()).isEqualTo(200);
+        verify(chain).doFilter(eq(batch),any());
+        // 其他 POST 在只读模式下仍是写请求，拒绝
+        var write=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("POST","/api/v1/alarms/ack"),write,chain);
+        assertThat(write.getStatus()).isEqualTo(403);
+    }
+    /** V0.6-A：范围设备统计按 device.read 进入。 */
+    @Test void deviceStatsMapsToDeviceRead() {
+        assertThat(PermissionGateFilter.permission("/api/v1/device-stats",true)).isEqualTo("device.read");
+    }
 }

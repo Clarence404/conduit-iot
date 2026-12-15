@@ -14,6 +14,10 @@ import java.util.*;
 public class PermissionGateFilter extends OncePerRequestFilter {
     /** 批量调整设备归属入口（V0.6-A）。 */
     static final String ASSIGNMENT_BATCH="/api/v1/devices/assignment/batch";
+    /** 多设备最新值入口（V0.6-A）。 */
+    static final String LATEST_BATCH="/api/v1/telemetry/latest/batch";
+    /** 用 POST 承载查询条件、但不写数据的入口：按读请求处理（只读授权模式照常放行，网关按 .read 权限判断）。 */
+    static final Set<String> READ_ONLY_POSTS=Set.of(LATEST_BATCH);
     private final AuthorizationService authorization;
     private final ObjectMapper json;
     public PermissionGateFilter(AuthorizationService authorization,ObjectMapper json) { this.authorization=authorization;this.json=json; }
@@ -27,7 +31,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                 || path.startsWith("/api/v1/platform/") || path.equals("/api/v1/invitations/accept")
                 // 固件下载只凭升级令牌鉴权（OtaDownloadController），即使请求恰好带着有效 JWT 也不按用户权限判断
                 || path.startsWith("/api/v1/ota/download/")) { chain.doFilter(request,response);return; }
-        boolean read="GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod());
+        boolean read="GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())
+                || ("POST".equals(request.getMethod()) && READ_ONLY_POSTS.contains(path));
         try {
             var scope=authorization.resolve(actor);
             String permission=permission(path,read);
@@ -69,6 +74,10 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.equals(ASSIGNMENT_BATCH)) return "device.manage";
         // 组织树（V0.6-A）：asset.read 进入，项目 / 站点 / 资产节点另按各自的 read 权限过滤
         if(path.equals("/api/v1/organization/tree")) return "asset.read";
+        // 多设备最新值（V0.6-A）：POST 但按读请求处理，设备按 telemetry.latest.read 范围查询，查不到的进 missing
+        if(path.equals(LATEST_BATCH)) return "telemetry.latest.read";
+        // 范围设备统计（V0.6-A）：不放在 /devices/ 下，避免与 Key 为 stats 的设备冲突
+        if(path.equals("/api/v1/device-stats")) return "device.read";
         if(path.startsWith("/api/v1/devices/")) {
             // 按路径段判定子资源：/api/v1/devices/{key}/{sub}...，key 是第 5 段，子资源名只认第 6 段。
             // 不能用 endsWith：自定义设备 Key 可以恰好等于路由词（如 latest），否则对设备本身的 PUT/DELETE 会被当成读子资源放行。

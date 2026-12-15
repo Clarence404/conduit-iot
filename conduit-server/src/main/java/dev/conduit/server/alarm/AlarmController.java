@@ -8,6 +8,7 @@ import dev.conduit.server.alarm.AlarmDtos.AlarmDetail;
 import dev.conduit.server.alarm.AlarmDtos.AlarmView;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.batch.BatchRequestReader;
+import dev.conduit.server.organization.OrganizationScopeResolver;
 import dev.conduit.server.web.ApiException;
 import dev.conduit.server.web.PageView;
 import jakarta.validation.constraints.Max;
@@ -34,16 +35,20 @@ import org.springframework.web.bind.annotation.RestController;
 public class AlarmController {
 
     private final AlarmService service;
+    private final OrganizationScopeResolver scopes;
     private final ObjectMapper json;
 
-    public AlarmController(AlarmService service, ObjectMapper json) {
+    public AlarmController(AlarmService service, OrganizationScopeResolver scopes, ObjectMapper json) {
         this.service = service;
+        this.scopes = scopes;
         this.json = json;
     }
 
     /**
      * 分页列出可见告警，按开启时刻倒序。{@code state} 缺省 OPEN_OR_UNACKED（活跃与待确认），
      * 可选 ACTIVE / UNACKED / CLOSED / ALL；{@code from} / {@code to} 为开启时刻毫秒（左闭右开）。
+     * <p>V0.6-A 组织范围：projectCode | siteCode | assetCode 至多一个（否则 400 INVALID_FILTER），按告警设备的当前归属过滤；
+     * includeDescendants 缺省 true、只对 assetCode 有意义；编码不存在或不可见（按 alarm.read）400 ORGANIZATION_NOT_FOUND。
      */
     @GetMapping
     public PageView<AlarmView> list(@AuthenticationPrincipal AuthPrincipal actor,
@@ -54,9 +59,14 @@ public class AlarmController {
                                     @RequestParam(required = false) String deviceKey,
                                     @RequestParam(required = false) Long from,
                                     @RequestParam(required = false) Long to,
+                                    @RequestParam(required = false) String projectCode,
+                                    @RequestParam(required = false) String siteCode,
+                                    @RequestParam(required = false) String assetCode,
+                                    @RequestParam(required = false) Boolean includeDescendants,
                                     @RequestParam(defaultValue = "1") @Min(1) int page,
                                     @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
-        return service.list(actor, state, severity, type, productKey, deviceKey, from, to, page, size);
+        return service.list(actor, state, severity, type, productKey, deviceKey, from, to,
+                scopes.resolve(projectCode, siteCode, assetCode, includeDescendants), page, size);
     }
 
     /** 告警详情（含时间线、通知记录）。 */

@@ -62,6 +62,8 @@ public class SecurityConfig {
                                 new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()
                                         ? authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN) || a.getAuthority().equals("ROLE_"+Roles.TENANT_VIEWER)) : authentication.get().getAuthorities().stream()
                                         .anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN))))
+                        // 多设备最新值（V0.6-A）是 POST 但只读：放在「非 GET 只许管理员」之前，只读成员也可调用
+                        .requestMatchers(HttpMethod.POST, "/api/v1/telemetry/latest/batch").hasAnyRole(Roles.TENANT_ADMIN, Roles.TENANT_VIEWER)
                         .requestMatchers(HttpMethod.GET, "/api/v1/**").hasAnyRole(Roles.TENANT_ADMIN, Roles.TENANT_VIEWER)
                         .requestMatchers("/api/v1/**").access((authentication, context) ->
                                 new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()

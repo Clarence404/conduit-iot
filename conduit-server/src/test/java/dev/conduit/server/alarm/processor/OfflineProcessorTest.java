@@ -295,14 +295,114 @@ class OfflineProcessorTest {
         assertThat(effects.effectKeys()).containsExactly(opened(T0 + 5 * MIN));
     }
 
+    // ---- 接入来源 via（V0.4-D 合入，spec 第 14 节）：与 presence-apply.lua 同一规则 ----
+
+    private static final String GW = "gateway:gw1";
+
+    private void sendVia(MessageType type, long ts, String via, Map<String, Object> props) {
+        seq++;
+        engine.apply(slot, new DeviceEvent(seq + "-0", TENANT, "pk", "dk", type, ts, ts, props, false, via));
+    }
+
+    @Test
+    void directOnlineChildIgnoresGatewayCascade() {
+        // 子设备绑定在网关上、但此刻自己直连在线：网关掉线级联（via = gateway:gw1）不使它离线
+        connect(T0);
+        sendVia(MessageType.PRESENCE_DISCONNECTED, T0 + MIN, GW, Map.of());
+        assertThat(slot.timers()).isEmpty();
+        assertThat(state().offlineSince()).isEqualTo(-1);
+        assertThat(state().via()).isEqualTo("direct");
+        engine.fireDue(slot, T0 + 10 * MIN);
+        assertThat(effects.effectKeys()).isEmpty();
+    }
+
+    @Test
+    void childViaGatewayAlarmsAfterGatewayDropsForNAndRecoversOnLogin() {
+        sendVia(MessageType.PRESENCE_CONNECTED, T0, GW, Map.of());
+        assertThat(state().via()).isEqualTo(GW);
+        // 网关掉线：server 为名下子设备写级联下线（via = 该网关）
+        sendVia(MessageType.PRESENCE_DISCONNECTED, T0 + MIN, GW, Map.of());
+        assertThat(slot.timers()).hasSize(1);
+        engine.fireDue(slot, T0 + 7 * MIN);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 6 * MIN));
+        // 网关重连后重新 login 子设备：恢复
+        sendVia(MessageType.PRESENCE_CONNECTED, T0 + 9 * MIN, GW, Map.of());
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 6 * MIN), recovered(T0 + 9 * MIN));
+        assertThat(state().offlineSince()).isEqualTo(-1);
+    }
+
+    @Test
+    void childSwitchingFromGatewayToDirect() {
+        sendVia(MessageType.PRESENCE_CONNECTED, T0, GW, Map.of());
+        // 子设备改为自己直连：EMQX 上线事件把来源改为 direct
+        connect(T0 + MIN);
+        // 之后网关的 logout / 掉线级联不再影响它
+        sendVia(MessageType.PRESENCE_DISCONNECTED, T0 + 2 * MIN, GW, Map.of());
+        assertThat(slot.timers()).isEmpty();
+        // 直连断开才离线
+        disconnect(T0 + 3 * MIN);
+        assertThat(slot.timers()).hasSize(1);
+        engine.fireDue(slot, T0 + 9 * MIN);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 8 * MIN));
+    }
+
+    @Test
+    void childSwitchingFromDirectToGatewayIgnoresLaterDirectDisconnect() {
+        connect(T0);
+        sendVia(MessageType.PRESENCE_CONNECTED, T0 + MIN, GW, Map.of());
+        // 设备不再直连后 EMQX 的断开事件（来源 direct）不使经网关在线的设备离线
+        disconnect(T0 + 2 * MIN);
+        assertThat(slot.timers()).isEmpty();
+        assertThat(state().via()).isEqualTo(GW);
+    }
+
+    @Test
+    void dataEvidenceTakesTheDataVia() {
+        disconnect(T0);
+        // 离线后经网关来了属性：按数据上线，来源改为该网关
+        sendVia(MessageType.PROPERTY, T0 + MIN, GW, Map.of("oilTemp", 1.0));
+        assertThat(slot.timers()).isEmpty();
+        assertThat(state().via()).isEqualTo(GW);
+        // 迟到的直连断开不影响；网关级联才离线
+        disconnect(T0 + 2 * MIN);
+        assertThat(slot.timers()).isEmpty();
+        sendVia(MessageType.PRESENCE_DISCONNECTED, T0 + 3 * MIN, GW, Map.of());
+        assertThat(slot.timers()).hasSize(1);
+    }
+
+    @Test
+    void firstPropertyRecordsViaWhileOnlineDataKeepsIt() {
+        // 规则建立时设备已经经网关在线（没见过上线事件）：第一条属性记下来源
+        sendVia(MessageType.PROPERTY, T0, GW, Map.of("oilTemp", 1.0));
+        assertThat(state().via()).isEqualTo(GW);
+        assertThat(state().offlineSince()).isEqualTo(-1);
+        // 在线时的数据不改来源（同 lua：已在线只刷新 lastSeen）
+        send(MessageType.PROPERTY, T0 + MIN, Map.of("oilTemp", 1.0));
+        assertThat(state().via()).isEqualTo(GW);
+        disconnect(T0 + 2 * MIN);
+        assertThat(slot.timers()).isEmpty();
+    }
+
+    @Test
+    void disconnectWithoutAnyStateApplies() {
+        // 没有状态（规则建立后没见过任何消息）：同 lua 的「无记录」，下线照常生效
+        sendVia(MessageType.PRESENCE_DISCONNECTED, T0, GW, Map.of());
+        assertThat(slot.timers()).hasSize(1);
+        assertThat(state().via()).isEqualTo(GW);
+    }
+
     @Test
     void stateEncodingRoundTrips() {
-        OfflineState s = new OfflineState(TENANT, 3, T0, T0 + 1, true);
-        assertThat(s.encode()[0]).isEqualTo((byte) 2);
+        OfflineState s = new OfflineState(TENANT, 3, T0, T0 + 1, true, GW);
+        assertThat(s.encode()[0]).isEqualTo((byte) 3);
         assertThat(OfflineState.decode(s.encode())).isEqualTo(s);
+        // 格式 2（V0.5-B，无 via）：来源按 direct
+        byte[] v2 = java.nio.ByteBuffer.allocate(34).put((byte) 2).putLong(TENANT).putLong(3).putLong(T0)
+                .putLong(T0 + 1).put((byte) 1).array();
+        assertThat(OfflineState.decode(v2)).isEqualTo(new OfflineState(TENANT, 3, T0, T0 + 1, true, "direct"));
         // 格式 1（无「最后上下线事件时间」）：按离线起点补齐
         byte[] v1 = java.nio.ByteBuffer.allocate(26).put((byte) 1).putLong(TENANT).putLong(3).putLong(T0)
                 .put((byte) 1).array();
-        assertThat(OfflineState.decode(v1)).isEqualTo(new OfflineState(TENANT, 3, T0, T0, true));
+        assertThat(OfflineState.decode(v1)).isEqualTo(new OfflineState(TENANT, 3, T0, T0, true, "direct"));
     }
 }

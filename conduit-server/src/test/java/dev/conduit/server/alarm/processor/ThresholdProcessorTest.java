@@ -141,6 +141,17 @@ class ThresholdProcessorTest {
     }
 
     @Test
+    void subDevicePropertyViaGatewayBehavesLikeDirect() {
+        // V0.4-D：经网关的子设备属性（via = gateway:*，deviceKey / productKey 已是子设备身份）与直连同样判定
+        for (long t : new long[]{T0, T0 + 2 * MIN, T0 + 3 * MIN}) {
+            seq++;
+            engine.apply(slot, new DeviceEvent(seq + "-0", TENANT, "pk", "dk", MessageType.PROPERTY, t, t,
+                    Map.of("oilTemp", 93.0), false, "gateway:gw1"));
+        }
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 3 * MIN));
+    }
+
+    @Test
     void zeroDurationOpensOnFirstMatch() {
         useRule(rule(1, "oilTemp", Comparator.GT, IntNode.valueOf(90), 0, 0));
         temp(T0, 90);

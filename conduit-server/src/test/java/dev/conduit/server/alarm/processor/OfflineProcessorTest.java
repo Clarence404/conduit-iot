@@ -384,11 +384,22 @@ class OfflineProcessorTest {
     }
 
     @Test
-    void disconnectWithoutAnyStateApplies() {
-        // 没有状态（规则建立后没见过任何消息）：同 lua 的「无记录」，下线照常生效
-        sendVia(MessageType.PRESENCE_DISCONNECTED, T0, GW, Map.of());
+    void directDisconnectWithoutAnyStateApplies() {
+        // 没有状态（规则建立后没见过任何消息）：直连下线照常生效
+        disconnect(T0);
         assertThat(slot.timers()).hasSize(1);
-        assertThat(state().via()).isEqualTo(GW);
+        assertThat(state().via()).isEqualTo("direct");
+    }
+
+    @Test
+    void gatewayDisconnectWithoutAnyStateIgnored() {
+        // 来源未知时的网关级联 / 解绑下线忽略：经网关在线的子设备每分钟有数据，状态早已记下 via；
+        // 来源未知更可能是不发数据的直连设备，宁可漏一次告警也不误报
+        sendVia(MessageType.PRESENCE_DISCONNECTED, T0, GW, Map.of());
+        assertThat(slot.timers()).isEmpty();
+        assertThat(state()).isNull();
+        engine.fireDue(slot, T0 + 10 * MIN);
+        assertThat(effects.effectKeys()).isEmpty();
     }
 
     @Test

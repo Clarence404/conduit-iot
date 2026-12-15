@@ -6,6 +6,7 @@ import dev.conduit.server.alarm.AlarmRule;
 import dev.conduit.server.alarm.DeviceScope;
 import dev.conduit.server.alarm.RuleParams.OfflineParams;
 import dev.conduit.server.alarm.RuleType;
+import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.rules.runtime.DeviceEvent;
 import dev.conduit.server.rules.runtime.DeviceTimer;
 import dev.conduit.server.rules.runtime.Effects;
@@ -29,7 +30,8 @@ import java.util.Set;
  *       （{@code direct} / {@code gateway:{网关 deviceKey}}）。上线事件与数据上线证据把来源改为自己的；
  *       <b>下线事件只在设备已离线、或来源与当前来源相同时生效</b>，否则忽略（也不推进上下线事件时间）。
  *       所以发给网关全部子设备的级联 / 解绑下线不影响此刻自己直连在线的子设备，设备改经网关后迟到的直连断开同样忽略。
- *       在线时的数据不改来源；没有状态时第一条属性记下数据的来源（同 lua 的「无记录」），没有状态时的下线照常生效。</li>
+ *       在线时的数据不改来源；没有状态时第一条属性记下数据的来源（同 lua 的「无记录」）。没有状态时直连下线照常生效，
+ *       网关来源的下线忽略（与 lua 不同：来源未知更可能是不发数据的直连设备，宁可漏一次告警也不误报）。</li>
  * </ul>
  * 定时器回调没有经过 {@code instanceKeys} / {@code onConfigChanged}，因此回调里自己复核规则：缺失、停用时丢弃状态；
  * 版本变了（离线设备收不到 {@code onConfigChanged}）则自己应用配置变化、按新 N 重新判断（未到新时刻就重新登记）。
@@ -76,6 +78,11 @@ public class OfflineProcessor implements KeyedProcessor<OfflineState> {
         boolean down = e.type() == MessageType.PRESENCE_DISCONNECTED;
         boolean up = e.type() == MessageType.PRESENCE_CONNECTED;
         boolean property = e.type() == MessageType.PROPERTY;
+        if (down && state == null && !PresenceStore.VIA_DIRECT.equals(e.via())) {
+            // 来源未知时忽略网关来源的下线（级联 / 解绑 / logout）：经网关在线的子设备会上报数据，状态早已记下 via；
+            // 没有状态更可能是不发数据的直连设备，宁可漏一次告警也不误报（合并时裁定）
+            return null;
+        }
         if (!down && !up && (!property || (state != null && state.offlineSince() < 0))) {
             // 只有属性上报算作数据上线证据：发送报告由 transport 生成，回执与事件的 ts 取接收时间，都不代表设备在线。
             // 在线时的数据不影响离线判定，也不改来源（同 lua：已在线只刷新 lastSeen）

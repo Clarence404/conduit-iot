@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 仪表盘列表（V0.6-A spec 5.4～5.6，菜单「概览 → 仪表盘」）：名称、范围、组件数、更新人、更新时间与操作（打开 / 复制 / 删除）；
+ * 仪表盘列表（V0.6-A spec 5.4～5.6，菜单「概览 → 仪表盘」）：名称、范围、组件数、更新人、更新时间与操作（打开 / 大屏 / 复制 / 删除）；
  * 按名称搜索，useTable 服务端分页，默认每页 10 条。
  * 「新建」按 dashboard.manage 显示（对话框填名称、说明、范围），创建后进入该仪表盘的编辑模式（?edit=1）；范围可选「全租户」只给
  * 租户级持有 dashboard.manage 的身份（shadow 模式为租户管理员），只在项目 / 站点持有的必须选一个项目或站点；
@@ -64,6 +64,11 @@ function scopeLabel(s: DashboardScopeView): string {
 
 function open(row: DashboardView) {
   void router.push({ name: 'dashboard-view', params: { id: row.id } })
+}
+
+/** 以大屏模式打开（全屏、强制深色，见 DashboardScreenView） */
+function openScreen(row: DashboardView) {
+  void router.push({ name: 'dashboard-screen', params: { id: row.id } })
 }
 
 /** 复制（名称由服务端取「原名 副本」并去重），成功后刷新列表 */
@@ -179,9 +184,10 @@ defineExpose({ form, submitCreate })
           <el-table-column label="更新时间" width="120">
             <template #default="{ row }"><RelativeTime :value="row.updatedAt" /></template>
           </el-table-column>
-          <el-table-column label="操作" width="170">
+          <el-table-column label="操作" width="210">
             <template #default="{ row }">
               <el-button data-test="open" link type="primary" @click="open(row)">打开</el-button>
+              <el-button data-test="screen" link type="primary" @click="openScreen(row)">大屏</el-button>
               <template v-if="canManageRow(row)">
                 <el-button data-test="copy" link type="primary" @click="copy(row)">复制</el-button>
                 <el-button data-test="delete" link type="danger" @click="remove(row)">删除</el-button>

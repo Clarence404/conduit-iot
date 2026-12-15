@@ -50,6 +50,13 @@ export const ROUTE_META = {
     requires: 'dashboardRead',
     breadcrumb: [{ label: '概览' }, { label: '仪表盘', to: { name: 'dashboards' } }],
   },
+  'dashboard-screen': {
+    title: '大屏',
+    menu: '/dashboards',
+    scope: 'tenant',
+    requires: 'dashboardRead',
+    breadcrumb: [{ label: '概览' }, { label: '仪表盘', to: { name: 'dashboards' } }, { label: '大屏' }],
+  },
   login: { public: true, title: '登录' },
   'accept-invitation': { public: true, title: '接受邀请' },
   products: {

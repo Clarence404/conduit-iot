@@ -4,6 +4,8 @@
  * - validateLayout：与服务端 LayoutValidator 同一套规则的前端校验，返回首个错误的中文说明（服务端为准）。
  *   可选字段显式给 null 与不给相同；unit 空串视为未给；severities 空数组视为全部级别；
  * - overlaps / compact：组件重叠判断（边相接不算）与向上压紧（编辑器「整理」）；
+ * - snap / moveWidget / resizeWidget / placeAtBottom / nextWidgetId：编辑器的吸附、移动、缩放（越界或重叠返回 null，调用方退回原位并提示）、
+ *   新组件的位置与 id；
  * - effectiveTimeRange / resolveRange：查看页的时间范围，query（?range= 或 ?from=&to=）覆盖看板设置，无效的 query 回退到看板设置。
  */
 import type { LocationQuery } from 'vue-router'
@@ -397,6 +399,76 @@ export function compact(ws: Widget[]): Widget[] {
   return ws.map((w) => byId.get(w.id)!)
 }
 
+/** y 的上限（含）：y 0～199 */
+export const MAX_Y = 199
+/** 组件宽高的范围：w 2～24、h 2～24 */
+export const MIN_SIZE = 2
+export const MAX_H = 24
+
+/** 像素位移按单元格吸附：四舍五入到整格（可为负） */
+export function snap(px: number, cell: number): number {
+  if (!(cell > 0)) return 0
+  const n = Math.round(px / cell)
+  return n === 0 ? 0 : n
+}
+
+/** 位置与尺寸是否在网格内：x 0～23、x + w ≤ 24、y 0～199、w 2～24、h 2～24 */
+function inBounds(b: Pick<Widget, 'x' | 'y' | 'w' | 'h'>): boolean {
+  return (
+    Number.isInteger(b.x) && Number.isInteger(b.y) && Number.isInteger(b.w) && Number.isInteger(b.h) &&
+    b.x >= 0 && b.y >= 0 && b.y <= MAX_Y &&
+    b.w >= MIN_SIZE && b.w <= GRID_COLUMNS && b.x + b.w <= GRID_COLUMNS &&
+    b.h >= MIN_SIZE && b.h <= MAX_H
+  )
+}
+
+/** 把 id 组件改成 patch 后的位置 / 尺寸；不存在、越界或与其他组件重叠时为 null。返回新数组，不修改输入 */
+function place(ws: Widget[], id: string, patch: Partial<Pick<Widget, 'x' | 'y' | 'w' | 'h'>>): Widget[] | null {
+  const target = ws.find((w) => w.id === id)
+  if (!target) return null
+  const next = { ...target, ...patch } as Widget
+  if (!inBounds(next)) return null
+  if (ws.some((w) => w.id !== id && overlaps(w, next))) return null
+  return ws.map((w) => (w.id === id ? next : w))
+}
+
+/**
+ * 移动组件到 (x, y)。
+ * @returns 新数组；组件不存在、越界或与其他组件重叠时为 null（调用方退回原位并提示）
+ */
+export function moveWidget(ws: Widget[], id: string, x: number, y: number): Widget[] | null {
+  return place(ws, id, { x, y })
+}
+
+/**
+ * 把组件缩放为 w × h（左上角不动）。
+ * @returns 新数组；组件不存在、尺寸不在 2～24、超出右边界或与其他组件重叠时为 null
+ */
+export function resizeWidget(ws: Widget[], id: string, w: number, h: number): Widget[] | null {
+  return place(ws, id, { w, h })
+}
+
+/**
+ * 新组件的位置：放在全部组件的下方、靠左（x = 0），不挤动已有组件。
+ * @returns 位置；下方已没有空间（y 超过 199）时为 null
+ */
+export function placeAtBottom(ws: Widget[], w: number, h: number): { x: number; y: number } | null {
+  const y = ws.reduce((m, c) => Math.max(m, c.y + c.h), 0)
+  return inBounds({ x: 0, y, w, h }) ? { x: 0, y } : null
+}
+
+/** 新组件 id：w-<n>，n 取现有 w-<数字> 的最大值 + 1，保证板内不重复 */
+export function nextWidgetId(ws: Widget[]): string {
+  let max = 0
+  for (const w of ws) {
+    const m = /^w-(\d+)$/.exec(w.id)
+    if (m) max = Math.max(max, Number(m[1]))
+  }
+  let n = max + 1
+  while (ws.some((w) => w.id === `w-${n}`)) n++
+  return `w-${n}`
+}
+
 /* ---------- 时间范围 ---------- */
 
 /** query 单值：数组取第一个，非字符串为 null */
@@ -487,4 +559,16 @@ export const REFRESH_LABELS: Record<DashboardRefresh, string> = {
   '30s': '每 30 秒',
   '1m': '每 1 分钟',
   '5m': '每 5 分钟',
+}
+
+/** 组件类型的中文名，顺序即编辑器「添加组件」的顺序 */
+export const WIDGET_TYPE_LABELS: Record<WidgetType, string> = {
+  VALUE: '数值',
+  GAUGE: '仪表',
+  LINE: '折线',
+  BAR: '柱状图',
+  DEVICE_STATUS: '设备状态',
+  DEVICE_TABLE: '设备表',
+  ALARM_LIST: '告警列表',
+  TEXT: '文本',
 }

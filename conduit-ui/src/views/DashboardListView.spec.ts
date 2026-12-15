@@ -153,6 +153,14 @@ describe('DashboardListView', () => {
     expect(actions(admin.wrapper, 0)).toEqual(['open', 'copy', 'delete'])
   })
 
+  it('opens screen mode for every reader, including read-only users', async () => {
+    const { wrapper, router } = await mountList({ role: 'TENANT_VIEWER' })
+    await wrapper.findAll('.el-table__body tr')[1].find('[data-test="screen"]').trigger('click')
+    await settle()
+    expect(router.currentRoute.value.name).toBe('dashboard-screen')
+    expect(router.currentRoute.value.params.id).toBe('2')
+  })
+
   it('deletes after confirmation and reloads', async () => {
     vi.mocked(dashboardApi.remove).mockResolvedValue(undefined)
     const { wrapper } = await mountList()

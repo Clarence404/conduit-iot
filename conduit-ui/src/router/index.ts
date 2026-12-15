@@ -1,5 +1,5 @@
 /**
- * 路由表与守卫。除 meta.public 的登录页外，所有页面都挂在 AppLayout 下并要求已登录；
+ * 路由表与守卫。除 meta.public 的登录页外，所有页面都要求已登录；仪表盘大屏（/dashboards/:id/screen）不带侧栏与顶栏，放在 AppLayout 之外，其余页面挂在 AppLayout 下；
  * 每个路由带 meta（页面名称、面包屑、菜单归属、访问范围，见 router/meta.ts）；身份与页面不匹配时按 router/access.ts 改去合适的页面；
  * 未匹配的地址在布局内显示 404 页。
  */
@@ -22,6 +22,13 @@ export const routes: RouteRecordRaw[] = [
     name: 'accept-invitation',
     component: () => import('@/views/AcceptInvitationView.vue'),
     meta: ROUTE_META['accept-invitation'],
+  },
+  {
+    path: '/dashboards/:id/screen',
+    name: 'dashboard-screen',
+    component: () => import('@/views/DashboardScreenView.vue'),
+    props: true,
+    meta: ROUTE_META['dashboard-screen'],
   },
   {
     path: '/',

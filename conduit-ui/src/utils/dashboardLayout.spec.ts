@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { LocationQuery } from 'vue-router'
-import { compact, overlaps, resolveRange, validateLayout, type Layout, type Widget } from './dashboardLayout'
+import { compact, moveWidget, nextWidgetId, overlaps, placeAtBottom, resizeWidget, resolveRange, snap, validateLayout, type Layout, type Widget } from './dashboardLayout'
 
 const NOW = 1_765_800_000_000
 const HOUR = 3_600_000
@@ -109,5 +109,53 @@ describe('validateLayout', () => {
     expect(validateLayout(layout([{ id: 'v', type: 'VALUE', x: 0, y: 0, w: 4, h: 4, config: { deviceKey: null, property: 'p' } as never }]))).toContain('deviceKey')
     expect(validateLayout(layout([{ id: 's', type: 'DEVICE_STATUS', x: 0, y: 0, w: 4, h: 4, config: { scope: { type: 'SITE' } } }]))).toContain('scope.code')
     expect(validateLayout(layout([{ id: 't', type: 'TEXT', x: 0, y: 0, w: 4, h: 4, config: { text: 'x'.repeat(2001) } }]))).toContain('2000')
+  })
+})
+
+describe('grid editing helpers', () => {
+  const ws: Widget[] = [
+    { id: 'a', type: 'TEXT', x: 0, y: 0, w: 6, h: 4, config: { text: 'A' } },
+    { id: 'b', type: 'TEXT', x: 6, y: 0, w: 6, h: 4, config: { text: 'B' } },
+  ]
+
+  it('snap rounds a pixel offset to whole cells', () => {
+    expect(snap(0, 40)).toBe(0)
+    expect(snap(59, 40)).toBe(1)
+    expect(snap(61, 40)).toBe(2)
+    expect(snap(-61, 40)).toBe(-2)
+  })
+
+  it('moveWidget moves to a free spot and returns a new array', () => {
+    const moved = moveWidget(ws, 'a', 0, 4)
+    expect(moved).not.toBeNull()
+    expect(moved!.find((w) => w.id === 'a')).toMatchObject({ x: 0, y: 4 })
+    expect(ws[0].y).toBe(0)
+  })
+
+  it('moveWidget rejects overlap and out-of-bounds positions', () => {
+    expect(moveWidget(ws, 'a', 4, 0)).toBeNull()
+    expect(moveWidget(ws, 'a', 19, 0)).toBeNull()
+    expect(moveWidget(ws, 'a', -1, 0)).toBeNull()
+    expect(moveWidget(ws, 'a', 0, 200)).toBeNull()
+    expect(moveWidget(ws, 'zz', 0, 10)).toBeNull()
+  })
+
+  it('resizeWidget rejects overlap and sizes outside 2～24 or past the right edge', () => {
+    expect(resizeWidget(ws, 'a', 4, 6)!.find((w) => w.id === 'a')).toMatchObject({ w: 4, h: 6 })
+    expect(resizeWidget(ws, 'a', 7, 4)).toBeNull()
+    expect(resizeWidget(ws, 'a', 1, 4)).toBeNull()
+    expect(resizeWidget(ws, 'b', 19, 4)).toBeNull()
+    expect(resizeWidget(ws, 'a', 6, 25)).toBeNull()
+  })
+
+  it('placeAtBottom puts a new widget below everything', () => {
+    expect(placeAtBottom([], 6, 4)).toEqual({ x: 0, y: 0 })
+    expect(placeAtBottom(ws, 6, 4)).toEqual({ x: 0, y: 4 })
+    expect(placeAtBottom([{ ...ws[0], y: 198, h: 2 }], 6, 4)).toBeNull()
+  })
+
+  it('nextWidgetId never collides', () => {
+    expect(nextWidgetId([])).toBe('w-1')
+    expect(nextWidgetId([{ ...ws[0], id: 'w-1' }, { ...ws[1], id: 'w-3' }])).toBe('w-4')
   })
 })

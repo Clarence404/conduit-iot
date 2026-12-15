@@ -63,6 +63,19 @@ class AlarmMailContentTest {
     }
 
     @Test
+    void subjectStripsLineBreaksAndControlCharacters() {
+        Facts f = new Facts(42, "CRITICAL", "温度\r\nBcc: x@example.test", "1 号\u0000变压器\u2028\t", "dk", "p", "s",
+                ZoneId.of("Asia/Shanghai"), "ACTIVE", null, OPENED, "1", "m", null, null, null);
+        for (Mail m : new Mail[]{AlarmMailContent.opened(f, ""), AlarmMailContent.recovered(f, ""),
+                AlarmMailContent.digest(f, 1, 0, OPENED, "")}) {
+            assertThat(m.subject()).doesNotContain("\r").doesNotContain("\n").doesNotContain("\u0000")
+                    .doesNotContain("\u2028").doesNotContain("\t").contains("温度").contains("Bcc: x@example.test")
+                    .contains("1 号");
+            assertThat(m.subject().codePoints().noneMatch(Character::isISOControl)).isTrue();
+        }
+    }
+
+    @Test
     void noSecretFields() {
         Mail m = AlarmMailContent.opened(facts("ACTIVE", ZoneId.of("Asia/Shanghai")), "https://iot.example.test");
         String all = (m.subject() + m.body()).toLowerCase();

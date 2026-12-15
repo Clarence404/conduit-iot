@@ -10,6 +10,9 @@ import java.time.format.DateTimeFormatter;
  */
 public final class AlarmMailContent {
 
+    /** 主题中不允许的字符：控制字符与 Unicode 行 / 段分隔符。 */
+    private static final java.util.regex.Pattern CONTROL = java.util.regex.Pattern.compile("[\\p{Cc}\\u2028\\u2029]");
+
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private AlarmMailContent() {
@@ -80,8 +83,17 @@ public final class AlarmMailContent {
                 footer(b, f, publicUrl));
     }
 
+    /**
+     * 邮件主题。规则名与设备名由用户填写，先去掉回车、换行等控制字符与 Unicode 行 / 段分隔符（换成空格）：
+     * 主题是邮件头，带换行的名称可能被当作头部注入或让主题断行。
+     */
     private static String subject(Facts f, String what) {
-        return "[" + severity(f.severity()) + "] " + what + "：" + f.ruleName() + " - " + nz(f.deviceName());
+        return oneLine("[" + severity(f.severity()) + "] " + what + "：" + f.ruleName() + " - " + nz(f.deviceName()));
+    }
+
+    /** 把控制字符（C0、DEL、C1）与 U+2028 / U+2029 换成空格。 */
+    static String oneLine(String s) {
+        return CONTROL.matcher(s).replaceAll(" ");
     }
 
     private static StringBuilder header(Facts f, String title) {

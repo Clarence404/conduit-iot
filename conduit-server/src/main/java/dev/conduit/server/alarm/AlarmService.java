@@ -31,10 +31,10 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -183,7 +183,8 @@ public class AlarmService {
         if (note != null && note.codePointCount(0, note.length()) > MAX_NOTE) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "备注不能超过 " + MAX_NOTE + " 个字符", "INVALID_REQUEST");
         }
-        Set<Long> ids = new LinkedHashSet<>(r.ids());
+        // 按 id 升序逐行更新（加行锁）：两个请求以不同顺序确认同一批告警时不互相死锁
+        Set<Long> ids = new TreeSet<>(r.ids());
         AckResult result = tx.execute(status -> {
             Map<Long, AlarmEntity> found = alarms.selectBatchIds(ids).stream()
                     .collect(Collectors.toMap(AlarmEntity::getId, Function.identity()));

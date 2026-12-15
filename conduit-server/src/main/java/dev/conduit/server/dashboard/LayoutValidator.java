@@ -22,7 +22,9 @@ import java.util.regex.Pattern;
  * 数值字段只接受整数节点（{@link JsonNode#isIntegralNumber()}），字符串、小数（含 {@code 1.0}）、null 一律 400。
  * <p>错误一律 400 {@link ApiException}，{@code code} 为 {@code INVALID_LAYOUT} / {@code LAYOUT_TOO_LARGE} /
  * {@code TOO_MANY_WIDGETS} / {@code LAYOUT_OVERLAP}，并带属性 {@code path}（根节点为 {@code $}）。
- * 判断顺序：大小 → 顶层结构 → 组件数 → 逐个组件（字段、网格、config）→ 越界与重叠。
+ * <p><b>可选字段</b>显式给 null 与不给相同，规范化结果中删除该键（缺省值照常补齐）；另外 {@code unit: ""} 与
+ * {@code severities: []} 同样视为未给（分别表示取物模型单位、全部级别）。必填字段给 null 仍是 400。
+ * 判断顺序：大小 → 顶层结构 → 组件数 → 逐个组件（字段、网格、config）→ 越界与重叠 → 补齐缺省值后再判一次大小。
  */
 public final class LayoutValidator {
 
@@ -58,11 +60,8 @@ public final class LayoutValidator {
     private static final Pattern WIDGET_ID = Pattern.compile("^[A-Za-z0-9_-]{1,32}$");
     /** 属性标识（同物模型）。 */
     private static final Pattern IDENTIFIER = Pattern.compile("^[A-Za-z][A-Za-z0-9_]{0,63}$");
-    /**
-     * deviceKey / productKey：1～32 个可见 ASCII 字母、数字与 {@code _.-}。不套完整的 {@code DeviceKeyRules}
-     * （首字符与 conduit 前缀限制只针对新建，旧 Key 照常可引用），同最新值批量接口的宽松口径。
-     */
-    private static final Pattern KEY = Pattern.compile("^[A-Za-z0-9_.-]{1," + MAX_KEY + "}$");
+    /** productKey：1～32 个 ASCII 字母、数字与 {@code _.-}（平台生成的产品 Key 都满足）。 */
+    private static final Pattern PRODUCT_KEY = Pattern.compile("^[A-Za-z0-9_.-]{1," + MAX_KEY + "}$");
     /** 组织编码（同组织接口）。 */
     private static final Pattern ORG_CODE = Pattern.compile("^[a-z][a-z0-9-]{1,31}$");
 
@@ -105,14 +104,13 @@ public final class LayoutValidator {
         if (layout == null || layout.isMissingNode() || layout.isNull()) {
             throw invalid("$", "布局不能为空");
         }
-        if (jsonbTextBytes(layout) > MAX_BYTES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "布局超过 256 KiB", "LAYOUT_TOO_LARGE").with("path", "$");
-        }
+        requireWithinSize(layout);
         if (!layout.isObject()) {
             throw invalid("$", "布局必须是 JSON 对象");
         }
         ObjectNode root = (ObjectNode) layout.deepCopy();
         rejectUnknown(root, TOP_FIELDS, "");
+        stripNulls(root, "schema", "settings");
 
         if (root.has("schema")) {
             JsonNode schema = root.get("schema");
@@ -143,6 +141,8 @@ public final class LayoutValidator {
             boxes[i] = validateWidget((ObjectNode) w, path, ids);
         }
         checkGrid(boxes);
+        // 补齐缺省值会让布局略微变大：入口处恰在上限以内的布局补齐后可能超限，存库前再判一次，避免撞上数据库 check
+        requireWithinSize(root);
         return root;
     }
 
@@ -173,6 +173,13 @@ public final class LayoutValidator {
         return (int) Math.min(bytes, Integer.MAX_VALUE);
     }
 
+    /** 按 {@link #jsonbTextBytes} 判断是否超过 {@link #MAX_BYTES}，超过抛 400 {@code LAYOUT_TOO_LARGE}（path {@code $}）。 */
+    static void requireWithinSize(JsonNode layout) {
+        if (jsonbTextBytes(layout) > MAX_BYTES) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "布局超过 256 KiB", "LAYOUT_TOO_LARGE").with("path", "$");
+        }
+    }
+
     /** jsonb 文本比紧凑 JSON 多出的空格数：对象每个字段一个（冒号后），容器每个逗号一个。 */
     private static long separatorSpaces(JsonNode node) {
         if (!node.isContainerNode() || node.isEmpty()) {
@@ -198,6 +205,7 @@ public final class LayoutValidator {
             }
             settings = (ObjectNode) s;
             rejectUnknown(settings, SETTINGS_FIELDS, "settings.");
+            stripNulls(settings, "timeRange", "refresh");
         } else {
             settings = root.putObject("settings");
         }
@@ -246,6 +254,7 @@ public final class LayoutValidator {
      */
     private static int[] validateWidget(ObjectNode w, String path, Set<String> ids) {
         rejectUnknown(w, WIDGET_FIELDS, path + ".");
+        stripNulls(w, "title");
         String id = requireText(w, "id", path + ".id");
         if (!WIDGET_ID.matcher(id).matches()) {
             throw invalid(path + ".id", "组件 id 须为 1～32 位字母、数字、下划线或连字符");
@@ -259,10 +268,8 @@ public final class LayoutValidator {
             throw invalid(path + ".type", "未知的组件类型");
         }
         JsonNode title = w.get("title");
-        if (title != null && !title.isNull()) {
-            if (!title.isTextual() || length(title.textValue()) > MAX_TITLE) {
-                throw invalid(path + ".title", "标题须为不超过 " + MAX_TITLE + " 字的文本");
-            }
+        if (title != null && (!title.isTextual() || length(title.textValue()) > MAX_TITLE)) {
+            throw invalid(path + ".title", "标题须为不超过 " + MAX_TITLE + " 字的文本");
         }
         int x = requireInt(w, "x", path + ".x", 0, MAX_X);
         int y = requireInt(w, "y", path + ".y", 0, MAX_Y);
@@ -276,6 +283,7 @@ public final class LayoutValidator {
         }
         ObjectNode c = (ObjectNode) config;
         rejectUnknown(c, allowed, cp + ".");
+        stripNulls(c, "unit", "decimals", "thresholds", "limit", "severities");
         switch (type) {
             case "VALUE" -> {
                 requireKey(c, "deviceKey", cp);
@@ -312,14 +320,17 @@ public final class LayoutValidator {
             case "DEVICE_STATUS" -> validateScope(c, cp);
             case "DEVICE_TABLE" -> {
                 validateScope(c, cp);
-                requireKey(c, "productKey", cp);
+                requireProductKey(c, "productKey", cp);
                 JsonNode props = requireArray(c, "properties", cp + ".properties", 0, MAX_TABLE_PROPERTIES);
                 identifierList(props, cp + ".properties");
                 limit(c, cp, MAX_TABLE_LIMIT, DEFAULT_TABLE_LIMIT);
             }
             case "ALARM_LIST" -> {
                 validateScope(c, cp);
-                if (c.has("severities")) {
+                JsonNode sevNode = c.get("severities");
+                if (sevNode != null && sevNode.isArray() && sevNode.isEmpty()) {
+                    c.remove("severities"); // 空数组 = 全部级别，与不给相同
+                } else if (sevNode != null) {
                     JsonNode sev = requireArray(c, "severities", cp + ".severities", 0, SEVERITIES.size());
                     Set<String> seen = new HashSet<>();
                     for (int i = 0; i < sev.size(); i++) {
@@ -353,6 +364,7 @@ public final class LayoutValidator {
                 throw invalid(sp, "序列必须是 JSON 对象");
             }
             rejectUnknown(s, SERIES_FIELDS, sp + ".");
+            stripNulls((ObjectNode) s, "label");
             requireKey(s, "deviceKey", sp);
             requireIdentifier(s, "property", sp);
             JsonNode label = s.get("label");
@@ -370,6 +382,7 @@ public final class LayoutValidator {
             throw invalid(sp, "scope 必须是 JSON 对象");
         }
         rejectUnknown(scope, SCOPE_FIELDS, sp + ".");
+        stripNulls((ObjectNode) scope, "code");
         String type = requireEnum(scope, "type", sp + ".type", SCOPE_TYPES);
         JsonNode code = scope.get("code");
         if ("TENANT".equals(type)) {
@@ -383,9 +396,13 @@ public final class LayoutValidator {
         }
     }
 
-    /** 可选的 unit（≤ 16 字，同物模型）与 decimals（0～6）。 */
+    /** 可选的 unit（≤ 16 字，同物模型；空串 = 取物模型单位，删除该键）与 decimals（0～6）。 */
     private static void optionalDisplay(ObjectNode c, String cp) {
         JsonNode unit = c.get("unit");
+        if (unit != null && unit.isTextual() && unit.textValue().isEmpty()) {
+            c.remove("unit");
+            unit = null;
+        }
         if (unit != null && (!unit.isTextual() || length(unit.textValue()) > MAX_UNIT)) {
             throw invalid(cp + ".unit", "单位须为不超过 " + MAX_UNIT + " 字的文本");
         }
@@ -394,7 +411,7 @@ public final class LayoutValidator {
         }
     }
 
-    /** 可选的阈值 {warning?, critical?, direction}：有阈值就必须给方向，取值为数字。 */
+    /** 可选的阈值 {warning?, critical?, direction}：有阈值就必须给方向，且 warning / critical 至少一个，取值为数字。 */
     private static void optionalThresholds(ObjectNode c, String cp) {
         if (!c.has("thresholds")) {
             return;
@@ -405,6 +422,10 @@ public final class LayoutValidator {
             throw invalid(tp, "thresholds 必须是 JSON 对象");
         }
         rejectUnknown(t, THRESHOLD_FIELDS, tp + ".");
+        stripNulls((ObjectNode) t, "warning", "critical");
+        if (!t.has("warning") && !t.has("critical")) {
+            throw invalid(tp, "阈值须至少给出 warning 或 critical 之一");
+        }
         if (t.has("warning")) {
             requireNumber(t, "warning", tp + ".warning");
         }
@@ -520,11 +541,38 @@ public final class LayoutValidator {
         keyValue(node.get(field), parent + "." + field);
     }
 
+    /**
+     * deviceKey：非空、不超过 32 个字符、不含空白与控制字符。与最新值批量接口同口径，不套完整的 {@code DeviceKeyRules}
+     * （首字符与 conduit 前缀限制只针对新建，旧 Key 照常可引用）。
+     */
     private static String keyValue(JsonNode v, String path) {
-        if (v == null || !v.isTextual() || !KEY.matcher(v.textValue()).matches()) {
-            throw invalid(path, "须为 1～" + MAX_KEY + " 位字母、数字、下划线、点或连字符");
+        if (v == null || !v.isTextual()) {
+            throw invalid(path, "设备 Key 必须是文本");
         }
-        return v.textValue();
+        String key = v.textValue();
+        if (key.isEmpty() || length(key) > MAX_KEY
+                || key.codePoints().anyMatch(cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp)
+                        || Character.isISOControl(cp))) {
+            throw invalid(path, "设备 Key 须为 1～" + MAX_KEY + " 个字符，不含空白与控制字符");
+        }
+        return key;
+    }
+
+    private static void requireProductKey(JsonNode node, String field, String parent) {
+        JsonNode v = node.get(field);
+        if (v == null || !v.isTextual() || !PRODUCT_KEY.matcher(v.textValue()).matches()) {
+            throw invalid(parent + "." + field, "须为 1～" + MAX_KEY + " 位字母、数字、下划线、点或连字符");
+        }
+    }
+
+    /** 可选字段显式给 null 与不给相同：删除这些值为 null 的键（之后按缺失处理，需要时补缺省值）。 */
+    private static void stripNulls(ObjectNode node, String... optionalFields) {
+        for (String f : optionalFields) {
+            JsonNode v = node.get(f);
+            if (v != null && v.isNull()) {
+                node.remove(f);
+            }
+        }
     }
 
     private static void requireIdentifier(JsonNode node, String field, String parent) {

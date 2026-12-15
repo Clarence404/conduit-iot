@@ -203,7 +203,7 @@ class LayoutValidatorTest {
         assertRejected(node("{'widgets':[],'settings':{'timeRange':{'from':1.5,'to':100000}}}"), "INVALID_LAYOUT",
                 "settings.timeRange.from");
         assertRejected(node("{'widgets':[null]}"), "INVALID_LAYOUT", "widgets[0]");
-        assertRejected(node("{'widgets':[],'settings':null}"), "INVALID_LAYOUT", "settings");
+        assertRejected(node("{'widgets':null}"), "INVALID_LAYOUT", "widgets");
     }
 
     @Test
@@ -271,6 +271,13 @@ class LayoutValidatorTest {
                 "INVALID_LAYOUT", "widgets[3].config.thresholds.direction");
         assertRejected(withFourth("VALUE", "{'deviceKey':'inv-01','property':'pac','thresholds':{'warning':'1','direction':'ABOVE'}}"),
                 "INVALID_LAYOUT", "widgets[3].config.thresholds.warning");
+        // warning / critical 至少一个（null 视为未给）
+        assertRejected(withFourth("VALUE", "{'deviceKey':'inv-01','property':'pac','thresholds':{'direction':'ABOVE'}}"),
+                "INVALID_LAYOUT", "widgets[3].config.thresholds");
+        assertRejected(withFourth("GAUGE", "{'deviceKey':'inv-01','property':'t','min':0,'max':1,"
+                        + "'thresholds':{'warning':null,'critical':null,'direction':'BELOW'}}"),
+                "INVALID_LAYOUT", "widgets[3].config.thresholds");
+        LayoutValidator.validate(withFourth("VALUE", "{'deviceKey':'inv-01','property':'pac','thresholds':{'critical':-1,'direction':'BELOW'}}"));
     }
 
     @Test
@@ -322,6 +329,21 @@ class LayoutValidatorTest {
                 "INVALID_LAYOUT", "widgets[3].config.deviceKey");
         assertRejected(withFourth("VALUE", "{'deviceKey':'inv 01','property':'pac'}"),
                 "INVALID_LAYOUT", "widgets[3].config.deviceKey");
+        assertRejected(withFourth("VALUE", "{'deviceKey':'inv\\t01','property':'pac'}"),
+                "INVALID_LAYOUT", "widgets[3].config.deviceKey");
+        assertRejected(withFourth("VALUE", "{'deviceKey':'inv\\u000101','property':'pac'}"),
+                "INVALID_LAYOUT", "widgets[3].config.deviceKey");
+        assertRejected(withFourth("VALUE", "{'deviceKey':'inv\\u300001','property':'pac'}"),
+                "INVALID_LAYOUT", "widgets[3].config.deviceKey");
+        assertRejected(withFourth("VALUE", "{'deviceKey':null,'property':'pac'}"),
+                "INVALID_LAYOUT", "widgets[3].config.deviceKey");
+        // deviceKey 与最新值批量接口同口径：不套 DeviceKeyRules 的字符集，旧 Key（含其他可见字符、conduit 前缀）照常可引用
+        LayoutValidator.validate(withFourth("VALUE", "{'deviceKey':'旧设备#1','property':'pac'}"));
+        LayoutValidator.validate(withFourth("VALUE", "{'deviceKey':'conduit-x','property':'pac'}"));
+        LayoutValidator.validate(withFourth("VALUE", "{'deviceKey':'" + "k".repeat(32) + "','property':'pac'}"));
+        // productKey 保持字母、数字与 _.- 的格式
+        assertRejected(withFourth("DEVICE_TABLE", "{'scope':{'type':'TENANT'},'productKey':'pk#1','properties':[]}"),
+                "INVALID_LAYOUT", "widgets[3].config.productKey");
         assertRejected(withFourth("VALUE", "{'property':'pac'}"), "INVALID_LAYOUT", "widgets[3].config.deviceKey");
         assertRejected(withFourth("VALUE", "{'deviceKey':'inv-01','property':'pac','unit':'" + "u".repeat(17) + "'}"),
                 "INVALID_LAYOUT", "widgets[3].config.unit");
@@ -374,5 +396,79 @@ class LayoutValidatorTest {
         assertRejected(withFourth("ALARM_LIST", "{'scope':{'type':'TENANT'},'severities':['CRITICAL','WARNING']}"),
                 "INVALID_LAYOUT", "widgets[3].config.severities[1]");
         LayoutValidator.validate(withFourth("ALARM_LIST", "{'scope':{'type':'TENANT'},'severities':['MINOR'],'limit':20}"));
+        // 空数组 = 全部级别，与不给相同，规范化时删除
+        JsonNode all = LayoutValidator.validate(withFourth("ALARM_LIST", "{'scope':{'type':'TENANT'},'severities':[]}"));
+        assertThat(all.get("widgets").get(3).get("config").has("severities")).isFalse();
+    }
+
+    /** 可选字段显式给 null 与不给相同、规范化时删除（缺省值照常补齐）；必填字段给 null 仍 400 带路径。 */
+    @Test
+    void optionalNullTreatedAsAbsentAndStripped() {
+        ObjectNode l = layout(
+                widget("v", "VALUE", 0, 0, "{'deviceKey':'inv-01','property':'pac','unit':null,'decimals':null,'thresholds':null}"),
+                widget("g", "GAUGE", 6, 0, "{'deviceKey':'inv-01','property':'t','min':0,'max':1,'unit':'','decimals':null,"
+                        + "'thresholds':{'warning':null,'critical':5,'direction':'ABOVE'}}"),
+                widget("l", "LINE", 12, 0, "{'series':[{'deviceKey':'inv-01','property':'pac','label':null}]}"),
+                widget("b", "BAR", 18, 0, "{'property':'pac','deviceKeys':['inv-01'],'sort':'ASC','unit':null,'decimals':null}"),
+                widget("s", "DEVICE_STATUS", 0, 4, "{'scope':{'type':'TENANT','code':null}}"),
+                widget("t", "DEVICE_TABLE", 6, 4, "{'scope':{'type':'TENANT'},'productKey':'pk','properties':[],'limit':null}"),
+                widget("a", "ALARM_LIST", 12, 4, "{'scope':{'type':'TENANT'},'severities':null,'limit':null}"));
+        l.putNull("schema");
+        l.putNull("settings");
+        ((ObjectNode) l.get("widgets").get(0)).putNull("title");
+        JsonNode out = LayoutValidator.validate(l);
+
+        assertThat(out.get("schema").asInt()).isEqualTo(1);
+        assertThat(out.get("settings").get("timeRange").get("preset").asText()).isEqualTo("24h");
+        assertThat(out.get("settings").get("refresh").asText()).isEqualTo("30s");
+        JsonNode ws = out.get("widgets");
+        assertThat(ws.get(0).has("title")).isFalse();
+        assertThat(ws.get(0).get("config").fieldNames()).toIterable().containsExactlyInAnyOrder("deviceKey", "property");
+        assertThat(ws.get(1).get("config").has("unit")).isFalse();
+        assertThat(ws.get(1).get("config").has("decimals")).isFalse();
+        assertThat(ws.get(1).get("config").get("thresholds").has("warning")).isFalse();
+        assertThat(ws.get(1).get("config").get("thresholds").get("critical").asInt()).isEqualTo(5);
+        assertThat(ws.get(2).get("config").get("series").get(0).has("label")).isFalse();
+        assertThat(ws.get(3).get("config").fieldNames()).toIterable().containsExactlyInAnyOrder("property", "deviceKeys", "sort");
+        assertThat(ws.get(4).get("config").get("scope").has("code")).isFalse();
+        assertThat(ws.get(5).get("config").get("limit").asInt()).isEqualTo(20);
+        assertThat(ws.get(6).get("config").has("severities")).isFalse();
+        assertThat(ws.get(6).get("config").get("limit").asInt()).isEqualTo(10);
+
+        // settings 内的可选字段给 null 同样补缺省值
+        JsonNode s = LayoutValidator.validate(node("{'widgets':[],'settings':{'timeRange':null,'refresh':null}}"));
+        assertThat(s.get("settings").get("timeRange").get("preset").asText()).isEqualTo("24h");
+        assertThat(s.get("settings").get("refresh").asText()).isEqualTo("30s");
+
+        // 必填字段给 null 仍是 400 带路径
+        assertRejected(withFourth("BAR", "{'property':'pac','deviceKeys':['inv-01'],'sort':null}"),
+                "INVALID_LAYOUT", "widgets[3].config.sort");
+        assertRejected(withFourth("DEVICE_TABLE", "{'scope':{'type':'TENANT'},'productKey':null,'properties':[]}"),
+                "INVALID_LAYOUT", "widgets[3].config.productKey");
+        assertRejected(withFourth("DEVICE_TABLE", "{'scope':{'type':'TENANT'},'productKey':'pk','properties':null}"),
+                "INVALID_LAYOUT", "widgets[3].config.properties");
+        assertRejected(withFourth("GAUGE", "{'deviceKey':'inv-01','property':'t','min':null,'max':1}"),
+                "INVALID_LAYOUT", "widgets[3].config.min");
+        assertRejected(withFourth("DEVICE_STATUS", "{'scope':{'type':'SITE','code':null}}"),
+                "INVALID_LAYOUT", "widgets[3].config.scope.code");
+        assertRejected(withFourth("DEVICE_STATUS", "{'scope':null}"), "INVALID_LAYOUT", "widgets[3].config.scope");
+        assertRejected(withFourth("VALUE", "{'deviceKey':'inv-01','property':'pac','thresholds':{'warning':1,'direction':null}}"),
+                "INVALID_LAYOUT", "widgets[3].config.thresholds.direction");
+        assertRejected(withFourth("TEXT", "{'text':null}"), "INVALID_LAYOUT", "widgets[3].config.text");
+        ObjectNode nullId = valueWidget("a", 0, 0);
+        nullId.putNull("id");
+        assertRejected(layout(nullId), "INVALID_LAYOUT", "widgets[0].id");
+    }
+
+    /** 补齐缺省值之后再判一次大小（入口处恰在上限以内的布局补齐后可能超限）。 */
+    @Test
+    void sizeCheckedAgainAfterDefaults() {
+        ObjectNode over = JSON.createObjectNode();
+        over.put("t", "x".repeat(LayoutValidator.MAX_BYTES - 8)); // jsonb 文本为上限 + 1 字节
+        assertThatThrownBy(() -> LayoutValidator.requireWithinSize(over)).isInstanceOfSatisfying(ApiException.class,
+                e -> assertThat(e.code()).isEqualTo("LAYOUT_TOO_LARGE"));
+        ObjectNode fits = JSON.createObjectNode();
+        fits.put("t", "x".repeat(LayoutValidator.MAX_BYTES - 9));
+        LayoutValidator.requireWithinSize(fits);
     }
 }

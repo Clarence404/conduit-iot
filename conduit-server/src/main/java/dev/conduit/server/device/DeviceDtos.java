@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 
 /**
  * 设备接口的请求与响应对象集合。
@@ -133,5 +134,24 @@ public final class DeviceDtos {
 
     /** 设备组织归属视图。 */
     public record DeviceAssignmentView(String deviceKey, String siteCode, String assetCode) {
+    }
+
+    /**
+     * 批量调整设备归属（V0.6-A）。字段校验在服务内进行（错误码 INVALID_REQUEST / TOO_MANY_DEVICES），不用 Bean Validation。
+     *
+     * @param deviceKeys 设备 Key，去重后 1～200 个
+     * @param siteCode   目标站点，必填
+     * @param assetCode  目标资产（须属于目标站点）；空 = 挂在站点、不挂资产
+     */
+    public record BatchAssignRequest(List<String> deviceKeys, String siteCode, String assetCode) {
+    }
+
+    /**
+     * 批量调整归属的结果。
+     *
+     * @param changed   实际移动的设备数
+     * @param unchanged 已在目标位置、未改动的设备数
+     */
+    public record BatchAssignResult(int changed, int unchanged) {
     }
 }

@@ -12,6 +12,8 @@ import java.util.*;
 
 /** 路径到稳定权限的唯一映射；未知业务入口失败关闭。资源查询仍在SQL内加范围，直接URL越权404。 */
 public class PermissionGateFilter extends OncePerRequestFilter {
+    /** 批量调整设备归属入口（V0.6-A）。 */
+    static final String ASSIGNMENT_BATCH="/api/v1/devices/assignment/batch";
     private final AuthorizationService authorization;
     private final ObjectMapper json;
     public PermissionGateFilter(AuthorizationService authorization,ObjectMapper json) { this.authorization=authorization;this.json=json; }
@@ -37,7 +39,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
             if(authorization.enforcing()) {
                 if(!allowed) {
                     // 直接资源访问统一404；集合/动作入口403。
-                    boolean resource=path.matches("/api/v1/(devices|products|projects|sites|assets|customers)/[^/]+.*")
+                    // 批量调整归属是集合动作入口（不是 Key 为 assignment 的设备），缺权限 403
+                    boolean resource=(!path.equals(ASSIGNMENT_BATCH) && path.matches("/api/v1/(devices|products|projects|sites|assets|customers)/[^/]+.*"))
                             || path.matches("/api/v1/batch-jobs/\\d+(?:/.*)?")
                             // 告警规则：单条规则与创建入口越权统一 404（创建要求的范围不满足时同样不暴露）
                             || path.matches("/api/v1/alarm-rules/\\d+(?:/.*)?")
@@ -62,6 +65,10 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.startsWith("/api/v1/invitations")) return "member.manage";
         if(path.matches("/api/v1/projects/[^/]+/members(?:/.*)?")) return "project.member.manage";
         if(path.startsWith("/api/v1/users")) return path.endsWith("/bindings") ? "role.manage" : read ? "member.read" : "member.manage";
+        // 批量调整设备归属（V0.6-A）：显式登记在设备子资源规则之前；源设备与目标站点的范围在服务内按 device.manage 查询
+        if(path.equals(ASSIGNMENT_BATCH)) return "device.manage";
+        // 组织树（V0.6-A）：asset.read 进入，项目 / 站点 / 资产节点另按各自的 read 权限过滤
+        if(path.equals("/api/v1/organization/tree")) return "asset.read";
         if(path.startsWith("/api/v1/devices/")) {
             // 按路径段判定子资源：/api/v1/devices/{key}/{sub}...，key 是第 5 段，子资源名只认第 6 段。
             // 不能用 endsWith：自定义设备 Key 可以恰好等于路由词（如 latest），否则对设备本身的 PUT/DELETE 会被当成读子资源放行。

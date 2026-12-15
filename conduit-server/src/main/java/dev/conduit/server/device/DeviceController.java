@@ -3,6 +3,8 @@ package dev.conduit.server.device;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.device.DeviceDtos.CreateDeviceRequest;
 import dev.conduit.server.device.DeviceDtos.AssignDeviceRequest;
+import dev.conduit.server.device.DeviceDtos.BatchAssignRequest;
+import dev.conduit.server.device.DeviceDtos.BatchAssignResult;
 import dev.conduit.server.device.DeviceDtos.DeviceAssignmentView;
 import dev.conduit.server.device.DeviceDtos.DeviceCreated;
 import dev.conduit.server.device.DeviceDtos.DeviceView;
@@ -35,10 +37,12 @@ public class DeviceController {
 
     private final DeviceService service;
     private final OrganizationScopeResolver scopes;
+    private final DeviceAssignmentService assignments;
 
-    public DeviceController(DeviceService service, OrganizationScopeResolver scopes) {
+    public DeviceController(DeviceService service, OrganizationScopeResolver scopes, DeviceAssignmentService assignments) {
         this.service = service;
         this.scopes = scopes;
+        this.assignments = assignments;
     }
 
     /**
@@ -87,6 +91,16 @@ public class DeviceController {
     @GetMapping("/{deviceKey}/assignment")
     public DeviceAssignmentView assignment(@PathVariable String deviceKey) {
         return service.assignment(deviceKey);
+    }
+
+    /**
+     * 批量调整设备归属（V0.6-A）：去重后 1～200 台移到同一站点或站点内资产，全有或全无；
+     * 有设备不存在 / 无权或已退役时 400 ASSIGNMENT_INVALID（带 errors），无一改动。
+     */
+    @PostMapping("/assignment/batch")
+    public BatchAssignResult assignBatch(@AuthenticationPrincipal AuthPrincipal actor,
+                                         @RequestBody BatchAssignRequest request) {
+        return assignments.assign(actor, request);
     }
 
     @PutMapping("/{deviceKey}/assignment")

@@ -8,6 +8,7 @@ import dev.conduit.server.organization.OrganizationDtos.SaveCustomerRequest;
 import dev.conduit.server.organization.OrganizationDtos.SaveProjectRequest;
 import dev.conduit.server.organization.OrganizationDtos.SaveSiteRequest;
 import dev.conduit.server.organization.OrganizationDtos.SiteView;
+import dev.conduit.server.organization.OrganizationTreeDtos.OrganizationTreeView;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -27,10 +28,18 @@ import java.util.List;
 @RequestMapping("/api/v1")
 public class OrganizationController {
     private final OrganizationService service;
+    private final OrganizationTreeService tree;
 
-    public OrganizationController(OrganizationService service) {
+    public OrganizationController(OrganizationService service, OrganizationTreeService tree) {
         this.service = service;
+        this.tree = tree;
     }
+
+    /**
+     * 调用者可见的组织树（V0.6-A）：项目 → 站点 → 资产，带含后代的设备数；站点授权用户的项目为占位节点。
+     * 可见节点超过上限 400 TREE_TOO_LARGE。
+     */
+    @GetMapping("/organization/tree") public OrganizationTreeView tree() { return tree.tree(); }
 
     @GetMapping("/customers") public List<CustomerView> customers() { return service.customers(); }
     @PostMapping("/customers") @ResponseStatus(HttpStatus.CREATED)

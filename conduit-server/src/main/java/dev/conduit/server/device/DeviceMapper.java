@@ -65,6 +65,42 @@ public interface DeviceMapper extends BaseMapper<Device> {
     }
 
     /**
+     * 按站点、资产分组的设备数（一行，V0.6-A 组织树计数）。
+     *
+     * @param siteId  站点 id
+     * @param assetId 资产 id；不挂资产的设备为 null
+     * @param count   设备数（含停用与退役）
+     */
+    record SiteAssetCount(long siteId, Long assetId, int count) {
+    }
+
+    /**
+     * 当前租户设备按 (site_id, asset_id) 分组计数（一次 GROUP BY）。经租户与范围拦截器：enforce 下只数当前授权上下文
+     * 权限码可见的设备（组织树在 {@code device.read} 上下文中调用）；不按状态过滤。
+     */
+    default List<SiteAssetCount> countBySiteAndAsset() {
+        QueryWrapper<Device> query = new QueryWrapper<Device>()
+                .select("site_id as sid", "asset_id as aid", "count(*) as cnt")
+                .groupBy("site_id", "asset_id");
+        return selectMaps(query).stream()
+                .map(r -> new SiteAssetCount(((Number) r.get("sid")).longValue(),
+                        r.get("aid") == null ? null : ((Number) r.get("aid")).longValue(),
+                        ((Number) r.get("cnt")).intValue()))
+                .toList();
+    }
+
+    /**
+     * 在事务中按 id 升序锁定一组设备行（V0.6-A 批量调整归属）。固定升序使相互重叠的并发请求按同一顺序加锁，不会死锁。
+     * id 须来自已经过租户与范围过滤的查询；拦截器仍会追加租户与范围条件。调用方须保证集合非空。
+     *
+     * @return 实际锁到的设备 id（升序）；已被删除的不在其中
+     */
+    @Select("<script>select id from device where id in "
+            + "<foreach collection=\"ids\" item=\"i\" open=\"(\" separator=\",\" close=\")\">#{i}</foreach> "
+            + "order by id for update</script>")
+    List<Long> lockByIds(@Param("ids") List<Long> ids);
+
+    /**
      * 在事务中锁定设备行，串行化同一设备的指令下发（保证未结束指令数上限）。
      * id 须来自已经过租户与范围过滤的查询；租户拦截器仍会追加 tenant_id 条件。
      *

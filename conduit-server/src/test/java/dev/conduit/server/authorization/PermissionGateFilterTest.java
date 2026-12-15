@@ -215,4 +215,23 @@ class PermissionGateFilterTest {
         filter.doFilter(read,new MockHttpServletResponse(),chain);
         verify(chain).doFilter(eq(read),any());
     }
+    /** V0.6-A：组织树按 asset.read 进入（节点另按 project / site / asset.read 过滤）。 */
+    @Test void treeMapsToAssetRead() {
+        assertThat(PermissionGateFilter.permission("/api/v1/organization/tree",true)).isEqualTo("asset.read");
+    }
+    /** V0.6-A：批量调整归属显式登记为 device.manage，不当作 Key 为 assignment 的设备子资源；无权时 403 而非资源 404。 */
+    @Test void assignmentBatchMapsToDeviceManage() throws Exception {
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/assignment/batch",false)).isEqualTo("device.manage");
+        var actor=actor();
+        var service=mock(AuthorizationService.class);
+        when(service.enforcing()).thenReturn(true);
+        var viewer=new AuthorizedScope.Grant("VIEWER","TENANT",null,null,PermissionCatalog.ROLES.get("VIEWER").permissions());
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(viewer),true));
+        var chain=mock(FilterChain.class);
+        var response=new MockHttpServletResponse();
+        new PermissionGateFilter(service,new ObjectMapper())
+                .doFilter(new MockHttpServletRequest("POST","/api/v1/devices/assignment/batch"),response,chain);
+        assertThat(response.getStatus()).isEqualTo(403);
+        verifyNoInteractions(chain);
+    }
 }

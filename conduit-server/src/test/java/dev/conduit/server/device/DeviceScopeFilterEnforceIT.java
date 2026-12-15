@@ -158,4 +158,28 @@ class DeviceScopeFilterEnforceIT extends IntegrationTestBase {
         // 租户所有者
         assertThat(listed(admin, "projectCode", pa)).containsExactlyInAnyOrderElementsOf(keys("a1", "x", "a2"));
     }
+
+    /** 范围设备统计（V0.6-A spec 4.2）同样按 device.read 范围：看不到的站点 400，看得到的只计授权设备。 */
+    @Test
+    void deviceStatsLimitedToGrantedDevices() throws Exception {
+        String viewer = siteViewer(pa, a1);
+        for (String[] filter : List.of(new String[]{"siteCode", a2}, new String[]{"projectCode", pb})) {
+            mvc.perform(get("/api/v1/device-stats").header(HttpHeaders.AUTHORIZATION, viewer).param(filter[0], filter[1]))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ORGANIZATION_NOT_FOUND"));
+        }
+        mvc.perform(get("/api/v1/device-stats").header(HttpHeaders.AUTHORIZATION, viewer).param("siteCode", a1))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.enabled").value(2)).andExpect(jsonPath("$.online").value(0))
+                .andExpect(jsonPath("$.offline").value(2));
+        // 项目与全租户：只数自己站点上的设备
+        mvc.perform(get("/api/v1/device-stats").header(HttpHeaders.AUTHORIZATION, viewer).param("projectCode", pa))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2));
+        mvc.perform(get("/api/v1/device-stats").header(HttpHeaders.AUTHORIZATION, viewer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2));
+        // 租户所有者看到整个项目与全租户
+        mvc.perform(get("/api/v1/device-stats").header(HttpHeaders.AUTHORIZATION, admin).param("projectCode", pa))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(3));
+        mvc.perform(get("/api/v1/device-stats").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(4));
+    }
 }

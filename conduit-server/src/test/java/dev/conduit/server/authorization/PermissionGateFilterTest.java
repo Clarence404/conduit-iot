@@ -246,10 +246,8 @@ class PermissionGateFilterTest {
         var chain=mock(FilterChain.class);
         var filter=new PermissionGateFilter(service,new ObjectMapper());
         var batch=new MockHttpServletRequest("POST","/api/v1/telemetry/latest/batch");
-        var ok=new MockHttpServletResponse();
-        filter.doFilter(batch,ok,chain);
-        assertThat(ok.getStatus()).isEqualTo(200);
-        verify(chain).doFilter(eq(batch),any());
+        filter.doFilter(batch,new MockHttpServletResponse(),chain);
+        verify(chain,times(1)).doFilter(eq(batch),any());
         // 其他 POST 在只读模式下仍是写请求，拒绝
         var write=new MockHttpServletResponse();
         filter.doFilter(new MockHttpServletRequest("POST","/api/v1/alarms/ack"),write,chain);

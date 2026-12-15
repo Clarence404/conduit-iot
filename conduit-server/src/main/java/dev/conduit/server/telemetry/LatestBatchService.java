@@ -42,7 +42,8 @@ import java.util.stream.Collectors;
  *   <li>物模型经 {@link ThingModelCache} 补名称、单位、小数位、类型与枚举文字；</li>
  *   <li>只用查出的 Key 一次 pipeline 读 Redis 最新值、一次读在线状态（先 PostgreSQL 后 Redis）。</li>
  * </ol>
- * 模型外的属性与无样本的属性 {@code value} / {@code ts} 为 null（null = 未上报，不补 0）。Redis 不可用时 503
+ * 模型外的属性（含没有物模型的产品）照常返回 Redis 里的原值，元数据为 null、名称取标识（与单台 {@code /latest} 一致，
+ * 2026-12-16 裁定覆盖 spec 4.1 原文）；无样本的属性 {@code value} / {@code ts} 为 null（null = 未上报，不补 0）。Redis 不可用时 503
  * {@code LATEST_UNAVAILABLE}，不返回全 null。
  */
 @Service
@@ -56,6 +57,8 @@ public class LatestBatchService {
     static final int MAX_ITEMS = 200;
     /** 每个条目的属性上限。 */
     static final int MAX_PROPERTIES = 16;
+    /** deviceKey 最大长度（同 {@code DeviceKeyRules} 的 32 位上限；不套完整格式，旧 Key 照常可查）。 */
+    static final int MAX_DEVICE_KEY_LENGTH = 32;
     /** 属性标识格式（同物模型）。 */
     private static final Pattern IDENTIFIER = Pattern.compile("^[A-Za-z][A-Za-z0-9_]{0,63}$");
 
@@ -136,6 +139,9 @@ public class LatestBatchService {
             if (item == null || item.deviceKey() == null || item.deviceKey().isBlank()) {
                 throw invalid("deviceKey 不能为空");
             }
+            if (item.deviceKey().length() > MAX_DEVICE_KEY_LENGTH) {
+                throw invalid("deviceKey 不能超过 " + MAX_DEVICE_KEY_LENGTH + " 个字符");
+            }
             List<String> properties = item.properties();
             if (properties == null || properties.isEmpty()) {
                 throw invalid("properties 不能为空");
@@ -165,13 +171,14 @@ public class LatestBatchService {
     }
 
     /**
-     * 一个属性的视图：模型外的属性只带标识（名称取标识本身，值与时间为 null）；模型内的带元数据，无样本时值与时间为 null。
+     * 一个属性的视图：模型外的属性名称取标识本身、带 Redis 原值与时间、元数据（单位、小数位、类型、枚举文字）为 null；
+     * 模型内的带元数据。无样本时值与时间为 null。
      */
     static ValueView view(String identifier, PropertySpec spec, LatestValue v) {
-        if (spec == null) {
-            return new ValueView(identifier, identifier, null, null, null, null, null, null);
-        }
         Object value = v == null ? null : v.value();
+        if (spec == null) {
+            return new ValueView(identifier, identifier, value, v == null ? null : v.ts(), null, null, null, null);
+        }
         return new ValueView(identifier, spec.name(), value, v == null ? null : v.ts(), spec.unit(), spec.decimals(),
                 spec.dataType() == null ? null : spec.dataType().name(),
                 value == null ? null : TelemetryController.enumLabel(spec, value));

@@ -150,16 +150,31 @@ class LatestBatchIT extends IntegrationTestBase {
     }
 
     @Test
-    void propertyOutsideModelReturnsNullAndIdentifierAsName() throws Exception {
+    void propertyOutsideModelReturnsRawValueAndIdentifierAsName() throws Exception {
         latest.update(key("inv1"), 1000, Map.of("zz", 3.0));
 
-        batch(admin, items(item(key("inv1"), "zz"))).andExpect(status().isOk())
+        // 模型外的属性：照常返回 Redis 原值与时间（同单台 /latest），元数据为 null，名称取标识
+        batch(admin, items(item(key("inv1"), "zz", "yy"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].values[0].identifier").value("zz"))
                 .andExpect(jsonPath("$.items[0].values[0].name").value("zz"))
-                .andExpect(jsonPath("$.items[0].values[0].value").value(nullValue()))
-                .andExpect(jsonPath("$.items[0].values[0].ts").value(nullValue()))
+                .andExpect(jsonPath("$.items[0].values[0].value").value(3.0))
+                .andExpect(jsonPath("$.items[0].values[0].ts").value(1000))
                 .andExpect(jsonPath("$.items[0].values[0].unit").value(nullValue()))
                 .andExpect(jsonPath("$.items[0].values[0].decimals").value(nullValue()))
+                .andExpect(jsonPath("$.items[0].values[0].type").value(nullValue()))
+                .andExpect(jsonPath("$.items[0].values[0].enumLabel").value(nullValue()))
+                // 模型外且无样本：null，不补 0
+                .andExpect(jsonPath("$.items[0].values[1].name").value("yy"))
+                .andExpect(jsonPath("$.items[0].values[1].value").value(nullValue()))
+                .andExpect(jsonPath("$.items[0].values[1].ts").value(nullValue()));
+
+        // 没有物模型的产品：同样返回原值
+        TestDevice bare = createDevice(tenant, "ENABLED");
+        deviceKeys.add(bare.deviceKey());
+        latest.update(bare.deviceKey(), 2000, Map.of("Ua", 220.5));
+        batch(admin, items(item(bare.deviceKey(), "Ua"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].values[0].name").value("Ua"))
+                .andExpect(jsonPath("$.items[0].values[0].value").value(220.5))
                 .andExpect(jsonPath("$.items[0].values[0].type").value(nullValue()));
     }
 
@@ -213,6 +228,13 @@ class LatestBatchIT extends IntegrationTestBase {
         batch(admin, items()).andExpect(status().isBadRequest());
         batch(admin, items(item(key("inv1")))).andExpect(status().isBadRequest());
         batch(admin, "{\"items\":[{\"properties\":[\"pac\"]}]}").andExpect(status().isBadRequest());
+        // deviceKey 空白或超过 32 个字符：400 INVALID_REQUEST（32 个字符照常查询，查不到进 missing）
+        batch(admin, items(item("   ", "pac"))).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        batch(admin, items(item("k".repeat(33), "pac"))).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        batch(admin, items(item("k".repeat(32), "pac"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.missing", contains("k".repeat(32))));
         // 拼错的字段不能被静默当作空：400 UNKNOWN_FIELD
         batch(admin, "{\"items\":[{\"deviceKey\":\"%s\",\"propertes\":[\"pac\"]}]}".formatted(key("inv1")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNKNOWN_FIELD"));

@@ -31,6 +31,24 @@ class InterceptorIgnoreArchitectureTest {
         }
     }
 
+    /** 仪表盘 Mapper 受租户拦截器过滤（V0.6-A spec 5.1）：不在 tenant.system 包、不带豁免注解，dashboard 表不在免过滤表清单。 */
+    @Test
+    void dashboardMapperIsTenantFiltered() {
+        Path source = mainSource();
+        Path mapper = source.resolve("dev/conduit/server/dashboard/DashboardMapper.java");
+        assertThat(mapper).exists();
+        String text = read(mapper);
+        assertThat(text).contains("package dev.conduit.server.dashboard;").doesNotContain("@InterceptorIgnore");
+        String config = read(source.resolve("dev/conduit/server/config/MybatisPlusConfig.java"));
+        assertThat(config).doesNotContain("\"dashboard\"");
+    }
+
+    private static Path mainSource() {
+        Path module = Path.of(System.getProperty("user.dir"));
+        return Files.isDirectory(module.resolve("src/main/java"))
+                ? module.resolve("src/main/java") : module.resolve("conduit-server/src/main/java");
+    }
+
     private static String read(Path path) {
         try {
             return Files.readString(path);

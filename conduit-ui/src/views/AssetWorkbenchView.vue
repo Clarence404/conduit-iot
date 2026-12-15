@@ -72,15 +72,20 @@ function openAssign(devices: DeviceView[]) {
   assignVisible.value = true
 }
 
-/** 重新加载树计数、概览卡与表格（调整归属后、点「刷新」） */
+/**
+ * 重新加载树计数、概览卡与表格（调整归属后、点「刷新」），之后显式刷新当前页数值：
+ * 表格只在设备或数值列变化时自动取值，重新加载出同一组设备时不会自动刷新。
+ */
 async function reloadAll(): Promise<void> {
   invalidateOrgTree()
   await Promise.all([treeRef.value?.reload(), overviewRef.value?.refresh(), tableRef.value?.reload()])
+  await tableRef.value?.refreshValues()
 }
 
 /* ---------- 定时刷新 ---------- */
 
-// 进入页面时各组件已自行加载：跳过轮询的第一次立即执行；之后每 30 秒、以及页面重新可见时刷新
+// 进入页面时各组件已自行加载：跳过轮询的第一次立即执行；之后每 30 秒、以及页面重新可见时刷新。
+// 在后台打开（document.hidden）时 start() 不会立即执行，不能跳过：否则切回前台时的第一次刷新被吞掉
 let skipFirst = true
 const poller = createVisiblePoller(async () => {
   if (skipFirst) {
@@ -93,6 +98,7 @@ const poller = createVisiblePoller(async () => {
 
 onMounted(() => {
   void loadProducts()
+  skipFirst = !document.hidden
   poller.start()
 })
 onBeforeUnmount(() => poller.dispose())
@@ -114,7 +120,7 @@ onBeforeUnmount(() => poller.dispose())
       <section class="workbench__main">
         <div v-if="!selected" class="cd-panel">
           <el-empty data-test="no-node" description="在左侧选择项目、站点或资产，查看其设备概况与最新数值">
-            <el-button @click="router.push({ name: 'organization' })">管理组织</el-button>
+            <el-button @click="router.push({ name: 'organization' })">查看组织</el-button>
           </el-empty>
         </div>
         <template v-else>
@@ -129,7 +135,7 @@ onBeforeUnmount(() => poller.dispose())
                 <el-breadcrumb-item v-for="(p, i) in selected.path" :key="i">{{ p }}</el-breadcrumb-item>
                 <el-breadcrumb-item>{{ selected.name }}</el-breadcrumb-item>
               </el-breadcrumb>
-              <router-link :to="{ name: 'organization' }">在「组织」页管理</router-link>
+              <router-link :to="{ name: 'organization' }">在「组织」页查看</router-link>
             </div>
           </div>
           <NodeOverview ref="overviewRef" :scope="scope" :show-alarms="canReadAlarm" />

@@ -160,4 +160,52 @@ describe('NodeDevicesTable', () => {
     expect(wrapper.emitted('assign')![0]![0]).toEqual([expect.objectContaining({ deviceKey: 'dk1' })])
     wrapper.unmount()
   })
+
+  it('singleProductAcrossPagesAllowsValueColumns', async () => {
+    localStorage.setItem('conduit.assets.columns.pk1', JSON.stringify(['pac']))
+    // 节点 25 台、全部是 pk1：本页 2 台；size=1 的确认查询返回同样的总数
+    vi.mocked(deviceApi.list).mockImplementation(async (q) =>
+      q.size === 1 ? { items: [device('dk1')], total: 25, page: 1, size: 1 } : { items: [device(`dk${q.page}a`), device(`dk${q.page}b`)], total: 25, page: q.page, size: q.size },
+    )
+    const wrapper = await mountTable()
+    const checks = () => vi.mocked(deviceApi.list).mock.calls.filter(([q]) => q.size === 1)
+    expect(checks()).toHaveLength(1)
+    expect(checks()[0]![0]).toEqual({ siteCode: 's1', productKey: 'pk1', page: 1, size: 1 })
+    expect(wrapper.find('[data-test="value-columns"]').exists()).toBe(true)
+    expect(telemetryApi.latestBatch).toHaveBeenLastCalledWith([
+      { deviceKey: 'dk1a', properties: ['pac'] },
+      { deviceKey: 'dk1b', properties: ['pac'] },
+    ])
+
+    // 翻页不重复确认
+    await wrapper.findAll('.el-pager li').find((li) => li.text() === '2')!.trigger('click')
+    await settle()
+    expect(vi.mocked(deviceApi.list).mock.calls.at(-1)![0]).toEqual(expect.objectContaining({ page: 2, size: 10 }))
+    expect(checks()).toHaveLength(1)
+    expect(wrapper.find('[data-test="value-columns"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('does not claim several products when the single-product check says otherwise', async () => {
+    vi.mocked(deviceApi.list).mockImplementation(async (q) =>
+      q.size === 1 ? { items: [device('dk1')], total: 20, page: 1, size: 1 } : { items: [device('dk1'), device('dk2')], total: 25, page: 1, size: 10 },
+    )
+    const wrapper = await mountTable()
+    expect(wrapper.find('[data-test="value-columns"]').exists()).toBe(false)
+    const hint = wrapper.find('[data-test="value-columns-hint"]').text()
+    expect(hint).toContain('按产品筛选')
+    expect(hint).not.toContain('多个产品')
+    expect(telemetryApi.latestBatch).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('links the empty state to the device list with the current site or asset', async () => {
+    vi.mocked(deviceApi.list).mockResolvedValue({ items: [], total: 0, page: 1, size: 10 })
+    const wrapper = await mountTable()
+    expect(wrapper.find('[data-test="devices-link"]').attributes('href')).toBe('/devices?siteCode=s1')
+    await wrapper.setProps({ scope: { assetCode: 'a1', includeDescendants: true } })
+    await settle()
+    expect(wrapper.find('[data-test="devices-link"]').attributes('href')).toBe('/devices?assetCode=a1')
+    wrapper.unmount()
+  })
 })

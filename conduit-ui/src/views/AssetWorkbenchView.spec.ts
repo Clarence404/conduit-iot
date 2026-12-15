@@ -229,6 +229,23 @@ describe('AssetWorkbenchView', () => {
     expect(deviceStatsApi.get).toHaveBeenCalledTimes(3)
   })
 
+  it('refreshes immediately when a page opened in the background becomes visible', async () => {
+    vi.useFakeTimers()
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    try {
+      await mountView('/assets?node=SITE:s1')
+      expect(deviceStatsApi.get).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(deviceStatsApi.get).toHaveBeenCalledTimes(1)
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(deviceStatsApi.get).toHaveBeenCalledTimes(2)
+    } finally {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+    }
+  })
+
   it('hides 调整归属 without device.manage', async () => {
     const { wrapper } = await mountView('/assets?node=SITE:s1', { role: 'TENANT_VIEWER' })
     expect(wrapper.find('[data-test="device-table"]').exists()).toBe(true)
@@ -237,13 +254,24 @@ describe('AssetWorkbenchView', () => {
     expect(admin.wrapper.find('[data-test="assign"]').exists()).toBe(true)
   })
 
-  it('reloads the tree, the cards and the table after an assignment', async () => {
+  it('reloads the tree, the cards, the table and the values after an assignment', async () => {
+    localStorage.setItem('conduit.assets.columns.pk1', JSON.stringify(['pac']))
     const { wrapper } = await mountView('/assets?node=SITE:s1')
+    expect(telemetryApi.latestBatch).toHaveBeenCalledTimes(1)
     expect(organizationApi.tree).toHaveBeenCalledTimes(1)
     wrapper.findComponent(AssignDevicesDialog).vm.$emit('assigned', { changed: 1, unchanged: 0 })
     await settle()
     expect(organizationApi.tree).toHaveBeenCalledTimes(2)
     expect(deviceApi.list).toHaveBeenCalledTimes(2)
     expect(deviceStatsApi.get).toHaveBeenCalledTimes(2)
+    // 重新加载出同一组设备，数值也显式刷新
+    expect(telemetryApi.latestBatch).toHaveBeenCalledTimes(2)
+  })
+
+  it('labels the organization links as viewing, also for read-only users', async () => {
+    const empty = await mountView('/assets', { role: 'TENANT_VIEWER' })
+    expect(empty.wrapper.find('[data-test="no-node"]').text()).toContain('查看组织')
+    const { wrapper } = await mountView('/assets?node=SITE:s1', { role: 'TENANT_VIEWER' })
+    expect(wrapper.find('[data-test="node-header"]').text()).toContain('在「组织」页查看')
   })
 })

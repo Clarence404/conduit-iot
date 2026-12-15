@@ -2,7 +2,9 @@
 /**
  * 资产工作台设备表（V0.6-A spec 3.3）：选中节点范围内的设备（GET /devices?<范围>，资产含后代），服务端分页（useTable，每页 10 条），
  * 列：名称（链到详情）、Key、产品、在线、最后上报、站点 / 资产，外加最多 4 个「数值列」。
- * - 数值列只在表格内只有一个产品时可选：按产品筛选了，或未筛选但全部设备都在当前页且属于同一产品；多个产品时提示先按产品筛选。
+ * - 数值列只在表格内只有一个产品时可选：按产品筛选了；或当前页只有一个产品且全部设备都在本页；或当前页只有一个产品、不止一页时，
+ *   以同一范围与关键字加该产品、size=1 再查一次，总数等于节点总数即确认只有一个产品（按范围 + 关键字 + 产品 + 总数缓存，翻页不重查，reload 清除）。
+ *   当前页有多个产品时提示「表格中有多个产品」，未能确认时只提示按产品筛选。
  *   选择按产品存 localStorage（utils/assetColumns），物模型里已删除 / 改名的已存列静默丢弃，也不为它们请求最新值；
  * - 数值来自 POST /telemetry/latest/batch（当前页设备，一次请求），按单位与小数位格式化、枚举显示文字；null 或查不到的设备显示「—」，0 照常显示；
  *   请求失败时数值列显示「—」并提示，不影响表格；
@@ -80,23 +82,85 @@ function onSelectionChange(rows: DeviceView[]) {
   selected.value = rows
 }
 
-/** 重新加载当前页（调整归属后）：清空勾选 */
-function reload(): Promise<void> {
+/** 重新加载当前页（调整归属后）：清空勾选与「只有一个产品」的确认缓存（归属变了，节点总数与产品构成可能已变） */
+async function reload(): Promise<void> {
   selected.value = []
-  return load()
+  singleChecks.value = new Map()
+  await load()
+  // 重新加载出同一页时缓存键不变、watch 不触发：显式再确认一次
+  await checkSingle()
 }
 
 /* ---------- 数值列 ---------- */
 
-/** 表格内唯一的产品：按产品筛选了，或全部设备都在本页且属于同一产品；否则 null */
-const tableProduct = computed<string | null>(() => {
-  if (applied.productKey) return applied.productKey
+/** 当前页唯一的产品：本页设备都属于同一产品时为该产品，否则（含空页）null */
+const pageProduct = computed<string | null>(() => {
   const keys = new Set(items.value.map((d) => d.productKey))
-  return keys.size === 1 && total.value === items.value.length ? [...keys][0]! : null
+  return keys.size === 1 ? [...keys][0]! : null
 })
 
-/** 表格里出现了多个产品（提示先按产品筛选） */
-const multipleProducts = computed(() => !tableProduct.value && items.value.length > 0)
+/** 「只有一个产品」确认结果缓存：键见 singleCheckKey，值为确认结果 */
+const singleChecks = ref(new Map<string, boolean>())
+/** 需要再查一次才能确认时的缓存键：范围 + 关键字 + 本页产品 + 节点总数；不需要查时为空串 */
+const singleCheckKey = computed(() =>
+  !applied.productKey && pageProduct.value && total.value > items.value.length
+    ? `${JSON.stringify(props.scope)}|${applied.keyword}|${pageProduct.value}|${total.value}`
+    : '',
+)
+
+/** 正在确认的缓存键，避免同一键并发重复查询 */
+const checking = new Set<string>()
+
+/**
+ * 当前页只有一个产品但不止一页：同一范围与关键字加该产品、size=1 查总数，等于节点总数即只有一个产品。
+ * 已有结果或正在查询的键不重复查；失败不缓存（换页或 reload 时重试）。
+ */
+async function checkSingle(): Promise<void> {
+  const key = singleCheckKey.value
+  if (!key || singleChecks.value.has(key) || checking.has(key)) return
+  checking.add(key)
+  const pk = pageProduct.value!
+  const nodeTotal = total.value
+  try {
+    const res = await deviceApi.list({
+      ...props.scope,
+      ...(applied.keyword ? { keyword: applied.keyword } : {}),
+      productKey: pk,
+      page: 1,
+      size: 1,
+    })
+    singleChecks.value = new Map(singleChecks.value).set(key, res.total === nodeTotal)
+  } catch {
+    // 不确认：保持提示按产品筛选
+  } finally {
+    checking.delete(key)
+  }
+}
+
+watch(singleCheckKey, () => void checkSingle())
+
+/** 表格内唯一的产品：按产品筛选了，或本页唯一产品且（全部设备都在本页或已确认只有一个产品）；否则 null */
+const tableProduct = computed<string | null>(() => {
+  if (applied.productKey) return applied.productKey
+  const pk = pageProduct.value
+  if (!pk) return null
+  if (total.value === items.value.length) return pk
+  return singleChecks.value.get(singleCheckKey.value) === true ? pk : null
+})
+
+/** 不能选数值列时的提示：本页就有多个产品时明说；其余（未确认或已确认有多个）只提示按产品筛选 */
+const columnsHint = computed(() => {
+  if (tableProduct.value || items.value.length === 0) return ''
+  return pageProduct.value ? '按产品筛选后可添加数值列' : '表格中有多个产品，按产品筛选后可添加数值列'
+})
+
+/** 「去设备列表」带上当前站点 / 资产范围（设备列表不支持项目范围，项目节点不带） */
+const devicesLink = computed(() => {
+  const query: Record<string, string> = {}
+  if (props.scope.siteCode) query.siteCode = props.scope.siteCode
+  if (props.scope.assetCode) query.assetCode = props.scope.assetCode
+  return { name: 'devices', query }
+})
 
 const modelCache = new Map<string, PropertyView[]>()
 const model = ref<PropertyView[]>([])
@@ -235,7 +299,7 @@ defineExpose({ reload, refreshValues, search, productKey })
           <span v-if="modelFailed" class="node-devices__failed">物模型加载失败</span>
           <span v-else-if="valuesFailed" class="node-devices__failed">最新值加载失败，稍后自动重试</span>
         </template>
-        <span v-else-if="multipleProducts" data-test="value-columns-hint" class="cd-muted">表格中有多个产品，按产品筛选后可添加数值列</span>
+        <span v-else-if="columnsHint" data-test="value-columns-hint" class="cd-muted">{{ columnsHint }}</span>
       </div>
       <el-button v-if="canManage" data-test="assign" type="primary" :disabled="selected.length === 0" @click="emit('assign', selected)">
         调整归属<template v-if="selected.length">（{{ selected.length }}）</template>
@@ -275,7 +339,7 @@ defineExpose({ reload, refreshValues, search, productKey })
             <el-button @click="reset">重置筛选</el-button>
           </el-empty>
           <el-empty v-else description="该节点下还没有设备">
-            <router-link :to="{ name: 'devices' }"><el-button type="primary">去设备列表</el-button></router-link>
+            <router-link :to="devicesLink" data-test="devices-link"><el-button type="primary">去设备列表</el-button></router-link>
           </el-empty>
         </template>
       </el-table>

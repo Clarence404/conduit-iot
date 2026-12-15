@@ -72,7 +72,7 @@ widget(tenant_code, board_code, seq, wid, type, title, x, y, w, h, cfg) as (
     ) v(seq, wid, type, title, x, y, w, h, cfg)
 ),
 -- 引用：组件用到的（产品槽位，属性，第 rn_from～rn_to 台）；site_code 非空时按该站点内的设备 Key 排序；
--- rn_from 为空 = 只引用产品与属性（DEVICE_TABLE 的列）
+-- rn_from 为空 = 只引用产品与属性（DEVICE_TABLE 的列）；rn 为负数 = 从后往前数（-1 为按 Key 排序的最后一台启用设备）
 ref(tenant_code, board_code, wid, ord, slot, property, rn_from, rn_to, site_code) as (
     values
         ('default', 'overview', 'w-value-1', 1, 1, 'Ua', 1, 1, null),
@@ -98,6 +98,8 @@ ref(tenant_code, board_code, wid, ord, slot, property, rn_from, rn_to, site_code
         ('huanan-water', 'overview', 'w-value-2', 1, 2, 'ph', 1, 1, null),
         ('huanan-water', 'overview', 'w-gauge', 1, 1, 'pressure', 1, 1, null),
         ('huanan-water', 'overview', 'w-line', 1, 1, 'flow', 1, 3, null),
+        -- 最后一台水表是模拟器的间歇在线设备（每 10 分钟离线 2 分钟），曲线上可看到缺口处断线
+        ('huanan-water', 'overview', 'w-line', 2, 1, 'flow', -1, -1, null),
         ('huanan-water', 'overview', 'w-bar', 1, 1, 'totalVol', 1, 6, null),
         ('huanan-water', 'overview', 'w-table', 1, 1, 'flow', null, null, null),
         ('huanan-water', 'overview', 'w-table', 2, 1, 'pressure', null, null, null),
@@ -131,11 +133,12 @@ product_slot as (
     join tenant t on t.code = s.tenant_code
     join product p on p.tenant_id = t.id and p.product_key = s.product_key and p.name = s.product_name
 ),
--- 演示产品的启用设备：产品内排序 rn_all，产品 + 站点内排序 rn_site。
+-- 演示产品的启用设备：产品内正序 rn_all、倒序 rn_rev，产品 + 站点内排序 rn_site。
 -- 只取启用设备：V17 的退役演示设备挂在演示产品下，Key 以 demo-retired- 开头，排序会排到部分产品的第一台
 ranked as (
     select d.product_id, d.device_key, d.name, si.code as site_code,
            row_number() over (partition by d.product_id order by d.device_key) as rn_all,
+           row_number() over (partition by d.product_id order by d.device_key desc) as rn_rev,
            row_number() over (partition by d.product_id, d.site_id order by d.device_key) as rn_site
     from device d
     join site si on si.id = d.site_id and si.tenant_id = d.tenant_id
@@ -151,7 +154,9 @@ resolved as (
     join product_property pp on pp.product_id = ps.product_id and pp.identifier = r.property
     left join lateral generate_series(r.rn_from, r.rn_to) n(rn) on true
     left join ranked dv on dv.product_id = ps.product_id and r.rn_from is not null
-        and (case when r.site_code is null then dv.rn_all else dv.rn_site end) = n.rn
+        and (case when r.site_code is not null then dv.rn_site
+                  when n.rn > 0 then dv.rn_all
+                  else -dv.rn_rev end) = n.rn
         and (r.site_code is null or dv.site_code = r.site_code)
     where r.rn_from is null or dv.device_key is not null
 ),
@@ -205,6 +210,10 @@ select t.id, null, si.id, b.name, b.description,
                       order by x.seq)
                from built x
                where x.tenant_code = b.tenant_code and x.board_code = b.board_code and x.config is not null
+                 -- 站点范围的组件只在该站点存在时写入（不生成悬空范围）
+                 and (x.config #>> '{scope,type}' is distinct from 'SITE'
+                      or exists (select 1 from site s2 where s2.tenant_id = t.id
+                                 and s2.code = x.config #>> '{scope,code}'))
            ), '[]'::jsonb)),
        '演示数据', '演示数据'
 from board b

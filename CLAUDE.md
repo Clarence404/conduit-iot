@@ -965,7 +965,7 @@
 - 告警列表 `GET /api/v1/alarms` 同样接受范围参数，按告警设备的**当前**归属过滤。
 - 批量调整归属 `POST /api/v1/devices/assignment/batch` `{deviceKeys, siteCode, assetCode?}`：去重后 1～200 台（`TOO_MANY_DEVICES`），全有或全无，按设备 id 升序 `for update`；有设备不存在 / 无权 / 已退役时 400 `ASSIGNMENT_INVALID` 带 `errors`；死锁或锁等待超时 409 `ASSIGNMENT_CONFLICT`；请求体严格读取（`UNKNOWN_FIELD`）。
 - 批量归属不做网关校验、不改 `gateway_device_id`：子设备与网关可以不在同一站点。一次一行 INFO（台数、目标、操作人），不列 Key。
-- 多设备最新值 `POST /api/v1/telemetry/latest/batch`：`items` 1～200、每项属性 1～16，deviceKey 只查非空且 ≤ 32 字符；先一条受范围过滤的 SQL 查设备，查不到（不存在、其他租户、无权）一律进 `missing`，再一次 pipeline 读 Redis。
+- 多设备最新值 `POST /api/v1/telemetry/latest/batch`：`items` 1～200、每项属性 1～16；deviceKey 空白或超过 32 个字符 400 `INVALID_REQUEST`（只查长度，不套新建 Key 的格式）；先一条受范围过滤的 SQL 查设备，查不到（不存在、其他租户、无权）一律进 `missing`，再一次 pipeline 读 Redis。
 - 物模型外的属性返回 Redis 原值、元数据为 null；无样本为 null；Redis 不可用 503 `LATEST_UNAVAILABLE`。按读请求处理：`read-only` 放行，shadow 下只读用户可调。
 
 *范围机制*

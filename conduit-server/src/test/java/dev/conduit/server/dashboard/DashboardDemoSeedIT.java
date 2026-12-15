@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * V27 仪表盘演示数据（V0.6-A spec 6.1）：4 个演示租户各一个全租户范围的「运行总览」，西北新能源另有站点
  * {@code demo-site-1} 范围的「光伏电站大屏」；每个布局都能通过 {@link LayoutValidator} 且已是规范化形式；
- * 引用的设备属于该租户、属性在该设备产品的物模型中；重放种子不新增、不覆盖人工修改；产品找不到时不写悬空组件。
+ * 引用的设备属于该租户、属性在该设备产品的物模型中；重放种子不新增、不覆盖人工修改；产品或站点找不到时不写悬空的组件或范围；华南曲线含间歇在线水表以演示缺口断线。
  */
 class DashboardDemoSeedIT extends IntegrationTestBase {
 
@@ -110,6 +110,17 @@ class DashboardDemoSeedIT extends IntegrationTestBase {
         JsonNode xbBar = widgets(layout(board("xibei-energy", OVERVIEW)), "BAR").get(0).get("config");
         assertThat(xbBar.get("property").asText()).isEqualTo("eday");
         assertThat(xbBar.get("deviceKeys")).hasSize(10);
+        // 华南曲线另含按 Key 排序最后一台启用的智能水表（模拟器的间歇在线设备），用来演示缺口断线
+        JsonNode hnSeries = widgets(layout(board("huanan-water", OVERVIEW)), "LINE").get(0).at("/config/series");
+        String lastMeter = jdbc.queryForObject("""
+                select d.device_key from device d join product p on p.id = d.product_id join tenant t on t.id = d.tenant_id
+                where t.code = 'huanan-water' and p.product_key = 'qd68hs6nyyvjzdlp' and p.name = '智能水表'
+                  and d.status = 'ENABLED'
+                order by d.device_key desc limit 1
+                """, String.class);
+        assertThat(hnSeries).hasSize(4);
+        assertThat(hnSeries.get(3).get("deviceKey").asText()).isEqualTo(lastMeter);
+        assertThat(hnSeries.get(3).get("property").asText()).isEqualTo("flow");
         JsonNode hnValue = widgets(layout(board("huanan-water", OVERVIEW)), "VALUE").stream()
                 .filter(w -> "ph".equals(w.at("/config/property").asText())).findFirst().orElseThrow();
         assertThat(hnValue.at("/config/thresholds/direction").asText()).isEqualTo("BELOW");
@@ -219,6 +230,32 @@ class DashboardDemoSeedIT extends IntegrationTestBase {
             jdbc.update("update dashboard set description = ?, layout = ?::jsonb, version = ?, updated_by_name = ? "
                             + "where id = ?", before.get("description"), before.get("layout_text"), before.get("version"),
                     before.get("updated_by_name"), id);
+        }
+    }
+
+    @Test
+    void noDanglingScopeWhenSiteMissing() throws IOException {
+        long siteId = jdbc.queryForObject("""
+                select s.id from site s join tenant t on t.id = s.tenant_id
+                where t.code = 'default' and s.code = 'demo-site-1'
+                """, Long.class);
+        try {
+            // 站点改编码后 demo-site-1 不存在，重建的看板不写引用它的 DEVICE_TABLE（不生成悬空范围）
+            jdbc.update("update site set code = 'demo-site-1-renamed' where id = ?", siteId);
+            jdbc.update("delete from dashboard d using tenant t where t.id = d.tenant_id and t.code = 'default' and d.name = ?",
+                    OVERVIEW);
+
+            jdbc.execute(seedSql());
+
+            JsonNode layout = layout(board("default", OVERVIEW));
+            assertThat(LayoutValidator.validate(layout)).isEqualTo(layout);
+            assertThat(widgets(layout, "DEVICE_TABLE")).isEmpty();
+            assertThat(widgets(layout, "DEVICE_STATUS")).hasSize(1);
+        } finally {
+            jdbc.update("update site set code = 'demo-site-1' where id = ?", siteId);
+            jdbc.update("delete from dashboard d using tenant t where t.id = d.tenant_id and t.code = 'default' and d.name = ?",
+                    OVERVIEW);
+            jdbc.execute(seedSql());
         }
     }
 

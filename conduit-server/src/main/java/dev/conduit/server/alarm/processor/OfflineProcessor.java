@@ -18,7 +18,7 @@ import java.util.Set;
  * 离线超时处理器 {@code rule.offline}（V0.5-B spec 3.3）：离线由 EMQX 下线事件判定，不依据「一段时间没数据」。
  * <ul>
  *   <li>下线事件：离线起点 = 事件 ts，登记定时器 {@code fireAt = 起点 + N 分钟}。</li>
- *   <li>上线证据：上线事件（ts ≥ 起点，时刻 = 事件 ts），或离线后的数据消息（设备时间与平台接收时间都晚于起点 10 秒以上，
+ *   <li>上线证据：上线事件（ts ≥ 起点，时刻 = 事件 ts），或离线后的属性上报（只有属性上报算作数据上线证据；设备时间与平台接收时间都晚于起点 10 秒以上，
  *       时刻 = 平台接收时间）。取消定时器；告警开着、或距起点已满 N 分钟时恢复，恢复时刻 = 上线时刻。
  *       满 N 分钟时不看内存里的「开着」：换主重放时上线事件可能先于定时器被处理（存档早于定时器触发），
  *       而原持有者已经开过告警；恢复以数据库为准、按键幂等，没有活跃告警时只写键行。</li>
@@ -70,7 +70,8 @@ public class OfflineProcessor implements KeyedProcessor<OfflineState> {
     public OfflineState onMessage(DeviceEvent e, String instanceKey, OfflineState state, Effects fx) {
         boolean down = e.type() == MessageType.PRESENCE_DISCONNECTED;
         boolean up = e.type() == MessageType.PRESENCE_CONNECTED;
-        if (!down && !up && (state == null || state.offlineSince() < 0)) {
+        if (!down && !up && (e.type() != MessageType.PROPERTY || state == null || state.offlineSince() < 0)) {
+            // 只有属性上报算作数据上线证据：发送报告由 transport 生成，回执与事件的 ts 取接收时间，都不代表设备在线
             return state; // 在线时的数据不影响离线判定
         }
         AlarmRule rule = support.rule(e.tenantId(), instanceKey).orElse(null);

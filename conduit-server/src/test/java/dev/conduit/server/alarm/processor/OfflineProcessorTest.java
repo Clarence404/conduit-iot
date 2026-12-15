@@ -167,6 +167,22 @@ class OfflineProcessorTest {
     }
 
     @Test
+    void nonPropertyMessagesAreNotOnlineEvidence() {
+        disconnect(T0);
+        // 平台自己产生或接收时间代替设备时间的消息（发送报告、回执、事件）不算数据上线证据
+        for (MessageType type : new MessageType[]{MessageType.COMMAND_DISPATCH, MessageType.COMMAND_REPLY, MessageType.EVENT}) {
+            send(type, T0 + MIN, T0 + MIN, Map.of());
+        }
+        assertThat(slot.timers()).hasSize(1);
+        assertThat(state().offlineSince()).isEqualTo(T0);
+        engine.fireDue(slot, T0 + 6 * MIN);
+        // 告警开着时这类消息也不得恢复
+        send(MessageType.COMMAND_DISPATCH, T0 + 7 * MIN, T0 + 7 * MIN, Map.of());
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 5 * MIN));
+        assertThat(state().open()).isTrue();
+    }
+
+    @Test
     void dataAfterOfflineMarksOnlineAndRecovers() {
         disconnect(T0);
         // N 之内来了数据：视为已上线，取消定时器，不开告警

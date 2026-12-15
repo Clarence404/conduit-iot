@@ -80,7 +80,7 @@
 
 **存储与前端**
 - Redis 还存在线状态（含接入来源 `via`）、设备身份缓存（只存密钥校验值，见「设备开通与凭据」）、总线布局 `conduit:bus:layout` 与网关 Key 集合 `conduit:gateway:keys`（V0.4-D）。
-- PostgreSQL 存租户、用户、组织、产品（含节点类型 `node_type`、物模型属性、可写标记与服务）、设备（含待生效密钥、固件版本与网关绑定 `gateway_device_id`）、设备指令、设备影子、密钥轮换记录、退役设备 Key 保留表、固件包（1 MiB 分块）与升级记录、批量任务与设备执行记录、邀请、会话，规则运行时的成员、流租约、流存档与槽状态（V0.5-A），以及告警规则、告警与时间线、告警效果键、通知发件箱（V0.5-B）。
+- PostgreSQL 存租户、用户、组织、产品（含节点类型 `node_type`、物模型属性、可写标记与服务）、设备（含待生效密钥、固件版本与网关绑定 `gateway_device_id`）、设备指令、设备影子、密钥轮换记录、退役设备 Key 保留表、固件包（1 MiB 分块）与升级记录、批量任务与设备执行记录、邀请、会话，规则运行时的成员、流租约、流存档与槽状态（V0.5-A），以及告警规则、告警与时间线、告警效果键、通知发件箱（V0.5-B），仪表盘（布局 jsonb，V0.6-A）。
 - Vue 前端调用同一 server 的 REST 接口。邀请邮件经 `InvitationNotificationChannel`、告警邮件经 `AlarmNotificationChannel` 发往同一 SMTP，演示环境由 Mailpit 收取。
 
 ![Conduit 租户内组织模型与设备归属](docs/images/organization-model.svg)
@@ -89,9 +89,9 @@
 |---|---|
 | `conduit-common` | `MessageBus` 接口与 Redis Streams 实现（按设备分流写入、多流读取与按流确认）、槽哈希 `BusSlots`、总线布局 `BusLayout` / `BusLayoutHolder`、租约配额 `Shares`、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子 / 凭据 / OTA 四种条目，可带完整 topic `fullTopic`）与发送报告 `CommandDispatch`；设备 Key 规则 `DeviceKeyRules`（server 与 transport 共用）、网关报文死信 `recordRawDead` |
 | `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批、按布局分流写入总线，每 2 秒刷新布局并登记已切换；拆分网关批量报文 `up/sub/*`（每台子设备一条、整组写入后 PUBACK 与回执 `down/sub/ack`，坏报文进死信 `INVALID_GATEWAY_BATCH`）；消费下行流、经已连接的身份发布设备指令（条目带 `fullTopic` 时照它发布）、影子文档、加密的新密钥（`down/credential`）与升级通知（`down/ota`），识别轮换确认 `up/credential` 与固件版本 / 升级进度 `up/ota`；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
-| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；网关与子设备（节点类型、绑定接口与导入、流水线与规则运行时的绑定校验、在线来源 `via`、网关掉线级联、指令与影子经网关路由）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口）；规则与告警（规则接口与规则缓存、三个告警处理器、效果键恰好一次写库、告警查询与确认、清理任务、邮件发件箱发送与合并、收件人计算、用户告警邮箱） |
+| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；网关与子设备（节点类型、绑定接口与导入、流水线与规则运行时的绑定校验、在线来源 `via`、网关掉线级联、指令与影子经网关路由）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口）；规则与告警（规则接口与规则缓存、三个告警处理器、效果键恰好一次写库、告警查询与确认、清理任务、邮件发件箱发送与合并、收件人计算、用户告警邮箱）；资产工作台与仪表盘（组织树、设备与告警的范围筛选、批量调整归属、多设备最新值、范围设备统计、仪表盘增删改查与布局校验，范围判断经 `ScopeAccess`） |
 | `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）、设备影子（按版本应用）、在线轮换密钥（解密、确认、新密钥重连、失败回退）与 OTA 升级（连上即上报版本、HTTP 下载校验、报进度、重连上报新版本）；间歇在线设备演示离线补发；演示网关（login、每 60 秒批量代报名下电表、处理经网关的指令与影子、间歇离线演示级联）；一台变压器温控器周期越限演示阈值告警 |
-| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则运行时」（布局、扩容、流与实例、设备自检）；「告警中心」「规则管理」、产品「规则」与设备「告警」标签、个人告警邮箱；产品节点类型、网关详情「子设备」标签、设备「接入方式」列与筛选 |
+| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则运行时」（布局、扩容、流与实例、设备自检）；「告警中心」「规则管理」、产品「规则」与设备「告警」标签、个人告警邮箱；产品节点类型、网关详情「子设备」标签、设备「接入方式」列与筛选；「资产」工作台、共享树形选择 `OrgTreeSelect`、设备「站点 / 资产」列与筛选，「仪表盘」列表 / 查看 / 编辑器 / 大屏（8 种组件，取数合并在 `useDashboardData`） |
 | `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，2 个 server、3 个 transport，18 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、网关批量上报、规则流换主、S 翻倍、告警跨换主恰好一次、从旧单流升级）不丢数据、指令不重复执行、规则计数守恒、告警不重不漏 |
 | `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`distributed/` 三节点分布式部署、`demo/` 演示初始化脚本、`package.sh` 打包 |
 
@@ -461,6 +461,7 @@
 - Flyway V19：演示租户智能水表与光伏逆变器的固件包 `1.0.0` / `1.1.0` 与西北新能源的批量升级示例任务（见「OTA 固件升级」）；V18 只含表结构。
 - Flyway V23：演示租户三条告警规则（阈值持续、离线超时、按日累计）与演示用户邮箱（见「规则与告警」）；V22 只含表结构。
 - Flyway V25：华东电力运维的网关产品「配电房网关」、2 台网关与 16 台经网关的三相电表（另 4 台直连）（见「网关与子设备」）；演示产品数因此为 9、设备数 180；V24 只含表结构。
+- Flyway V27：4 个演示租户各一个「运行总览」看板，西北新能源另有站点范围的「光伏电站大屏」（见「仪表盘」）；V26 只含表结构，不移动任何设备。
 
 **模拟器**
 
@@ -947,8 +948,67 @@
 
 **设备列表筛选** `GET /api/v1/devices`
 - 参数：productKey、keyword、`online`、`status`（ENABLED / DISABLED / RETIRED，默认全部）、`reported`（RECENT / STALE / NEVER）、`createdFrom` / `createdTo`（毫秒，左闭右开）、`access`（DIRECT 没有网关，含网关自身 / GATEWAY 经网关，V0.4-D）。非法值返回 400。
+- 范围（V0.6-A）：`projectCode` | `siteCode` | `assetCode` 至多一个（否则 400 `INVALID_FILTER`），`includeDescendants` 缺省 true、只对资产有意义；编码不存在或不可见 400 `ORGANIZATION_NOT_FOUND`（不区分）。资产后代在 Java 中展开（`AssetTree.subtree`），不用递归 CTE。
+- `sort`：缺省按 id 倒序；`name` 按名称升序、Key 为次序（PostgreSQL 排序规则，不按拼音）；其他值 400 `INVALID_FILTER`。
+- 视图带 `siteCode` / `siteName` / `assetCode` / `assetName`（一次 join 取回）。
 - `online` 与 `reported` 依赖 Redis，走内存过滤与分页：开销 O(设备数)，Redis 不可用时返回 503。
 - 前端把已应用的筛选经 `router.replace` 同步到 query。
+
+**资产工作台**（V0.6-A，`2026-12-15-conduit-v0.6a-assets-dashboards-design.md`）
+
+*接口*
+- 组织树 `GET /api/v1/organization/tree`：调用者可见的项目 → 站点 → 资产一次返回，节点带 `deviceCount`（含后代）与 `directDeviceCount`；计数只查 PostgreSQL（一次分组），只计有 `device.read` 的设备，含停用与退役。
+- 可见节点超过 `conduit.organization.tree-max-nodes`（2000）返回 400 `TREE_TOO_LARGE`，界面退回搜索模式。
+- 只绑定站点的用户看到所属项目的占位节点（`accessible:false`，只有编码与名称、无计数）；界面灰显、不可选，从不把它的编码当筛选参数。
+- 设备统计 `GET /api/v1/device-stats`（不放在 `/devices/` 下：`stats` 是合法 deviceKey）：范围参数同设备列表，返回 total / enabled / disabled / retired / online / offline；在线数按设备读 Redis（O(设备数)），Redis 不可用时 online / offline 为 null；范围超过 `conduit.device-stats.max-devices`（20000）400 `SCOPE_TOO_LARGE`。
+- 两个上限是只供测试调小的内部属性，不进部署包 `.env`。
+- 告警列表 `GET /api/v1/alarms` 同样接受范围参数，按告警设备的**当前**归属过滤。
+- 批量调整归属 `POST /api/v1/devices/assignment/batch` `{deviceKeys, siteCode, assetCode?}`：去重后 1～200 台（`TOO_MANY_DEVICES`），全有或全无，按设备 id 升序 `for update`；有设备不存在 / 无权 / 已退役时 400 `ASSIGNMENT_INVALID` 带 `errors`；死锁或锁等待超时 409 `ASSIGNMENT_CONFLICT`；请求体严格读取（`UNKNOWN_FIELD`）。
+- 批量归属不做网关校验、不改 `gateway_device_id`：子设备与网关可以不在同一站点。一次一行 INFO（台数、目标、操作人），不列 Key。
+- 多设备最新值 `POST /api/v1/telemetry/latest/batch`：`items` 1～200、每项属性 1～16，deviceKey 只查非空且 ≤ 32 字符；先一条受范围过滤的 SQL 查设备，查不到（不存在、其他租户、无权）一律进 `missing`，再一次 pipeline 读 Redis。
+- 物模型外的属性返回 Redis 原值、元数据为 null；无样本为 null；Redis 不可用 503 `LATEST_UNAVAILABLE`。按读请求处理：`read-only` 放行，shadow 下只读用户可调。
+
+*范围机制*
+- enforce 下经 `authorization.ScopeAccess`：`allows(permission, projectId, siteId)`（全租户要租户级）、`grants(scope, permission)`（持有该权限的项目 / 站点 id，供 SQL 过滤）、`withPermission(permission, …)`（临时换线程上下文的权限码让拦截器按它过滤）。`BatchAccess` 已改为委托。
+- 范围编码由 `OrganizationScopeResolver` 用请求自身的权限码查询；`project` 表谓词会放行含授权站点的项目，因此项目级判断须再调 `ScopeAccess.allows`。
+
+*界面*
+- 菜单「资产」（`/assets`，`requires: 'assetRead'`）：左栏树（搜索、选中同步 `?node=`），右栏概览卡（设备数、在线、停用；有 `alarm.read` 时显示活跃告警）、节点设备表（单产品时可加最多 4 个数值列，存 `localStorage` 的 `conduit.assets.columns.<productKey>`）、勾选后「调整归属」（`device.manage`）。可见时每 30 秒刷新概览与数值。
+- `OrgTreeSelect`：工作台、仪表盘范围、组件范围共用；树按会话身份缓存，登录、退出、代入时失效。
+
+**仪表盘**（V0.6-A，同上 spec 第 5 节）
+
+*存储与上限*
+- 表 `dashboard`（V26）：受租户过滤，范围 `scope_project_id` / `scope_site_id` 至多一个（都空 = 全租户），名称租户内唯一，`layout` jsonb，`version` 乐观锁。
+- 每租户 50 个（`TOO_MANY_DASHBOARDS`）、每个 30 个组件（`TOO_MANY_WIDGETS`）、布局 ≤ 256 KiB（按 `jsonb::text` 字节，`LAYOUT_TOO_LARGE`）。
+- 删除被引用的项目 / 站点 409 `SCOPE_IN_USE`；组合外键不级联，只作兜底。
+
+*布局*（`LayoutValidator`，纯函数）
+- 只校验结构与格式，不校验设备、属性、组织对象是否存在或可见（取数时处理）；未知字段与类型 400 `INVALID_LAYOUT`（带 JSON 路径）。
+- 网格 24 列、行高 32 px，`x + w ≤ 24`、`w` / `h` 2～24、`y` ≤ 199，不得重叠（`LAYOUT_OVERLAP`）；数值只收 JSON 整数 / 数字。
+- 可选字段显式 null 与不给相同、存储时删除；`unit: ""` = 取物模型单位，`severities: []` = 全部级别；补齐缺省值后再判一次大小。
+- 8 种组件：VALUE、GAUGE、LINE（1～8 条、最多两种单位，只由编辑器拦截）、BAR（1～20 台）、DEVICE_STATUS、DEVICE_TABLE（属性 0～6、`limit` 1～50）、ALARM_LIST（`limit` 1～20）、TEXT（≤ 2000 字，文本插值、不渲染 HTML）。
+
+*接口*（`/api/v1/dashboards`）
+- 列表（`keyword` 转义后字面匹配，`widgetCount` 在 SQL 中计算、不读 layout）、创建、详情、`PUT`（整体替换）、删除、`POST /{id}/copy`（缺省「原名 副本」，重名追加序号）。请求体顶层与 `scope` 严格读取。
+- `PUT` 的 `scope` 必填，全租户须显式 `{"type":"TENANT"}`；`description` 省略即清除；版本不符 409 `DASHBOARD_VERSION_CONFLICT`（带当前 `version` 与 `updatedByName`）。
+- 创建 / 修改 / 删除 / 复制各一行 INFO（id、名称、范围、组件数、操作人），不记 layout。
+
+*权限与可见性*
+- `dashboard.read`（全部内置角色）、`dashboard.manage`（OWNER、ADMIN、PROJECT_ADMIN）；只写 `PermissionCatalog`。
+- 可见 = 在看板范围上持有 `dashboard.read`：全租户要租户级，项目要该项目或租户级，站点要该站点、其项目或租户级；只绑站点的用户看不到项目级与全租户看板。列表在 SQL 中按 `grants` 过滤，详情与写操作取出后调 `ScopeAccess.allows`，不满足 404。
+- 修改范围要求新旧两端都有 `dashboard.manage`；复制要求源可读、目标范围可管理。shadow 下租户管理员可管理、只读用户只能看。
+- **看得到看板 ≠ 看得到数据**：取数按查看者自己的设备权限；无权或已删除的设备显示「无权查看或已删除」，`missing` 与 404 不区分。
+
+*取数与界面*
+- `useDashboardData` 把 VALUE / GAUGE / BAR / DEVICE_TABLE 的最新值需求合并去重为尽量少的 `latest/batch`（按 200 项分片）；LINE 按设备调历史接口，每 `max(refresh, 1m)` 重查；只在页面可见时轮询，上一轮未返回不发下一轮。
+- 缺测显示「—」，曲线缺口断线，不补零、不插值；查询失败显示「加载失败，重试」，单个组件失败不影响其他组件。
+- 菜单「仪表盘」（`/dashboards`，`requires: 'dashboardRead'`）；查看页 `/dashboards/:id`，`?edit=1` 进编辑器（自写 CSS Grid 拖动缩放，不引入网格库；保存带进入编辑时的 `expectedVersion`，409 可重新加载或另存为副本）；`?range=` / `?refresh=` 临时覆盖设置。
+- 大屏 `/dashboards/:id/screen`：请求全屏、强制深色（离开恢复）、按 1920 × 1080 等比缩放，时钟用浏览器本地时间。
+- ECharts 按需加 `GaugeChart`、`BarChart`、`PieChart`、`LegendComponent`，不新增前端依赖。
+
+*已知限制*（spec 第 11 节、`docs/backlog.md`）
+- 在线数 O(设备数)、组织树无懒加载、多看板各自轮询无共享缓存、大屏时钟不按站点时区；告警按设备当前归属统计。
 
 **前端框架**
 
@@ -1062,7 +1122,7 @@
 
 当前路线见 `docs/roadmap-saas.md`：V0.3 SaaS 基座与安全边界 → V0.4 设备生命周期与控制 → V0.5 规则引擎与告警 → V0.6 资产与仪表盘 → V0.7 开放平台 → V0.8 云原生与高可用 → V0.9 商业化 → V1.0 SaaS GA。
 
-V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）；V0.4-D 网关与子设备（绑定、批量上报、级联离线、经网关下行，2026-12-14 已实施，2026-12-15 与 V0.5-B 合并，全量 e2e、演示核对与回归压测待执行）。V0.5 拆为 V0.5-A 按设备分区与规则运行时（2026-12-10 已实施，回归压测见其测试报告）与 V0.5-B 规则与告警（阈值持续、离线超时、按日累计三类规则，告警开启 / 恢复 / 确认与邮件通知，2026-12-14 已实施）；计算字段、跨设备关联、可视化规则链、Webhook 等第二批事项见 `docs/roadmap-saas.md` V0.5。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog.md`。
+V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）；V0.4-D 网关与子设备（绑定、批量上报、级联离线、经网关下行，2026-12-14 已实施，2026-12-15 与 V0.5-B 合并，全量 e2e、演示核对与回归压测待执行）。V0.5 拆为 V0.5-A 按设备分区与规则运行时（2026-12-10 已实施，回归压测见其测试报告）与 V0.5-B 规则与告警（阈值持续、离线超时、按日累计三类规则，告警开启 / 恢复 / 确认与邮件通知，2026-12-14 已实施）。V0.6 拆为 V0.6-A 资产工作台与仪表盘（2026-12-16 已实施，演示验收待执行）与 V0.6-B 告警工作台与导出；计算字段、跨设备关联、可视化规则链、Webhook 等第二批事项见 `docs/roadmap-saas.md` V0.5。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog.md`。
 
 ### 1.4 SaaS 升级约束（规划）
 
@@ -1176,6 +1236,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-14 V0.4-D 终审修复：规则运行时对经网关的下线不再豁免绑定校验（只接受通过绑定校验或 `source=cascade|unbind` 的 server 写出下线），`DeviceEvent` 带 `via`，V0.5-B 合入时离线处理器须按 via 过滤下线（2026-12-15 合并时完成）；停用 / 退役网关时为子设备写 unbind 下线（绑定保留），下行路由在网关停用或租户停用时退回直连；设备视图加 `hasGateway`（不按范围过滤）区分「直连」与「经网关（无权查看）」；V25 改为两台网关各绑 8 台、留 4 台直连；回滚改为先 transport、排空、后 server，重升级前 SCAN + HDEL 清在线状态的 `via`；模拟器单台网关连不上只 WARN 跳过（spec 第 14 节、`docs/test-reports/2026-12-14-v0.4d-gateway-subdevices.md`「终审修复」）。
 - 2026-12-15 V0.5-B 终审修复：离线设备改规则后定时器回调按新版本、新 N 判断（原为丢弃，离线设备从此不再告警）；上线事件或离线后的数据（两个时钟都晚于下线 10 秒）距下线满 N 即恢复、不看内存「开着」（换主重放上线先于定时器时告警会永远开着）；处理器先后只在同一时钟内比较（属性比属性、上下线比上下线），引擎 `outOfOrder` 只留作指标；定时器不为停用 / 退役设备与停用租户开告警（设备映射带状态）；`alarm_effect_key` 随租户级联删除并加 `created_at` 索引（直接改 V22）；没有规则的产品不查设备映射、映射缓存过期抖动 ±20 %；邮件主题去控制字符；批量确认按 id 升序锁行；改规则只有判定参数（判定指纹）变化才重置计时与当日累计；状态格式升为 2、能读格式 1（spec 第 3、6、11、13 节）。
 - 2026-12-15：V0.4-D 与 V0.5-B 合并（`git merge main`，不变基）。Flyway V22 / V23（告警）在 V24 / V25（网关）之前；e2e 告警场景保留场景 17，网关场景改为场景 18，共 18 个；离线处理器按接入来源 `via` 判断上下线（状态格式 3），网关级联 / 解绑下线只对经该网关在线的子设备开离线计时；阈值与按日累计对经网关的属性与直连同样判定；演示规则（V23）不涉及「三相电表（华东）」，`demo-gw-02` 的间歇离线不产生演示告警，演示种子不改（`docs/test-reports/2026-12-14-v0.4d-gateway-subdevices.md`「与 V0.5-B 合并」）。
+- 2026-12-16 V0.6-A：资产工作台与仪表盘，拓扑不变。组织树一次返回（≤ 2000 节点，计数只查 PostgreSQL）；设备列表 / 统计 / 告警按项目 / 站点 / 资产编码筛选，后代在 Java 展开；批量调整归属全有或全无、不做网关校验；多设备最新值按读请求处理、查不到一律 `missing`、模型外属性返回原值；enforce 下范围判断统一经 `ScopeAccess`；仪表盘布局存 jsonb、保存只校验结构（严格读取、可选 null 删除）、可见性 = 范围上持有 `dashboard.read`、取数按查看者权限（看板可见 ≠ 数据可见）；`PUT` 范围必填；网格自写不引入第三方库；新权限点 `dashboard.read` / `dashboard.manage`；Flyway V26 表结构、V27 演示看板（只取启用设备、不移动设备）；server 与 web 一起升级，e2e 不改（`2026-12-15-conduit-v0.6a-assets-dashboards-design.md`、`docs/test-reports/2026-12-15-v0.6a-assets-dashboards.md`）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

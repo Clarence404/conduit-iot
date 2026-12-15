@@ -82,4 +82,4 @@
 
 | 日期 | 主题 | 设计 | 计划 | 状态 | 测试报告 |
 |---|---|---|---|---|---|
-| 12-15 | V0.6-A 资产工作台与仪表盘 | [设计](specs/2026-12-15-conduit-v0.6a-assets-dashboards-design.md) | [计划](plans/2026-12-15-conduit-v0.6a-assets-dashboards.md) | 已定稿（所有者授权自定，2026-12-15），待实施（等 V0.5-B、V0.4-D 合入 main） | — |
+| 12-15 | V0.6-A 资产工作台与仪表盘 | [设计](specs/2026-12-15-conduit-v0.6a-assets-dashboards-design.md) | [计划](plans/2026-12-15-conduit-v0.6a-assets-dashboards.md) | 已实施（2026-12-16），演示验收待执行 | [v0.6a-assets-dashboards](../test-reports/2026-12-15-v0.6a-assets-dashboards.md) |

@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 个人接口（/api/v1/me，所有登录用户）：修改显示名称、修改密码；逻辑在 {@link MeService}。 */
+/** 个人接口（/api/v1/me，所有登录用户）：修改显示名称与告警邮箱、修改密码；逻辑在 {@link MeService}。 */
 @RestController
 @RequestMapping("/api/v1/me")
 public class MeController {
@@ -25,7 +25,7 @@ public class MeController {
         this.sessions = sessions;
     }
 
-    /** 修改自己的显示名称，返回更新后的当前用户。 */
+    /** 修改自己的显示名称、告警邮箱与「接收告警邮件」开关，返回更新后的当前用户。 */
     @PutMapping
     public UserView update(@AuthenticationPrincipal AuthPrincipal principal,
                            @RequestBody UpdateMeRequest request) {

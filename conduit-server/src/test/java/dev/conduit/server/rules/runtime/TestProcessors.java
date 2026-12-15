@@ -14,7 +14,7 @@ final class TestProcessors {
     }
 
     /** 记录每次回调到状态字符串，并按事件发出副作用键与定时器。 */
-    static final class Recorder implements KeyedProcessor<String> {
+    static class Recorder implements KeyedProcessor<String> {
         private final String id;
         Set<String> keys;
         long version = 0;

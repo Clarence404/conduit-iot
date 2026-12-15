@@ -25,8 +25,8 @@ declare module 'vue-router' {
      * 不设表示所有登录用户（首页、404）。规则见 router/access.ts。
      */
     scope?: 'tenant' | 'platform'
-    /** 额外要求：manageUsers 只有租户管理员（含代入的平台管理员）可以进入；batchRead 需要批量任务查看权限 */
-    requires?: 'manageUsers' | 'batchRead'
+    /** 额外要求：manageUsers 只有租户管理员（含代入的平台管理员）可以进入；batchRead 需要批量任务查看权限；alarmRead 需要告警查看权限（alarm.read） */
+    requires?: 'manageUsers' | 'batchRead' | 'alarmRead'
   }
 }
 
@@ -85,6 +85,27 @@ export const ROUTE_META = {
     scope: 'tenant',
     requires: 'batchRead',
     breadcrumb: [{ label: '设备控制' }, { label: '批量任务', to: { name: 'batch-jobs' } }],
+  },
+  alarms: {
+    title: '告警中心',
+    menu: '/alarms',
+    scope: 'tenant',
+    requires: 'alarmRead',
+    breadcrumb: [{ label: '告警' }, { label: '告警中心' }],
+  },
+  'alarm-detail': {
+    title: '告警详情',
+    menu: '/alarms',
+    scope: 'tenant',
+    requires: 'alarmRead',
+    breadcrumb: [{ label: '告警' }, { label: '告警中心', to: { name: 'alarms' } }],
+  },
+  'alarm-rules': {
+    title: '规则管理',
+    menu: '/alarm-rules',
+    scope: 'tenant',
+    requires: 'alarmRead',
+    breadcrumb: [{ label: '告警' }, { label: '规则管理' }],
   },
   tenants: {
     title: '租户',

@@ -5,10 +5,10 @@
 
 import type { LocationQuery, LocationQueryValue } from 'vue-router'
 
-/** 产品详情页的标签：基本信息、物模型、设备、固件（V0.4-C）。 */
-export type ProductTab = 'basic' | 'model' | 'devices' | 'firmware'
+/** 产品详情页的标签：基本信息、物模型、设备、固件（V0.4-C）、规则（V0.5-B，需告警查看权限）。 */
+export type ProductTab = 'basic' | 'model' | 'devices' | 'firmware' | 'rules'
 
-const TABS: readonly ProductTab[] = ['basic', 'model', 'devices', 'firmware']
+const TABS: readonly ProductTab[] = ['basic', 'model', 'devices', 'firmware', 'rules']
 const DEFAULT_TAB: ProductTab = 'basic'
 
 /** 把 ?tab= 解析为产品详情页的标签，未知值回到「基本信息」 */

@@ -88,23 +88,32 @@ public final class SlotStateCodec {
         SlotState s = new SlotState(slot);
         int dropped = 0;
         Inflater inflater = new Inflater();
-        try (DataInputStream in = new DataInputStream(
-                new InflaterInputStream(new ByteArrayInputStream(data, 1, data.length - 1), inflater))) {
+        byte[] body;
+        try (InflaterInputStream inflated = new InflaterInputStream(
+                new ByteArrayInputStream(data, 1, data.length - 1), inflater)) {
+            // 先完整解压：长度 / 计数字段要与「剩余字节数」比较，才能在不分配大数组的前提下拒绝损坏的存档
+            body = inflated.readAllBytes();
+        } catch (IOException e) {
+            inflater.end();
+            throw new IllegalArgumentException("槽存档损坏", e);
+        }
+        inflater.end();
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(body))) {
             if (in.readBoolean()) {
                 s.appliedId(in.readUTF());
             }
-            int devices = in.readInt();
+            int devices = checkedCount(in);
             for (int i = 0; i < devices; i++) {
                 String dk = in.readUTF();
                 long maxTs = in.readLong();
                 SlotState.DeviceData d = s.device(dk);
                 d.maxTs = maxTs;
-                int n = in.readInt();
+                int n = checkedCount(in);
                 for (int j = 0; j < n; j++) {
                     String pid = in.readUTF();
                     String ik = in.readUTF();
                     long cv = in.readLong();
-                    byte[] bytes = new byte[in.readInt()];
+                    byte[] bytes = new byte[checkedCount(in)];
                     in.readFully(bytes);
                     KeyedProcessor<?> p = registry.get(pid);
                     if (p == null) {
@@ -114,7 +123,7 @@ public final class SlotStateCodec {
                     d.entries.put(new SlotState.InstanceKey(pid, ik), new SlotState.Entry(p.decode(bytes), cv));
                 }
             }
-            int timers = in.readInt();
+            int timers = checkedCount(in);
             for (int i = 0; i < timers; i++) {
                 DeviceTimer t = new DeviceTimer(in.readUTF(), in.readUTF(), in.readUTF(), in.readLong());
                 if (registry.get(t.processorId()) == null) {
@@ -125,13 +134,23 @@ public final class SlotStateCodec {
             }
         } catch (IOException e) {
             throw new IllegalArgumentException("槽存档损坏", e);
-        } finally {
-            inflater.end();
         }
         s.droppedOnDecode(dropped);
         if (dropped > 0) {
             s.markDirty();
         }
         return s;
+    }
+
+    /**
+     * 读出一个长度 / 计数字段并校验 0 ≤ n ≤ 剩余字节数（每个元素至少占 1 字节），否则视为损坏存档。
+     * 防止损坏或恶意的长度字段触发巨大的数组分配或超长循环。
+     */
+    private static int checkedCount(DataInputStream in) throws IOException {
+        int n = in.readInt();
+        if (n < 0 || n > in.available()) {
+            throw new IllegalArgumentException("槽存档损坏：长度字段 " + n + " 超过剩余字节数 " + in.available());
+        }
+        return n;
     }
 }

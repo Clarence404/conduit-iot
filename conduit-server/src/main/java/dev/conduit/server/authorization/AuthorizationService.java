@@ -59,6 +59,27 @@ public class AuthorizationService {
         }
         return new AuthorizedScope(tenant,List.copyOf(grants),!mode.equals("read-only"));
     }
+    /**
+     * 后台判断某个租户用户在给定项目 / 站点上是否持有权限（告警邮件收件人等，不经请求）。须在该用户所属租户的上下文中调用。
+     * 账号不存在、停用、不属于当前租户，或租户停用时为 false。shadow 模式按旧矩阵：租户内启用用户一律可读（{@code .read}），
+     * 写权限只给租户管理员；enforce / read-only 模式按 {@link #resolve} 的当前绑定（含「兼容旧账号」规则）计算，
+     * read-only 下写权限一律为 false。每次调用都回源数据库，撤权立即生效。
+     */
+    public boolean userAllowedAt(long userId,String permission,long projectId,long siteId) {
+        long tenant=TenantContext.require();
+        AppUser u=users.selectById(userId);
+        if(u==null || !AppUser.ACTIVE.equals(u.getStatus()) || !Objects.equals(u.getTenantId(),tenant)) return false;
+        Tenant t=tenants.selectById(tenant);
+        if(t==null || !Tenant.ACTIVE.equals(t.getStatus())) return false;
+        if(!enforcing()) return permission.endsWith(".read") || Roles.TENANT_ADMIN.equals(u.getRole());
+        AuthorizedScope scope;
+        try {
+            scope=resolve(new AuthPrincipal(u.getId(),tenant,u.getUsername(),u.getRole()));
+        } catch(ApiException e) {
+            return false;
+        }
+        return scope.permissionsAt(projectId,siteId).contains(permission);
+    }
     private static AuthorizedScope.Grant grant(String role,String scope,Long project,Long site) {
         return new AuthorizedScope.Grant(role,scope,project,site,PermissionCatalog.ROLES.get(role).permissions());
     }

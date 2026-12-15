@@ -2,9 +2,9 @@
 
 Conduit IoT 以建设面向工业、能源、园区与设备运营场景的生产级多租户 IoT SaaS 平台为目标。当前版本已跑通「设备 MQTT 直连 → 接入 → 总线 → 处理 → 时序存储 → Web 展示」主链路，正在按 SaaS Roadmap 补齐安全隔离、设备控制、规则引擎、资产与仪表盘、开放生态、云原生和商业化能力；生产就绪状态以阶段验收与测试报告为准。
 
-功能：产品与设备管理、租户内客户/项目/站点/资产组织模型与管理界面、设备组织归属（V0.3-B1）、MQTT 接入与鉴权、物模型逐测点校验与可插拔解码（V0.2-A）、设备历史曲线（V0.2-B：设备详情「历史」标签页，按时间范围自动聚合，多测点联动缩放）、前端体验优化（首页总览、分组侧栏与面包屑、设备指标卡片与迷你趋势线、暗色模式与侧栏风格切换）、多租户与用户管理（V0.2-C：平台管理员管理租户并可进入租户代为操作，租户管理员管理本租户的产品、设备与用户，只读用户只能查看）、可靠性加固（V0.2-R/R2；transport 身份池多活：多个实例同时工作、在线调大身份池；设备收到平台持久接收回执前保留并重发本地副本；模拟器按物模型模拟各演示租户的设备）、单设备指令（V0.4-A1：物模型「服务」定义，设备详情「控制」标签对在线设备下发，设备回执后显示结果，并区分「未下发」与「结果未知」）、设备影子（V0.4-A2：物模型属性可标为「可写」，设备详情「影子」标签设置期望值，设备离线时保存、上线后自动补发，按版本确认，并与上报值对比显示是否已同步）、批量任务（V0.4-A3：按产品加项目 / 站点 / 资产圈选设备，批量设期望值或批量调用服务；速率限制、灰度首批、失败率阈值自动暂停、暂停 / 继续 / 取消，已下发的不撤回；每台设备的结果可追溯，多实例以租约接力执行）、设备开通与凭据（V0.4-B：CSV 批量导入设备并一次性下载密钥，自定义 deviceKey；设备详情「凭据」标签在线轮换密钥——新密钥加密后经 MQTT 下发，设备用新密钥连上即完成、旧密钥失效；批量轮换密钥作为批量任务的第三种类型；设备退役不可逆，记录与历史保留）、OTA 固件升级（V0.4-C：产品详情「固件」标签上传固件包，平台计算 SHA-256、可附厂商签名；设备详情「固件」标签对一台在线设备发起升级，经 MQTT 下发升级通知、设备经 HTTP 带一次性令牌下载（支持断点续传），按步骤上报进度，以设备重连后上报的版本等于目标版本判成功；设备列表显示固件版本；批量升级固件作为批量任务的第四种类型，已是目标版本的设备跳过）。
+功能：产品与设备管理、租户内客户/项目/站点/资产组织模型与管理界面、设备组织归属（V0.3-B1）、MQTT 接入与鉴权、物模型逐测点校验与可插拔解码（V0.2-A）、设备历史曲线（V0.2-B：设备详情「历史」标签页，按时间范围自动聚合，多测点联动缩放）、前端体验优化（首页总览、分组侧栏与面包屑、设备指标卡片与迷你趋势线、暗色模式与侧栏风格切换）、多租户与用户管理（V0.2-C：平台管理员管理租户并可进入租户代为操作，租户管理员管理本租户的产品、设备与用户，只读用户只能查看）、可靠性加固（V0.2-R/R2；transport 身份池多活：多个实例同时工作、在线调大身份池；设备收到平台持久接收回执前保留并重发本地副本；模拟器按物模型模拟各演示租户的设备）、单设备指令（V0.4-A1：物模型「服务」定义，设备详情「控制」标签对在线设备下发，设备回执后显示结果，并区分「未下发」与「结果未知」）、设备影子（V0.4-A2：物模型属性可标为「可写」，设备详情「影子」标签设置期望值，设备离线时保存、上线后自动补发，按版本确认，并与上报值对比显示是否已同步）、批量任务（V0.4-A3：按产品加项目 / 站点 / 资产圈选设备，批量设期望值或批量调用服务；速率限制、灰度首批、失败率阈值自动暂停、暂停 / 继续 / 取消，已下发的不撤回；每台设备的结果可追溯，多实例以租约接力执行）、设备开通与凭据（V0.4-B：CSV 批量导入设备并一次性下载密钥，自定义 deviceKey；设备详情「凭据」标签在线轮换密钥——新密钥加密后经 MQTT 下发，设备用新密钥连上即完成、旧密钥失效；批量轮换密钥作为批量任务的第三种类型；设备退役不可逆，记录与历史保留）、OTA 固件升级（V0.4-C：产品详情「固件」标签上传固件包，平台计算 SHA-256、可附厂商签名；设备详情「固件」标签对一台在线设备发起升级，经 MQTT 下发升级通知、设备经 HTTP 带一次性令牌下载（支持断点续传），按步骤上报进度，以设备重连后上报的版本等于目标版本判成功；设备列表显示固件版本；批量升级固件作为批量任务的第四种类型，已是目标版本的设备跳过）、规则与告警（V0.5-B：按产品与项目 / 站点配置阈值持续、离线超时、按日累计三类规则，约 10 秒内生效；「告警中心」查看、批量确认告警，恢复自动记录、时间线可追溯；告警邮件发给能看到该设备的用户与规则另填的邮箱，同一规则同一设备 10 分钟内合并；换主、重放不重复告警）。
 
-当前产品路线：[`docs/roadmap-saas.md`](docs/roadmap-saas.md)。历史与专项设计文档：`docs/superpowers/specs/2026-10-14-conduit-v0.1-design.md`（V0.1）、`docs/superpowers/specs/2026-10-15-conduit-v0.2a-thing-model-design.md`（V0.2-A 物模型与编解码）、`docs/superpowers/specs/2026-10-15-conduit-v0.2b-history-design.md`（V0.2-B 历史查询与曲线）、`docs/superpowers/specs/2026-10-15-conduit-ui-refresh-design.md`（前端体验优化）、`docs/superpowers/specs/2026-10-16-conduit-v0.2c-tenants-users-design.md`（V0.2-C 多租户与用户管理）、`docs/superpowers/specs/2026-10-16-conduit-v0.2r-reliability-design.md`（V0.2-R 可靠性加固）、`docs/superpowers/specs/2026-10-20-conduit-reliable-uplink-design.md`（V0.2-R2 端到端可靠上报）、`docs/superpowers/specs/2026-11-25-conduit-v0.4a1-device-commands-design.md`（V0.4-A1 单设备指令）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a2-device-shadow-design.md`（V0.4-A2 设备影子）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a3-batch-jobs-design.md`（V0.4-A3 批量任务）、`docs/superpowers/specs/2026-12-04-conduit-v0.4b-device-provisioning-design.md`（V0.4-B 设备开通与凭据）、`docs/superpowers/specs/2026-12-04-conduit-v0.4c-ota-design.md`（V0.4-C OTA 固件升级）。
+当前产品路线：[`docs/roadmap-saas.md`](docs/roadmap-saas.md)。历史与专项设计文档：`docs/superpowers/specs/2026-10-14-conduit-v0.1-design.md`（V0.1）、`docs/superpowers/specs/2026-10-15-conduit-v0.2a-thing-model-design.md`（V0.2-A 物模型与编解码）、`docs/superpowers/specs/2026-10-15-conduit-v0.2b-history-design.md`（V0.2-B 历史查询与曲线）、`docs/superpowers/specs/2026-10-15-conduit-ui-refresh-design.md`（前端体验优化）、`docs/superpowers/specs/2026-10-16-conduit-v0.2c-tenants-users-design.md`（V0.2-C 多租户与用户管理）、`docs/superpowers/specs/2026-10-16-conduit-v0.2r-reliability-design.md`（V0.2-R 可靠性加固）、`docs/superpowers/specs/2026-10-20-conduit-reliable-uplink-design.md`（V0.2-R2 端到端可靠上报）、`docs/superpowers/specs/2026-11-25-conduit-v0.4a1-device-commands-design.md`（V0.4-A1 单设备指令）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a2-device-shadow-design.md`（V0.4-A2 设备影子）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a3-batch-jobs-design.md`（V0.4-A3 批量任务）、`docs/superpowers/specs/2026-12-04-conduit-v0.4b-device-provisioning-design.md`（V0.4-B 设备开通与凭据）、`docs/superpowers/specs/2026-12-04-conduit-v0.4c-ota-design.md`（V0.4-C OTA 固件升级）、`docs/superpowers/specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md`（V0.5-A 按设备分区与规则运行时）、`docs/superpowers/specs/2026-12-11-conduit-v0.5b-rules-alarms-design.md`（V0.5-B 规则与告警）。
 
 设备接入指南（流程、连接参数、上报格式、接收平台指令、示例代码、排错）：[`docs/device-integration.md`](docs/device-integration.md)
 
@@ -31,7 +31,7 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 - **① 鉴权回调（控制面）**：设备建立 MQTT 连接时，EMQX 同步调用它，拿到 allow / deny 才放行。频率低，每次连接一次。server 不可用时新设备连不上，已连接的设备不受影响。
 - **② 数据流水线（数据面）**：设备每条上报都先经 transport 写入 Redis Streams（按设备分成 S 条上行流，见下文「按设备分区与规则运行时」），server 以消费组身份异步拉取全部上行流、处理、入库后再确认。server 重启期间消息在 Redis 中排队，恢复后继续处理，不丢数据。
 
-另有一个后台组件 **③ 规则运行时**（V0.5-A），作为旁路读同一份上行数据，不在入库路径上。
+另有一个后台组件 **③ 规则运行时**（V0.5-A），作为旁路读同一份上行数据，不在入库路径上；V0.5-B 的告警处理器就运行在其中。告警邮件由 server 内的发件箱发送器异步发出，同样不在入库路径上。
 
 设备数据从不直连 server，所以 server 重启或变慢不会堵住 EMQX；新增协议也只需在 transport 侧加适配器。完整接入流程见[设备接入指南](docs/device-integration.md)。
 
@@ -49,9 +49,16 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 - 按 PostgreSQL 中的流租约（带栅栏号，时间取数据库 `now()`）把流分给存活的 server，每条流只由一个实例不经消费组顺序读取；
 - 按槽保存「设备 × 处理器 × 实例」的状态，每 5 秒或 5 万条带租约栅栏存档到 PostgreSQL；换主后从存档恢复并重放，副作用以确定性键去重；
 - 平台管理员在「系统管理 → 规则运行时」把 S 翻倍（`POST /api/v1/platform/bus/layout`）。新布局立即生效；全部存活 transport 切换且满 30 秒后旧流封口，旧流读完后逐槽交接给新流，入库确认完毕并再保留 24 小时后删除。切换期间规则延迟约 30～60 秒，入库不受影响。
-- 本步只有内置自检处理器（按设备去重计数，可在平台页按 deviceKey 查询），用于验收与演示；规则与告警在 V0.5-B。
+- 内置自检处理器按设备去重计数（可在平台页按 deviceKey 查询），用于验收与演示；告警处理器见下文「规则与告警」。
 
 升级时**先升级 server，再升级 transport**（与 V0.4 各版本相反），新旧 transport 可以混跑。步骤与回滚见各部署包的 `UPGRADING.md`，设计见 [spec](docs/superpowers/specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md)。
+
+**规则与告警（V0.5-B）**：规则属于一个产品，可限定到一个项目或站点，三类规则各是规则运行时里的一个处理器（按设备、按规则保存状态，随存档与换主迁移）：
+- **阈值持续**：属性满足比较条件并持续 N 分钟开告警、不满足持续 M 分钟恢复；持续时间完全由数据证明，缺测不改变状态（不当作 0 或「没超」）。
+- **离线超时**：依据 EMQX 上下线事件，下线后 N 分钟仍未上线开告警、上线恢复；不依据「一段时间没数据」，上报间隔长的设备不会被误判。
+- **按日累计**：按站点时区的自然日对属性求和或取设备当日累计值，「超过上限」立即开、当天结束恢复，「低于下限」在次日 0 点 10 分判定；规则生效当天或改规则当天只累计了部分数据，不判低于。
+
+开启与恢复经规则运行时的副作用事务写 PostgreSQL，事务第一条写入是以 `alarm:{规则}:{设备}:{开启|恢复}:{告警时刻}` 为主键的效果键行，换主或重放得到相同的键即跳过，因此每次触发恰好一条告警、一条开启通知（e2e 场景 17 在负载下强杀 server 验证）。定时器只在追上流尾后触发，积压期间离线等定时类告警相应推迟。告警状态为活跃 → 已恢复，确认是独立标记，已恢复且已确认即关闭；规则停用或删除、设备停用 / 退役或移出规则范围时，清理任务（每 60 秒）把活跃告警记为已恢复。邮件由运行时写入发件箱、server 内的发送器认领后经 SMTP（复用邀请邮件配置，演示环境为 Mailpit）发出：失败退避重试最多 8 次，至少一次投递；同一规则同一设备 10 分钟内只发一封，期间的变化汇总成一封合并邮件，最终状态一定送达。收件人在发送时计算：本租户对该设备有 `alarm.read`、填了邮箱且开着「接收告警邮件」的用户，加规则另填的邮箱；邮件中的告警详情链接取 `CONDUIT_PUBLIC_URL`，未配置时不带链接。新权限点 `alarm.read`、`alarm.ack`、`rule.manage`；接口 `/api/v1/alarm-rules`、`/api/v1/alarms`（批量确认一次最多 100 条）。界面：「告警中心」「规则管理」、产品详情「规则」标签、设备详情「告警」标签、「个人设置」告警邮箱。只改 server 与 web，Flyway V22 为表结构、V23 为演示规则（三个演示租户各一条，模拟器让一台变压器温控器周期越限），演示说明见 [`deploy/demo/README.md`](deploy/demo/README.md)，设计与已知限制见 [spec](docs/superpowers/specs/2026-12-11-conduit-v0.5b-rules-alarms-design.md)。
 
 ### transport 身份池多活、共享订阅与内存持久会话
 
@@ -68,7 +75,7 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 仓库根目录即 Maven 父工程 `dev.conduit:conduit-iot`（展示名 `Conduit IoT`），Java 模块与前端 `conduit-ui` 平铺在顶层。Java 模块之间的依赖关系：
 
-![Conduit Java 模块依赖：transport 和 server 依赖 common，e2e 测试依赖 simulator](docs/images/module-dependencies.svg)
+![Conduit Java 模块依赖：transport 和 server 依赖 common，e2e 测试依赖 simulator 与 common](docs/images/module-dependencies.svg)
 
 `transport` 和 `server` 之间没有代码依赖，只通过 `common` 里定义的消息格式和 Redis Streams 通信。
 
@@ -99,6 +106,7 @@ conduit/
 │   ├── pipeline/                    数据流水线：消费总线（全部上行流）、按物模型逐测点校验、重试、死信
 │   ├── bus/                         总线布局服务：初始化、封口、删除旧流、入库积压仪表
 │   ├── rules/runtime/               规则运行时：流租约分配、逐流读取与按槽状态、存档与交接、内置自检处理器、平台接口（/api/v1/platform/rules-runtime）
+│   ├── alarm/                       规则与告警：规则接口与规则缓存、告警查询与确认、清理任务；processor/ 三个告警处理器，notify/ 邮件发件箱发送、合并与收件人
 │   ├── replay/                      遥测重放任务（PostgreSQL 存任务，按流推进断点）
 │   │   └── codec/                   可插拔解码器（标准 JSON、扁平 JSON）
 │   ├── thingmodel/                  物模型：属性增删改查、导入导出、按产品缓存；服务定义增删改查
@@ -111,8 +119,8 @@ conduit/
 │   ├── overview/                    首页总览接口：按租户统计设备、在线与最近 1 小时死信
 │   ├── security/  bootstrap/        密钥生成与哈希；启动时创建默认租户、租户管理员与平台管理员
 │   └── config/  web/                框架配置；统一错误响应、分页
-├── conduit-simulator/               dev.conduit.simulator：演示产品 + 各租户的物模型产品，按周期上报，响应平台指令、设备影子、在线轮换密钥与 OTA 升级（真实下载、校验、断点续传、新版本重连），演示间歇在线
-├── conduit-e2e/                     端到端测试（-Pe2e 时才参与构建）：临时环境中 2 个 server、3 个 transport 的 16 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、规则运行时换主 / 扩容 / 升级）
+├── conduit-simulator/               dev.conduit.simulator：演示产品 + 各租户的物模型产品，按周期上报，响应平台指令、设备影子、在线轮换密钥与 OTA 升级（真实下载、校验、断点续传、新版本重连），演示间歇在线与周期越限（告警演示）
+├── conduit-e2e/                     端到端测试（-Pe2e 时才参与构建）：临时环境中 2 个 server、3 个 transport 的 17 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、规则运行时换主 / 扩容 / 升级、告警跨换主恰好一次）
 ├── conduit-ui/                      Vue 3 + TypeScript + Element Plus（独立 npm 工程）
 │   └── src/  api/  stores/  router/  layouts/  views/  components/  composables/  utils/  styles/
 ├── deploy/
@@ -457,6 +465,7 @@ cd conduit-ui && npm install && npm test && npm run dev
 | 14 | 负载下强制结束持有规则流较多的 server，再重启 | 流租约过期后另一个 server 接手全部流；自检计数之和等于入库点数，副作用探针无重复、无遗漏 |
 | 15 | 负载下把上行流数 S 从 16 扩到 32 | 2 分钟内封口、32 条新流都有持有者、16 条旧流全部交接；入库与自检计数守恒 |
 | 16 | 从旧单流升级：旧版 server 与 transport 写旧单流，换新版 server 后逐个重启 transport | 布局以 prevEpoch 0 初始化，旧单流封口，旧数据恰好入库一次；之后的数据自检计数守恒 |
+| 17 | 背景负载下对一台设备的阈值规则反复越限 / 回落，告警开启（恢复）刚写库、存档尚未越过这条消息时强制结束持有其流的 server | 接手者重放到同一事件，效果键去重：每次越限恰好一条告警，开启 / 恢复时刻与设备上报的 ts 一致，时间线与通知行各一条；入库与自检计数守恒 |
 
 场景 1～9 断言 InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 `conduit-server` 在全部上行流上都没有待确认消息，最后全部身份都有存活实例持有、各实例持有数相差不超过 1；场景 10 断言 20 条指令全部 SUCCEEDED、设备对每个 `id` 只执行一次，结束时重启被结束的 transport；结束时删除所建产品与设备。口令与 token 每次运行随机生成。
 
@@ -467,7 +476,7 @@ E2E_DEV_HOST=<dev-host> mvn -B verify -Pe2e -pl conduit-e2e
 
 - `E2E_DEV_HOST`（必填）：Docker 宿主机访问测试机的地址。EMQX 的鉴权回调打到测试机上本地运行的 server，未设置时测试直接失败并说明原因；测试机防火墙需允许该 JDK 的 java 接受入站连接。
 - 其余沿用 `DOCKER_HOST` / `TESTCONTAINERS_HOST_OVERRIDE`。
-- 全量约 30 分钟（2026-12-10 实测 16 个场景 1809 秒），不进默认构建。进程日志在 `conduit-e2e/target/e2e-logs/<时间>/`（每个 server 与 transport 各一个目录），失败时先看这里。
+- 全量约 40 分钟（2026-12-10 的 16 个场景 1809 秒；场景 17 单独约 10 分钟，V0.5-B 全量结果见 `docs/test-reports/2026-12-11-v0.5b-rules-alarms.md`），不进默认构建。进程日志在 `conduit-e2e/target/e2e-logs/<时间>/`（每个 server 与 transport 各一个目录），失败时先看这里。
 
 ## 运维：InfluxDB 断电后恢复
 

@@ -86,6 +86,25 @@ export const routes: RouteRecordRaw[] = [
         meta: ROUTE_META['batch-job-detail'],
       },
       {
+        path: 'alarms',
+        name: 'alarms',
+        component: () => import('@/views/AlarmListView.vue'),
+        meta: ROUTE_META.alarms,
+      },
+      {
+        path: 'alarms/:id',
+        name: 'alarm-detail',
+        component: () => import('@/views/AlarmDetailView.vue'),
+        props: true,
+        meta: ROUTE_META['alarm-detail'],
+      },
+      {
+        path: 'alarm-rules',
+        name: 'alarm-rules',
+        component: () => import('@/views/AlarmRuleListView.vue'),
+        meta: ROUTE_META['alarm-rules'],
+      },
+      {
         path: 'tenants',
         name: 'tenants',
         component: () => import('@/views/TenantsView.vue'),

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 /**
  * 产品详情页：页头显示产品名称、产品 Key（可复制）与设备数（在线/总数），产品名称同时写入面包屑与浏览器标题；
- * 下方用 ?tab= 区分四个标签（router.replace 切换，不产生历史记录）：
+ * 下方用 ?tab= 区分五个标签（router.replace 切换，不产生历史记录）：
  * - 基本信息：编辑名称、描述、解码器；
  * - 物模型：内分「属性」「服务」两个子标签，子标签与 ?model= 同步（默认属性，不写入地址栏）；
  *   属性的增删改、整体导入导出，属性一次取回，前端分页（useTable，默认每页 10 条，删除后页码自动修正）；
  *   服务由 ServiceListPanel 列出与编辑，只在服务子标签激活时挂载；
  * - 设备：该产品下的设备，服务端分页（useTable），每次切到该标签都重新加载以保持在线状态最新；
  * - 固件（V0.4-C）：FirmwarePackagesPanel 列出、上传、删除固件包，只在该标签激活时挂载。
+ * - 规则（V0.5-B）：ProductRulesPanel 列出并管理该产品的告警规则，需 alarm.read，只在该标签激活时挂载。
  * 写操作（保存基本信息、新增/编辑/删除/导入属性、新增/编辑/删除服务、去新建设备、上传/删除固件包）只对可写身份（product.manage）显示，导出对所有人可用。
  */
 
@@ -39,13 +40,14 @@ import PropertyDialog from '@/components/PropertyDialog.vue'
 import ThingModelImportDialog from '@/components/ThingModelImportDialog.vue'
 import ServiceListPanel from '@/components/ServiceListPanel.vue'
 import FirmwarePackagesPanel from '@/components/FirmwarePackagesPanel.vue'
+import ProductRulesPanel from '@/components/product/ProductRulesPanel.vue'
 
 const props = defineProps<{ productKey: string }>()
 
 const route = useRoute()
 const router = useRouter()
 const { setName } = useBreadcrumb()
-const { can } = usePermission()
+const { can, canReadAlarm } = usePermission()
 const canWrite = computed(() => can('product.manage', true))
 const auth = useAuthStore()
 const canBatch = computed(() => canManageBatch(auth.user))
@@ -57,7 +59,11 @@ function openBatchCreate() {
 
 // 当前标签与 ?tab= 同步；用 replace 切换，不产生历史记录
 const activeTab = computed<ProductTab>({
-  get: () => tabFromQuery(route.query.tab),
+  // 没有告警查看权限时 ?tab=rules 回到默认标签（该标签页不渲染，否则没有激活项）
+  get: () => {
+    const tab = tabFromQuery(route.query.tab)
+    return tab === 'rules' && !canReadAlarm.value ? 'basic' : tab
+  },
   set: (tab) => {
     void router.replace({ query: tabQuery(route.query, tab) })
   },
@@ -407,6 +413,10 @@ onMounted(() => {
 
         <el-tab-pane label="固件" name="firmware">
           <FirmwarePackagesPanel v-if="activeTab === 'firmware'" :product-key="productKey" :can-write="canWrite" />
+        </el-tab-pane>
+
+        <el-tab-pane v-if="canReadAlarm" label="规则" name="rules">
+          <ProductRulesPanel v-if="activeTab === 'rules'" :product-key="productKey" locked />
         </el-tab-pane>
       </el-tabs>
     </div>

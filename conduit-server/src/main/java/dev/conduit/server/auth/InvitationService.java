@@ -115,6 +115,11 @@ public class InvitationService {
         return rows.getFirst();
     }
 
+    /**
+     * 接受邀请：一次性消费令牌，建启用账号（已接管授权、租户级内置角色绑定），并用邀请的邮箱回填告警邮箱。
+     *
+     * @throws ApiException 404：邀请无效、已用、已撤销、已过期或租户停用；409：用户名已存在；400：密码不合规
+     */
     @Transactional
     public void accept(String token, String password) {
         PasswordPolicy.requireValid(password);
@@ -122,18 +127,20 @@ public class InvitationService {
                 update user_invitation set accepted_at=? where token_hash=? and accepted_at is null
                   and revoked_at is null and expires_at>?
                   and exists(select 1 from tenant where id=tenant_id and status='ACTIVE')
-                returning tenant_id,username,role
+                returning tenant_id,username,role,email
                 """, java.sql.Timestamp.from(clock.instant()), hash(token), java.sql.Timestamp.from(clock.instant()));
         if (rows.isEmpty()) throw ApiException.notFound("邀请已失效");
         var row = rows.getFirst();
         long tenant = ((Number) row.get("tenant_id")).longValue();
         String username = (String) row.get("username");
         String role = (String) row.get("role");
+        // 用邀请的邮箱回填告警邮箱（V0.5-B spec 5.3）；邀请创建时已校验格式与长度
+        String email = (String) row.get("email");
         try {
             Long userId = jdbc.queryForObject("""
-                    insert into app_user(tenant_id,username,password_hash,role,status,must_change_password,authz_managed)
-                    values(?,?,?,?,'ACTIVE',false,true) returning id
-                    """, Long.class, tenant, username, encoder.encode(password), role);
+                    insert into app_user(tenant_id,username,password_hash,role,status,must_change_password,authz_managed,email)
+                    values(?,?,?,?,'ACTIVE',false,true,?) returning id
+                    """, Long.class, tenant, username, encoder.encode(password), role, email);
             String roleKey = Roles.TENANT_ADMIN.equals(role) ? "TENANT_ADMIN" : "VIEWER";
             Long roleId = jdbc.queryForObject("select id from role_definition where tenant_id=? and role_key=?",
                     Long.class, tenant, roleKey);

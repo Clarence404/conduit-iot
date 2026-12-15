@@ -66,4 +66,43 @@ class DeviceOverridesTest {
 
         assertThat(state.wrap(WATER, "三相电表（演示）").next(1L, 1.0)).isEqualTo(WATER.next(1L, 1.0));
     }
+
+    private static final ReadingSource CONTROLLER =
+            (ts, s) -> Map.of("oilTemp", 60.0, "fanState", 1L, "overTemp", false);
+
+    @Test
+    void overheatingControllerExceeds90ForFourMinutesEveryTenMinutes() {
+        DeviceOverrides state = new DeviceOverrides();
+        state.setOverheating("tc-01");
+        ReadingSource wrapped = state.wrap(CONTROLLER, "变压器温控器");
+        long cycle = DeviceOverrides.OVERHEAT_CYCLE_MILLIS;
+        long start = 1_764_000_000_000L - Math.floorMod(1_764_000_000_000L, cycle);
+
+        long hotMs = 0;
+        for (long t = start; t < start + cycle; t += 1000) {
+            Map<String, Object> r = wrapped.next(t, 1.0);
+            double temp = ((Number) r.get("oilTemp")).doubleValue();
+            if (temp > 90) {
+                hotMs += 1000;
+                assertThat(temp).isBetween(92.0, 95.0);
+                // 默认超温阈值 100 ℃：越过告警规则的 90 ℃，但设备自身的超温告警不触发
+                assertThat(r.get("overTemp")).isEqualTo(false);
+            } else {
+                assertThat(temp).isEqualTo(60.0);
+            }
+            // 每个周期同一时刻取值相同
+            assertThat(wrapped.next(t + cycle, 1.0).get("oilTemp")).isEqualTo(r.get("oilTemp"));
+        }
+        assertThat(hotMs).isEqualTo(4 * 60_000L);
+    }
+
+    @Test
+    void controllerIsNotOverheatingByDefault() {
+        DeviceOverrides state = new DeviceOverrides();
+        ReadingSource wrapped = state.wrap(CONTROLLER, "变压器温控器");
+
+        for (long t = 0; t < DeviceOverrides.OVERHEAT_CYCLE_MILLIS; t += 1000) {
+            assertThat(wrapped.next(t, 1.0).get("oilTemp")).isEqualTo(60.0);
+        }
+    }
 }

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
  * 设备详情页：上方设备信息卡（名称、在线与启用状态、所属产品、设备 Key、最后上报、创建日期，「连接参数」弹窗与「编辑」，「编辑」只对可写身份显示）；
- * 下方「最新值 | 历史 | 控制 | 影子 | 凭据 | 固件」六个标签页，标签与 ?tab= 同步（router.replace，不产生历史记录）。
+ * 下方「最新值 | 历史 | 控制 | 影子 | 凭据 | 固件 | 告警」七个标签页，标签与 ?tab= 同步（router.replace，不产生历史记录）。
  * 「凭据」（V0.4-B）由 CredentialPanel 展示密钥生效时间、在线轮换与重置密钥，能否操作取行权限 device.secret.rotate。
  * 「固件」（V0.4-C）由 DeviceFirmwarePanel 展示当前固件版本、进行中的升级与升级记录，能否升级 / 取消取行权限 device.command。
+ * 「告警」（V0.5-B）由 DeviceAlarmsPanel 展示该设备的告警记录，需要 alarm.read（没有时标签隐藏）。
  * 信息卡右侧「更多 → 退役」（device.manage）打开 RetireDeviceDialog；已退役设备顶部常驻提示条，编辑、调整归属、下发、影子、凭据与固件写操作和「更多」全部隐藏。
  * 最新值每 5 秒轮询，交给 LatestValuesPanel 以卡片或表格展示；点击卡片切到历史标签并只选中该测点（?tab=history&props=Ua）。
  * HistoryPanel 只在历史标签激活时挂载，从 ?props= 读取初始选中。CommandPanel（下发指令与指令记录）只在控制标签激活时挂载，
@@ -34,6 +35,7 @@ import CommandPanel from '@/components/CommandPanel.vue'
 import ShadowPanel from '@/components/ShadowPanel.vue'
 import CredentialPanel from '@/components/CredentialPanel.vue'
 import DeviceFirmwarePanel from '@/components/DeviceFirmwarePanel.vue'
+import DeviceAlarmsPanel from '@/components/device/DeviceAlarmsPanel.vue'
 import RetireDeviceDialog from '@/components/RetireDeviceDialog.vue'
 import { ArrowDown } from '@element-plus/icons-vue'
 
@@ -43,7 +45,7 @@ const props = defineProps<{ deviceKey: string }>()
 const route = useRoute()
 const router = useRouter()
 const { setName } = useBreadcrumb()
-const { canWrite: legacyCanWrite, can } = usePermission()
+const { canWrite: legacyCanWrite, can, canReadAlarm } = usePermission()
 /** 已退役：只能查看与删除，所有写操作隐藏 */
 const retired = computed(() => device.value?.status === 'RETIRED')
 const canManage = computed(() => device.value?.permissions ? device.value.permissions.includes('device.manage') : legacyCanWrite.value)
@@ -58,7 +60,11 @@ const retireVisible = ref(false)
 
 // 当前标签与 ?tab= 同步；用 replace 切换，不产生历史记录
 const activeTab = computed<DeviceTab>({
-  get: () => deviceTabFromQuery(route.query.tab),
+  // 没有告警查看权限时 ?tab=alarms 回到默认标签（该标签页不渲染，否则没有激活项）
+  get: () => {
+    const tab = deviceTabFromQuery(route.query.tab)
+    return tab === 'alarms' && !canReadAlarm.value ? 'latest' : tab
+  },
   set: (tab) => {
     void router.replace({ query: deviceTabQuery(route.query, tab) })
   },
@@ -348,6 +354,9 @@ usePolling(loadLatest, 5000)
             :can-command="canCommand"
             @updated="onPanelUpdated"
           />
+        </el-tab-pane>
+        <el-tab-pane v-if="canReadAlarm" label="告警" name="alarms">
+          <DeviceAlarmsPanel v-if="activeTab === 'alarms'" :device-key="device.deviceKey" />
         </el-tab-pane>
       </el-tabs>
     </div>

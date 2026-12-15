@@ -189,6 +189,13 @@ onMounted(() => {
               <div v-if="row.displayName" class="cd-muted">{{ row.displayName }}</div>
             </template>
           </el-table-column>
+          <el-table-column label="告警邮箱" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.email">{{ row.email }}</span>
+              <span v-else class="cd-muted">未填写</span>
+              <el-tag v-if="row.email && row.alarmEmailEnabled === false" type="info" size="small" disable-transitions class="flag">已关闭告警邮件</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column label="兼容角色" width="120">
             <template #default="{ row }">
               <el-tag :type="row.role === 'TENANT_ADMIN' ? 'primary' : 'info'" size="small">{{ roleLabel(row.role) }}</el-tag>

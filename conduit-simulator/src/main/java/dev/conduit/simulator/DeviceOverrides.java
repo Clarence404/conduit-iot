@@ -18,6 +18,17 @@ public final class DeviceOverrides {
     /** 未设置超温阈值时设备按此值（℃）工作并上报。 */
     static final double DEFAULT_ALARM_THRESHOLD = 100.0;
 
+    /** 「周期越限」的周期长度（毫秒）：V0.5-B 演示规则「绕组温度 > 90 ℃ 持续 3 分钟」每 10 分钟触发、恢复一次。 */
+    static final long OVERHEAT_CYCLE_MILLIS = 10 * 60_000L;
+    /** 每个周期中越限的时长（毫秒）：大于规则的 3 分钟持续时间，留出上报间隔的余量。 */
+    static final long OVERHEAT_MILLIS = 4 * 60_000L;
+    /** 越限段的温度从该值（℃）线性升到 {@link #OVERHEAT_PEAK}。 */
+    static final double OVERHEAT_BASE = 92.0;
+    static final double OVERHEAT_PEAK = 95.0;
+
+    /** 「周期越限」设备的 Key（相位由它决定）；null 表示不越限。 */
+    private volatile String overheatingKey;
+
     /** 超温阈值（℃）；null 表示尚未设置，按默认值工作。 */
     private volatile Double alarmThreshold;
     private volatile boolean valveOpen = true;
@@ -66,8 +77,29 @@ public final class DeviceOverrides {
     }
 
     /**
+     * 让温控器每 {@link #OVERHEAT_CYCLE_MILLIS} 有 {@link #OVERHEAT_MILLIS} 绕组温度为 92～95 ℃（演示告警规则）。
+     * 相位按设备 Key 确定（同 {@link IntermittentSchedule#phaseOffset}），同一时刻结论固定，与读数时间戳（设备时间）对齐。
+     */
+    public void setOverheating(String deviceKey) {
+        this.overheatingKey = deviceKey;
+    }
+
+    /**
+     * 周期越限中的绕组温度：不在越限段返回 null；越限段内按段内进度从 92 ℃ 线性升到 95 ℃，保留 1 位小数（同物模型精度）。
+     */
+    static Double overheatTemperature(String deviceKey, long epochMillis) {
+        long pos = Math.floorMod(epochMillis + IntermittentSchedule.phaseOffset(deviceKey), OVERHEAT_CYCLE_MILLIS);
+        if (pos >= OVERHEAT_MILLIS) {
+            return null;
+        }
+        double t = OVERHEAT_BASE + (OVERHEAT_PEAK - OVERHEAT_BASE) * pos / OVERHEAT_MILLIS;
+        return Math.round(t * 10) / 10.0;
+    }
+
+    /**
      * 把状态叠加到读数来源上。水表：关阀时 flow 与 valve 为 0；收到过开关阀指令后开阀时 valve 为 1、flow 取原值。
      * 逆变器：pac 不超过 pacMax × 限值 / 100（无 pacMax 时为原值 × 限值 / 100）。
+     * 温控器：设了周期越限时越限段内 oilTemp 换为 92～95 ℃；overTemp 按（替换后的）绕组温度与超温阈值计算。
      * 其他产品，以及读数里没有对应测点时，原样透传；不修改 base 返回的映射。
      *
      * @param productName 产品名称，决定套用哪种行为
@@ -106,6 +138,13 @@ public final class DeviceOverrides {
         if (TEMP_CONTROLLER.equals(productName)) {
             return (ts, seconds) -> {
                 Map<String, Object> reading = new LinkedHashMap<>(base.next(ts, seconds));
+                String hotKey = overheatingKey;
+                if (hotKey != null && reading.containsKey("oilTemp")) {
+                    Double hot = overheatTemperature(hotKey, ts);
+                    if (hot != null) {
+                        reading.put("oilTemp", hot);
+                    }
+                }
                 Double set = alarmThreshold;
                 double threshold = set != null ? set : DEFAULT_ALARM_THRESHOLD;
                 if (reading.containsKey("alarmThreshold")) {

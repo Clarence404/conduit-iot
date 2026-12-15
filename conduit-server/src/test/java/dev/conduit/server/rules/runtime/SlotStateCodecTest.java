@@ -66,4 +66,48 @@ class SlotStateCodecTest {
         assertThatThrownBy(() -> SlotStateCodec.decode(0, bytes, reg))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    /** 长度字段大于剩余字节数时直接拒绝，不按它分配数组。 */
+    @Test
+    void rejectsLengthBeyondRemainingBytes() throws Exception {
+        var reg = TestProcessors.registry(new TestProcessors.Recorder("p", Set.of("r1")));
+        // 设备数声明为 Integer.MAX_VALUE，随后没有数据
+        assertThatThrownBy(() -> SlotStateCodec.decode(0, raw(out -> {
+            out.writeBoolean(false);
+            out.writeInt(Integer.MAX_VALUE);
+        }), reg)).isInstanceOf(IllegalArgumentException.class);
+        // 处理器状态字节长度声明为 Integer.MAX_VALUE
+        assertThatThrownBy(() -> SlotStateCodec.decode(0, raw(out -> {
+            out.writeBoolean(false);
+            out.writeInt(1);
+            out.writeUTF("d1");
+            out.writeLong(1);
+            out.writeInt(1);
+            out.writeUTF("p");
+            out.writeUTF("r1");
+            out.writeLong(0);
+            out.writeInt(Integer.MAX_VALUE);
+            out.write(new byte[16]);
+        }), reg)).isInstanceOf(IllegalArgumentException.class);
+        // 定时器数声明为 Integer.MAX_VALUE
+        assertThatThrownBy(() -> SlotStateCodec.decode(0, raw(out -> {
+            out.writeBoolean(false);
+            out.writeInt(0);
+            out.writeInt(Integer.MAX_VALUE);
+        }), reg)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private interface Body {
+        void write(java.io.DataOutputStream out) throws java.io.IOException;
+    }
+
+    /** 按存档格式手工构造：版本字节 + Deflater 压缩的正文。 */
+    private static byte[] raw(Body body) throws java.io.IOException {
+        var bos = new java.io.ByteArrayOutputStream();
+        bos.write(SlotStateCodec.FORMAT_VERSION);
+        try (var out = new java.io.DataOutputStream(new java.util.zip.DeflaterOutputStream(bos))) {
+            body.write(out);
+        }
+        return bos.toByteArray();
+    }
 }

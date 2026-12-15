@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
  * 覆盖不了全局设置，所以在这里按 record 组件名做白名单检查后再转换。
  * <p>{@code payload} 等 {@link JsonNode} 类型的字段不在此检查（由 A1 / A2 校验器按物模型校验）。
  */
-final class BatchRequestReader {
+public final class BatchRequestReader {
 
     private BatchRequestReader() {
     }
@@ -33,7 +33,7 @@ final class BatchRequestReader {
      * @param type 目标 record 类型
      * @throws ApiException 400 请求体不是对象、含未知字段或字段类型不符
      */
-    static <T extends Record> T read(ObjectMapper json, JsonNode body, Class<T> type) {
+    public static <T extends Record> T read(ObjectMapper json, JsonNode body, Class<T> type) {
         if (body == null || body.isNull() || body.isMissingNode()) {
             return null;
         }

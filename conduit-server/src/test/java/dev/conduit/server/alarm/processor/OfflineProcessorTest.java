@@ -1,0 +1,308 @@
+package dev.conduit.server.alarm.processor;
+
+import dev.conduit.common.message.MessageType;
+import dev.conduit.server.alarm.AlarmEffects;
+import dev.conduit.server.alarm.AlarmRule;
+import dev.conduit.server.alarm.AlarmRuleCache;
+import dev.conduit.server.alarm.AlarmWriter;
+import dev.conduit.server.alarm.DeviceScope;
+import dev.conduit.server.alarm.DeviceScopeCache;
+import dev.conduit.server.alarm.RuleParams.OfflineParams;
+import dev.conduit.server.alarm.RuleType;
+import dev.conduit.server.alarm.Severity;
+import dev.conduit.server.rules.runtime.DeviceEvent;
+import dev.conduit.server.rules.runtime.InMemoryEffects;
+import dev.conduit.server.rules.runtime.ProcessorRegistry;
+import dev.conduit.server.rules.runtime.SlotEngine;
+import dev.conduit.server.rules.runtime.SlotState;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 离线超时处理器（V0.5-B spec 3.3、4.3）：经 {@link SlotEngine} + {@link InMemoryEffects} 驱动，规则缓存与设备映射是假的。
+ * 规则 7：离线 5 分钟，设备 dk（id 55）。
+ */
+class OfflineProcessorTest {
+
+    private static final long TENANT = 1;
+    private static final long RULE = 7;
+    private static final long DEVICE_ID = 55;
+    private static final long T0 = 1_800_000_000_000L;
+    private static final long MIN = 60_000L;
+
+    private AlarmRuleCache rules;
+    private DeviceScopeCache scopes;
+    private AlarmWriter writer;
+    private OfflineProcessor processor;
+    private SlotEngine engine;
+    private InMemoryEffects effects;
+    private SlotState slot;
+    private int seq;
+
+    @BeforeEach
+    void setUp() {
+        rules = mock(AlarmRuleCache.class);
+        scopes = mock(DeviceScopeCache.class);
+        writer = mock(AlarmWriter.class);
+        when(scopes.of(TENANT, "dk")).thenReturn(new DeviceScope(DEVICE_ID, 2, 3, ZoneId.of("Asia/Shanghai")));
+        processor = new OfflineProcessor(new RuleProcessorSupport(rules, scopes), new AlarmEffects(writer));
+        useRule(rule(1, true));
+        effects = new InMemoryEffects();
+        engine = new SlotEngine(new ProcessorRegistry(List.of(processor)), effects);
+        slot = new SlotState(0);
+    }
+
+    private static AlarmRule rule(long version, boolean enabled) {
+        return rule(version, enabled, 5);
+    }
+
+    private static AlarmRule rule(long version, boolean enabled, int minutes) {
+        return new AlarmRule(RULE, TENANT, 100, "pk", null, null, "设备离线", RuleType.OFFLINE, Severity.MAJOR,
+                enabled, new OfflineParams(minutes), List.of(), version);
+    }
+
+    private void useRule(AlarmRule r) {
+        when(rules.hasAny(TENANT, "pk", RuleType.OFFLINE)).thenReturn(true);
+        when(rules.applicable(eq(TENANT), eq("pk"), any(), eq(RuleType.OFFLINE))).thenReturn(List.of(r));
+        when(rules.get(TENANT, RULE)).thenReturn(Optional.of(r));
+        when(rules.byId(RULE)).thenReturn(Optional.of(r));
+    }
+
+    private void send(MessageType type, long ts, Map<String, Object> props) {
+        send(type, ts, ts, props);
+    }
+
+    private void send(MessageType type, long ts, long receivedAt, Map<String, Object> props) {
+        seq++;
+        engine.apply(slot, new DeviceEvent(seq + "-0", TENANT, "pk", "dk", type, ts, receivedAt, props, false));
+    }
+
+    private OfflineState state() {
+        SlotState.Entry e = slot.entry("dk", OfflineProcessor.ID, Long.toString(RULE));
+        return e == null ? null : (OfflineState) e.state();
+    }
+
+    private void disconnect(long ts) {
+        send(MessageType.PRESENCE_DISCONNECTED, ts, Map.of());
+    }
+
+    private void connect(long ts) {
+        send(MessageType.PRESENCE_CONNECTED, ts, Map.of());
+    }
+
+    private static String opened(long at) {
+        return "alarm:" + RULE + ":dk:OPENED:" + at;
+    }
+
+    private static String recovered(long at) {
+        return "alarm:" + RULE + ":dk:RECOVERED:" + at;
+    }
+
+    @Test
+    void disconnectSchedulesTimerAtSincePlusN() {
+        disconnect(T0);
+        assertThat(slot.timers()).hasSize(1);
+        assertThat(slot.timers().get(0).fireAt()).isEqualTo(T0 + 5 * MIN);
+        assertThat(slot.timers().get(0).instanceKey()).isEqualTo("7");
+        assertThat(effects.effectKeys()).isEmpty();
+    }
+
+    @Test
+    void timerOpensWithFireAtAsTime() {
+        disconnect(T0);
+        engine.fireDue(slot, T0 + 6 * MIN);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 5 * MIN));
+        verify(writer).open(eq(opened(T0 + 5 * MIN)), any(AlarmRule.class), eq(DEVICE_ID), eq(T0 + 5 * MIN),
+                any(), any());
+    }
+
+    @Test
+    void connectBeforeTimerCancels() {
+        disconnect(T0);
+        connect(T0 + 2 * MIN);
+        assertThat(slot.timers()).isEmpty();
+        engine.fireDue(slot, T0 + 10 * MIN);
+        assertThat(effects.effectKeys()).isEmpty();
+    }
+
+    @Test
+    void connectAfterOpenRecoversAtConnectTs() {
+        disconnect(T0);
+        engine.fireDue(slot, T0 + 6 * MIN);
+        connect(T0 + 8 * MIN);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 5 * MIN), recovered(T0 + 8 * MIN));
+    }
+
+    @Test
+    void lateConnectAfterOpenYieldsOpenThenRecover() {
+        // 积压：上线事件晚于定时器到达，时间线如实记录「开、随即恢复」
+        disconnect(T0);
+        engine.fireDue(slot, T0 + 5 * MIN);
+        connect(T0 + 5 * MIN + 1);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 5 * MIN), recovered(T0 + 5 * MIN + 1));
+    }
+
+    @Test
+    void dataWithinGraceOrFromBeforeOfflineDoesNotMarkOnline() {
+        disconnect(T0);
+        // 离线起点之后 10 秒内收到的数据（断开前发出、稍晚送达）不算上线证据
+        send(MessageType.PROPERTY, T0 + 5_000, T0 + 5_000, Map.of("oilTemp", 1.0));
+        // 积压中晚到、但设备时间早于离线起点的数据同样不算
+        send(MessageType.PROPERTY, T0 - MIN, T0 + 2 * MIN, Map.of("oilTemp", 1.0));
+        assertThat(slot.timers()).hasSize(1);
+        engine.fireDue(slot, T0 + 6 * MIN);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 5 * MIN));
+    }
+
+    @Test
+    void nonPropertyMessagesAreNotOnlineEvidence() {
+        disconnect(T0);
+        // 平台自己产生或接收时间代替设备时间的消息（发送报告、回执、事件）不算数据上线证据
+        for (MessageType type : new MessageType[]{MessageType.COMMAND_DISPATCH, MessageType.COMMAND_REPLY, MessageType.EVENT}) {
+            send(type, T0 + MIN, T0 + MIN, Map.of());
+        }
+        assertThat(slot.timers()).hasSize(1);
+        assertThat(state().offlineSince()).isEqualTo(T0);
+        engine.fireDue(slot, T0 + 6 * MIN);
+        // 告警开着时这类消息也不得恢复
+        send(MessageType.COMMAND_DISPATCH, T0 + 7 * MIN, T0 + 7 * MIN, Map.of());
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 5 * MIN));
+        assertThat(state().open()).isTrue();
+    }
+
+    @Test
+    void dataAfterOfflineMarksOnlineAndRecovers() {
+        disconnect(T0);
+        // N 之内来了数据：视为已上线，取消定时器，不开告警
+        send(MessageType.PROPERTY, T0 + MIN, Map.of("oilTemp", 1.0));
+        assertThat(slot.timers()).isEmpty();
+        engine.fireDue(slot, T0 + 10 * MIN);
+        assertThat(effects.effectKeys()).isEmpty();
+
+        // 告警开着之后来了数据：恢复，时刻 = 平台接收时间
+        disconnect(T0 + 20 * MIN);
+        engine.fireDue(slot, T0 + 26 * MIN);
+        send(MessageType.PROPERTY, T0 + 27 * MIN, T0 + 28 * MIN, Map.of("oilTemp", 1.0));
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 25 * MIN), recovered(T0 + 28 * MIN));
+        assertThat(state().offlineSince()).isEqualTo(-1);
+    }
+
+    @Test
+    void replayOnlineBeforeTimerStillRecovers() {
+        // 换主重放：存档早于定时器触发，重放时上线事件先于 fireDue 被处理，内存里 open = false；
+        // 原持有者已开过告警（键 OPENED:T0+5m 已在库里），重放必须照样恢复，否则告警永远开着
+        disconnect(T0);
+        connect(T0 + 8 * MIN);
+        assertThat(effects.effectKeys()).containsExactly(recovered(T0 + 8 * MIN));
+        verify(writer).recover(eq(recovered(T0 + 8 * MIN)), any(AlarmRule.class), eq(DEVICE_ID), eq(T0 + 8 * MIN),
+                any(), any());
+    }
+
+    @Test
+    void replayDataEvidenceBeforeTimerStillRecovers() {
+        disconnect(T0);
+        send(MessageType.PROPERTY, T0 + 7 * MIN, Map.of("oilTemp", 1.0));
+        assertThat(effects.effectKeys()).containsExactly(recovered(T0 + 7 * MIN));
+    }
+
+    @Test
+    void ruleEditWhileOfflineReschedulesWithNewN() {
+        // 设备离线期间改了 N（离线设备收不到 onConfigChanged）：定时器按新 N 重新登记，不丢告警
+        disconnect(T0);
+        useRule(rule(2, true, 10));
+        engine.fireDue(slot, T0 + 6 * MIN);
+        assertThat(effects.effectKeys()).isEmpty();
+        assertThat(slot.timers()).hasSize(1);
+        assertThat(slot.timers().get(0).fireAt()).isEqualTo(T0 + 10 * MIN);
+        engine.fireDue(slot, T0 + 11 * MIN);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 10 * MIN));
+        assertThat(state().ruleVersion()).isEqualTo(2);
+    }
+
+    @Test
+    void nonJudgmentRuleEditWhileOfflineStillOpens() {
+        disconnect(T0);
+        useRule(rule(2, true, 5));
+        engine.fireDue(slot, T0 + 6 * MIN);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 5 * MIN));
+    }
+
+    @Test
+    void deviceClockAheadStillHonorsDisconnect() {
+        // 设备时钟比 EMQX 快 1 小时：上下线事件只与上下线事件比较先后，不与设备时间比较
+        send(MessageType.PROPERTY, T0 + 60 * MIN, T0, Map.of("oilTemp", 1.0));
+        disconnect(T0 + MIN);
+        assertThat(slot.timers()).hasSize(1);
+        engine.fireDue(slot, T0 + 7 * MIN);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 6 * MIN));
+    }
+
+    @Test
+    void staleDisconnectAfterConnectIgnored() {
+        disconnect(T0);
+        connect(T0 + MIN);
+        // 晚到的、早于上一个上下线事件的下线事件不重新进入离线
+        disconnect(T0 + 30_000);
+        assertThat(slot.timers()).isEmpty();
+        assertThat(state().offlineSince()).isEqualTo(-1);
+    }
+
+    @Test
+    void timerSkipsDisabledDeviceOrTenant() {
+        disconnect(T0);
+        when(scopes.of(TENANT, "dk")).thenReturn(new DeviceScope(DEVICE_ID, 2, 3, ZoneId.of("Asia/Shanghai"),
+                "DISABLED", "ACTIVE"));
+        engine.fireDue(slot, T0 + 6 * MIN);
+        assertThat(effects.effectKeys()).isEmpty();
+        assertThat(state()).isNull();
+
+        setUp();
+        disconnect(T0);
+        when(scopes.of(TENANT, "dk")).thenReturn(new DeviceScope(DEVICE_ID, 2, 3, ZoneId.of("Asia/Shanghai"),
+                "ENABLED", "DISABLED"));
+        engine.fireDue(slot, T0 + 6 * MIN);
+        assertThat(effects.effectKeys()).isEmpty();
+    }
+
+    @Test
+    void timerIgnoredWhenRuleDisabled() {
+        disconnect(T0);
+        useRule(rule(1, false));
+        engine.fireDue(slot, T0 + 6 * MIN);
+        assertThat(effects.effectKeys()).isEmpty();
+        assertThat(state()).isNull();
+    }
+
+    @Test
+    void connectOlderThanOfflineSinceIgnored() {
+        disconnect(T0);
+        // 乱序的上线事件（ts 小于离线起点）不取消定时器
+        send(MessageType.PRESENCE_CONNECTED, T0 - MIN, Map.of());
+        assertThat(slot.timers()).hasSize(1);
+        engine.fireDue(slot, T0 + 6 * MIN);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 5 * MIN));
+    }
+
+    @Test
+    void stateEncodingRoundTrips() {
+        OfflineState s = new OfflineState(TENANT, 3, T0, T0 + 1, true);
+        assertThat(s.encode()[0]).isEqualTo((byte) 2);
+        assertThat(OfflineState.decode(s.encode())).isEqualTo(s);
+        // 格式 1（无「最后上下线事件时间」）：按离线起点补齐
+        byte[] v1 = java.nio.ByteBuffer.allocate(26).put((byte) 1).putLong(TENANT).putLong(3).putLong(T0)
+                .put((byte) 1).array();
+        assertThat(OfflineState.decode(v1)).isEqualTo(new OfflineState(TENANT, 3, T0, T0, true));
+    }
+}

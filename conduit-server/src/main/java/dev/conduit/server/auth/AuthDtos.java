@@ -21,10 +21,13 @@ public final class AuthDtos {
      * @param tenantName         当前租户名称；未代入的平台管理员为 null
      * @param mustChangePassword 是否需要先修改密码（代入时恒为 false）
      * @param impersonatedBy     代入的平台管理员用户名；未代入为 null
+     * @param email              告警邮件收件地址；未填为 null（代入时为平台管理员本人的值）
+     * @param alarmEmailEnabled  是否接收告警邮件
      */
     public record UserView(String username, String displayName, String role, String tenantCode, String tenantName,
                            boolean mustChangePassword, String impersonatedBy, java.util.Set<String> permissions,
-                           java.util.Set<String> tenantPermissions, boolean authorizationEnforced) {
+                           java.util.Set<String> tenantPermissions, boolean authorizationEnforced, String email,
+                           boolean alarmEmailEnabled) {
     }
 
     /**
@@ -37,8 +40,63 @@ public final class AuthDtos {
     public record TokenResponse(String accessToken, long expiresIn, UserView user) {
     }
 
-    /** 修改自己的显示名称；空白表示清除。 */
-    public record UpdateMeRequest(String displayName) {
+    /**
+     * 修改自己的资料。三个字段都只在请求体里出现时才修改，缺省保持原值（只改一个字段的请求不会清掉其他字段）；
+     * {@code displayName} 与 {@code email} 为 null 或空白表示清除，{@code alarmEmailEnabled} 为 null 表示不改。
+     * 用可变类而不是 record：需要区分「字段缺省」与「显式 null」。
+     */
+    public static final class UpdateMeRequest {
+        private String displayName;
+        private boolean displayNamePresent;
+        private String email;
+        private boolean emailPresent;
+        private Boolean alarmEmailEnabled;
+
+        public UpdateMeRequest() {
+        }
+
+        public UpdateMeRequest(String displayName) {
+            setDisplayName(displayName);
+        }
+
+        /** 请求里的显示名称；只有 {@link #displayNamePresent()} 为 true 时才有意义。 */
+        public String displayName() {
+            return displayName;
+        }
+
+        /** 请求体是否带了 displayName 字段（含显式 null）。 */
+        public boolean displayNamePresent() {
+            return displayNamePresent;
+        }
+
+        public void setDisplayName(String displayName) {
+            this.displayName = displayName;
+            this.displayNamePresent = true;
+        }
+
+        /** 请求里的邮箱；只有 {@link #emailPresent()} 为 true 时才有意义。 */
+        public String email() {
+            return email;
+        }
+
+        /** 请求体是否带了 email 字段（含显式 null）。 */
+        public boolean emailPresent() {
+            return emailPresent;
+        }
+
+        public void setEmail(String email) {
+            this.email = email;
+            this.emailPresent = true;
+        }
+
+        /** 告警邮件开关；缺省或 null 表示不改。 */
+        public Boolean alarmEmailEnabled() {
+            return alarmEmailEnabled;
+        }
+
+        public void setAlarmEmailEnabled(Boolean alarmEmailEnabled) {
+            this.alarmEmailEnabled = alarmEmailEnabled;
+        }
     }
 
     /** 修改自己的密码。 */

@@ -46,6 +46,9 @@ export function createTestRouter(): Router {
         props: true,
         meta: ROUTE_META['batch-job-detail'],
       },
+      { path: '/alarms', name: 'alarms', component: Empty, meta: ROUTE_META.alarms },
+      { path: '/alarms/:id', name: 'alarm-detail', component: Empty, props: true, meta: ROUTE_META['alarm-detail'] },
+      { path: '/alarm-rules', name: 'alarm-rules', component: Empty, meta: ROUTE_META['alarm-rules'] },
       { path: '/tenants', name: 'tenants', component: Empty, meta: ROUTE_META.tenants },
       {
         path: '/telemetry-replay',

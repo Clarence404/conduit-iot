@@ -1,0 +1,80 @@
+<script setup lang="ts">
+/**
+ * 设备详情「告警」标签（V0.5-B spec 7，?tab=alarms）：只查询该设备的告警（含已关闭，开启时刻倒序），
+ * 显示级别、状态、规则、说明、开启与恢复时间，行内跳转告警详情；可见时每 10 秒刷新（页面隐藏即暂停），
+ * 组件只在标签激活时挂载，离开即卸载、轮询随之停止。确认操作在告警中心与详情页进行，这里只读。
+ */
+import { onBeforeUnmount, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { listAlarms, type AlarmRuleType, type AlarmView } from '@/api/alarms'
+import { RULE_TYPE_LABELS } from '@/utils/alarm'
+import { PAGE_SIZES } from '@/utils/pagination'
+import { useTable } from '@/composables/useTable'
+import { createVisiblePoller } from '@/composables/usePolling'
+import RelativeTime from '@/components/RelativeTime.vue'
+import AlarmSeverityTag from '@/components/alarm/AlarmSeverityTag.vue'
+import AlarmStateTag from '@/components/alarm/AlarmStateTag.vue'
+
+const props = defineProps<{ deviceKey: string }>()
+const router = useRouter()
+
+const { items, total, page, size, loading, loaded, failed, load, onSizeChange, onPageChange } = useTable<AlarmView>((p, s) =>
+  listAlarms({ state: 'ALL', deviceKey: props.deviceKey, page: p, size: s }),
+)
+
+const poller = createVisiblePoller(() => load(), 10_000)
+onMounted(() => poller.start())
+onBeforeUnmount(() => poller.dispose())
+</script>
+
+<template>
+  <div>
+    <el-skeleton v-if="!loaded" :rows="4" animated />
+    <template v-else>
+      <el-table v-loading="loading" :data="items" row-key="id">
+        <el-table-column label="级别" width="80">
+          <template #default="{ row }"><AlarmSeverityTag :severity="row.severity" /></template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }"><AlarmStateTag :state="row.state" /></template>
+        </el-table-column>
+        <el-table-column label="规则" min-width="150">
+          <template #default="{ row }">
+            {{ row.ruleName }}
+            <div class="cd-muted">{{ RULE_TYPE_LABELS[row.ruleType as AlarmRuleType] ?? row.ruleType }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="说明" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.openMessage ?? '—' }}</template>
+        </el-table-column>
+        <el-table-column label="开启时间" width="120">
+          <template #default="{ row }"><RelativeTime :value="row.openedAt" /></template>
+        </el-table-column>
+        <el-table-column label="恢复时间" width="120">
+          <template #default="{ row }"><RelativeTime :value="row.recoveredAt" /></template>
+        </el-table-column>
+        <el-table-column label="操作" width="80">
+          <template #default="{ row }">
+            <el-button data-test="detail" link type="primary" @click="router.push({ name: 'alarm-detail', params: { id: row.id } })">详情</el-button>
+          </template>
+        </el-table-column>
+        <template #empty>
+          <el-empty v-if="failed" description="加载失败，点击重试">
+            <el-button type="primary" @click="load">重试</el-button>
+          </el-empty>
+          <el-empty v-else description="该设备还没有告警记录" />
+        </template>
+      </el-table>
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="size"
+        class="cd-pager"
+        layout="total, sizes, prev, pager, next"
+        :page-sizes="PAGE_SIZES"
+        :total="total"
+        @current-change="onPageChange"
+        @size-change="onSizeChange"
+      />
+    </template>
+  </div>
+</template>

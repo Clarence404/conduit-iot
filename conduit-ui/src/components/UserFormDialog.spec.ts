@@ -10,7 +10,7 @@ import type { TenantUserView } from '@/api/types'
 vi.mock('@/api/users', () => ({ userApi: { create: vi.fn(), update: vi.fn() } }))
 
 type Vm = {
-  form: { username: string; displayName: string; role: string; password: string }
+  form: { username: string; displayName: string; role: string; password: string; email: string }
   error: string
   submit(): Promise<void>
 }
@@ -77,6 +77,35 @@ describe('UserFormDialog', () => {
     await vm.submit()
 
     expect(userApi.update).toHaveBeenCalledWith('east-viewer', { displayName: null, role: 'TENANT_ADMIN' })
+    wrapper.unmount()
+  })
+
+  it('edits the alarm email and rejects a malformed address', async () => {
+    vi.mocked(userApi.update).mockResolvedValue({ ...viewer, email: 'zhang@example.com' })
+    const { wrapper, vm } = mountDialog({ ...viewer, email: 'old@example.com', alarmEmailEnabled: true })
+    expect(vm.form.email).toBe('old@example.com')
+
+    vm.form.email = 'zhang@@example'
+    await vm.submit()
+    expect(vm.error).toBe('邮箱格式不正确')
+    expect(userApi.update).not.toHaveBeenCalled()
+
+    vm.form.email = ' zhang@example.com '
+    await vm.submit()
+    expect(userApi.update).toHaveBeenCalledWith('east-viewer', expect.objectContaining({ email: 'zhang@example.com' }))
+    wrapper.unmount()
+  })
+
+  it('omits the email key when only the display name changed and sends null when it is cleared', async () => {
+    vi.mocked(userApi.update).mockResolvedValue(viewer)
+    const { wrapper, vm } = mountDialog({ ...viewer, email: 'old@example.com' })
+    vm.form.displayName = '新名称'
+    await vm.submit()
+    expect(vi.mocked(userApi.update).mock.calls[0][1]).not.toHaveProperty('email')
+
+    vm.form.email = ' '
+    await vm.submit()
+    expect(vi.mocked(userApi.update).mock.calls[1][1]).toHaveProperty('email', null)
     wrapper.unmount()
   })
 

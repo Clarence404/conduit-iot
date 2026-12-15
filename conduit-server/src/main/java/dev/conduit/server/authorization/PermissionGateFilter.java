@@ -38,7 +38,12 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                 if(!allowed) {
                     // 直接资源访问统一404；集合/动作入口403。
                     boolean resource=path.matches("/api/v1/(devices|products|projects|sites|assets|customers)/[^/]+.*")
-                            || path.matches("/api/v1/batch-jobs/\\d+(?:/.*)?");
+                            || path.matches("/api/v1/batch-jobs/\\d+(?:/.*)?")
+                            // 告警规则：单条规则与创建入口越权统一 404（创建要求的范围不满足时同样不暴露）
+                            || path.matches("/api/v1/alarm-rules/\\d+(?:/.*)?")
+                            // 告警详情：设备范围外统一 404（批量确认 /alarms/ack 是集合入口，缺权限 403、范围外的逐条跳过）
+                            || path.matches("/api/v1/alarms/\\d+(?:/.*)?")
+                            || (path.equals("/api/v1/alarm-rules") && "POST".equals(request.getMethod()));
                     throw resource ? ApiException.notFound("资源不存在") : AuthorizationService.forbidden();
                 }
                 AuthorizationContext.set(scope,permission);
@@ -87,6 +92,10 @@ public class PermissionGateFilter extends OncePerRequestFilter {
             if(path.equals("/api/v1/"+name+"s") || path.startsWith("/api/v1/"+name+"s/")) return name+(read ? ".read" : ".manage");
         // 批量任务：查看 batch.read；预览、创建、暂停、继续、取消 batch.manage（任务范围在服务内显式判断）
         if(path.equals("/api/v1/batch-jobs") || path.startsWith("/api/v1/batch-jobs/")) return read ? "batch.read" : "batch.manage";
+        // 告警规则：查看 alarm.read，创建 / 修改 / 启停 / 删除 rule.manage（规则范围在服务内显式判断）
+        if(path.equals("/api/v1/alarm-rules") || path.startsWith("/api/v1/alarm-rules/")) return read ? "alarm.read" : "rule.manage";
+        // 告警：查看 alarm.read，批量确认 alarm.ack（设备范围在服务内判断）
+        if(path.equals("/api/v1/alarms") || path.startsWith("/api/v1/alarms/")) return read ? "alarm.read" : "alarm.ack";
         if(path.equals("/api/v1/overview")) return "device.read";
         if(path.equals("/api/v1/codecs")) return "product.read";
         return "__unregistered__";

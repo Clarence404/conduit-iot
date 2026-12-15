@@ -691,7 +691,9 @@ class ReliabilityE2EIT {
                     assertThat(sending.isDone()).as("devices must still be sending when the fault has been handled "
                             + "(%d of %d acknowledged)", fleet.acked(), fleet.total()).isFalse();
                 }
-                sending.get(5, TimeUnit.MINUTES);
+                // 等发送结束的上限 = 名义发送时长 + 5 分钟：负载很长时（场景 17 每台 1000 条 × 500 毫秒 = 500 秒），
+                // 故障部分若很快结束，剩余的名义发送时间本身就可能超过固定的 5 分钟
+                sending.get(INTERVAL.multipliedBy(messagesPerDevice).plusMinutes(5).toMillis(), TimeUnit.MILLISECONDS);
                 log.info("Scenario {}: all {} messages acknowledged by EMQX", n, fleet.total());
 
                 await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(3))

@@ -43,6 +43,8 @@ class AlarmWriterIT extends IntegrationTestBase {
     PlatformTransactionManager txManager;
     @Autowired
     StreamLeaseMapper leases;
+    @Autowired
+    dev.conduit.server.platform.TenantAdminService tenantAdmin;
 
     private TransactionTemplate tx;
     private long tenant;
@@ -111,6 +113,25 @@ class AlarmWriterIT extends IntegrationTestBase {
 
     private void open(long at) {
         inTx(() -> writer.open(key("OPENED", at), rule, deviceId, at, "93", "绕组温度 93 ℃ > 90 ℃ 持续 3 分钟"));
+    }
+
+    /**
+     * 产生过告警的租户：删掉规则、设备、产品之后可以删除租户，副作用键行随租户级联删除（V22 外键 on delete cascade）；
+     * 保留期清理用的 created_at 索引存在。
+     */
+    @Test
+    void tenantWithAlarmsCanBeDeleted() {
+        open(T1);
+        assertThat(keyRows(key("OPENED", T1))).isEqualTo(1);
+        jdbc.update("delete from device where id = ?", deviceId);
+        jdbc.update("delete from alarm_rule where id = ?", rule.id());
+        jdbc.update("delete from product where id = ?", rule.productId());
+        String code = jdbc.queryForObject("select code from tenant where id = ?", String.class, tenant);
+        assertThatCode(() -> tenantAdmin.delete(code)).doesNotThrowAnyException();
+        assertThat(count("select count(*) from tenant where id = ?", tenant)).isZero();
+        assertThat(count("select count(*) from alarm_effect_key where tenant_id = ?", tenant)).isZero();
+        assertThat(count("select count(*) from pg_indexes where tablename = 'alarm_effect_key' "
+                + "and indexdef like '%(created_at)%'")).isEqualTo(1);
     }
 
     @Test

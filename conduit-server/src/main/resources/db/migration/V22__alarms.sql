@@ -85,12 +85,14 @@ create table alarm_event (
 );
 create index idx_alarm_event_alarm on alarm_event (alarm_id, at);
 
--- 规则运行时副作用的键行：事务第一条写入，主键冲突（on conflict do nothing 影响 0 行）即视为已做过（恰好一次）
+-- 规则运行时副作用的键行：事务第一条写入，主键冲突（on conflict do nothing 影响 0 行）即视为已做过（恰好一次）。
+-- 随租户级联删除（否则产生过告警的租户删不掉）；保留期清理按 created_at 删除，需要索引
 create table alarm_effect_key (
     effect_key varchar(200) primary key,
-    tenant_id  bigint       not null references tenant (id),
+    tenant_id  bigint       not null references tenant (id) on delete cascade,
     created_at timestamptz  not null default now()
 );
+create index idx_alarm_effect_key_created on alarm_effect_key (created_at);
 
 -- 通知发件箱：运行时只写 PENDING 行，由发送器认领发送；DIGEST 为窗口结束时的合并邮件
 create table alarm_notification (

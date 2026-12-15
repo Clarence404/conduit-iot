@@ -98,18 +98,18 @@ describe('useDashboardData', () => {
   it('fetches the device list for DEVICE_TABLE with size = limit before the latest call', async () => {
     const data = run([{ id: 't1', type: 'DEVICE_TABLE', x: 0, y: 0, w: 4, h: 2, config: { scope: { type: 'SITE', code: 's1' }, productKey: 'pk', properties: ['pac'], limit: 5 } }])
     await flushPromises()
-    expect(deviceApi.list).toHaveBeenCalledWith({ productKey: 'pk', siteCode: 's1', page: 1, size: 5 })
+    expect(deviceApi.list).toHaveBeenCalledWith({ productKey: 'pk', siteCode: 's1', sort: 'name', page: 1, size: 5 })
     expect(telemetryApi.latestBatch).toHaveBeenCalledWith([{ deviceKey: 'dk9', properties: ['pac'] }])
     expect(data.tables.value.get('t1')).toEqual({ status: 'ok', rows: [device('dk9')], total: 3 })
   })
 
-  it('sorts table rows by name', async () => {
+  it('asks the server for the first N by name and keeps its order', async () => {
     vi.mocked(deviceApi.list).mockResolvedValue({ items: [{ ...device('k1'), name: '乙' }, { ...device('k2'), name: '甲' }], total: 2, page: 1, size: 20 })
     const data = run([{ id: 't1', type: 'DEVICE_TABLE', x: 0, y: 0, w: 4, h: 2, config: { scope: { type: 'TENANT' }, productKey: 'pk', properties: [] } }])
     await flushPromises()
     const t = data.tables.value.get('t1')
-    expect(t?.status === 'ok' && t.rows.map((r) => r.deviceKey)).toEqual(['k2', 'k1'])
-    expect(deviceApi.list).toHaveBeenCalledWith({ productKey: 'pk', page: 1, size: 20 })
+    expect(t?.status === 'ok' && t.rows.map((r) => r.deviceKey)).toEqual(['k1', 'k2'])
+    expect(deviceApi.list).toHaveBeenCalledWith({ productKey: 'pk', sort: 'name', page: 1, size: 20 })
     expect(telemetryApi.latestBatch).not.toHaveBeenCalled()
   })
 

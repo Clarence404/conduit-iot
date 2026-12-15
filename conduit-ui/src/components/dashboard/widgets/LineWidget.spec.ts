@@ -144,4 +144,31 @@ describe('LineWidget', () => {
     const [, , from, to] = vi.mocked(historyApi.query).mock.calls[3]
     expect(to - from).toBe(3_600_000)
   })
+  it('does not start another history query while one is in flight, and refetches once for a range change made meanwhile', async () => {
+    const pending: ((v: HistoryView) => void)[] = []
+    vi.mocked(historyApi.query).mockImplementation(
+      (deviceKey, properties, from, to) =>
+        new Promise<HistoryView>((resolve) => pending.push(() => resolve({ deviceKey, from, to, bucketMs: null, series: properties.map(series) }))),
+    )
+    const w = await mountLine([{ deviceKey: 'dk1', property: 'pac' }])
+    // 看板首轮紧跟挂载到来（自动与手动）：挂载时的查询还没返回，不再发
+    await w.setProps({ round: { n: 1, manual: false } })
+    await w.setProps({ round: { n: 2, manual: true } })
+    await flushPromises()
+    expect(historyApi.query).toHaveBeenCalledTimes(1)
+
+    // 进行中改时间范围：等这一次返回后按新范围补查一次
+    await w.setProps({ range: { preset: '1h' } })
+    await flushPromises()
+    expect(historyApi.query).toHaveBeenCalledTimes(1)
+    pending.shift()!({} as HistoryView)
+    await flushPromises()
+    expect(historyApi.query).toHaveBeenCalledTimes(2)
+    const [, , from, to] = vi.mocked(historyApi.query).mock.calls[1]
+    expect(to - from).toBe(3_600_000)
+    pending.shift()!({} as HistoryView)
+    await flushPromises()
+    expect(historyApi.query).toHaveBeenCalledTimes(2)
+    expect(w.find('[data-test="widget-retry"]').exists()).toBe(false)
+  })
 })

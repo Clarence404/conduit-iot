@@ -2,11 +2,12 @@
 /**
  * 仪表盘列表（V0.6-A spec 5.4～5.6，菜单「概览 → 仪表盘」）：名称、范围、组件数、更新人、更新时间与操作（打开 / 复制 / 删除）；
  * 按名称搜索，useTable 服务端分页，默认每页 10 条。
- * 「新建」按 dashboard.manage 显示（对话框填名称、说明、范围：全租户 / 项目 / 站点），创建后进入该仪表盘的编辑模式（?edit=1）；
+ * 「新建」按 dashboard.manage 显示（对话框填名称、说明、范围），创建后进入该仪表盘的编辑模式（?edit=1）；范围可选「全租户」只给
+ * 租户级持有 dashboard.manage 的身份（shadow 模式为租户管理员），只在项目 / 站点持有的必须选一个项目或站点；
  * 复制、删除按行级 permissions（enforce）显示，shadow 模式（permissions 为 null）按角色；只读身份隐藏而不是禁用。
  * 没有仪表盘时空状态引导新建。需要 dashboard.read 才能进入（路由 requires）。
  */
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
@@ -15,7 +16,7 @@ import { problemMessage } from '@/api/errors'
 import type { OrgRef } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useTable } from '@/composables/useTable'
-import { canManage } from '@/utils/permissions'
+import { canManage, hasPermission } from '@/utils/permissions'
 import { dashboardScopeInput } from '@/utils/orgScope'
 import { PAGE_SIZES } from '@/utils/pagination'
 import PageHeader from '@/components/PageHeader.vue'
@@ -99,15 +100,18 @@ const creating = ref(false)
 const form = reactive<{ name: string; description: string; scope: OrgRef | null }>({ name: '', description: '', scope: { type: 'TENANT' } })
 const formError = ref('')
 
+/** 能否建全租户仪表盘：租户级 dashboard.manage（shadow 模式为租户管理员） */
+const canCreateTenantWide = computed(() => hasPermission(auth.user, 'dashboard.manage', true))
+
 function openCreate() {
   form.name = ''
   form.description = ''
-  form.scope = { type: 'TENANT' }
+  form.scope = canCreateTenantWide.value ? { type: 'TENANT' } : null
   formError.value = ''
   createVisible.value = true
 }
 
-/** 提交新建：名称 1～64 字、说明 ≤ 256 字；成功后进入编辑模式 */
+/** 提交新建：名称 1～64 字、说明 ≤ 256 字、范围必选（全租户须租户级权限）；成功后进入编辑模式 */
 async function submitCreate(): Promise<void> {
   const name = form.name.trim()
   const description = form.description.trim()
@@ -117,6 +121,10 @@ async function submitCreate(): Promise<void> {
   }
   if ([...description].length > 256) {
     formError.value = '说明不能超过 256 字'
+    return
+  }
+  if (!form.scope || (form.scope.type === 'TENANT' && !canCreateTenantWide.value)) {
+    formError.value = '请选择项目或站点'
     return
   }
   formError.value = ''
@@ -212,7 +220,12 @@ defineExpose({ form, submitCreate })
           <el-input v-model="form.description" type="textarea" :rows="2" maxlength="256" show-word-limit />
         </el-form-item>
         <el-form-item label="范围">
-          <OrgTreeSelect v-model="form.scope" :levels="['PROJECT', 'SITE']" allow-tenant placeholder="全租户" />
+          <OrgTreeSelect
+            v-model="form.scope"
+            :levels="['PROJECT', 'SITE']"
+            :allow-tenant="canCreateTenantWide"
+            :placeholder="canCreateTenantWide ? '全租户' : '选择项目或站点'"
+          />
           <div class="cd-muted hint">决定谁能看到这个仪表盘；组件里的数据仍按查看者自己的设备权限显示。</div>
         </el-form-item>
         <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon />

@@ -224,8 +224,9 @@ function validateWidget(w: unknown, path: string, ids: Set<string>): [number, nu
   if (ids.has(id)) fail(`${path}.id`, `组件 id 重复：${id}`)
   ids.add(id)
   const type = requireText(w, 'type', `${path}.type`)
+  // 只认自有键：constructor / toString 等原型上的名字也是未知类型（否则取到函数后抛异常）
+  if (!Object.hasOwn(CONFIG_FIELDS, type)) fail(`${path}.type`, '未知的组件类型')
   const allowed = CONFIG_FIELDS[type as WidgetType]
-  if (!allowed) fail(`${path}.type`, '未知的组件类型')
   const title = opt(w, 'title')
   if (title !== undefined && (typeof title !== 'string' || len(title) > 64)) fail(`${path}.title`, '标题须为不超过 64 字的文本')
   const x = requireInt(w, 'x', `${path}.x`, 0, GRID_COLUMNS - 1)

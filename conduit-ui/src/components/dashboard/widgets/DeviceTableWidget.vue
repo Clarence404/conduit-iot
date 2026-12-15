@@ -2,14 +2,14 @@
 /**
  * 设备表组件 DEVICE_TABLE（V0.6-A spec 5.3）：范围内某产品的设备，列为名称（链到设备详情）、在线、最后上报 + 所选属性的最新值；
  * 按名称排序，只显示前 limit 台，超出时显示「仅显示前 N 台，共 M 台」并链到资产工作台的对应节点（全租户时不带节点）。
- * 设备行与最新值由 useDashboardData 提供：未上报「—」（不补 0）；范围不存在「范围不存在或无权查看」；失败「加载失败，重试」。
+ * 设备行与最新值由 useDashboardData 提供：未上报「—」（不补 0），最新值接口查不到的设备整行数值显示「无权查看或已删除」；范围不存在「范围不存在或无权查看」；失败「加载失败，重试」。
  */
 import { computed } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import type { DeviceTableConfig } from '@/api/dashboards'
 import type { LatestEntry, TableEntry } from '@/composables/useDashboardData'
 import { orgRefKey } from '@/utils/orgScope'
-import { DASH, SCOPE_NOT_FOUND, findValue, unitOf, valueText } from '@/utils/dashboardValue'
+import { DASH, NO_ACCESS, SCOPE_NOT_FOUND, findValue, unitOf, valueText } from '@/utils/dashboardValue'
 import WidgetCard from '../WidgetCard.vue'
 import OnlineDot from '@/components/OnlineDot.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
@@ -31,9 +31,11 @@ function header(identifier: string): string {
   return identifier
 }
 
-/** 单元格：值 + 单位；未上报或查不到「—」 */
+/** 单元格：值 + 单位；未上报「—」；最新值接口查不到该设备（无权或刚删除）「无权查看或已删除」 */
 function cell(deviceKey: string, identifier: string): string {
-  const v = findValue(props.latest.get(deviceKey), identifier)
+  const entry = props.latest.get(deviceKey)
+  if (entry === 'missing') return NO_ACCESS
+  const v = findValue(entry, identifier)
   const text = valueText(v)
   const unit = unitOf(v, {})
   return text === DASH || v?.enumLabel || !unit ? text : `${text} ${unit}`

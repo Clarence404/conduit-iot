@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import DashboardListView from './DashboardListView.vue'
+import OrgTreeSelect from '@/components/org/OrgTreeSelect.vue'
 import { dashboardApi, type DashboardView as Board } from '@/api/dashboards'
 import { organizationApi } from '@/api/organization'
 import type { UserView } from '@/api/types'
@@ -93,6 +94,40 @@ describe('DashboardListView', () => {
     expect(router.currentRoute.value.name).toBe('dashboard-view')
     expect(router.currentRoute.value.params.id).toBe('9')
     expect(router.currentRoute.value.query.edit).toBe('1')
+  })
+
+  it('offers 全租户 in the create dialog only with tenant-level dashboard.manage', async () => {
+    vi.mocked(dashboardApi.list).mockResolvedValue({ items: [], total: 0, page: 1, size: 10 })
+    const open = async (user: Partial<UserView>) => {
+      const { wrapper } = await mountList(user)
+      await wrapper.find('[data-test="create"]').trigger('click')
+      await settle()
+      return wrapper
+    }
+    type Vm = { form: { name: string; scope: unknown }; submitCreate(): Promise<void> }
+
+    // shadow 模式的租户管理员：可选全租户，缺省全租户
+    let w = await open({})
+    expect(w.findComponent(OrgTreeSelect).props('allowTenant')).toBe(true)
+    expect((w.vm as unknown as Vm).form.scope).toEqual({ type: 'TENANT' })
+    w.unmount()
+
+    // enforce 下租户级持有
+    w = await open({ authorizationEnforced: true, permissions: ['dashboard.manage'], tenantPermissions: ['dashboard.manage'] })
+    expect(w.findComponent(OrgTreeSelect).props('allowTenant')).toBe(true)
+    w.unmount()
+
+    // enforce 下只在项目 / 站点持有：不给全租户，缺省不选，不选不能提交
+    w = await open({ authorizationEnforced: true, permissions: ['dashboard.read', 'dashboard.manage'], tenantPermissions: [] })
+    expect(w.findComponent(OrgTreeSelect).props('allowTenant')).toBe(false)
+    const vm = w.vm as unknown as Vm
+    expect(vm.form.scope).toBeNull()
+    vm.form.name = '项目看板'
+    await vm.submitCreate()
+    await settle()
+    expect(dashboardApi.create).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('请选择项目或站点')
+    w.unmount()
   })
 
   it('does not offer create to read-only identities', async () => {

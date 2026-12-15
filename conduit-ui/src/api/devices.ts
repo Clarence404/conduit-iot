@@ -16,6 +16,8 @@ import type { AssignBatchRequest, AssignBatchResult, DeviceAssignmentView, Devic
  * 服务端无法获取在线状态时（带 online 筛选）返回 503，由调用方走统一错误提示。
  */
 export interface DeviceQuery extends DeviceFilterParams, ScopeParams {
+  /** 排序（V0.6-A）：缺省按创建倒序；name 按名称升序（名称相同按 deviceKey） */
+  sort?: 'name'
   page: number
   size: number
 }

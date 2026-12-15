@@ -89,6 +89,12 @@ describe('validateLayout', () => {
     expect(validateLayout(l)).toBeNull()
   })
 
+  it('rejects inherited Object property names as unknown widget types instead of throwing', () => {
+    for (const type of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect(validateLayout(layout([{ ...text('a', 0, 0), type } as never]))).toBe('widgets[0].type 未知的组件类型')
+    }
+  })
+
   it('rejects the same things the server rejects, naming the first error', () => {
     expect(validateLayout(layout([text('a', 0, 0), text('b', 2, 1)]))).toContain('重叠')
     expect(validateLayout(layout([text('a', 22, 0)]))).toContain('右边界')

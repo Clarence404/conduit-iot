@@ -47,6 +47,17 @@ describe('DeviceTableWidget', () => {
     expect(w.find('[data-test="truncation"]').exists()).toBe(false)
   })
 
+  it('marks a row whose device came back missing as 无权查看或已删除 instead of —', async () => {
+    const { w } = await mountTable(
+      { status: 'ok', rows: [device('a', '甲'), device('gone', '丙')], total: 2 },
+      new Map<string, LatestEntry>([['a', latest('a', null)], ['gone', 'missing']]),
+      { properties: ['pac', 'eday'] },
+    )
+    const rows = w.findAll('.el-table__body tr')
+    expect(rows[0].findAll('[data-test="value-cell"]').map((c) => c.text())).toEqual(['—', '—'])
+    expect(rows[1].findAll('[data-test="value-cell"]').map((c) => c.text())).toEqual(['无权查看或已删除', '无权查看或已删除'])
+  })
+
   it('truncationNoteLinksToWorkbench', async () => {
     const { w, router } = await mountTable({ status: 'ok', rows: [device('a', '甲'), device('b', '乙')], total: 7 }, new Map())
     const note = w.find('[data-test="truncation"]')

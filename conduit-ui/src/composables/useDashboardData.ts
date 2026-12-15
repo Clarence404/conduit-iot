@@ -87,19 +87,20 @@ function planRequests(items: LatestBatchItem[]): LatestBatchItem[][] {
   return parts.flatMap((p) => chunk(p))
 }
 
-/** 按名称排序（中文按拼音序） */
-function byName(a: DeviceView, b: DeviceView): number {
-  return a.name.localeCompare(b.name, 'zh-CN')
-}
-
 /**
- * 取一个 DEVICE_TABLE 的设备行：设备列表按范围与产品取前 limit 台（服务端按创建倒序，前端再按名称排序）。
+ * 取一个 DEVICE_TABLE 的设备行：设备列表按范围与产品、按名称排序（sort=name）取前 limit 台，保持服务端顺序。
  * 400 ORGANIZATION_NOT_FOUND 为范围不存在或无权。
  */
 async function loadTable(w: Extract<DashboardWidget, { type: 'DEVICE_TABLE' }>): Promise<TableEntry> {
   try {
-    const page = await deviceApi.list({ productKey: w.config.productKey, ...scopeParams(w.config.scope), page: 1, size: w.config.limit ?? 20 })
-    return { status: 'ok', rows: [...page.items].sort(byName), total: page.total }
+    const page = await deviceApi.list({
+      productKey: w.config.productKey,
+      ...scopeParams(w.config.scope),
+      sort: 'name',
+      page: 1,
+      size: w.config.limit ?? 20,
+    })
+    return { status: 'ok', rows: page.items, total: page.total }
   } catch (e) {
     return problemCode(e) === 'ORGANIZATION_NOT_FOUND' ? { status: 'scopeNotFound' } : { status: 'error' }
   }

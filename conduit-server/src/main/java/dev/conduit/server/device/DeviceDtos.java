@@ -54,18 +54,6 @@ public final class DeviceDtos {
                              String gatewayKey, String gatewayName, String onlineVia, boolean hasGateway,
                              String siteCode, String siteName, String assetCode, String assetName) {
 
-        /** V0.6-A 之前的构造（不带站点与资产）。 */
-        public DeviceView(String deviceKey, String name, String productKey, String status,
-                          boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
-                          OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation,
-                          String firmwareVersion, OffsetDateTime firmwareChangedAt,
-                          ActiveUpgradeView activeUpgrade,
-                          String gatewayKey, String gatewayName, String onlineVia, boolean hasGateway) {
-            this(deviceKey, name, productKey, status, online, lastReportAt, createdAt, permissions, secretUpdatedAt,
-                    activeRotation, firmwareVersion, firmwareChangedAt, activeUpgrade, gatewayKey, gatewayName, onlineVia,
-                    hasGateway, null, null, null, null);
-        }
-
         /** 不带 hasGateway 的构造：按 gatewayKey 是否为空推断（调用方没有范围外网关的情况）。 */
         public DeviceView(String deviceKey, String name, String productKey, String status,
                           boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
@@ -74,7 +62,7 @@ public final class DeviceDtos {
                           ActiveUpgradeView activeUpgrade, String gatewayKey, String gatewayName, String onlineVia) {
             this(deviceKey, name, productKey, status, online, lastReportAt, createdAt, permissions, secretUpdatedAt,
                     activeRotation, firmwareVersion, firmwareChangedAt, activeUpgrade, gatewayKey, gatewayName, onlineVia,
-                    gatewayKey != null);
+                    gatewayKey != null, null, null, null, null);
         }
 
         /** 不带在线来源的构造（网关信息之后加入 onlineVia 前的形态）。 */

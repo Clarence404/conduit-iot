@@ -30,4 +30,13 @@ class GlobalExceptionHandlerTest {
         assertThat(new GlobalExceptionHandler().handleApi(e).getBody().getProperties())
                 .containsOnlyKeys("code");
     }
+
+    @Test
+    void reservedKeysAreRejected() {
+        ApiException e = new ApiException(HttpStatus.BAD_REQUEST, "x", "INVALID_FILTER");
+        for (String k : new String[] {"type", "title", "status", "detail", "instance", "code"}) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> e.with(k, 1))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
 }

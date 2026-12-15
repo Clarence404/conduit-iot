@@ -49,12 +49,13 @@ public final class LatestBatchDtos {
     }
 
     /**
-     * 一个属性的最新值与物模型元数据。null = 未上报（不补 0）。
+     * 一个属性的最新值与物模型元数据。无样本的值为 null（未上报，不补 0）；
+     * 物模型之外的属性返回 Redis 中的原始值，其元数据（单位、小数位、类型等）为 null。
      *
      * @param identifier 属性标识
      * @param name       物模型中的名称；模型外的属性为标识本身
-     * @param value      最新值；无样本或模型外的属性为 null
-     * @param ts         最新值的设备时间戳（毫秒）；同上为 null
+     * @param value      最新值；无样本为 null；模型外的属性为 Redis 原始值
+     * @param ts         最新值的设备时间戳（毫秒）；无样本为 null
      * @param unit       单位；模型外或未定义为 null
      * @param decimals   小数位；同上
      * @param type       数据类型（DOUBLE / INT / BOOL / TEXT / ENUM）；模型外为 null

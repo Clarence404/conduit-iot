@@ -16,6 +16,9 @@ public class ApiException extends RuntimeException {
     private final String code;
     /** 附加到 ProblemDetail 的额外属性（如冲突时的当前版本号），按加入顺序。 */
     private final Map<String, Object> properties = new LinkedHashMap<>();
+    /** ProblemDetail 的标准字段与错误码键，不允许被附加属性覆盖。 */
+    private static final java.util.Set<String> RESERVED_KEYS =
+            java.util.Set.of("type", "title", "status", "detail", "instance", "code");
 
     public ApiException(HttpStatus status, String detail) {
         this(status, detail, null);
@@ -42,11 +45,16 @@ public class ApiException extends RuntimeException {
 
     /**
      * 附加一项属性，由 {@link GlobalExceptionHandler} 原样写进 ProblemDetail（如 {@code with("version", 3)}）。
-     * 键不得为 {@code code}、{@code detail} 等标准字段；值须可被 JSON 序列化，且不得含密钥等敏感数据。
+     * 键不得为保留字段 {@code type}、{@code title}、{@code status}、{@code detail}、{@code instance}、
+     * {@code code}（否则抛 {@link IllegalArgumentException}）；值须可被 JSON 序列化，且不得含密钥等敏感数据。
      *
      * @return 本异常，便于链式调用
+     * @throws IllegalArgumentException 键为保留字段
      */
     public ApiException with(String key, Object value) {
+        if (RESERVED_KEYS.contains(key)) {
+            throw new IllegalArgumentException("保留的属性键: " + key);
+        }
         properties.put(key, value);
         return this;
     }

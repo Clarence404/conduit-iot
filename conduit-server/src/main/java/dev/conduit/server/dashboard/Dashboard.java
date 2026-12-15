@@ -34,4 +34,7 @@ public class Dashboard {
     private String updatedByName;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
+    /** 组件数：只由列表摘要查询 {@link DashboardMapper#selectSummaryPage} 在 SQL 中算出，不是表字段；其他查询为 null。 */
+    @TableField(exist = false)
+    private Integer widgetCount;
 }

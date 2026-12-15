@@ -2,6 +2,7 @@ package dev.conduit.server.dashboard;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.conduit.server.auth.AuthPrincipal;
@@ -61,6 +62,9 @@ public class DashboardService {
     /** 说明最大字符数。 */
     static final int MAX_DESCRIPTION = 256;
     private static final String COPY_SUFFIX = " 副本";
+    private static final String SCOPE_TENANT = "TENANT";
+    private static final String SCOPE_PROJECT = "PROJECT";
+    private static final String SCOPE_SITE = "SITE";
     private static final String JSON_MAPPING = "typeHandler=dev.conduit.server.command.JsonNodeTypeHandler";
 
     private final DashboardMapper dashboards;
@@ -90,24 +94,27 @@ public class DashboardService {
         }
     }
 
-    /** 字段校验后的名称与说明。 */
-    record Fields(String name, String description) {
+    /** 字段校验后的名称、说明与范围（范围已规范化：{@code type} 必有值）。 */
+    record Fields(String name, String description, ScopeRequest scope) {
     }
 
     /**
-     * 分页列出调用者可见的仪表盘，按更新时间倒序。视图不含布局，组件数由布局算出（每租户至多 50 个，布局随行读取）。
+     * 分页列出调用者可见的仪表盘，按更新时间倒序。不读布局列，组件数在 SQL 中计算；关键字中的 {@code %}、{@code _}、
+     * {@code \} 按字面匹配。
      * enforce 下按 {@code dashboard.read} 在 SQL 中限制范围，没有任何项目 / 站点级持有时直接返回空页。
      *
      * @param keyword 可选，按名称模糊匹配
      */
     public PageView<DashboardView> list(String keyword, int page, int size) {
         LambdaQueryWrapper<Dashboard> q = new LambdaQueryWrapper<Dashboard>()
-                .like(keyword != null && !keyword.isBlank(), Dashboard::getName, keyword == null ? null : keyword.strip())
+                .like(keyword != null && !keyword.isBlank(), Dashboard::getName,
+                        keyword == null ? null : likeLiteral(keyword.strip()))
                 .orderByDesc(Dashboard::getUpdatedAt).orderByDesc(Dashboard::getId);
         if (!access.restrictList(q)) {
             return new PageView<>(List.of(), 0, page, size);
         }
-        Page<Dashboard> result = dashboards.selectPage(new Page<>(page, size), q);
+        // 摘要查询不读 layout 列，组件数在 SQL 中计算
+        IPage<Dashboard> result = dashboards.selectSummaryPage(new Page<>(page, size), q);
         Scopes scopes = scopes(result.getRecords());
         return new PageView<>(result.getRecords().stream().map(d -> view(d, scopes, false)).toList(),
                 result.getTotal(), page, size);
@@ -128,8 +135,8 @@ public class DashboardService {
         if (r == null) {
             throw ApiException.badRequest("请求体不能为空");
         }
-        Fields f = fields(r.name(), r.description(), r.scope());
-        Target t = resolveScope(r.scope());
+        Fields f = fields(r.name(), r.description(), r.scope(), false);
+        Target t = resolveScope(f.scope());
         JsonNode layout = r.layout() == null || r.layout().isNull() ? LayoutValidator.emptyLayout()
                 : LayoutValidator.validate(r.layout());
         Dashboard d = new Dashboard();
@@ -163,12 +170,12 @@ public class DashboardService {
         if (r == null) {
             throw ApiException.badRequest("请求体不能为空");
         }
-        Fields f = fields(r.name(), r.description(), r.scope());
+        Fields f = fields(r.name(), r.description(), r.scope(), true);
         if (r.expectedVersion() == null) {
             throw ApiException.badRequest("expectedVersion 不能为空");
         }
         Dashboard old = requireVisible(id, DashboardAccess.MANAGE);
-        Target t = resolveScope(r.scope());
+        Target t = resolveScope(f.scope());
         JsonNode layout = LayoutValidator.validate(r.layout());
         if (!Objects.equals(old.getVersion(), r.expectedVersion())) {
             throw versionConflict(old);
@@ -194,8 +201,9 @@ public class DashboardService {
         }
         if (n == 0) {
             // 读到之后被并发修改或删除
+            // 复核权限：并发修改可能把范围移出调用者的管理范围，此时按不存在处理，不暴露更新人
             Dashboard latest = dashboards.selectById(id);
-            if (latest == null) {
+            if (latest == null || !access.allows(latest, DashboardAccess.MANAGE)) {
                 throw ApiException.notFound("仪表盘不存在: " + id);
             }
             throw versionConflict(latest);
@@ -253,6 +261,14 @@ public class DashboardService {
     }
 
     /**
+     * 把关键字转成 LIKE 字面量：转义 {@code \}、{@code %}、{@code _}（PostgreSQL LIKE 缺省转义符为反斜杠），
+     * 用户输入的通配符不会匹配任意字符。
+     */
+    static String likeLiteral(String keyword) {
+        return keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    /**
      * 复制的默认名称：「原名 副本」，已被占用时依次试「原名 副本 2」「原名 副本 3」…；每次先按 Unicode 字符截断原名，
      * 使结果不超过 64 字。
      *
@@ -294,18 +310,57 @@ public class DashboardService {
     }
 
     /**
-     * 字段校验（第 1 步）：名称 1～64 字（去首尾空白）、说明 ≤ 256 字（空白视为不给）、范围的项目与站点至多一个。
+     * 字段校验（第 1 步）：名称 1～64 字（去首尾空白）、说明 ≤ 256 字（空白视为不给，修改时即清除说明）、范围格式。
+     * <p>范围：{@code {"type":"TENANT"}}、{@code {"projectCode"}}（可带 {@code "type":"PROJECT"}）或 {@code {"siteCode"}}
+     * （可带 {@code "type":"SITE"}），项目与站点至多一个，{@code type} 与编码须一致。创建时不给范围（或给空对象）= 全租户；
+     * 修改时范围必填且不能是空对象（全租户须显式写 {@code {"type":"TENANT"}}），漏传范围不会把仪表盘静默改成全租户。
+     *
+     * @param scopeRequired 修改为 true
+     * @throws ApiException 400；范围格式错误为 {@code INVALID_REQUEST}，带 {@code path}
      */
-    static Fields fields(String name, String description, ScopeRequest scope) {
+    static Fields fields(String name, String description, ScopeRequest scope, boolean scopeRequired) {
         String n = name(name);
         String desc = description == null || description.isBlank() ? null : description;
         if (desc != null && desc.codePointCount(0, desc.length()) > MAX_DESCRIPTION) {
             throw ApiException.badRequest("说明不能超过 " + MAX_DESCRIPTION + " 个字符");
         }
-        if (scope != null && scope.projectCode() != null && scope.siteCode() != null) {
-            throw ApiException.badRequest("范围只能是项目或站点之一");
+        return new Fields(n, desc, scope(scope, scopeRequired));
+    }
+
+    /** 范围格式校验与规范化（见 {@link #fields}），返回带 {@code type} 的范围。 */
+    private static ScopeRequest scope(ScopeRequest scope, boolean required) {
+        String type = scope == null ? null : scope.type();
+        String projectCode = scope == null ? null : scope.projectCode();
+        String siteCode = scope == null ? null : scope.siteCode();
+        if (projectCode != null && siteCode != null) {
+            throw invalidScope("scope", "范围只能是项目或站点之一");
         }
-        return new Fields(n, desc);
+        if (type == null) {
+            if (projectCode != null) {
+                return new ScopeRequest(SCOPE_PROJECT, projectCode, null);
+            }
+            if (siteCode != null) {
+                return new ScopeRequest(SCOPE_SITE, null, siteCode);
+            }
+            if (required) {
+                throw invalidScope("scope", "修改仪表盘必须给出范围；全租户请写 {\"type\":\"TENANT\"}");
+            }
+            return new ScopeRequest(SCOPE_TENANT, null, null);
+        }
+        boolean consistent = switch (type) {
+            case SCOPE_TENANT -> projectCode == null && siteCode == null;
+            case SCOPE_PROJECT -> projectCode != null;
+            case SCOPE_SITE -> siteCode != null;
+            default -> throw invalidScope("scope.type", "范围类型只能是 TENANT、PROJECT 或 SITE");
+        };
+        if (!consistent) {
+            throw invalidScope("scope", "范围类型与编码不一致");
+        }
+        return new ScopeRequest(type, projectCode, siteCode);
+    }
+
+    private static ApiException invalidScope(String path, String detail) {
+        return new ApiException(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST").with("path", path);
     }
 
     private static String name(String raw) {
@@ -319,11 +374,13 @@ public class DashboardService {
 
     /**
      * 解析请求里的范围（第 2 步）：编码在 dashboard.manage 上下文中查询，查到后再按范围判断 dashboard.manage；
-     * 不存在与无权不区分，一律 404 {@code SCOPE_NOT_FOUND}。不给范围 = 全租户，须租户级持有。
+     * 不存在与无权不区分，一律 404 {@code SCOPE_NOT_FOUND}。全租户须租户级持有。
+     *
+     * @param scope 经 {@link #fields} 规范化的范围
      */
     private Target resolveScope(ScopeRequest scope) {
-        String projectCode = scope == null ? null : scope.projectCode();
-        String siteCode = scope == null ? null : scope.siteCode();
+        String projectCode = scope.projectCode();
+        String siteCode = scope.siteCode();
         if (projectCode != null) {
             Project p = ScopeAccess.withPermission(DashboardAccess.MANAGE, () -> projects.selectOne(
                     new LambdaQueryWrapper<Project>().eq(Project::getCode, projectCode)));
@@ -393,7 +450,7 @@ public class DashboardService {
             checkProject = null;
         }
         return new DashboardView(d.getId(), d.getName(), d.getDescription(), scope,
-                LayoutValidator.widgetCount(d.getLayout()), d.getVersion() == null ? 0 : d.getVersion(),
+                d.getWidgetCount() != null ? d.getWidgetCount() : LayoutValidator.widgetCount(d.getLayout()), d.getVersion() == null ? 0 : d.getVersion(),
                 d.getCreatedByName(), d.getUpdatedByName(), d.getCreatedAt(), d.getUpdatedAt(),
                 access.permissions(checkProject, d.getScopeSiteId()), withLayout ? d.getLayout() : null);
     }

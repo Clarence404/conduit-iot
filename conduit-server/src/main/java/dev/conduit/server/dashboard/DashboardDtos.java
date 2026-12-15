@@ -15,9 +15,12 @@ public final class DashboardDtos {
     }
 
     /**
-     * 请求中的范围：{@code projectCode} 与 {@code siteCode} 至多一个；都不给（或不给 scope）= 全租户。资产不能作为范围。
+     * 请求中的范围：{@code {"type":"TENANT"}}、{@code {"projectCode"}} 或 {@code {"siteCode"}}（{@code type} 可选，给了须与编码一致），
+     * 项目与站点至多一个。创建时不给 = 全租户；修改时必填（见 {@link DashboardService#fields}）。资产不能作为范围。
+     *
+     * @param type {@code TENANT} / {@code PROJECT} / {@code SITE}，可省略
      */
-    public record ScopeRequest(String projectCode, String siteCode) {
+    public record ScopeRequest(String type, String projectCode, String siteCode) {
     }
 
     /** 创建：{@code layout} 缺省为空板（设置取缺省值）。 */
@@ -25,8 +28,8 @@ public final class DashboardDtos {
     }
 
     /**
-     * 修改（整体替换）：不给 {@code description} 即清除说明，不给 {@code scope} 即改为全租户；{@code layout} 与
-     * {@code expectedVersion} 必填。
+     * 修改（整体替换）：不给 {@code description} 即清除说明；{@code scope}、{@code layout} 与 {@code expectedVersion} 必填
+     * （全租户写 {@code {"type":"TENANT"}}，漏传范围 400，不会静默改成全租户）。
      */
     public record UpdateDashboardRequest(String name, String description, ScopeRequest scope, JsonNode layout,
                                          Integer expectedVersion) {

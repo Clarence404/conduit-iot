@@ -113,6 +113,14 @@ class DashboardApiIT extends IntegrationTestBase {
                 .andExpect(jsonPath("$.items[0].widgetCount").value(1));
         read(viewer, "/api/v1/dashboards?keyword=光伏").andExpect(jsonPath("$.total").value(1));
         read(viewer, "/api/v1/dashboards?keyword=风电").andExpect(jsonPath("$.total").value(0));
+        // 关键字里的 LIKE 通配符按字面匹配：「%」「_」不匹配「光伏总览」
+        read(viewer, "/api/v1/dashboards?keyword={k}", "%").andExpect(jsonPath("$.total").value(0));
+        read(viewer, "/api/v1/dashboards?keyword={k}", "_").andExpect(jsonPath("$.total").value(0));
+        long literal = created("{\"name\":\"达标率 100%_\\\\\"}");
+        read(viewer, "/api/v1/dashboards?keyword={k}", "100%_\\").andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].id").value((int) literal));
+        mvc.perform(delete("/api/v1/dashboards/{id}", literal).header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isNoContent());
 
         // 站点范围
         update(admin, id, """
@@ -128,7 +136,7 @@ class DashboardApiIT extends IntegrationTestBase {
                 {"name":"全租户看板","scope":{"projectCode":"%s"},"description":"临时","layout":{"widgets":[]},"expectedVersion":2}
                 """.formatted(project)).andExpect(status().isOk());
         update(admin, id, """
-                {"name":"全租户看板","layout":{"widgets":[]},"expectedVersion":3}
+                {"name":"全租户看板","scope":{"type":"TENANT"},"layout":{"widgets":[]},"expectedVersion":3}
                 """).andExpect(status().isOk())
                 .andExpect(jsonPath("$.scope.type").value("TENANT"))
                 .andExpect(jsonPath("$.scope.code").value(nullValue()))
@@ -167,7 +175,7 @@ class DashboardApiIT extends IntegrationTestBase {
         create(admin, "{\"name\":\"拼错\",\"scope\":{\"project\":\"%s\"}}".formatted(project))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNKNOWN_FIELD"));
         long id = created("{\"name\":\"原板\"}");
-        update(admin, id, "{\"name\":\"原板\",\"layout\":{\"widgets\":[]},\"expectedVersion\":1,\"version\":1}")
+        update(admin, id, "{\"name\":\"原板\",\"scope\":{\"type\":\"TENANT\"},\"layout\":{\"widgets\":[]},\"expectedVersion\":1,\"version\":1}")
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNKNOWN_FIELD"));
         copy(admin, id, "{\"title\":\"副本\"}").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("UNKNOWN_FIELD"));
@@ -177,8 +185,8 @@ class DashboardApiIT extends IntegrationTestBase {
     @Test
     void versionConflictCarriesVersionAndUpdater() throws Exception {
         long id = created("{\"name\":\"并发\"}");
-        update(admin, id, "{\"name\":\"并发\",\"layout\":{\"widgets\":[]},\"expectedVersion\":1}").andExpect(status().isOk());
-        update(admin, id, "{\"name\":\"并发 2\",\"layout\":{\"widgets\":[]},\"expectedVersion\":1}")
+        update(admin, id, "{\"name\":\"并发\",\"scope\":{\"type\":\"TENANT\"},\"layout\":{\"widgets\":[]},\"expectedVersion\":1}").andExpect(status().isOk());
+        update(admin, id, "{\"name\":\"并发 2\",\"scope\":{\"type\":\"TENANT\"},\"layout\":{\"widgets\":[]},\"expectedVersion\":1}")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("DASHBOARD_VERSION_CONFLICT"))
                 .andExpect(jsonPath("$.version").value(2))
@@ -192,10 +200,10 @@ class DashboardApiIT extends IntegrationTestBase {
         create(admin, "{\"name\":\" 同名 \"}").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("DASHBOARD_NAME_EXISTS"));
         long other = created("{\"name\":\"另一个\"}");
-        update(admin, other, "{\"name\":\"同名\",\"layout\":{\"widgets\":[]},\"expectedVersion\":1}")
+        update(admin, other, "{\"name\":\"同名\",\"scope\":{\"type\":\"TENANT\"},\"layout\":{\"widgets\":[]},\"expectedVersion\":1}")
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DASHBOARD_NAME_EXISTS"));
         // 改成自己的原名不算重名
-        update(admin, other, "{\"name\":\"另一个\",\"layout\":{\"widgets\":[]},\"expectedVersion\":1}").andExpect(status().isOk());
+        update(admin, other, "{\"name\":\"另一个\",\"scope\":{\"type\":\"TENANT\"},\"layout\":{\"widgets\":[]},\"expectedVersion\":1}").andExpect(status().isOk());
         long source = created("{\"name\":\"源\"}");
         copy(admin, source, "{\"name\":\"同名\"}").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("DASHBOARD_NAME_EXISTS"));
@@ -272,15 +280,27 @@ class DashboardApiIT extends IntegrationTestBase {
                 .andExpect(status().isBadRequest());
         // 布局错 + 版本错 → 400
         long id = created("{\"name\":\"顺序\"}");
-        update(admin, id, "{\"name\":\"顺序\",\"layout\":%s,\"expectedVersion\":9}".formatted(badLayout))
+        update(admin, id, "{\"name\":\"顺序\",\"scope\":{\"type\":\"TENANT\"},\"layout\":%s,\"expectedVersion\":9}".formatted(badLayout))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_LAYOUT"))
                 .andExpect(jsonPath("$.path").value("widgets[0].type"));
         // 版本错 + 名称重复 → 409 版本
         created("{\"name\":\"占用\"}");
-        update(admin, id, "{\"name\":\"占用\",\"layout\":{\"widgets\":[]},\"expectedVersion\":9}")
+        update(admin, id, "{\"name\":\"占用\",\"scope\":{\"type\":\"TENANT\"},\"layout\":{\"widgets\":[]},\"expectedVersion\":9}")
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DASHBOARD_VERSION_CONFLICT"));
+        // 修改漏传范围（或给空对象）→ 400 INVALID_REQUEST，path scope：不会静默改成全租户
+        update(admin, id, "{\"name\":\"顺序\",\"layout\":{\"widgets\":[]},\"expectedVersion\":1}")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.path").value("scope"));
+        update(admin, id, "{\"name\":\"顺序\",\"scope\":{},\"layout\":{\"widgets\":[]},\"expectedVersion\":1}")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.path").value("scope"));
+        update(admin, id, "{\"name\":\"顺序\",\"scope\":{\"type\":\"TENANT\",\"projectCode\":\"%s\"},\"layout\":{\"widgets\":[]},\"expectedVersion\":1}"
+                .formatted(project)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.path").value("scope"));
+        update(admin, id, "{\"name\":\"顺序\",\"scope\":{\"type\":\"ASSET\"},\"layout\":{\"widgets\":[]},\"expectedVersion\":1}")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.path").value("scope.type"));
+        assertThat(jdbc.queryForObject("select version from dashboard where id = ?", Integer.class, id)).isEqualTo(1);
         // 修改缺 expectedVersion、名称过长、说明过长 → 400
-        update(admin, id, "{\"name\":\"顺序\",\"layout\":{\"widgets\":[]}}").andExpect(status().isBadRequest());
+        update(admin, id, "{\"name\":\"顺序\",\"scope\":{\"type\":\"TENANT\"},\"layout\":{\"widgets\":[]}}")
+                .andExpect(status().isBadRequest());
         create(admin, "{\"name\":\"%s\"}".formatted("长".repeat(65))).andExpect(status().isBadRequest());
         create(admin, "{\"name\":\"说明过长\",\"description\":\"%s\"}".formatted("x".repeat(257)))
                 .andExpect(status().isBadRequest());
@@ -291,7 +311,7 @@ class DashboardApiIT extends IntegrationTestBase {
     void viewerCannotWrite() throws Exception {
         create(viewer, "{\"name\":\"只读\"}").andExpect(status().isForbidden());
         long id = created("{\"name\":\"管理员的\"}");
-        update(viewer, id, "{\"name\":\"改名\",\"layout\":{\"widgets\":[]},\"expectedVersion\":1}").andExpect(status().isForbidden());
+        update(viewer, id, "{\"name\":\"改名\",\"scope\":{\"type\":\"TENANT\"},\"layout\":{\"widgets\":[]},\"expectedVersion\":1}").andExpect(status().isForbidden());
         copy(viewer, id, null).andExpect(status().isForbidden());
         mvc.perform(delete("/api/v1/dashboards/{id}", id).header(HttpHeaders.AUTHORIZATION, viewer))
                 .andExpect(status().isForbidden());
@@ -302,7 +322,7 @@ class DashboardApiIT extends IntegrationTestBase {
     void logOmitsLayout(CapturedOutput output) throws Exception {
         String marker = "MARKER" + unique("m");
         long id = created("{\"name\":\"日志看板\",\"layout\":%s}".formatted(TEXT_LAYOUT.formatted(marker)));
-        update(admin, id, "{\"name\":\"日志看板\",\"layout\":%s,\"expectedVersion\":1}".formatted(TEXT_LAYOUT.formatted(marker)))
+        update(admin, id, "{\"name\":\"日志看板\",\"scope\":{\"type\":\"TENANT\"},\"layout\":%s,\"expectedVersion\":1}".formatted(TEXT_LAYOUT.formatted(marker)))
                 .andExpect(status().isOk());
         long copied = id(copy(admin, id, null).andExpect(status().isCreated()));
         mvc.perform(delete("/api/v1/dashboards/{id}", copied).header(HttpHeaders.AUTHORIZATION, admin))

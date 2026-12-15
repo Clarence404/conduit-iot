@@ -222,7 +222,7 @@ class DashboardApiEnforceIT extends IntegrationTestBase {
         // 新范围不可管：SCOPE_NOT_FOUND
         update(user, dPa, "{\"projectCode\":\"%s\"}".formatted(pb)).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("SCOPE_NOT_FOUND"));
-        update(user, dPa, "{}").andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SCOPE_NOT_FOUND"));
+        update(user, dPa, "{\"type\":\"TENANT\"}").andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SCOPE_NOT_FOUND"));
         update(user, dA1, "{\"siteCode\":\"%s\"}".formatted(b1)).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("SCOPE_NOT_FOUND"));
         assertThat(jdbc.queryForObject("select scope_project_id is not null from dashboard where id = ?", Boolean.class, dPa))

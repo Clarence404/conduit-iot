@@ -35,6 +35,8 @@ import java.util.Set;
  *                          只在内存，升级后变化、重启后回到它
  * @param otaUrlBase        固件下载地址改写的「协议 + 主机 + 端口」（{@code SIM_OTA_URL_BASE}，缺省空 = 不改写；
  *                          容器内设 {@code http://conduit-web}），已去掉末尾的 /
+ * @param gatewaysEnabled   是否模拟网关（{@code SIM_GATEWAYS_ENABLED}，缺省 true，V0.4-D）：开启时网关产品的设备按网关连接、
+ *                          代报名下子设备；关闭时不模拟网关，子设备各自直连
  */
 public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPassword,
                               String mqttHost, int mqttPort, String productName,
@@ -43,7 +45,8 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
                               String platformUsername, String platformPassword,
                               TenantFilter tenants, int maxDevicesPerProduct,
                               Duration ackTimeout, int maxPending, Set<String> excludedProducts,
-                              int intermittentDevicesPerProduct, String firmwareVersion, String otaUrlBase) {
+                              int intermittentDevicesPerProduct, String firmwareVersion, String otaUrlBase,
+                              boolean gatewaysEnabled) {
 
     public SimulatorConfig {
         excludedProducts = Set.copyOf(excludedProducts);
@@ -99,7 +102,8 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
                 commaSet(env.getOrDefault("SIM_EXCLUDE_PRODUCTS", "压测产品")),
                 nonNegative(env, "SIM_INTERMITTENT_DEVICES_PER_PRODUCT", 1),
                 firmwareVersion(env.getOrDefault("SIM_FIRMWARE_VERSION", "1.0.0").trim()),
-                urlBase(env.getOrDefault("SIM_OTA_URL_BASE", "").trim()));
+                urlBase(env.getOrDefault("SIM_OTA_URL_BASE", "").trim()),
+                bool(env, "SIM_GATEWAYS_ENABLED", true));
     }
 
     /** 是否模拟各租户的产品：平台管理员密码非空时才开启。 */
@@ -169,6 +173,16 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
     }
 
     /** 读取不小于 1 的整数配置，缺省取 defaultValue。 */
+    /** 读布尔配置：true / false（忽略大小写与首尾空白），缺省用 defaultValue；其他值抛 IllegalStateException。 */
+    private static boolean bool(Map<String, String> env, String name, boolean defaultValue) {
+        String value = env.getOrDefault(name, Boolean.toString(defaultValue)).trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (value) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new IllegalStateException(name + " must be true or false, got: " + value);
+        };
+    }
+
     private static int atLeastOne(Map<String, String> env, String name, int defaultValue) {
         int value = Integer.parseInt(env.getOrDefault(name, Integer.toString(defaultValue)).trim());
         if (value < 1) {

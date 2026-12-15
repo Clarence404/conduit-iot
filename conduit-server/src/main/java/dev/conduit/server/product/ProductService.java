@@ -15,6 +15,7 @@ import dev.conduit.server.thingmodel.ProductPropertyMapper;
 import dev.conduit.server.thingmodel.ThingModelCache;
 import dev.conduit.server.web.ApiException;
 import dev.conduit.server.web.PageView;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -62,6 +63,7 @@ public class ProductService {
         p.setName(request.name());
         p.setDescription(request.description());
         p.setCodec(requireCodec(request.codec() == null ? StandardJsonDecoder.NAME : request.codec()));
+        p.setNodeType(request.nodeType() == null ? Product.DIRECT : request.nodeType());
         products.insert(p);
         return ProductView.of(products.selectById(p.getId()), 0, NO_DEVICES);
     }
@@ -88,7 +90,8 @@ public class ProductService {
     }
 
     /**
-     * 修改名称、描述（null 表示清空）；codec 为 null 时保持不变，不存在的解码器抛 400。修改后清除物模型缓存（缓存中含 codec）。
+     * 修改名称、描述（null 表示清空）；codec 为 null 时保持不变，不存在的解码器抛 400；nodeType 为 null 或与当前相同时保持不变，
+     * 要改变而产品下已有设备时抛 409 NODE_TYPE_LOCKED。修改后清除物模型缓存（缓存中含 codec）。
      */
     public ProductView update(String productKey, SaveProductRequest request) {
         Product p = require(productKey);
@@ -96,6 +99,13 @@ public class ProductService {
         p.setDescription(request.description());
         if (request.codec() != null) {
             p.setCodec(requireCodec(request.codec()));
+        }
+        if (request.nodeType() != null && !request.nodeType().equals(p.getNodeType())) {
+            // 节点类型决定设备能否绑定为子设备或作为网关，有设备后改变会让已有绑定失去依据
+            if (devices.exists(new LambdaQueryWrapper<Device>().eq(Device::getProductId, p.getId()))) {
+                throw new ApiException(HttpStatus.CONFLICT, "产品下已有设备，不能修改节点类型", "NODE_TYPE_LOCKED");
+            }
+            p.setNodeType(request.nodeType());
         }
         p.setUpdatedAt(OffsetDateTime.now(clock));
         products.updateById(p);

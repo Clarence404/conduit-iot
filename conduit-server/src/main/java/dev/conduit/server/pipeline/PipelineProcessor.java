@@ -11,8 +11,11 @@ import dev.conduit.server.credential.CredentialAckHandler;
 import dev.conduit.server.credential.CredentialAckParser;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.device.DeviceIdentityLookup;
-import dev.conduit.server.ota.OtaInformHandler;
+import dev.conduit.server.device.gateway.DownlinkRoute;
+import dev.conduit.server.device.gateway.GatewayPresenceCascade.Disconnect;
+import dev.conduit.server.device.gateway.GatewayPresenceCascade;
 import dev.conduit.server.ota.OtaInformHandler.InformItem;
+import dev.conduit.server.ota.OtaInformHandler;
 import dev.conduit.server.ota.OtaMessage;
 import dev.conduit.server.ota.OtaMessageParser;
 import dev.conduit.server.ota.OtaProgressHandler;
@@ -42,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
@@ -66,6 +70,9 @@ import java.util.stream.Collectors;
  * {@code inform} 先收集，循环结束后一次交给 {@link OtaInformHandler#applyAll}（集中重连时每台都会发，每租户每批固定两条语句），
  * 成功才 ACK 这些投递，可恢复错误全部不 ACK、等认领重投；不合法进死信 INVALID_OTA。
  * 未处理的消息类型进死信 UNSUPPORTED_TYPE。
+ * 经网关拆出的子设备消息（带 {@code gateway} 属性，V0.4-D）：子设备与网关的身份随本批一起批量预取，属性、上下线、回执与影子
+ * 每条经 {@link GatewayBinding} 校验绑定（下线豁免），不合格进死信 SUB_DEVICE_NOT_BOUND，只影响该条；通过后 productKey
+ * 取子设备身份，与直连同路处理，在线状态的来源记为 {@code gateway:{gwDk}}。直连消息的行为不变。
  * 重复投递由 InfluxDB 同 ts 覆盖与最新值按 ts 比较吸收；指令状态改写只在允许的源状态下生效，同样幂等。
  */
 @Component
@@ -81,12 +88,20 @@ public class PipelineProcessor {
      */
     static final List<String> STAGES = List.of("total", "identity", "decode", "influx", "latest", "ack");
 
-    /** 已通过解码与校验、等待批量写库的属性消息：原投递与处理结果。 */
-    private record PendingProperty(Delivery delivery, Prepared prepared) {
+    /**
+     * 已通过解码与校验、等待批量写库的属性消息：原投递、处理结果与数据来源。
+     *
+     * @param via 在线状态的来源：直连为 {@link PresenceStore#VIA_DIRECT}，经网关为 {@code gateway:{gwDk}}
+     */
+    private record PendingProperty(Delivery delivery, Prepared prepared, String via) {
     }
 
     /** 等本批属性写库并 ACK 之后再处理的指令、影子、凭据确认与 OTA 消息（COMMAND_REPLY / COMMAND_DISPATCH / SHADOW / CREDENTIAL_ACK / OTA）。 */
     private record PendingCommand(Delivery delivery, RawMessage message) {
+    }
+
+    /** 直连断开事件（筛出是网关的才级联，级联写出成功才确认，见 {@link #splitGatewayDisconnects}、{@link #processCascades}）。 */
+    private record PendingCascade(Delivery delivery, Disconnect disconnect) {
     }
 
     /** 已取得可信身份、等逐条循环结束后按批处理的 OTA inform。 */
@@ -98,6 +113,9 @@ public class PipelineProcessor {
             new java.util.concurrent.atomic.AtomicBoolean();
     /** 上线补发的身份查询是否处于连续失败中（首次 WARN、之后 DEBUG、恢复 INFO）。 */
     private final java.util.concurrent.atomic.AtomicBoolean shadowTriggerFailing =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    /** 网关掉线级联是否处于连续可恢复失败中（首次 WARN、之后 DEBUG、恢复 INFO）。 */
+    private final java.util.concurrent.atomic.AtomicBoolean cascadeFailing =
             new java.util.concurrent.atomic.AtomicBoolean();
 
     private final MessageBus bus;
@@ -112,6 +130,8 @@ public class PipelineProcessor {
     private final OtaInformHandler otaInforms;
     private final MeterRegistry meters;
     private final Backoff backoff;
+    /** 网关掉线级联（V0.4-D）；为 null 时不级联（只供不关心网关的旧单元测试）。 */
+    private final GatewayPresenceCascade cascade;
     /** 入库端到端延迟 Timer，构造时解析一次并复用，避免每条消息查注册表。 */
     private final Timer ingestLatency;
     /**
@@ -140,10 +160,11 @@ public class PipelineProcessor {
     public PipelineProcessor(MessageBus bus, PipelineProperties props, TelemetryIngestor ingestor,
                              PresenceHandler presenceHandler, PresenceStore presence, CommandStatusUpdater commands,
                              ShadowUplinkHandler shadows, CredentialAckHandler credentials,
-                             OtaProgressHandler otaProgress, OtaInformHandler otaInforms, MeterRegistry meters) {
+                             OtaProgressHandler otaProgress, OtaInformHandler otaInforms, MeterRegistry meters,
+                             GatewayPresenceCascade cascade) {
         this(bus, props, ingestor, presenceHandler, presence, commands, shadows, credentials, otaProgress, otaInforms,
                 meters,
-                Backoff.unlimited(Duration.ofSeconds(1), Duration.ofSeconds(30)), System::currentTimeMillis);
+                Backoff.unlimited(Duration.ofSeconds(1), Duration.ofSeconds(30)), System::currentTimeMillis, cascade);
     }
 
     /** 可指定退避策略的构造器（供另外两个构造器委托）。 */
@@ -151,8 +172,9 @@ public class PipelineProcessor {
                       PresenceHandler presenceHandler, PresenceStore presence, CommandStatusUpdater commands,
                       ShadowUplinkHandler shadows, CredentialAckHandler credentials,
                       OtaProgressHandler otaProgress, OtaInformHandler otaInforms, MeterRegistry meters,
-                      Backoff backoff, LongSupplier clock) {
+                      Backoff backoff, LongSupplier clock, GatewayPresenceCascade cascade) {
         this.clock = clock;
+        this.cascade = cascade;
         this.ingestLatency = Timer.builder("conduit.pipeline.ingest.latency")
                 .description("属性消息从 transport 收到到写入时序库并更新最新值的耗时（仅实时消费，不含重放）")
                 .publishPercentileHistogram()
@@ -196,7 +218,20 @@ public class PipelineProcessor {
                       MeterRegistry meters, Duration initialBackoff, Duration maxBackoff) {
         this(bus, props, new TelemetryIngestor(identities, thingModels, decoders, writer, latest, meters),
                 presenceHandler, presence, commands, shadows, credentials, otaProgress, otaInforms, meters,
-                Backoff.unlimited(initialBackoff, maxBackoff), System::currentTimeMillis);
+                Backoff.unlimited(initialBackoff, maxBackoff), System::currentTimeMillis, null);
+    }
+
+    /** 测试构造器：额外指定网关掉线级联。 */
+    PipelineProcessor(MessageBus bus, PipelineProperties props, DeviceIdentityLookup identities,
+                      ThingModelCache thingModels, DecoderRegistry decoders, PresenceHandler presenceHandler,
+                      TelemetryWriter writer, LatestValueStore latest, PresenceStore presence,
+                      CommandStatusUpdater commands, ShadowUplinkHandler shadows, CredentialAckHandler credentials,
+                      OtaProgressHandler otaProgress, OtaInformHandler otaInforms,
+                      MeterRegistry meters, Duration initialBackoff, Duration maxBackoff,
+                      GatewayPresenceCascade cascade) {
+        this(bus, props, new TelemetryIngestor(identities, thingModels, decoders, writer, latest, meters),
+                presenceHandler, presence, commands, shadows, credentials, otaProgress, otaInforms, meters,
+                Backoff.unlimited(initialBackoff, maxBackoff), System::currentTimeMillis, cascade);
     }
 
     /** 测试构造器：额外指定时钟，用于构造 transport 与 server 时钟漂移的场景。 */
@@ -208,16 +243,18 @@ public class PipelineProcessor {
                       MeterRegistry meters, Duration initialBackoff, Duration maxBackoff, LongSupplier clock) {
         this(bus, props, new TelemetryIngestor(identities, thingModels, decoders, writer, latest, meters),
                 presenceHandler, presence, commands, shadows, credentials, otaProgress, otaInforms, meters,
-                Backoff.unlimited(initialBackoff, maxBackoff), clock);
+                Backoff.unlimited(initialBackoff, maxBackoff), clock, null);
     }
 
     /**
      * 处理一批投递：逐条分流，在线/离线消息处理后统一 ACK，属性消息攒成一批后统一写库，指令消息在最后处理。
+     * 直连断开事件经 Redis 网关 Key 集合筛出网关，网关的断开在属性写库之后做掉线级联（V0.4-D），级联写出成功才 ACK
+     * （见 {@link #processCascades}）；普通设备的断开照旧在批末 ACK、不查数据库。
      * 每条投递的去向：投递次数超过 maxDeliveries 进 MAX_DELIVERY_EXCEEDED；信封损坏进 MALFORMED_ENVELOPE；
      * EVENT 暂不支持、未处理的类型，进 UNSUPPORTED_TYPE；影子报文不合法进 INVALID_SHADOW；凭据确认不合法进 INVALID_CREDENTIAL_ACK、
      * 找不到轮换进 UNKNOWN_ROTATION；OTA 上报不合法进 INVALID_OTA、进度找不到升级进 UNKNOWN_UPGRADE；
      * 回执不合法进 INVALID_REPLY，发送报告字段不合法进 MALFORMED_ENVELOPE，
-     * 找不到对应指令进 UNKNOWN_COMMAND；DecodeException 按其原因进死信；其他运行时异常只让该条进 PROCESSING_ERROR，
+     * 找不到对应指令进 UNKNOWN_COMMAND；经网关的子设备消息绑定不合格进 SUB_DEVICE_NOT_BOUND；DecodeException 按其原因进死信；其他运行时异常只让该条进 PROCESSING_ERROR，
      * 不影响同批其他消息。
      *
      * @throws ProcessingAbortedException 线程在退避重试中被中断；已读取但未处理的投递保持未 ACK，之后重新认领
@@ -230,6 +267,9 @@ public class PipelineProcessor {
         List<Delivery> immediateAcks = new ArrayList<>();
         List<PendingProperty> properties = new ArrayList<>();
         List<PendingCommand> commandMessages = new ArrayList<>();
+        List<PendingCascade> directDisconnects = new ArrayList<>();
+        // 本批经绑定校验确认的网关（子设备 login / 属性），批内登记进网关 Key 集合，使它们之后的断开会级联
+        Set<String> verifiedGateways = new LinkedHashSet<>();
         Set<String> connected = new LinkedHashSet<>();
         Map<String, DeviceIdentity> known = timed("identity", () -> prefetchIdentities(batch));
 
@@ -249,15 +289,20 @@ public class PipelineProcessor {
             try {
                 switch (message.type()) {
                     case PROPERTY -> properties.add(new PendingProperty(delivery,
-                            backoff.run("lookup", () -> prepareProperty(delivery, message, known))));
+                            backoff.run("lookup", () -> prepareProperty(delivery, message, known, verifiedGateways)),
+                            via(message)));
                     case PRESENCE_CONNECTED, PRESENCE_DISCONNECTED -> {
                         log.debug("Presence message {}: deviceKey={} type={}", delivery.id(), message.deviceKey(),
                                 message.type());
-                        backoff.run("presence", () -> {
-                            presenceHandler.handle(message);
-                            return null;
-                        });
-                        immediateAcks.add(delivery);
+                        OptionalLong cascadeAt = backoff.run("presence",
+                                () -> handlePresence(message, known, verifiedGateways));
+                        if (cascadeAt.isPresent()) {
+                            // 直连断开：批末筛出网关，网关的等级联写出子设备下线后再确认（见 processCascades）
+                            directDisconnects.add(new PendingCascade(delivery,
+                                    new Disconnect(message.deviceKey(), cascadeAt.getAsLong())));
+                        } else {
+                            immediateAcks.add(delivery);
+                        }
                         meters.counter("conduit.pipeline.processed", "type", "presence").increment();
                         if (message.type() == MessageType.PRESENCE_CONNECTED) {
                             connected.add(message.deviceKey());
@@ -283,6 +328,8 @@ public class PipelineProcessor {
 
         stageTimers.get("decode").record(System.nanoTime() - decodeStart, TimeUnit.NANOSECONDS);
 
+        registerGateways(verifiedGateways);
+        List<PendingCascade> cascades = splitGatewayDisconnects(directDisconnects, immediateAcks);
         ack(immediateAcks);
         if (!properties.isEmpty()) {
             writeProperties(properties);
@@ -290,6 +337,7 @@ public class PipelineProcessor {
             // 中途抛出时不记录：半截的耗时混进百分位只会误导，宁可少一个样本。
             stageTimers.get("total").record(System.nanoTime() - batchStart, TimeUnit.NANOSECONDS);
         }
+        processCascades(cascades);
         Set<String> servedGets = new java.util.HashSet<>();
         processCommands(commandMessages, known, servedGets);
         // 本批 get 确实下发了的设备不再做上线补发（再补发只会重复）。被节流的 get 不算：上次下发可能发给了已失效的连接而丢失，
@@ -386,15 +434,19 @@ public class PipelineProcessor {
             Delivery delivery = item.delivery();
             RawMessage message = item.message();
             try {
-                if (lookupFailure != null && !identities.containsKey(message.deviceKey())) {
+                if (lookupFailure != null && !GatewayBinding.hasIdentities(message, identities)) {
                     // 身份查询暂时失败：先做解析，格式错误照旧进死信；格式正确的留给重投
                     validateCommand(message);
                     deferred++;
                     continue;
                 }
-                if (lookupEach && !identities.containsKey(message.deviceKey())) {
-                    identities.putAll(ingestor.findIdentities(List.of(message.deviceKey())));
+                if (lookupEach && !GatewayBinding.hasIdentities(message, identities)) {
+                    Set<String> keys = new LinkedHashSet<>();
+                    GatewayBinding.collectKeys(message, keys);
+                    identities.putAll(ingestor.findIdentities(keys));
                 }
+                // 经网关的回执 / 影子逐条校验绑定（不合格抛 SUB_DEVICE_NOT_BOUND），之后按子设备身份与直连同路处理
+                message = GatewayBinding.verify(message, identities);
                 String type;
                 if (message.type() == MessageType.SHADOW) {
                     if (handleShadow(message, identities)) {
@@ -468,19 +520,23 @@ public class PipelineProcessor {
     }
 
     /**
-     * 指令消息设备的可信身份：属性预取里已有的直接用，其余一次批量查询（不退避；可恢复错误抛给调用方，使这些消息留待重投）。
+     * 指令消息设备（经网关的另含网关）的可信身份：属性预取里已有的直接用，其余一次批量查询
+     * （不退避；可恢复错误抛给调用方，使这些消息留待重投）。
      */
     private Map<String, DeviceIdentity> commandIdentities(List<PendingCommand> pending,
                                                           Map<String, DeviceIdentity> known) {
         Map<String, DeviceIdentity> result = new java.util.HashMap<>();
         Set<String> missing = new LinkedHashSet<>();
         for (PendingCommand item : pending) {
-            String deviceKey = item.message().deviceKey();
-            DeviceIdentity identity = known == null ? null : known.get(deviceKey);
-            if (identity != null) {
-                result.put(deviceKey, identity);
-            } else {
-                missing.add(deviceKey);
+            Set<String> keys = new LinkedHashSet<>();
+            GatewayBinding.collectKeys(item.message(), keys);
+            for (String key : keys) {
+                DeviceIdentity identity = known == null ? null : known.get(key);
+                if (identity != null) {
+                    result.put(key, identity);
+                } else {
+                    missing.add(key);
+                }
             }
         }
         if (!missing.isEmpty()) {
@@ -572,7 +628,25 @@ public class PipelineProcessor {
         if (!identity.enabled()) {
             throw new DecodeException(DeadReason.DEVICE_DISABLED, message.deviceKey());
         }
-        return shadows.handle(identity.tenantId(), identity.productKey(), identity.deviceKey(), parsed);
+        return shadows.handle(identity.tenantId(), identity.productKey(), identity.deviceKey(), parsed,
+                getSource(message, identities));
+    }
+
+    /**
+     * 影子报文的来源路由（V0.4-D spec 8，{@code get} 据此回复）：直连为 DIRECT；经网关为该网关，productKey 取已通过绑定校验的
+     * 网关可信身份（不取 transport 写的 gatewayProductKey 属性）。
+     */
+    private static DownlinkRoute getSource(RawMessage message, Map<String, DeviceIdentity> identities) {
+        String gatewayKey = GatewayBinding.gatewayKey(message);
+        if (gatewayKey == null) {
+            return DownlinkRoute.DIRECT;
+        }
+        DeviceIdentity gateway = identities.get(gatewayKey);
+        if (gateway == null) {
+            // verify 已确认网关身份存在；缺失说明数据异常，按意外错误进 PROCESSING_ERROR
+            throw new IllegalStateException("gateway identity missing for " + gatewayKey);
+        }
+        return DownlinkRoute.viaGateway(gateway.productKey(), gatewayKey);
     }
 
     /**
@@ -618,6 +692,7 @@ public class PipelineProcessor {
     /**
      * 先扫一遍本批，把 PROPERTY 消息的 deviceKey 去重后一次批量查出（一次 MGET，未命中的才回源数据库），
      * 把每条消息一次 Redis GET 降为每批一次往返。超限、信封损坏等稍后会被死信的投递不参与。
+     * 经网关的消息（V0.4-D）另加网关 Key，经网关的上下线也在这里查（绑定校验需要子设备与网关的身份）。
      * 指令消息的设备不在这里查：这里原地退避，只发指令消息的设备若缓存未命中、恰逢 PostgreSQL 故障，会拖住遥测入库；
      * 它们在属性写完后由 {@link #processCommands} 另查（不退避）。
      * 可恢复错误原地退避重试；不可恢复的错误（如某设备的数据库查询永久失败）不能拖垮整批，
@@ -632,7 +707,10 @@ public class PipelineProcessor {
             try {
                 RawMessage message = delivery.message();
                 if (message.type() == MessageType.PROPERTY) {
-                    deviceKeys.add(message.deviceKey());
+                    GatewayBinding.collectKeys(message, deviceKeys);
+                } else if (isPresence(message) && GatewayBinding.gatewayKey(message) != null) {
+                    // 经网关的上下线要校验绑定，与属性一起预取（可恢复错误同样原地退避）；直连上下线不查身份
+                    GatewayBinding.collectKeys(message, deviceKeys);
                 }
             } catch (IllegalArgumentException e) {
                 // 信封损坏，主循环会进 MALFORMED_ENVELOPE
@@ -653,9 +731,18 @@ public class PipelineProcessor {
 
     /**
      * 解码并校验一条属性消息：批量取得的身份里没有该设备即 UNKNOWN_DEVICE（与逐条查不到时一致）；
-     * known 为 null（批量查询失败）时退回逐条查询。
+     * known 为 null（批量查询失败）时退回逐条查询。经网关且通过绑定校验的，把网关 Key 记入 verifiedGateways。
      */
-    private Prepared prepareProperty(Delivery delivery, RawMessage message, Map<String, DeviceIdentity> known) {
+    private Prepared prepareProperty(Delivery delivery, RawMessage message, Map<String, DeviceIdentity> known,
+                                     Set<String> verifiedGateways) {
+        String gatewayKey = GatewayBinding.gatewayKey(message);
+        if (gatewayKey != null) {
+            // 经网关：先校验绑定（不合格 SUB_DEVICE_NOT_BOUND），productKey 换成子设备身份的值，再按直连规则解码
+            Map<String, DeviceIdentity> ids = known != null ? known : lookupOne(message);
+            RawMessage verified = GatewayBinding.verify(message, ids);
+            verifiedGateways.add(gatewayKey);
+            return ingestor.prepare(delivery.id(), verified, IngestSource.LIVE, ids.get(verified.deviceKey()));
+        }
         if (known == null) {
             return ingestor.prepare(delivery.id(), message, IngestSource.LIVE);
         }
@@ -664,6 +751,160 @@ public class PipelineProcessor {
             throw new DecodeException(DeadReason.UNKNOWN_DEVICE, message.deviceKey());
         }
         return ingestor.prepare(delivery.id(), message, IngestSource.LIVE, identity);
+    }
+
+    /** 批量预取失败（known 为 null）时逐条查一条消息需要的身份（设备，经网关的另加网关）。 */
+    private Map<String, DeviceIdentity> lookupOne(RawMessage message) {
+        Set<String> keys = new LinkedHashSet<>();
+        GatewayBinding.collectKeys(message, keys);
+        return ingestor.findIdentities(keys);
+    }
+
+    /**
+     * 处理一条上下线消息。直连（EMQX 事件）交给 {@link PresenceHandler#handle}，不查身份，行为与 V0.4-D 之前相同。
+     * 经网关（V0.4-D spec 6.3 / 7）：先校验绑定（下线只要求同租户，见 {@link GatewayBinding}），上线时子设备停用 / 退役进
+     * DEVICE_DISABLED（停用的设备不应显示在线；下线不拦），再以来源 {@code gateway:{gwDk}}、平台接收时间写在线状态。
+     * 身份取批量预取结果，预取失败时逐条查；查询的可恢复错误由调用方的退避原地重试，该条不 ACK、不进死信。
+     *
+     * 经网关的上线通过绑定校验后把网关 Key 记入 verifiedGateways（下线豁免绑定校验，不算确认）。
+     *
+     * @return 直连断开事件（启用了级联时）返回其事件时间，无论在线状态是否写入（级联不要求生效，见
+     *         {@link GatewayPresenceCascade}）；其余为 empty
+     */
+    private OptionalLong handlePresence(RawMessage message, Map<String, DeviceIdentity> known,
+                                        Set<String> verifiedGateways) {
+        String gatewayKey = GatewayBinding.gatewayKey(message);
+        if (gatewayKey == null) {
+            long eventTime = presenceHandler.handle(message);
+            return cascade != null && message.type() == MessageType.PRESENCE_DISCONNECTED
+                    ? OptionalLong.of(eventTime) : OptionalLong.empty();
+        }
+        Map<String, DeviceIdentity> ids = known != null ? known : lookupOne(message);
+        RawMessage verified = GatewayBinding.verify(message, ids);
+        if (verified.type() == MessageType.PRESENCE_CONNECTED && !ids.get(verified.deviceKey()).enabled()) {
+            throw new DecodeException(DeadReason.DEVICE_DISABLED, verified.deviceKey());
+        }
+        if (verified.type() == MessageType.PRESENCE_CONNECTED) {
+            verifiedGateways.add(gatewayKey);
+        }
+        presenceHandler.handleGateway(verified, gatewayKey);
+        return OptionalLong.empty();
+    }
+
+    /**
+     * 把本批经绑定校验确认的网关登记进网关 Key 集合（{@link GatewayPresenceCascade#registerGateways}，一次 SADD）。
+     * 在 ACK 之前进行：可恢复错误原地退避（与在线状态同一个 Redis），批中断时整批重投、重新登记。
+     * 子设备的「经网关在线」在本批循环里已写入，登记晚几毫秒；这段窗口内同一网关在别的 worker 上断开且这是它第一次出现时，
+     * 那次断开不会级联（只可能发生在网关第一批子设备消息期间）。意外错误记 ERROR，不影响本批。
+     */
+    private void registerGateways(Set<String> verifiedGateways) {
+        if (cascade == null || verifiedGateways.isEmpty()) {
+            return;
+        }
+        try {
+            backoff.run("gateway registry", () -> {
+                cascade.registerGateways(verifiedGateways);
+                return null;
+            });
+        } catch (ProcessingAbortedException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.error("Failed to register {} gateway key(s), their disconnects will not cascade until the next "
+                    + "sub-device message", verifiedGateways.size(), e);
+        }
+    }
+
+    /**
+     * 把直连断开事件按网关 Key 集合（Redis，一次 SMISMEMBER，<b>不查数据库</b>）分开：不是网关的加入 immediateAcks（批末确认），
+     * 是网关的返回、交给 {@link #processCascades}。可恢复错误原地退避（与在线状态同一个 Redis）；意外错误记 ERROR、全部按普通设备确认。
+     */
+    private List<PendingCascade> splitGatewayDisconnects(List<PendingCascade> disconnects, List<Delivery> immediateAcks) {
+        if (disconnects.isEmpty()) {
+            return List.of();
+        }
+        Set<String> gateways;
+        try {
+            Set<String> keys = disconnects.stream().map(d -> d.disconnect().gatewayKey())
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+            gateways = backoff.run("gateway registry", () -> cascade.gateways(keys));
+        } catch (ProcessingAbortedException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.error("Gateway key lookup failed, {} disconnect event(s) acknowledged without cascading",
+                    disconnects.size(), e);
+            gateways = Set.of();
+        }
+        List<PendingCascade> cascades = new ArrayList<>();
+        for (PendingCascade item : disconnects) {
+            if (gateways.contains(item.disconnect().gatewayKey())) {
+                cascades.add(item);
+            } else {
+                immediateAcks.add(item.delivery());
+            }
+        }
+        return cascades;
+    }
+
+    /**
+     * 网关掉线级联（V0.4-D spec 7）：本批网关的断开事件（已由 {@link #splitGatewayDisconnects} 筛出）交给
+     * {@link GatewayPresenceCascade#cascade}，为每台子设备写一条来源为该网关的下线到子设备所在的流。在属性写库并确认之后、
+     * 指令消息之前调用。
+     *
+     * <p>为什么不原地退避：子设备在 PostgreSQL 里查，若批内对数据库退避，PostgreSQL 故障期间任何一个直连设备断开都会让本 worker
+     * 的遥测入库停摆（与指令消息同一原则）。因此查询的可恢复错误让这些断开事件全部保持未确认、不进死信，写出失败的网关的断开事件
+     * 同样不确认；空闲后由认领重投、再次级联——重复的下线是空操作。级联不看断开是否生效：即使期间网关已重连，
+     * 重投的断开照样级联，重新 login 的子设备 since 更晚、拒绝它，没有重新 login 的随之离线。
+     * 超过最大投递次数进 MAX_DELIVERY_EXCEEDED（级联丢失，子设备停在「经网关在线」直到网关重新 login / logout 或数据事件）。
+     * 意外错误记 ERROR 后照常确认（在线状态已写入，重投也不会好转）。
+     */
+    private void processCascades(List<PendingCascade> pending) {
+        if (pending.isEmpty()) {
+            return;
+        }
+        Set<String> failed;
+        try {
+            failed = cascade.cascade(pending.stream().map(PendingCascade::disconnect).toList());
+            if (failed.isEmpty() && cascadeFailing.compareAndSet(true, false)) {
+                log.info("Gateway offline cascade recovered");
+            }
+        } catch (ProcessingAbortedException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            if (!Backoff.isRecoverable(e)) {
+                log.error("Gateway offline cascade failed unexpectedly, {} disconnect event(s) acknowledged without "
+                        + "cascading", pending.size(), e);
+                ack(pending.stream().map(PendingCascade::delivery).toList());
+                return;
+            }
+            if (cascadeFailing.compareAndSet(false, true)) {
+                log.warn("Gateway offline cascade unavailable, {} disconnect event(s) left for redelivery: {}",
+                        pending.size(), e.toString());
+            } else {
+                log.debug("Gateway offline cascade still unavailable for {} disconnect event(s): {}", pending.size(),
+                        e.toString());
+            }
+            return;
+        }
+        List<Delivery> acks = new ArrayList<>();
+        for (PendingCascade item : pending) {
+            if (!failed.contains(item.disconnect().gatewayKey())) {
+                acks.add(item.delivery());
+            }
+        }
+        if (acks.size() < pending.size()) {
+            cascadeFailing.set(true);
+        }
+        ack(acks);
+    }
+
+    private static boolean isPresence(RawMessage message) {
+        return message.type() == MessageType.PRESENCE_CONNECTED || message.type() == MessageType.PRESENCE_DISCONNECTED;
+    }
+
+    /** 属性数据的在线来源：带 gateway 属性为 {@code gateway:{gwDk}}，否则 direct。 */
+    private static String via(RawMessage message) {
+        String gatewayKey = GatewayBinding.gatewayKey(message);
+        return gatewayKey == null ? PresenceStore.VIA_DIRECT : PresenceStore.viaGateway(gatewayKey);
     }
 
     /**
@@ -701,7 +942,7 @@ public class PipelineProcessor {
         List<PendingProperty> updated = timed("latest", () -> updateLatest(candidates));
 
         List<Delivery> acks = new ArrayList<>();
-        Map<String, Long> reportedAt = new LinkedHashMap<>();
+        Map<String, PresenceStore.DataSeen> reportedAt = new LinkedHashMap<>();
         for (PendingProperty item : updated) {
             TelemetryPoint p = item.prepared().point();
             try {
@@ -718,7 +959,9 @@ public class PipelineProcessor {
                 acks.add(item.delivery());
                 long receivedAt = item.delivery().message().receivedAt();
                 recordIngestLatency(receivedAt);
-                reportedAt.merge(p.deviceKey(), receivedAt, Math::max);
+                // 同一设备本批出现多次：取 receivedAt 最大的一条的来源；相同时取批内靠后的（同一设备可能经直连与网关两种来源）
+                reportedAt.merge(p.deviceKey(), new PresenceStore.DataSeen(receivedAt, item.via()),
+                        (earlier, later) -> later.ts() >= earlier.ts() ? later : earlier);
             } catch (ProcessingAbortedException e) {
                 throw e;
             } catch (RuntimeException e) {
@@ -805,7 +1048,7 @@ public class PipelineProcessor {
      * 必须在 ACK 之后执行；这是尽力而为的附带动作，Redis 失败只在每批记一次 WARN，不重试、不影响 ACK。
      * 遥测重放不走这条路径：重放的是旧数据，会把已离线设备误标为在线（spec 4.3）。
      */
-    private void markOnline(Map<String, Long> reportedAt) {
+    private void markOnline(Map<String, PresenceStore.DataSeen> reportedAt) {
         if (reportedAt.isEmpty()) {
             return;
         }

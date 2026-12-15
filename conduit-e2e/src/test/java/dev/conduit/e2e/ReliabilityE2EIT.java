@@ -25,6 +25,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,6 +33,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,8 +51,10 @@ import static org.awaitility.Awaitility.await;
  * 另有场景 0：设备凭据连只供 transport 使用的内部监听器必须被拒（验证 EMQX 回调确实带上 X-Conduit-Listener）。
  * V0.5-A 起环境有 2 个 server（都开规则运行时与副作用探针），另有三个规则运行时场景：场景 14 负载下强杀持有流较多的 server、
  * 场景 15 负载下把流条数 S 从 16 扩到 32、场景 16 从旧单流升级；三者另断言自检计数与入库守恒、探针副作用无重复无遗漏、
- * 最终全部流都有持有者。V0.5-B 另有场景 17：负载下阈值告警（N = 0）的开启与恢复在强杀持有设备所在流的 server、接手者从存档重放之后仍恰好一次。
- * 场景 16 会删除布局与全部上行流、清空规则运行时表，必须排在最后（Order 16）。
+ * 最终全部流都有持有者。V0.5-B 另有场景 17（Order 16）：负载下阈值告警（N = 0）的开启与恢复在强杀持有设备所在流的 server、接手者从存档重放之后仍恰好一次。
+ * V0.4-D 另有场景 18（Order 13）：网关代 20 台子设备批量上报，负载中强杀 transport 与持有子设备流较多的 server，
+ * 按子设备守恒，断开网关后子设备全部离线。
+ * 场景 16 会删除布局与全部上行流、清空规则运行时表，必须排在最后（Order 17）。共 18 个场景。
  * 每个场景断言：InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 conduit-server 在全部上行流上没有待确认消息；
  * 最后等到全部身份都有运行中的实例持有、各实例持有数相差不超过 1。结束时删除所建产品与设备。
  * 每个场景开始前把 server 与 3 个 transport 恢复运行并等分配收敛，所以场景之间互不依赖（K 除外，见场景 9）。
@@ -74,6 +78,12 @@ class ReliabilityE2EIT {
     static final int RUNTIME_MESSAGES_PER_DEVICE = 250;
     /** 扩容场景每台设备的条数：300 × 500ms ≈ 150 秒，覆盖封口 grace（30 秒）与逐流交接；每台 3 行探针副作用。 */
     static final int SCALE_MESSAGES_PER_DEVICE = 300;
+    /** 网关场景的子设备台数（每批 1 个条目 / 台）。 */
+    static final int GATEWAY_CHILDREN = 20;
+    /**
+     * 网关场景的批数：240 × 500ms ≈ 120 秒，覆盖强杀 transport 后身份接手（约 15～20 秒）与强杀、重启 server（约 30～60 秒）。
+     */
+    static final int GATEWAY_BATCHES = 240;
     /** 副作用探针处理器的步长（与 server 的 EffectProbeProcessor.STEP 一致）。 */
     static final int PROBE_STEP = 100;
     /** 等待规则运行时收敛（全部流有持有者）、自检计数追上入库的上限。 */
@@ -372,7 +382,7 @@ class ReliabilityE2EIT {
                 String oldSecret = creds.secret();
                 CredentialE2eDevice d = new CredentialE2eDevice(env.mqttHost(), env.mqttPort(), creds);
                 device = d;
-                java.util.concurrent.atomic.AtomicInteger acknowledged = new java.util.concurrent.atomic.AtomicInteger();
+                AtomicInteger acknowledged = new AtomicInteger();
                 CompletableFuture<Void> sending = new CompletableFuture<>();
                 sender = Thread.ofPlatform().name("e2e-scenario12-sender").daemon().start(() -> {
                     try {
@@ -383,7 +393,7 @@ class ReliabilityE2EIT {
                             long ts = Math.max(System.currentTimeMillis(), lastTs + 1);
                             lastTs = ts;
                             String id = d.deviceKey() + "-" + seq;
-                            Map<String, Object> params = new java.util.LinkedHashMap<>();
+                            Map<String, Object> params = new LinkedHashMap<>();
                             params.put("Ua", 220 + seq / 100.0);
                             d.publishUntilPlatformAcked(topic, id,
                                     dev.conduit.simulator.PayloadFormat.STANDARD.encode(id, ts, params), () -> false);
@@ -482,7 +492,7 @@ class ReliabilityE2EIT {
                 DeviceCredentials creds = api.createDevice(productKey, "e2e 场景13 电表01");
                 OtaE2eDevice d = new OtaE2eDevice(env.mqttHost(), env.mqttPort(), creds, "1.0.0");
                 device = d;
-                java.util.concurrent.atomic.AtomicInteger acknowledged = new java.util.concurrent.atomic.AtomicInteger();
+                AtomicInteger acknowledged = new AtomicInteger();
                 CompletableFuture<Void> sending = new CompletableFuture<>();
                 sender = Thread.ofPlatform().name("e2e-scenario13-sender").daemon().start(() -> {
                     try {
@@ -493,7 +503,7 @@ class ReliabilityE2EIT {
                             long ts = Math.max(System.currentTimeMillis(), lastTs + 1);
                             lastTs = ts;
                             String id = d.deviceKey() + "-" + seq;
-                            Map<String, Object> params = new java.util.LinkedHashMap<>();
+                            Map<String, Object> params = new LinkedHashMap<>();
                             params.put("Ua", 220 + seq / 100.0);
                             d.publishUntilPlatformAcked(topic, id,
                                     dev.conduit.simulator.PayloadFormat.STANDARD.encode(id, ts, params), () -> false);
@@ -558,6 +568,183 @@ class ReliabilityE2EIT {
                 cleanUp(api, productKey);
             }
         }
+    }
+
+    /**
+     * 场景 18：网关批量上报（V0.4-D spec 第 11 节）。新建网关产品（GATEWAY）与 1 台网关、一个直连产品的 20 台子设备并全部绑定；
+     * 网关连设备监听器、login 20 台，等它们经网关在线后，每 {@link #INTERVAL} 发一批（带批次 id，每批 20 个条目、每台一个，
+     * 条目 ts 在批内与跨批都严格递增），没等到 {@code down/sub/ack} 就原样重发。负载中先强杀 transport-a、等身份重新分完，
+     * 再强杀持有子设备流较多的 server（按 BusSlots 算子设备所在的流、对照规则运行时的流持有者）并重启。
+     * 断言：每台子设备在 InfluxDB 中恰为批数个点（按子设备 Key 守恒，重发按子设备 + ts 幂等覆盖不多出点）、死信中没有
+     * 两个产品与网关、全部上行流无待确认；最后正常断开网关，20 台子设备都经级联变为离线。
+     */
+    @Test
+    @Order(13)
+    void gatewayBatchConservedAcrossKills() throws Exception {
+        awaitRuntimeSettled(E2eEnvironment.SERVERS);
+        String suffix = Long.toString(System.currentTimeMillis() % 1_000_000, 36);
+        try (ConduitApiClient api = env.api()) {
+            String childProduct = api.findOrCreateProduct("e2e 场景 18 子设备电表 " + suffix, "standard-json");
+            String gatewayProduct = null;
+            GatewayE2eDevice gateway = null;
+            Thread sender = null;
+            try {
+                gatewayProduct = api.createProduct("e2e 场景 18 配电房网关 " + suffix, "standard-json", "GATEWAY");
+                DeviceCredentials gw = api.createDevice(gatewayProduct, "e2e 场景18 网关01");
+                List<String> childKeys = new ArrayList<>();
+                for (int i = 1; i <= GATEWAY_CHILDREN; i++) {
+                    childKeys.add(api.createDevice(childProduct, "e2e 场景18 电表%02d".formatted(i)).deviceKey());
+                }
+                assertThat(api.bindSubDevices(gw.deviceKey(), childKeys)).as("sub-devices bound")
+                        .isEqualTo(GATEWAY_CHILDREN);
+
+                GatewayE2eDevice g = new GatewayE2eDevice(env.mqttHost(), env.mqttPort(), gw, childKeys);
+                gateway = g;
+                g.connect();
+                // login 经 transport → 总线 → 流水线写入在线状态（来源 gateway:{gwDk}）
+                await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1)).untilAsserted(() ->
+                        assertThat(childKeys.stream().filter(api::isDeviceOnline).count())
+                                .as("children online via the gateway after login").isEqualTo(GATEWAY_CHILDREN));
+                // 在线来源是网关（而不是被别的路径置为在线）
+                assertThat(api.getDevice(childKeys.get(0)).path("onlineVia").asText(null))
+                        .as("presence source of sub-device %s", childKeys.get(0))
+                        .isEqualTo("gateway:" + gw.deviceKey());
+
+                AtomicInteger acknowledged = new AtomicInteger();
+                CompletableFuture<Void> sending = new CompletableFuture<>();
+                sender = Thread.ofPlatform().name("e2e-scenario18-gateway").daemon().start(() -> {
+                    try {
+                        long lastTs = 0;
+                        long next = System.currentTimeMillis();
+                        for (int seq = 1; seq <= GATEWAY_BATCHES; seq++) {
+                            List<Map<String, Object>> entries = new ArrayList<>();
+                            // 本批第一个条目的 ts：不早于当前时间，且大于上一批最后一个条目；本批第 c 个条目取 lastTs + c，
+                            // 发完后 lastTs 停在本批最后一个条目上。这样每台子设备每批一个不同的 ts，重发同一批时 ts 不变
+                            lastTs = Math.max(System.currentTimeMillis(), lastTs + 1);
+                            for (int c = 0; c < childKeys.size(); c++) {
+                                long ts = lastTs + c;
+                                Map<String, Object> entry = new LinkedHashMap<>();
+                                entry.put("deviceKey", childKeys.get(c));
+                                entry.put("ts", ts);
+                                entry.put("params", Map.of("Ua", 220 + seq / 100.0));
+                                entries.add(entry);
+                            }
+                            lastTs += childKeys.size() - 1;
+                            g.publishBatchUntilAcked(g.deviceKey() + "-b" + seq, entries, () -> false);
+                            acknowledged.incrementAndGet();
+                            next += INTERVAL.toMillis();
+                            long wait = next - System.currentTimeMillis();
+                            if (wait > 0) {
+                                Thread.sleep(wait);
+                            }
+                        }
+                        sending.complete(null);
+                    } catch (Throwable t) {
+                        sending.completeExceptionally(t);
+                    }
+                });
+                await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofMillis(200))
+                        .until(() -> acknowledged.get() >= 20);
+
+                int beforeTransportKill = acknowledged.get();
+                assertThat(beforeTransportKill).as("batches acknowledged before the transport kill")
+                        .isPositive().isLessThan(GATEWAY_BATCHES);
+                log.info("Scenario 18: killing transport 0 after {} acknowledged batches", beforeTransportKill);
+                env.killTransport(0);
+                env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
+                // 强杀 transport、身份重新分完之后仍有批次得到回执：负载跨过了这次故障
+                await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofMillis(200))
+                        .untilAsserted(() -> assertThat(acknowledged.get())
+                                .as("batches acknowledged after the transport kill (before: %d)", beforeTransportKill)
+                                .isGreaterThan(beforeTransportKill));
+                log.info("Scenario 18: {} batches acknowledged after the transport kill", acknowledged.get());
+
+                int victim = serverHoldingMostStreamsOf(childKeys);
+                int beforeServerKill = acknowledged.get();
+                assertThat(beforeServerKill).as("batches acknowledged before the server kill")
+                        .isPositive().isLessThan(GATEWAY_BATCHES);
+                log.info("Scenario 18: killing server-{} after {} acknowledged batches", victim, beforeServerKill);
+                env.killServer(victim);
+                // server 停着期间仍有批次得到回执（回执由 transport 写总线后发出，不经 server）：负载跨过了这次故障
+                await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(200))
+                        .untilAsserted(() -> assertThat(acknowledged.get())
+                                .as("batches acknowledged after the server kill (before: %d)", beforeServerKill)
+                                .isGreaterThan(beforeServerKill));
+                log.info("Scenario 18: {} batches acknowledged while server-{} was down", acknowledged.get(), victim);
+                Thread.sleep(3_000);
+                env.startServer();
+                assertThat(sending.isDone()).as("the gateway must still be sending when both faults have been handled "
+                        + "(%d of %d batches acknowledged)", acknowledged.get(), GATEWAY_BATCHES).isFalse();
+
+                // 等待时间随批数增长：按节奏发完所需的 2 倍再加 2 分钟（覆盖重发与接手）
+                sending.get(INTERVAL.toMillis() * GATEWAY_BATCHES * 2 + Duration.ofMinutes(2).toMillis(),
+                        TimeUnit.MILLISECONDS);
+                log.info("Scenario 18: all {} batches acknowledged; gateway retransmissions = {}, logins = {}",
+                        GATEWAY_BATCHES, g.retransmissions(), g.logins());
+
+                Map<String, Long> expected = new TreeMap<>();
+                childKeys.forEach(k -> expected.put(k, (long) GATEWAY_BATCHES));
+                await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(3))
+                        .untilAsserted(() -> assertThat(env.influxCountByDevice(childProduct))
+                                .as("points per sub-device in InfluxDB").isEqualTo(expected));
+                String dead = env.deadLetters();
+                assertThat(dead).as("dead letters of scenario 18").doesNotContain(childProduct)
+                        .doesNotContain(gatewayProduct).doesNotContain(gw.deviceKey());
+                childKeys.forEach(k -> assertThat(dead).as("dead letters of sub-device %s", k).doesNotContain(k));
+                await().atMost(E2eEnvironment.CLAIM_MIN_IDLE.plusSeconds(60)).pollInterval(Duration.ofSeconds(3))
+                        .untilAsserted(() -> assertThat(env.pendingCount())
+                                .as("pending entries in group conduit-server").isZero());
+                assertThat(env.influxCountByDevice(childProduct)).as("no extra points after the backlog drained")
+                        .isEqualTo(expected);
+
+                env.startTransport(0);
+                env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
+                // 正常断开网关：server 处理网关的 EMQX 断开事件时为全部子设备写下线（来源 gateway:{gwDk}）
+                g.close();
+                await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1)).untilAsserted(() ->
+                        assertThat(childKeys.stream().filter(api::isDeviceOnline).toList())
+                                .as("children still online after the gateway disconnected").isEmpty());
+                log.info("Scenario 18: every sub-device went offline after the gateway disconnected");
+            } finally {
+                if (sender != null) {
+                    sender.interrupt();
+                }
+                if (gateway != null) {
+                    gateway.close();
+                }
+                cleanUp(api, childProduct);
+                if (gatewayProduct != null) {
+                    cleanUp(api, gatewayProduct);
+                }
+            }
+        }
+    }
+
+    /**
+     * 持有给定子设备所在流最多的 server 序号：按 BusSlots 算出每台子设备在当前布局下的流号（去重），
+     * 对照规则运行时状态中当前 epoch 各流的持有者计数，取最多者（相同时取先出现的）。
+     */
+    private int serverHoldingMostStreamsOf(List<String> deviceKeys) {
+        JsonNode status = env.platformApi().status();
+        long epoch = status.path("layout").path("epoch").asLong();
+        int streams = status.path("layout").path("streams").asInt();
+        Set<Integer> childStreams = new TreeSet<>();
+        deviceKeys.forEach(k -> childStreams.add(dev.conduit.common.bus.BusSlots.streamOf(
+                dev.conduit.common.bus.BusSlots.slotOf(k), streams)));
+        Map<String, Integer> perOwner = new LinkedHashMap<>();
+        for (JsonNode s : status.path("streams")) {
+            if (s.path("epoch").asLong() == epoch && childStreams.contains(s.path("index").asInt())
+                    && s.hasNonNull("owner")) {
+                perOwner.merge(s.path("owner").asText(), 1, Integer::sum);
+            }
+        }
+        String busiest = perOwner.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey)
+                .orElseThrow(() -> new AssertionError("no live owner of the sub-device streams " + childStreams
+                        + ": " + heldStreams(status)));
+        int index = E2eEnvironment.serverIndexOf(busiest);
+        assertThat(index).as("server of runtime instance %s", busiest).isNotNegative();
+        log.info("Scenario 18: sub-device streams {} (S = {}) per owner {}", childStreams, streams, perOwner);
+        return index;
     }
 
     /** 用给定密钥建一个连设备端口的探测客户端（clientId = 用户名 = deviceKey，鉴权要求两者一致；连上会顶掉同 clientId 的旧会话）。 */
@@ -727,7 +914,7 @@ class ReliabilityE2EIT {
      * 接手后在负载下重启被杀的 server，流再次在两者之间分配。
      */
     @Test
-    @Order(13)
+    @Order(14)
     void killRuleStreamHolderKeepsCounts() throws Exception {
         awaitRuntimeSettled(E2eEnvironment.SERVERS);
         runScenario(14, RUNTIME_MESSAGES_PER_DEVICE, true, () -> {
@@ -765,7 +952,7 @@ class ReliabilityE2EIT {
      * S 只增不减，本场景之后的场景按 32 条流判断（升级场景会重置布局）。
      */
     @Test
-    @Order(14)
+    @Order(15)
     void scaleStreams16To32UnderLoad() throws Exception {
         awaitRuntimeSettled(E2eEnvironment.SERVERS);
         JsonNode before = env.platformApi().status().path("layout");
@@ -826,7 +1013,7 @@ class ReliabilityE2EIT {
      * 每轮的 OPENED / RECOVERED 键；再等两个存档周期后复查。
      */
     @Test
-    @Order(15)
+    @Order(16)
     void alarmExactlyOnceAcrossServerKill() throws Exception {
         awaitRuntimeSettled(E2eEnvironment.SERVERS);
         runScenario(17, ALARM_LOAD_MESSAGES_PER_DEVICE, true, this::alarmAcrossServerKills, (keys, total) -> {
@@ -1087,7 +1274,7 @@ class ReliabilityE2EIT {
      */
     @Test
     // 必须是最后一个场景：会删除布局键与全部上行流、清空规则运行时表（resetBusToLegacy）
-    @Order(16)
+    @Order(17)
     void upgradeFromLegacyStream() throws Exception {
         env.killServers();
         env.killTransports();

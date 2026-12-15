@@ -34,6 +34,8 @@ class TenantDiscoveryTest {
     volatile boolean exitFails;
     volatile boolean secondLoginFails;
     volatile String resetFailsFor = "";
+    /** 华东租户再多一个网关产品 pk-gw：网关 gw-1 名下有 d-3（电表）、d-2（停用）与 x-9（不支持的解码器）。 */
+    volatile boolean withGateway;
     final java.util.concurrent.atomic.AtomicInteger logins = new java.util.concurrent.atomic.AtomicInteger();
 
     @BeforeEach
@@ -83,6 +85,24 @@ class TenantDiscoveryTest {
             } else {
                 body = "{\"accessToken\":\"tok-platform\"}";
             }
+        } else if (call.equals("GET /api/v1/products") && "Bearer imp-east".equals(auth) && withGateway) {
+            body = """
+                    {"items":[{"productKey":"pk-gw","name":"配电房网关","codec":"standard-json","nodeType":"GATEWAY",
+                               "propertyCount":0},
+                              {"productKey":"pk-meter","name":"10kV 进线电表","codec":"flat-json","nodeType":"DIRECT",
+                               "propertyCount":3},
+                              {"productKey":"pk-binary","name":"二进制采集器","codec":"modbus-hex","propertyCount":2}],
+                     "total":3,"page":1,"size":100}""";
+        } else if (call.equals("GET /api/v1/devices") && query.contains("productKey=pk-gw")) {
+            body = """
+                    {"items":[{"deviceKey":"gw-1","name":"1号配电房网关","status":"ENABLED"}],
+                     "total":1,"page":1,"size":100}""";
+        } else if (call.equals("GET /api/v1/devices/gw-1/sub-devices")) {
+            body = """
+                    {"items":[{"deviceKey":"d-3","name":"1号进线 电表03","productKey":"pk-meter","status":"ENABLED"},
+                              {"deviceKey":"d-2","name":"1号进线 电表02","productKey":"pk-meter","status":"DISABLED"},
+                              {"deviceKey":"x-9","name":"采集器","productKey":"pk-binary","status":"ENABLED"}],
+                     "total":3,"page":1,"size":100}""";
         } else if (call.equals("GET /api/v1/products") && "Bearer imp-east".equals(auth)) {
             body = """
                     {"items":[{"productKey":"pk-meter","name":"10kV 进线电表","codec":"flat-json","propertyCount":3},
@@ -295,5 +315,71 @@ class TenantDiscoveryTest {
                 "CONDUIT_API_URL", baseUrl.toString(), "SIM_PLATFORM_PASSWORD", "wrong-pass-1"));
 
         assertThat(SimulationPlanner.tenantDevices(config, () -> new ConduitApiClient(baseUrl), Set.of())).isEmpty();
+    }
+
+    /** 网关名下的子设备由网关代报：不再作为直连设备模拟，也不重置其密钥；网关自身重置密钥后按网关模拟。 */
+    @Test
+    void gatewayChildrenAreSimulatedByTheGatewayNotDirectly() {
+        withGateway = true;
+
+        TenantDiscovery.Discovery discovery = TenantDiscovery.discoverAll(platformClient(), TenantFilter.parse("east"),
+                100, Set.of("pk-demo"), Set.of(), true);
+
+        assertThat(discovery.products()).singleElement().satisfies(p -> {
+            assertThat(p.productKey()).isEqualTo("pk-meter");
+            assertThat(p.devices()).extracting(DeviceCredentials::deviceKey).containsExactly("d-1", "d-4");
+        });
+        assertThat(discovery.gateways()).singleElement().satisfies(g -> {
+            assertThat(g.tenantCode()).isEqualTo("east");
+            assertThat(g.credentials()).isEqualTo(new DeviceCredentials("pk-gw", "gw-1", "s-gw-1"));
+            assertThat(g.children()).singleElement().satisfies(c -> {
+                assertThat(c.deviceKey()).isEqualTo("d-3");
+                assertThat(c.productKey()).isEqualTo("pk-meter");
+                assertThat(c.productName()).isEqualTo("10kV 进线电表");
+                assertThat(c.format()).isEqualTo(PayloadFormat.FLAT);
+                assertThat(c.properties()).hasSize(3);
+            });
+        });
+        assertThat(calls).contains("POST /api/v1/devices/gw-1/reset-secret")
+                .doesNotContain("POST /api/v1/devices/d-3/reset-secret", "POST /api/v1/devices/x-9/reset-secret");
+        assertThat(queries).contains("GET /api/v1/devices/gw-1/sub-devices?page=1&size=100");
+    }
+
+    /** SIM_GATEWAYS_ENABLED=false：不模拟网关、不查子设备，子设备照常直连。 */
+    @Test
+    void withGatewaysDisabledChildrenRunDirect() {
+        withGateway = true;
+
+        TenantDiscovery.Discovery discovery = TenantDiscovery.discoverAll(platformClient(), TenantFilter.parse("east"),
+                100, Set.of("pk-demo"), Set.of(), false);
+
+        assertThat(discovery.gateways()).isEmpty();
+        assertThat(discovery.products()).singleElement().satisfies(p ->
+                assertThat(p.devices()).extracting(DeviceCredentials::deviceKey).containsExactly("d-1", "d-3", "d-4"));
+        assertThat(calls).doesNotContain("GET /api/v1/devices/gw-1/sub-devices", "POST /api/v1/devices/gw-1/reset-secret");
+    }
+
+    /** 规划结果：网关带上子设备的读数来源，子设备不在直连设备里。 */
+    @Test
+    void thePlannerHandsGatewayChildrenToTheGateway() {
+        withGateway = true;
+        SimulatorConfig config = SimulatorConfig.fromEnv(Map.of("CONDUIT_ADMIN_PASSWORD", "pw",
+                "CONDUIT_API_URL", baseUrl.toString(),
+                "SIM_PLATFORM_PASSWORD", "platform-pass-1",
+                "SIM_TENANTS", "east"));
+
+        SimulationPlanner.SimulationPlan plan = SimulationPlanner.tenantPlan(config,
+                () -> new ConduitApiClient(baseUrl), Set.of("pk-demo"));
+
+        assertThat(plan.devices()).extracting(d -> d.credentials().deviceKey()).containsExactly("d-1", "d-4");
+        assertThat(plan.gateways()).singleElement().satisfies(g -> {
+            assertThat(g.credentials().deviceKey()).isEqualTo("gw-1");
+            assertThat(g.intermittent()).isFalse();
+            assertThat(g.children()).singleElement().satisfies(c -> {
+                assertThat(c.deviceKey()).isEqualTo("d-3");
+                assertThat(c.format()).isEqualTo(PayloadFormat.FLAT);
+                assertThat(c.readings().next(System.currentTimeMillis(), 60)).containsKey("Ua");
+            });
+        });
     }
 }

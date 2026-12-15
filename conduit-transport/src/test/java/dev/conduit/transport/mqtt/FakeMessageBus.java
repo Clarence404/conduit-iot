@@ -13,7 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 测试用的总线替身：只实现批量 publish，记录每次调用收到的整批消息，返回值由测试给的应答器决定。
+ * 测试用的总线替身：只实现批量 publish 与 recordRawDead，记录每次调用收到的整批消息与死信，返回值由测试给的应答器决定。
  * 被批提交线程并发调用，所以记录用线程安全容器，应答器用 volatile 引用，测试可在运行中切换。
  */
 final class FakeMessageBus implements MessageBus {
@@ -27,6 +27,24 @@ final class FakeMessageBus implements MessageBus {
     private final List<List<RawMessage>> calls = new CopyOnWriteArrayList<>();
     private final AtomicInteger counter = new AtomicInteger();
     private volatile Responder responder = (call, batch) -> okResults(batch);
+    /** recordRawDead 的每次调用（含失败的）。 */
+    private final List<DeadCall> deadCalls = new CopyOnWriteArrayList<>();
+    /** recordRawDead 还要失败的次数；负数表示一直失败。 */
+    private final AtomicInteger deadFailures = new AtomicInteger();
+
+    /** 一次 recordRawDead 调用。 */
+    record DeadCall(RawMessage raw, String reason, Map<String, String> details) {
+    }
+
+    /** 让之后的 recordRawDead 先失败 times 次（负数表示一直失败）。 */
+    void failDeadRecords(int times) {
+        deadFailures.set(times);
+    }
+
+    /** 迄今的 recordRawDead 调用。 */
+    List<DeadCall> deadCalls() {
+        return List.copyOf(deadCalls);
+    }
 
     /** 切换应答器，之后的调用按它返回。 */
     void respondWith(Responder responder) {
@@ -93,6 +111,15 @@ final class FakeMessageBus implements MessageBus {
     @Override
     public void recordDead(Delivery delivery, String reason, Map<String, String> details) {
         throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void recordRawDead(RawMessage raw, String reason, Map<String, String> details) {
+        deadCalls.add(new DeadCall(raw, reason, Map.copyOf(details)));
+        int left = deadFailures.get();
+        if (left < 0 || (left > 0 && deadFailures.compareAndSet(left, left - 1))) {
+            throw new IllegalStateException("redis down");
+        }
     }
 
     @Override

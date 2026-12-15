@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
  * 设备列表页：筛选栏（主行：关键字、产品、在线状态、启用状态；「更多筛选」：最后上报、创建时间；回车即查询）+ 服务端分页（useTable，默认每页 10 条）；在线状态用圆点，启用状态用标签，
+ * 「接入方式」列（V0.4-D）：直连 / 经网关 <网关名，链接到网关详情> / 网关（所属产品是网关产品），筛选栏有同名下拉（access）。
  * 最后上报显示相对时间，「固件版本」列显示设备最近上报的固件版本（V0.4-C，未上报为「—」）。支持新建设备、批量导入（V0.4-B，DeviceImportDialog）、启用/禁用、删除（只读身份看不到这些操作），行内可跳到设备详情与所属产品。
  * 「重置密钥」已移到设备详情的「凭据」标签。已退役设备显示灰色「已退役」标签、不显示启用/禁用（退役不可逆），仍可删除；状态筛选含「已退役」。
  * 创建设备的响应里有密钥明文，通过 SecretDialog 只展示一次。首次加载显示骨架屏，没有设备时引导新建，加载失败时改为「加载失败，点击重试」。
@@ -20,6 +21,7 @@ import { useAuthStore } from '@/stores/auth'
 import { canManageBatch } from '@/utils/permissions'
 import { problemMessage } from '@/api/errors'
 import type { DeviceStatus, DeviceView, ProductView, SiteView } from '@/api/types'
+import { accessKind, HIDDEN_GATEWAY_TEXT } from '@/utils/gateway'
 import { PAGE_SIZES } from '@/utils/pagination'
 import {
   dayRangeToMillis,
@@ -60,6 +62,11 @@ const sites = ref<SiteView[]>([])
 
 const products = ref<ProductView[]>([])
 const productNames = computed(() => new Map(products.value.map((p) => [p.productKey, p.name])))
+const gatewayProductKeys = computed(() => new Set(products.value.filter((p) => p.nodeType === 'GATEWAY').map((p) => p.productKey)))
+/** 设备的接入方式：直连 / 经网关 / 网关 */
+function accessOf(row: DeviceView) {
+  return accessKind(row, gatewayProductKeys.value.has(row.productKey))
+}
 // 筛选栏里正在编辑的输入；点「查询」才复制到 applied。进入页面时从路由 query 还原（非法值忽略）
 const filters = reactive(parseDeviceQuery(route.query))
 // 最近一次查询所用的筛选条件：翻页、刷新、空态与新建默认产品都读它
@@ -303,6 +310,13 @@ onMounted(() => {
             <el-option label="离线" value="false" />
           </el-select>
         </el-form-item>
+        <el-form-item label="接入方式">
+          <el-select v-model="filters.access" class="short-select" data-test="filter-access">
+            <el-option label="全部" value="" />
+            <el-option label="直连" value="DIRECT" />
+            <el-option label="经网关" value="GATEWAY" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="状态">
           <el-select v-model="filters.status" class="short-select" data-test="filter-status">
             <el-option label="全部" value="" />
@@ -349,6 +363,21 @@ onMounted(() => {
           </el-table-column>
           <el-table-column label="在线" width="90">
             <template #default="{ row }"><OnlineDot :online="row.online" /></template>
+          </el-table-column>
+          <el-table-column label="接入方式" width="150">
+            <template #default="{ row }">
+              <span data-test="access-cell">
+                <template v-if="accessOf(row) === 'sub'">
+                  <template v-if="row.gatewayKey">
+                    经网关
+                    <router-link :to="{ name: 'device-detail', params: { deviceKey: row.gatewayKey } }">{{ row.gatewayName ?? row.gatewayKey }}</router-link>
+                  </template>
+                  <template v-else>{{ HIDDEN_GATEWAY_TEXT }}</template>
+                </template>
+                <template v-else-if="accessOf(row) === 'gateway'">网关</template>
+                <template v-else>直连</template>
+              </span>
+            </template>
           </el-table-column>
           <el-table-column label="状态" width="90">
             <template #default="{ row }">

@@ -149,6 +149,19 @@ class DailyProcessorTest {
     }
 
     @Test
+    void subDevicePropertyViaGatewayAccumulatesLikeDirect() {
+        // V0.4-D：经网关的子设备属性与直连同样累计
+        setUp(Method.SUM, Direction.ABOVE, 10);
+        for (String local : new String[]{"2026-12-01T10:00", "2026-12-01T10:01"}) {
+            seq++;
+            engine.apply(slot, new DeviceEvent(seq + "-0", TENANT, "pk", "dk", MessageType.PROPERTY, at(local),
+                    at(local), Map.of("eday", 6.0), false, "gateway:gw1"));
+        }
+        assertThat(state().value()).isEqualTo(12);
+        assertThat(effects.effectKeys()).hasSize(1);
+    }
+
+    @Test
     void deviceTotalTakesLatestTsValue() {
         setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
         send(at("2026-12-01T10:00"), 30);

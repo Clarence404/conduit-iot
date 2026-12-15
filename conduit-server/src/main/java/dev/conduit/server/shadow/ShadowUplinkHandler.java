@@ -3,6 +3,7 @@ package dev.conduit.server.shadow;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.device.gateway.DownlinkRoute;
 import dev.conduit.server.pipeline.DeadReason;
 import dev.conduit.server.pipeline.DecodeException;
 import dev.conduit.server.tenant.TenantContext;
@@ -76,6 +77,17 @@ public class ShadowUplinkHandler {
      * @throws RuntimeException 数据库或写下行流失败（可恢复，流水线不 ACK、等重投）
      */
     public boolean handle(long tenantId, String productKey, String deviceKey, ShadowMessage msg) {
+        return handle(tenantId, productKey, deviceKey, msg, DownlinkRoute.DIRECT);
+    }
+
+    /**
+     * 同 {@link #handle(long, String, String, ShadowMessage)}，另指定报文的来源（V0.4-D spec 8）：{@code get} 按来源回复——
+     * 经网关 {@code up/sub/shadow} 来的经该网关的 {@code down/sub/shadow} 下发，直连的走直连 topic，不看在线状态。
+     *
+     * @param source 报文来源的路由：直连为 {@link DownlinkRoute#DIRECT}；经网关为该网关（productKey 取网关的可信身份）
+     */
+    public boolean handle(long tenantId, String productKey, String deviceKey, ShadowMessage msg,
+                          DownlinkRoute source) {
         return TenantContext.callAs(tenantId, () -> {
             Device device = devices.selectOne(new LambdaQueryWrapper<Device>().eq(Device::getDeviceKey, deviceKey));
             if (device == null) {
@@ -85,7 +97,8 @@ public class ShadowUplinkHandler {
             Instant now = clock.instant();
             if (msg.method() == ShadowMessage.Method.GET) {
                 DeviceShadow doc = shadow != null ? shadow : emptyShadow();
-                boolean sent = publisher.publish(doc, productKey, deviceKey, model(productKey), now, true);
+                boolean sent = publisher.publish(doc, productKey, deviceKey, model(productKey), now,
+                        ShadowPublisher.Mode.FORCE, source);
                 log.debug("Shadow get: deviceKey={} version={} sent={}", deviceKey, doc.getVersion(), sent);
                 return sent;
             }

@@ -429,6 +429,33 @@ public class RedisStreamMessageBus implements MessageBus {
         xadd(props.deadKey(), fields, props.deadMaxLen());
     }
 
+    /** 原始消息直接写死信（不经上行流）；字段见 {@link #rawDeadFields}。 */
+    @Override
+    public void recordRawDead(RawMessage raw, String reason, Map<String, String> details) {
+        xadd(props.deadKey(), rawDeadFields(raw, reason, details, System.currentTimeMillis()), props.deadMaxLen());
+    }
+
+    /**
+     * 组装原始消息的死信字段：payload 截断到 {@link MessageBus#RAW_DEAD_PAYLOAD_LIMIT} 字节后按常规编码，
+     * 再叠加 details，最后写入标准字段（reason、failedAt、payloadBytes、payloadTruncated），details 不能覆盖它们。
+     * 截断按字节进行，可能切在多字节字符中间；死信只供排障，不再解码重放。
+     */
+    static Map<String, String> rawDeadFields(RawMessage raw, String reason, Map<String, String> details, long now) {
+        byte[] payload = raw.payload();
+        boolean truncated = payload.length > RAW_DEAD_PAYLOAD_LIMIT;
+        RawMessage stored = truncated
+                ? new RawMessage(raw.productKey(), raw.deviceKey(), raw.type(),
+                        java.util.Arrays.copyOf(payload, RAW_DEAD_PAYLOAD_LIMIT), raw.receivedAt(), raw.attributes())
+                : raw;
+        Map<String, String> fields = new LinkedHashMap<>(RawMessageCodec.toFields(stored));
+        fields.putAll(details);
+        fields.put("reason", reason);
+        fields.put("failedAt", Long.toString(now));
+        fields.put("payloadBytes", Integer.toString(payload.length));
+        fields.put("payloadTruncated", Boolean.toString(truncated));
+        return fields;
+    }
+
     /** XRANGE 指定流 [startId, endId]，最多 count 条（count 必须大于 0，否则抛 IllegalArgumentException）；不经过消费组，deliveryCount 固定为 0。 */
     @Override
     public List<Delivery> range(String streamKey, String startId, String endId, int count) {

@@ -12,7 +12,7 @@ public final class DeviceImportDtos {
      * 行错误。
      *
      * @param row     文件行号（表头为第 1 行）
-     * @param column  出错的列名（name / siteCode / assetCode / deviceKey）
+     * @param column  出错的列名（name / siteCode / assetCode / deviceKey / gatewayKey）
      * @param message 中文说明
      */
     public record RowError(int row, String column, String message) {
@@ -21,7 +21,8 @@ public final class DeviceImportDtos {
     /**
      * 预览的一行解析结果。deviceKey 为空表示将由平台生成。
      */
-    public record PreviewRow(int row, String name, String siteCode, String assetCode, String deviceKey) {
+    public record PreviewRow(int row, String name, String siteCode, String assetCode, String deviceKey,
+                             String gatewayKey) {
     }
 
     /**

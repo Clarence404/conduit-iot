@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 790" role="img" aria-labelledby="title desc">
   <title id="title">Conduit 当前系统架构</title>
-  <desc id="desc">设备通过 MQTT 接入 EMQX。EMQX 同步调用 server 的鉴权回调。transport 多个实例同时工作，经 Redis 租约分摊身份池中的 16 个 MQTT 身份，以共享订阅分摊 EMQX 的投递，各实例把本实例全部连接的消息合批写入 Redis Streams：上行按设备分区，设备经固定的 1024 个槽映射到 S 条上行流（起步 16，带版本号 epoch，可在线翻倍），同一批按流分组、在一个 pipeline 中提交；server 以多个消费者组成的消费组异步拉取全部上行流，经解码和物模型校验后写入存储。规则运行时（V0.5-A）是 server 进程内的旁路：各 server 以 PostgreSQL 中的流租约分摊上行流，每条流只由一个实例不经消费组顺序读取，按槽保存设备状态并定期带租约栅栏存档到 PostgreSQL，换主后从存档恢复并重放，S 翻倍时旧流读完后逐槽交接给新流；它不写入时序库、不影响入库。规则与告警（V0.5-B）：阈值持续、离线超时、按日累计三类规则是规则运行时里的处理器，开启与恢复告警在副作用事务中先写效果键行、再写告警、时间线与通知发件箱，换主重放得到相同的键即跳过，保证每次触发恰好一条告警；server 内的告警发送器以 skip locked 认领发件箱、同一规则同一设备 10 分钟合并后经 SMTP 发邮件，清理任务把不再适用的活跃告警记为已恢复。Vue 前端调用同一 server 进程的 REST 接口。server 访问 PostgreSQL、InfluxDB 3 和 Redis，并通过可替换通知接口向 Mailpit 或正式 SMTP 服务发送邀请与告警邮件。PostgreSQL 保存租户组织、指令记录、设备影子（期望值）、邀请与会话，规则运行时的流租约与槽状态存档，以及告警规则、告警与时间线、效果键和通知发件箱。Redis 另存总线布局。设备指令下行：REST 接口校验后写指令记录，提交后写 Redis 下行流；transport 以消费组读取，经本实例已连接的身份以 QoS 1 发布给设备；transport 的发送报告与设备回执都沿上行链路回到流水线，由流水线更新指令状态。批量任务：server 内的批量任务执行器按租约认领存于 PostgreSQL 的任务，按速率逐台调用单设备的指令或影子逻辑，再轮询指令状态或影子确认版本得出每台设备的结果，不另走消息链路。设备影子下行：期望值提交后、设备上线、设备请求或重发清扫时把完整期望值文档写入同一下行流，transport 发布到设备的 down/shadow 后直接确认、不写发送报告；设备的确认或拒绝沿上行链路回到流水线，更新影子的确认版本。在线轮换密钥（V0.4-B）：发起时设备行写入待生效密钥（只存哈希）与轮换记录，提交后先清身份缓存，再把用当前密钥哈希派生的密钥加密的新密钥写入同一下行流，transport 发布到设备的 down/credential 后直接确认；设备经 up/credential 确认，沿上行链路回到流水线更新轮换状态；设备用新密钥重连时由同步鉴权回调锁库复核后提升为当前密钥。批量轮换密钥是批量任务执行器的第三种类型。PostgreSQL 另存密钥轮换记录与退役设备 Key 保留表。OTA 固件升级（V0.4-C）：固件包存 PostgreSQL；发起升级时插入升级记录与一次性下载令牌哈希，提交后把升级通知写入同一下行流，transport 发布到设备的 down/ota 后直接确认；设备经 web 入口以 HTTP 带令牌下载固件（支持 Range 续传），进度与版本经 up/ota 沿上行链路回到流水线，版本等于目标版本即成功。批量升级固件是批量任务执行器的第四种类型。图中存储连线为进程级访问关系。</desc>
+  <desc id="desc">设备通过 MQTT 接入 EMQX。EMQX 同步调用 server 的鉴权回调。transport 多个实例同时工作，经 Redis 租约分摊身份池中的 16 个 MQTT 身份，以共享订阅分摊 EMQX 的投递，各实例把本实例全部连接的消息合批写入 Redis Streams：上行按设备分区，设备经固定的 1024 个槽映射到 S 条上行流（起步 16，带版本号 epoch，可在线翻倍），同一批按流分组、在一个 pipeline 中提交；server 以多个消费者组成的消费组异步拉取全部上行流，经解码和物模型校验后写入存储。规则运行时（V0.5-A）是 server 进程内的旁路：各 server 以 PostgreSQL 中的流租约分摊上行流，每条流只由一个实例不经消费组顺序读取，按槽保存设备状态并定期带租约栅栏存档到 PostgreSQL，换主后从存档恢复并重放，S 翻倍时旧流读完后逐槽交接给新流；它不写入时序库、不影响入库。规则与告警（V0.5-B）：阈值持续、离线超时、按日累计三类规则是规则运行时里的处理器，开启与恢复告警在副作用事务中先写效果键行、再写告警、时间线与通知发件箱，换主重放得到相同的键即跳过，保证每次触发恰好一条告警；server 内的告警发送器以 skip locked 认领发件箱、同一规则同一设备 10 分钟合并后经 SMTP 发邮件，清理任务把不再适用的活跃告警记为已恢复。Vue 前端调用同一 server 进程的 REST 接口。server 访问 PostgreSQL、InfluxDB 3 和 Redis，并通过可替换通知接口向 Mailpit 或正式 SMTP 服务发送邀请与告警邮件。PostgreSQL 保存租户组织、指令记录、设备影子（期望值）、邀请与会话，规则运行时的流租约与槽状态存档，以及告警规则、告警与时间线、效果键和通知发件箱。Redis 另存总线布局。设备指令下行：REST 接口校验后写指令记录，提交后写 Redis 下行流；transport 以消费组读取，经本实例已连接的身份以 QoS 1 发布给设备；transport 的发送报告与设备回执都沿上行链路回到流水线，由流水线更新指令状态。批量任务：server 内的批量任务执行器按租约认领存于 PostgreSQL 的任务，按速率逐台调用单设备的指令或影子逻辑，再轮询指令状态或影子确认版本得出每台设备的结果，不另走消息链路。设备影子下行：期望值提交后、设备上线、设备请求或重发清扫时把完整期望值文档写入同一下行流，transport 发布到设备的 down/shadow 后直接确认、不写发送报告；设备的确认或拒绝沿上行链路回到流水线，更新影子的确认版本。在线轮换密钥（V0.4-B）：发起时设备行写入待生效密钥（只存哈希）与轮换记录，提交后先清身份缓存，再把用当前密钥哈希派生的密钥加密的新密钥写入同一下行流，transport 发布到设备的 down/credential 后直接确认；设备经 up/credential 确认，沿上行链路回到流水线更新轮换状态；设备用新密钥重连时由同步鉴权回调锁库复核后提升为当前密钥。批量轮换密钥是批量任务执行器的第三种类型。PostgreSQL 另存密钥轮换记录与退役设备 Key 保留表。OTA 固件升级（V0.4-C）：固件包存 PostgreSQL；发起升级时插入升级记录与一次性下载令牌哈希，提交后把升级通知写入同一下行流，transport 发布到设备的 down/ota 后直接确认；设备经 web 入口以 HTTP 带令牌下载固件（支持 Range 续传），进度与版本经 up/ota 沿上行链路回到流水线，版本等于目标版本即成功。批量升级固件是批量任务执行器的第四种类型。网关与子设备（V0.4-D）：网关按普通设备鉴权，在自己的 up/sub 主题下批量代报子设备的上下线、属性、回执与影子确认；transport 把一条报文拆成每台子设备一条，按子设备写入其所属的上行流，整组写成功才确认；流水线与规则运行时逐条校验子设备绑定后按子设备身份同路处理。在线状态记录接入来源，网关掉线时 server 经 Redis 网关 Key 集合筛出网关、按 PostgreSQL 绑定查出子设备并为其写下线（级联离线）。经网关在线的子设备，指令与影子下行条目带网关的完整 topic，transport 照此发布。PostgreSQL 另存产品节点类型与网关绑定。图中存储连线为进程级访问关系。</desc>
   <style>
     :root {
       --fg:#1a1a2e; --muted:#6b7280; --bg:#f8f9fc; --card:#ffffff; --border:#e2e8f0;
@@ -49,8 +49,8 @@
   <text class="ota-label" x="520" y="54">固件 HTTP 下载（V0.4-C）</text>
 
   <rect class="box" x="40" y="70" width="260" height="68" rx="10"/>
-  <text class="name" x="170" y="98" text-anchor="middle">设备 / 模拟器</text>
-  <text class="sub" x="170" y="120" text-anchor="middle">MQTT 上报 · 回执 · 指令 · 影子 · 凭据 · OTA</text>
+  <text class="name" x="170" y="98" text-anchor="middle">设备 / 网关 / 模拟器</text>
+  <text class="sub" x="170" y="120" text-anchor="middle">直连设备 · 网关批量代报子设备（V0.4-D）</text>
   <rect class="box" x="780" y="70" width="260" height="68" rx="10"/>
   <text class="name" x="910" y="98" text-anchor="middle">Vue 前端（nginx）</text>
   <text class="sub" x="910" y="120" text-anchor="middle">控制台 · /api 反向代理 · 固件下载入口</text>
@@ -63,7 +63,7 @@
   <text class="sub" x="170" y="240" text-anchor="middle">MQTT 接入 · 内存持久会话</text>
   <rect class="box" x="40" y="310" width="260" height="68" rx="10"/>
   <text class="name" x="170" y="338" text-anchor="middle">conduit-transport × N</text>
-  <text class="sub" x="170" y="360" text-anchor="middle">身份池 16 · 多活 · 指令 / 影子 / 凭据 / OTA</text>
+  <text class="sub" x="170" y="360" text-anchor="middle">身份池 16 · 多活 · 拆网关批量 · 下行分发</text>
   <rect class="box" x="40" y="430" width="260" height="110" rx="10"/>
   <text class="name" x="170" y="454" text-anchor="middle">Redis Streams</text>
   <text class="sub" x="170" y="474" text-anchor="middle">上行按设备分区：设备 → 1024 槽 → S 条流</text>
@@ -87,7 +87,7 @@
   <text class="sub" x="555" y="301" text-anchor="middle">/internal/mqtt/auth · 待生效密钥提升</text>
   <rect class="box" x="750" y="250" width="260" height="70" rx="10"/>
   <text class="name" x="880" y="278" text-anchor="middle">REST 接口</text>
-  <text class="sub" x="880" y="301" text-anchor="middle">设备与凭据 · 指令 · 影子 · 批量 · OTA · 告警</text>
+  <text class="sub" x="880" y="301" text-anchor="middle">设备 · 网关 · 指令 · 影子 · 批量 · OTA · 告警</text>
   <rect class="box" x="430" y="334" width="300" height="46" rx="10"/>
   <text class="name" x="580" y="354" text-anchor="middle">批量任务执行器（后台）</text>
   <text class="sub" x="580" y="371" text-anchor="middle">租约认领 · 逐台指令 / 影子 / 轮换 / 升级 · 跟踪</text>
@@ -95,11 +95,12 @@
   <text class="name" x="862" y="354" text-anchor="middle">告警发送与清理（后台）</text>
   <text class="sub" x="862" y="371" text-anchor="middle">发件箱 · 10 分钟合并 · 清理恢复</text>
   <rect class="box" x="430" y="420" width="580" height="66" rx="10"/>
-  <text class="name" x="720" y="446" text-anchor="middle">② 异步数据流水线（读全部上行流）</text>
+  <text class="name" x="720" y="446" text-anchor="middle">② 异步数据流水线（读全部上行流 · 子设备绑定校验）</text>
   <text class="sub" x="720" y="469" text-anchor="middle">解码 → 物模型校验 → 写时序 / 最新值 · 指令 / 影子 / 轮换 / 升级状态 → 确认消费</text>
 
   <line class="flow" x1="200" y1="142" x2="200" y2="184" marker-end="url(#arrow)"/>
   <text class="label" x="212" y="166">MQTT 上报 · 回执 · 确认</text>
+  <text class="label" x="212" y="181">网关 up/sub/* 批量 · login</text>
   <line class="flow" x1="200" y1="262" x2="200" y2="304" marker-end="url(#arrow)"/>
   <text class="label" x="212" y="286">内部监听器 · 共享订阅</text>
   <line class="flow" x1="200" y1="382" x2="200" y2="424" marker-end="url(#arrow)"/>
@@ -129,7 +130,7 @@
   <text class="label" x="364" y="514" text-anchor="middle">XREAD</text>
   <text class="label" x="364" y="540" text-anchor="middle">按流独占</text>
   <path class="down" d="M990 324 V405 H360 V440 H306" marker-end="url(#down-arrow)"/>
-  <text class="down-label" x="620" y="397" text-anchor="middle">指令 / 期望值 / 新密钥密文 / 升级通知提交后 XADD 下行流 · 影子另有补发与重发</text>
+  <text class="down-label" x="700" y="397" text-anchor="middle">指令 / 期望值 / 新密钥密文 / 升级通知提交后 XADD 下行流 · 经网关时带网关 topic</text>
 
   <path class="flow" d="M720 594 V636 H190 V670" marker-end="url(#arrow)"/>
   <path class="flow" d="M720 636 H540 V670" marker-end="url(#arrow)"/>
@@ -139,11 +140,12 @@
   <text class="name" x="190" y="704" text-anchor="middle">PostgreSQL</text>
   <text class="sub" x="190" y="724" text-anchor="middle">租户 · 组织 · 设备 · 密钥轮换 · 指令 · 影子</text>
   <text class="sub" x="190" y="742" text-anchor="middle">批量 · 退役 Key · 固件包与升级 · 邀请 · 会话</text>
-  <text class="sub" x="190" y="760" text-anchor="middle">规则流租约 · 槽状态存档 · 告警规则 · 告警 · 发件箱</text>
+  <text class="sub" x="190" y="760" text-anchor="middle">规则流租约 · 槽状态 · 告警 · 网关绑定</text>
   <rect class="box" x="390" y="676" width="300" height="94" rx="10"/>
   <text class="name" x="540" y="704" text-anchor="middle">InfluxDB 3</text>
   <text class="sub" x="540" y="729" text-anchor="middle">遥测写入 · 历史查询与聚合</text>
   <rect class="box" x="740" y="676" width="300" height="94" rx="10"/>
   <text class="name" x="890" y="704" text-anchor="middle">Redis</text>
-  <text class="sub" x="890" y="729" text-anchor="middle">最新值 · 在线状态 · 身份缓存 / transport 租约</text>
+  <text class="sub" x="890" y="729" text-anchor="middle">最新值 · 在线状态（含来源）· 身份缓存</text>
+  <text class="sub" x="890" y="749" text-anchor="middle">transport 租约 · 总线布局 · 网关 Key 集合</text>
 </svg>

@@ -224,4 +224,14 @@ describe('CredentialPanel', () => {
     expect(button(wrapper, '取消轮换')).toBeUndefined()
     wrapper.unmount()
   })
+
+  it('shows Chinese text for 409 SUB_DEVICE_VIA_GATEWAY when issuing (V0.4-D)', async () => {
+    vi.mocked(credentialApi.issue).mockRejectedValue(apiError(409, { code: 'SUB_DEVICE_VIA_GATEWAY', detail: 'x' }))
+    const wrapper = await mountPanel()
+    await button(wrapper, '在线轮换')!.trigger('click')
+    await settle()
+
+    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('经网关接入'))
+    wrapper.unmount()
+  })
 })

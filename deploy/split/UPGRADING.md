@@ -2,6 +2,36 @@
 
 部署方式见 [`README.md`](README.md)。按时间倒序排列；从旧版本连跳多个版本时由旧到新逐节检查。没有列出的版本只需在应用主机换上新包后 `docker compose up -d --build`，EMQX 主机不动。
 
+## 升级到网关与子设备（V0.4-D，2026-12-14）
+
+应用主机换上新包后**先升级 server，再升级 transport**（`docker compose up -d --build conduit-server`，再 `docker compose up -d --build`）。EMQX 主机不需要改动。
+
+- 新 server 认识新的死信原因与可选的下行字段 `fullTopic`；旧 transport 收到网关的 `up/sub/*` 只当作无法解析的 topic 丢弃，旧 server 不会收到拆分出的子设备消息。全部 transport 升级完成之前不要绑定子设备、不要让网关开始批量上报。
+- Flyway V24（表结构）/ V25（演示数据）随 server 启动执行。
+- 回滚：见下面「回滚到 V0.4-D 之前的版本」；绑定列与节点类型不被旧版读取。
+- **有多个 server 实例时（如分布式部署）尽快升完全部 server**：本版离线规则的状态改为格式 3（记下接入来源），V0.5-B 的 server 解码失败；滚动期间旧 server 接手某条流时，处理线程原地重试、一直持有该流的租约，这条流上的全部规则处理器停顿，直到它被新 server 接手。本部署包只有一个 server，升级时规则运行时整体停顿，不受影响。
+
+**回滚到 V0.4-D 之前的版本**（顺序与升级相反，先 transport 后 server）：
+
+1. 先解绑全部子设备（网关详情「子设备」标签，或 `POST /api/v1/devices/<网关>/sub-devices/unbind`），并停掉网关的批量上报。
+2. **先回滚 transport**（旧包 `docker compose up -d --build --no-deps conduit-transport conduit-transport-2`）。
+3. 等上行流与下行流排空：上行流按「回滚到 V0.5-A 之前的版本」第 2 步的命令，每条 `conduit:stream:up*` 都要 `pending=0` 且 `lag=0`（`lag=未知` 不算 0）；下行流 `conduit:stream:down` 的消费组 `conduit-transport-down` 同样 `pending=0`、`lag=0`：
+   ```bash
+   docker exec conduit-redis redis-cli XINFO GROUPS conduit:stream:down
+   ```
+4. **回滚 server 之前先清规则状态**：在应用主机上停掉 server（`docker compose stop conduit-server`），清空规则状态与存档：
+   ```bash
+   docker exec conduit-postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -c "truncate rule_slot_state, rule_stream_checkpoint"'
+   ```
+   原因：离线规则状态已是格式 3，V0.5-B 的 server 读到即解码失败，该流原地重试、持有租约不放，流上全部规则停顿。清空后旧 server 从各流现存最早的条目重算规则状态（追上之前规则积压偏高；与清空前相同的开启 / 恢复按确定性的效果键去重，不会重复写告警、重复发邮件）。**代价**：告警进度丢失——持续计时、离线定时器与当日累计从头开始；清空前已开着的告警要等条件再次触发、恢复判定重新累计后才会恢复（离线告警要等设备之后某次离线满 N 分钟再上线或来数据），也可在「告警中心」确认，或停用再启用规则。
+5. **再回滚 server**（旧包 `docker compose up -d --build`）。
+6. 之后**要再次升级到 V0.4-D 时，升级前**先在应用主机上删掉在线状态里残留的 `via` 字段（只用 `SCAN`，不得用 `KEYS`，不阻塞 Redis）：
+   ```bash
+   docker exec conduit-redis sh -c "redis-cli --scan --pattern 'conduit:presence:*' --count 1000 \
+     | awk '{print \"HDEL\", \$0, \"via\"}' | redis-cli > /dev/null"
+   ```
+
+为什么是这个顺序：旧 server 不认识绑定，收到经网关的 `up/sub/shadow` 等子设备消息时只按 deviceKey 认身份，不校验网关是否有权代理，所以 server 必须在新 transport 停止拆分、流里拆分出的子设备消息处理完之后才回滚。旧版的在线状态脚本不认识 `via`，不会清除也不会更新它；残留的 `via` 在重新升级后会被当作设备当前的接入来源（例如直连设备的断开被当作「来源不同」而忽略），所以重新升级前要先删掉。
 ## 升级到规则与告警（V0.5-B，2026-12-14）
 
 只改 server 与 web，transport 不变；Flyway V22（告警表结构）、V23（演示规则）随 server 启动执行。设计见 `docs/superpowers/specs/2026-12-11-conduit-v0.5b-rules-alarms-design.md` 第 11 节。

@@ -67,4 +67,21 @@ class DeviceIdentityTest {
                 .doesNotContain("\"retired\"").doesNotContain("hasPending");
         assertThat(json.readValue(text, DeviceIdentity.class)).isEqualTo(identity);
     }
+
+    @Test
+    void gatewayDeviceIdRoundTripsAndDefaultsToNullForOldEntries() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        DeviceIdentity bound = new DeviceIdentity(5L, "dk", 1, Device.ENABLED, "v", "s", "pk", "ACTIVE",
+                null, null, null, 42L);
+
+        assertThat(bound.gatewayDeviceId()).isEqualTo(42L);
+        assertThat(json.readValue(json.writeValueAsString(bound), DeviceIdentity.class)).isEqualTo(bound);
+        // V0.4-D 之前写入的缓存条目没有该字段：读出为 null（直连）
+        String old = "{\"deviceId\":5,\"deviceKey\":\"dk\",\"tenantId\":1,\"status\":\"ENABLED\","
+                + "\"secretVerifier\":\"v\",\"secretSalt\":\"s\",\"productKey\":\"pk\",\"tenantStatus\":\"ACTIVE\"}";
+        assertThat(json.readValue(old, DeviceIdentity.class).gatewayDeviceId()).isNull();
+        // 11 参兼容构造
+        assertThat(new DeviceIdentity(5L, "dk", 1, Device.ENABLED, "v", "s", "pk", "ACTIVE", null, null, null)
+                .gatewayDeviceId()).isNull();
+    }
 }

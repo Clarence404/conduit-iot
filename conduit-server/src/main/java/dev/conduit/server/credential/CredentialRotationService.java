@@ -16,6 +16,7 @@ import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceIdentityCache;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.device.DeviceService;
+import dev.conduit.server.device.gateway.DownlinkRouter;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.product.Product;
@@ -45,6 +46,7 @@ import java.util.Optional;
  * 在线轮换密钥的发起、取消与查询（V0.4-B spec 4.5、4.6）。
  * <p>设备一律经 {@link DeviceService#require} 取得（租户与项目 / 站点范围过滤，范围外 404），再按 device_id 读写轮换。
  * <p><b>发起</b>：范围 404 → 已退役 409 DEVICE_RETIRED → 停用 409 DEVICE_DISABLED → 不在线 409 DEVICE_OFFLINE →
+ * 经网关在线 409 SUB_DEVICE_VIA_GATEWAY（V0.4-D，批量同样抛出，执行器记 SKIPPED）→
  * 事务内（批量时先经租约栅栏锁任务行）锁设备行并复核状态、把原有进行中的轮换记为 SUPERSEDED、写待生效列、插入 PENDING →
  * 提交后<b>先清身份缓存、再写下行流</b>（否则设备用新密钥重连时会被缓存里没有待生效密钥的旧条目拒绝）。
  * 平台不保存新密钥明文、无法重发：清缓存或写流失败时在新事务里把该轮换作废（CANCELLED / DISPATCH_FAILED，
@@ -111,7 +113,7 @@ public class CredentialRotationService {
      *
      * @param actor 发起人；用户名写入记录快照
      * @return PENDING 状态的轮换视图（不含任何密钥材料）
-     * @throws ApiException 404 设备不存在 / 范围外；409 DEVICE_RETIRED / DEVICE_DISABLED / DEVICE_OFFLINE；
+     * @throws ApiException 404 设备不存在 / 范围外；409 DEVICE_RETIRED / DEVICE_DISABLED / DEVICE_OFFLINE / SUB_DEVICE_VIA_GATEWAY；
      *                      503 CREDENTIAL_DISPATCH_FAILED（轮换已作废，可重新发起）
      */
     public RotationView issue(AuthPrincipal actor, String deviceKey) {
@@ -133,7 +135,8 @@ public class CredentialRotationService {
      *   <li>事务先经 {@link BatchLeaseFence#hold} 锁任务行确认租约，再锁设备行；租约失效抛
      *       {@link dev.conduit.server.batch.BatchLeaseLostException}（不建记录、不下发）。</li>
      * </ul>
-     * 设备不存在 / 范围外（404）、已退役（409 DEVICE_RETIRED）、停用（409 DEVICE_DISABLED）仍抛 {@link ApiException}。
+     * 设备不存在 / 范围外（404）、已退役（409 DEVICE_RETIRED）、停用（409 DEVICE_DISABLED）、经网关在线（409 SUB_DEVICE_VIA_GATEWAY）
+     * 仍抛 {@link ApiException}。
      * 在调用方已设置的租户与授权上下文中执行。
      *
      * @param trackingUntil 任务结果跟踪截止（{@code deadline + tracking-grace}）
@@ -152,8 +155,14 @@ public class CredentialRotationService {
     private Attempt attempt(String operatorName, BatchContext batch, String deviceKey, Instant trackingUntil) {
         Device device = devices.require(deviceKey);
         requireRotatable(device);
-        if (!presence.get(device.getDeviceKey()).map(Presence::online).orElse(false)) {
+        Optional<Presence> state = presence.get(device.getDeviceKey());
+        if (!state.map(Presence::online).orElse(false)) {
             return new Attempt(new RotationOutcome(RotationOutcome.Kind.OFFLINE, null), null);
+        }
+        // 子设备经网关在线（V0.4-D spec 8）：本期不支持经网关轮换密钥；直连在线照常
+        if (DownlinkRouter.onlineViaGateway(state)) {
+            throw new ApiException(HttpStatus.CONFLICT, "子设备经网关接入，不支持此操作",
+                    DownlinkRouter.SUB_DEVICE_VIA_GATEWAY);
         }
         String productKey = productKey(device);
 

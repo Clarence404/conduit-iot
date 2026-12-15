@@ -56,9 +56,17 @@ describe('keysCsvFilename', () => {
 describe('importTemplateCsv', () => {
   it('has the header and two Chinese example rows', () => {
     const lines = importTemplateCsv().replace(/^﻿/, '').trim().split('\r\n')
-    expect(lines[0]).toBe('name,siteCode,assetCode,deviceKey')
+    expect(lines[0]).toBe('name,siteCode,assetCode,deviceKey,gatewayKey')
     expect(lines).toHaveLength(3)
     expect(lines[1]).toMatch(/[一-龥]/)
     expect(lines[2]).toMatch(/[一-龥]/)
+  })
+})
+
+describe('importTemplateCsv gatewayKey column (V0.4-D)', () => {
+  it('ends with the optional gatewayKey column and keeps every row aligned', () => {
+    const lines = importTemplateCsv().replace(/^﻿/, '').trim().split('\r\n')
+    expect(lines[0]).toBe('name,siteCode,assetCode,deviceKey,gatewayKey')
+    for (const l of lines) expect(l.split(',')).toHaveLength(5)
   })
 })

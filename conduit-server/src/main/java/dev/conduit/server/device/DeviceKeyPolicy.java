@@ -1,6 +1,7 @@
 package dev.conduit.server.device;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import dev.conduit.common.device.DeviceKeyRules;
 import dev.conduit.server.security.KeyGenerator;
 import dev.conduit.server.web.ApiException;
 import org.springframework.http.HttpStatus;
@@ -13,7 +14,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * 设备 Key 规则：自定义 Key 的格式、保留前缀、保留表（已删除退役设备的 Key 永不复用），以及平台生成 Key 时避开保留表与已有设备。
@@ -22,8 +22,6 @@ import java.util.regex.Pattern;
 @Component
 public class DeviceKeyPolicy {
 
-    /** 自定义 Key：4～32 位，首字符字母或数字，其余可含下划线、点、连字符。 */
-    private static final Pattern CUSTOM = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_.-]{3,31}$");
     /** 平台生成 Key 的最大尝试次数，用尽仍冲突按 500 处理。 */
     static final int MAX_GENERATE_ATTEMPTS = 5;
 
@@ -43,13 +41,8 @@ public class DeviceKeyPolicy {
      * @return 违规说明；合格为 null
      */
     public String checkCustom(String key) {
-        if (key == null || !CUSTOM.matcher(key).matches()) {
-            return "设备 Key 须为 4～32 位，以字母或数字开头，只含字母、数字、下划线、点和连字符";
-        }
-        if (key.toLowerCase(Locale.ROOT).startsWith("conduit")) {
-            return "设备 Key 不能以 conduit 开头（平台保留前缀）";
-        }
-        return null;
+        // 格式与保留前缀规则与 transport 共用（拆分网关批量报文时校验子设备 Key）
+        return DeviceKeyRules.violation(key);
     }
 
     /** 从给定 Key 中找出已在保留表中的（空集合直接返回空，不查库）。 */

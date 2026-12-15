@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.Select;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 设备的 MyBatis-Plus Mapper，所有查询均受租户拦截器过滤。
@@ -71,4 +72,28 @@ public interface DeviceMapper extends BaseMapper<Device> {
      */
     @Select("select id from device where id = #{id} for update")
     Long lockById(@Param("id") long id);
+
+    /**
+     * 某台网关当前的子设备数（V0.4-D，每台网关上限 200 的判断依据）。受租户拦截器限定；上限是网关自身的属性，
+     * 调用方须在 {@code AuthorizationContext.unscoped} 内调用，使计数不受调用者授权范围限定（否则可经多个受限账号绕过上限）。
+     * 调用方须已锁定网关设备行，计数才与并发绑定串行。
+     */
+    @Select("select count(*) from device where gateway_device_id = #{gatewayId}")
+    int countChildren(@Param("gatewayId") long gatewayId);
+
+    /**
+     * 某台网关的全部子设备（只取 id 与 deviceKey）。调用方须在 {@code AuthorizationContext.unscoped} 内调用（同 {@link #countChildren}）：
+     * 删除网关时须为每台子设备清缓存、发布解绑事件，与调用者能否看到该子设备无关。
+     */
+    @Select("select id, device_key from device where gateway_device_id = #{gatewayId}")
+    List<Device> selectChildKeys(@Param("gatewayId") long gatewayId);
+
+    /**
+     * 批量版 {@link #countChildren}：一组网关各自的子设备数，没有子设备的网关不出现（键 gid 为网关设备 id，值 cnt 为台数）。
+     * 调用方须保证集合非空，并在 {@code AuthorizationContext.unscoped} 内调用。批量导入预览用，不加锁，只作校验提示；提交时会在锁内重新计数。
+     */
+    @Select("<script>select gateway_device_id as gid, count(*) as cnt from device where gateway_device_id in "
+            + "<foreach collection=\"ids\" item=\"i\" open=\"(\" separator=\",\" close=\")\">#{i}</foreach> "
+            + "group by gateway_device_id</script>")
+    List<Map<String, Object>> countChildrenByGateway(@Param("ids") Collection<Long> ids);
 }

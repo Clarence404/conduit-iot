@@ -94,6 +94,14 @@ class PermissionGateFilterTest {
         assertThat(PermissionGateFilter.permission("/api/v1/devices/credential-rotations/credential-rotations",false)).isEqualTo("device.secret.rotate");
         assertThat(PermissionGateFilter.permission("/api/v1/devices/credential-rotations/latest",true)).isEqualTo("telemetry.latest.read");
     }
+    /** 网关子设备（V0.4-D）：列表 device.read，绑定与解绑 device.manage；设备 Key 恰好叫 sub-devices 仍按设备资源。 */
+    @Test void subDevicePathsMapToReadAndManagePermissions() {
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/gw1/sub-devices",true)).isEqualTo("device.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/gw1/sub-devices",false)).isEqualTo("device.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/gw1/sub-devices/unbind",false)).isEqualTo("device.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/sub-devices",true)).isEqualTo("device.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/sub-devices",false)).isEqualTo("device.manage");
+    }
     /** 单台升级：发起与取消（含 /{id}/cancel）需要 device.command，查询升级记录为 device.read；设备 Key 恰好叫 ota-upgrades 仍按设备资源。 */
     @Test void otaUpgradePathsMapToCommandAndReadPermissions() {
         assertThat(PermissionGateFilter.permission("/api/v1/devices/dk1/ota-upgrades",false)).isEqualTo("device.command");

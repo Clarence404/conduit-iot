@@ -5,13 +5,16 @@ import org.slf4j.LoggerFactory;
 
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
 /**
  * 组装各租户产品的模拟设备：平台管理员密码为空时什么也不做（只模拟演示产品）；否则登录平台管理员，
  * 经 {@link TenantDiscovery} 发现产品，为每台设备配上按物模型生成读数的 {@link ThingModelReadingSource}。
+ * 网关（V0.4-D，SIM_GATEWAYS_ENABLED）：网关名下的子设备同样按物模型生成读数，但交给所属网关代报，不再直连。
  */
 public final class SimulationPlanner {
 
@@ -21,37 +24,58 @@ public final class SimulationPlanner {
     }
 
     /**
-     * 各租户产品的模拟设备。
+     * 规划结果：直连模拟的设备与网关。
      *
-     * @param clients         创建平台管理员客户端（密码为空时不会调用）
-     * @param demoProductKeys 演示产品 Key，发现时跳过
-     * @return 设备列表；未开启多租户模拟或平台管理员登录失败时为空列表（登录失败记 WARN）
+     * @param devices  各自直连的设备
+     * @param gateways 网关（名下子设备由网关代报）
+     */
+    public record SimulationPlan(List<SimulatedDevice> devices, List<SimulatedGateway> gateways) {
+
+        /** 什么也不模拟。 */
+        static final SimulationPlan EMPTY = new SimulationPlan(List.of(), List.of());
+    }
+
+    /**
+     * 各租户产品的直连模拟设备，见 {@link #tenantPlan}（网关另由 tenantPlan 返回）。
      */
     public static List<SimulatedDevice> tenantDevices(SimulatorConfig config, Supplier<ConduitApiClient> clients,
                                                       Set<String> demoProductKeys) {
+        return tenantPlan(config, clients, demoProductKeys).devices();
+    }
+
+    /**
+     * 各租户产品的模拟设备与网关。
+     *
+     * @param clients         创建平台管理员客户端（密码为空时不会调用）
+     * @param demoProductKeys 演示产品 Key，发现时跳过
+     * @return 规划结果；未开启多租户模拟或平台管理员登录失败时为空（登录失败记 WARN）
+     */
+    public static SimulationPlan tenantPlan(SimulatorConfig config, Supplier<ConduitApiClient> clients,
+                                            Set<String> demoProductKeys) {
         if (!config.multiTenant()) {
             log.info("SIM_PLATFORM_PASSWORD is empty: simulating only the demo product '{}'", config.productName());
-            return List.of();
+            return SimulationPlan.EMPTY;
         }
         try (ConduitApiClient platform = clients.get()) {
             return plan(config, platform, demoProductKeys);
         }
     }
 
-    /** 用平台管理员客户端发现并组装设备；登录失败返回空列表。 */
-    private static List<SimulatedDevice> plan(SimulatorConfig config, ConduitApiClient platform,
-                                              Set<String> demoProductKeys) {
+    /** 用平台管理员客户端发现并组装设备与网关；登录失败返回空规划。 */
+    private static SimulationPlan plan(SimulatorConfig config, ConduitApiClient platform,
+                                       Set<String> demoProductKeys) {
         try {
             platform.login(config.platformUsername(), config.platformPassword());
         } catch (RuntimeException e) {
             log.warn("Platform admin {} cannot log in, simulating only the demo product: {}",
                     config.platformUsername(), e.getMessage());
-            return List.of();
+            return SimulationPlan.EMPTY;
         }
         ZoneId zone = ZoneId.systemDefault();
+        TenantDiscovery.Discovery discovery = TenantDiscovery.discoverAll(platform, config.tenants(),
+                config.maxDevicesPerProduct(), demoProductKeys, config.excludedProducts(), config.gatewaysEnabled());
         List<SimulatedDevice> devices = new ArrayList<>();
-        for (TenantDiscovery.DiscoveredProduct product : TenantDiscovery.discover(platform, config.tenants(),
-                config.maxDevicesPerProduct(), demoProductKeys, config.excludedProducts())) {
+        for (TenantDiscovery.DiscoveredProduct product : discovery.products()) {
             Set<String> intermittent = intermittentKeys(product.devices(), product.properties(),
                     config.intermittentDevicesPerProduct());
             Set<String> rejecting = rejectingKeys(product.productName(), product.devices());
@@ -81,7 +105,49 @@ public final class SimulationPlanner {
                     product.devices().size(), product.productName(), product.productKey(), product.tenantCode(),
                     product.format().codec());
         }
-        return devices;
+        return new SimulationPlan(devices, gateways(discovery.gateways(), config, zone));
+    }
+
+    /**
+     * 组装网关：子设备按其产品物模型生成读数（叠加可被指令 / 影子改变的状态）；每个网关产品按 Key 取最后几台为
+     * 「间歇在线」（见 {@link #intermittentGatewayKeys}）。
+     */
+    private static List<SimulatedGateway> gateways(List<TenantDiscovery.DiscoveredGateway> discovered,
+                                                   SimulatorConfig config, ZoneId zone) {
+        Map<String, List<DeviceCredentials>> byProduct = new LinkedHashMap<>();
+        discovered.forEach(g -> byProduct.computeIfAbsent(g.tenantCode() + "/" + g.productKey(), k -> new ArrayList<>())
+                .add(g.credentials()));
+        Set<String> intermittent = new java.util.HashSet<>();
+        byProduct.values().forEach(list -> intermittent.addAll(
+                intermittentGatewayKeys(list, config.intermittentDevicesPerProduct())));
+        List<SimulatedGateway> gateways = new ArrayList<>();
+        for (TenantDiscovery.DiscoveredGateway gateway : discovered) {
+            List<SimulatedGateway.Child> children = new ArrayList<>();
+            for (TenantDiscovery.DiscoveredChild child : gateway.children()) {
+                DeviceOverrides overrides = new DeviceOverrides(pacMax(child.properties()));
+                ReadingSource base = new ThingModelReadingSource(child.properties(), child.deviceKey(), zone);
+                children.add(new SimulatedGateway.Child(child.deviceKey(), child.format(),
+                        overrides.wrap(base, child.productName()), child.productName(), overrides));
+            }
+            String key = gateway.credentials().deviceKey();
+            gateways.add(new SimulatedGateway(gateway.credentials(), intermittent.contains(key), children));
+            log.info("Gateway {} ({}) in tenant {} reports {} sub-devices", key, gateway.productName(),
+                    gateway.tenantCode(), children.size());
+        }
+        return gateways;
+    }
+
+    /**
+     * 挑选「间歇在线」网关：同一网关产品按设备 Key 排序取最后 count 台，但至少保留第一台常在线（只有一台网关时不挑）；
+     * count 不大于 0 时为空。演示数据里即 demo-gw-02 每 10 分钟离线 2 分钟，demo-gw-01 常在线。
+     * 网关的子设备不参与直连产品的间歇在线挑选（它们根本不在直连设备里）。
+     */
+    static Set<String> intermittentGatewayKeys(List<DeviceCredentials> gateways, int count) {
+        if (count <= 0 || gateways.size() < 2) {
+            return Set.of();
+        }
+        List<String> keys = gateways.stream().map(DeviceCredentials::deviceKey).sorted().toList();
+        return new java.util.LinkedHashSet<>(keys.subList(Math.max(1, keys.size() - count), keys.size()));
     }
 
     /**

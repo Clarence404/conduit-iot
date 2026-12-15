@@ -100,7 +100,7 @@ describe('BatchJobCreateView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(productApi.list).mockResolvedValue({
-      items: [{ productKey: 'pk1', name: '光伏逆变器', description: null, codec: 'standard-json', propertyCount: 2, deviceCount: 128, onlineCount: 100, createdAt: '2026-12-01T00:00:00Z' }],
+      items: [{ productKey: 'pk1', name: '光伏逆变器', description: null, codec: 'standard-json', nodeType: 'DIRECT', propertyCount: 2, deviceCount: 128, onlineCount: 100, createdAt: '2026-12-01T00:00:00Z' }],
       total: 1,
       page: 1,
       size: 100,
@@ -202,7 +202,7 @@ describe('BatchJobCreateView', () => {
   })
 
   it('pages through all products', async () => {
-    const mk = (n: number) => ({ productKey: `p${n}`, name: `产品${n}`, description: null, codec: 'standard-json', propertyCount: 0, deviceCount: 0, onlineCount: 0, createdAt: '2026-12-01T00:00:00Z' })
+    const mk = (n: number) => ({ productKey: `p${n}`, name: `产品${n}`, description: null, codec: 'standard-json', nodeType: 'DIRECT' as const, propertyCount: 0, deviceCount: 0, onlineCount: 0, createdAt: '2026-12-01T00:00:00Z' })
     vi.mocked(productApi.list)
       .mockResolvedValueOnce({ items: Array.from({ length: 100 }, (_, i) => mk(i)), total: 130, page: 1, size: 100 })
       .mockResolvedValueOnce({ items: Array.from({ length: 30 }, (_, i) => mk(100 + i)), total: 130, page: 2, size: 100 })

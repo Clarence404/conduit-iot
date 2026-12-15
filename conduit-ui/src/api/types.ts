@@ -45,11 +45,15 @@ export interface TokenResponse {
 }
 
 /** 产品；deviceCount 为设备数，onlineCount 为在线设备数（服务端 Redis 不可用时为 null，显示「—」） */
+/** 产品节点类型（V0.4-D）：DIRECT 直连设备（缺省）、GATEWAY 网关；产品下已有设备后不能修改 */
+export type NodeType = 'DIRECT' | 'GATEWAY'
+
 export interface ProductView {
   productKey: string
   name: string
   description: string | null
   codec: string
+  nodeType: NodeType
   propertyCount: number
   deviceCount: number
   onlineCount: number | null
@@ -61,6 +65,8 @@ export interface SaveProductRequest {
   description: string | null
   /** 新建时缺省为 standard-json；修改时不传则保持不变 */
   codec?: string
+  /** 节点类型；新建缺省 DIRECT，修改时不传则保持不变，已有设备的产品改变返回 409 NODE_TYPE_LOCKED */
+  nodeType?: NodeType
 }
 
 export interface CodecView {
@@ -182,6 +188,14 @@ export interface DeviceView {
   firmwareChangedAt?: string | null
   /** 进行中的固件升级（NOTIFIED / IN_PROGRESS），没有为 null（V0.4-C） */
   activeUpgrade?: ActiveUpgradeView | null
+  /** 所属网关的 deviceKey，直连设备为 null（V0.4-D） */
+  gatewayKey?: string | null
+  /** 所属网关的名称，同 gatewayKey */
+  gatewayName?: string | null
+  /** 在线来源：direct（设备自己连 MQTT）或 gateway:{网关 deviceKey}（经网关）；离线或没有记录为 null（V0.4-D） */
+  onlineVia?: string | null
+  /** 是否绑定了网关，不按授权范围过滤：为 true 而 gatewayKey 为空表示网关不在调用者范围内（V0.4-D） */
+  hasGateway?: boolean
 }
 
 /* ---------- OTA 固件升级（V0.4-C，与服务端 OtaDtos 一致） ---------- */
@@ -310,6 +324,8 @@ export interface ImportPreviewRow {
   siteCode: string | null
   assetCode: string | null
   deviceKey: string | null
+  /** 导入即绑定的网关 Key，没有填写为 null（V0.4-D） */
+  gatewayKey?: string | null
 }
 
 /** 导入预览（dryRun）结果 */

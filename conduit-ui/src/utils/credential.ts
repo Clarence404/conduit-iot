@@ -64,3 +64,8 @@ export function deviceReplyText(code: number | null | undefined, message: string
   if (code === null || code === undefined) return '—'
   return message ? `${code} ${message}` : String(code)
 }
+
+/** 轮换发起接口的错误码中文（V0.4-D：经网关接入的子设备不支持在线轮换）；没有映射时返回 null，调用方退回服务端 detail */
+export function rotationErrorText(code: string | null): string | null {
+  return code === 'SUB_DEVICE_VIA_GATEWAY' ? '子设备经网关接入，不支持在线轮换密钥；如需更换请用「重置密钥」，或轮换其所属网关的密钥' : null
+}

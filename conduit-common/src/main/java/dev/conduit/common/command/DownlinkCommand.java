@@ -15,9 +15,12 @@ import java.util.Objects;
  *                   {@link Kind#SHADOW} 影子下发（尽力投递，不写发送报告）；
  *                   {@link Kind#CREDENTIAL} 凭据轮换下发（同影子，payload 为密文）；
  *                   {@link Kind#OTA} 固件升级通知（同影子，payload 含令牌，禁止写日志）
+ * @param fullTopic  完整 MQTT topic（V0.4-D），可空：非空时 transport 原样发布到它（如经网关下发的
+ *                   {@code conduit/{gwPk}/{gwDk}/down/sub/service}）；为空时按 {@code topic} 后缀与本设备拼出（旧条目都为空）。
+ *                   productKey / deviceKey 仍是目标设备（子设备）的，发送报告按它们与 commandId 回写
  */
 public record DownlinkCommand(String commandId, String productKey, String deviceKey, String topic,
-                              String payload, long expiresAt, Kind kind) {
+                              String payload, long expiresAt, Kind kind, String fullTopic) {
 
     /** 下行条目种类。 */
     public enum Kind {
@@ -31,10 +34,16 @@ public record DownlinkCommand(String commandId, String productKey, String device
         OTA
     }
 
+    /** 7 参构造：没有完整 topic（按后缀拼出，直连设备）。 */
+    public DownlinkCommand(String commandId, String productKey, String deviceKey, String topic,
+                           String payload, long expiresAt, Kind kind) {
+        this(commandId, productKey, deviceKey, topic, payload, expiresAt, kind, null);
+    }
+
     /** 旧 6 参构造：种类为 {@link Kind#COMMAND}。 */
     public DownlinkCommand(String commandId, String productKey, String deviceKey, String topic,
                            String payload, long expiresAt) {
-        this(commandId, productKey, deviceKey, topic, payload, expiresAt, Kind.COMMAND);
+        this(commandId, productKey, deviceKey, topic, payload, expiresAt, Kind.COMMAND, null);
     }
 
     public DownlinkCommand {

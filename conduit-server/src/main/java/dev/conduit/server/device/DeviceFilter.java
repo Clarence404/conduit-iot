@@ -15,9 +15,21 @@ import java.util.Locale;
  * @param reported    最近上报情况；依赖 Redis
  * @param createdFrom 创建时间下界（毫秒，含）
  * @param createdTo   创建时间上界（毫秒，不含）
+ * @param access      接入方式（V0.4-D）：DIRECT 没有网关（直连，含网关设备自身）、GATEWAY 经网关接入（已绑定网关）
  */
 public record DeviceFilter(String productKey, String keyword, String status, Boolean online, Reported reported,
-                           Long createdFrom, Long createdTo) {
+                           Long createdFrom, Long createdTo, Access access) {
+
+    /** 接入方式筛选：DIRECT 未绑定网关，GATEWAY 已绑定网关。 */
+    public enum Access {
+        DIRECT, GATEWAY
+    }
+
+    /** V0.4-D 之前的 7 参构造（不筛选接入方式）。 */
+    public DeviceFilter(String productKey, String keyword, String status, Boolean online, Reported reported,
+                        Long createdFrom, Long createdTo) {
+        this(productKey, keyword, status, online, reported, createdFrom, createdTo, null);
+    }
 
     /** 最近上报分类：RECENT 为一小时内有上报，STALE 为有上报但已超过一小时，NEVER 为从未上报。 */
     public enum Reported {
@@ -36,7 +48,8 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
      *                      或同时给出且 createdFrom 大于等于 createdTo
      */
     public static DeviceFilter parse(String productKey, String keyword, String status, String online,
-                                     String reported, String createdFrom, String createdTo) {
+                                     String reported, String createdFrom, String createdTo,
+                                     String access) {
         String st = blankToNull(status);
         if (st != null) {
             st = st.toUpperCase(Locale.ROOT);
@@ -67,10 +80,19 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
         }
         Long from = parseMillis("createdFrom", createdFrom);
         Long to = parseMillis("createdTo", createdTo);
+        Access acc = null;
+        String accessParam = blankToNull(access);
+        if (accessParam != null) {
+            try {
+                acc = Access.valueOf(accessParam.toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                throw ApiException.badRequest("access 只能是 DIRECT 或 GATEWAY");
+            }
+        }
         if (from != null && to != null && from >= to) {
             throw ApiException.badRequest("createdFrom 必须小于 createdTo");
         }
-        return new DeviceFilter(blankToNull(productKey), blankToNull(keyword), st, on, rep, from, to);
+        return new DeviceFilter(blankToNull(productKey), blankToNull(keyword), st, on, rep, from, to, acc);
     }
 
     /** 创建时间参数允许的最大毫秒值（9999-12-31T23:59:59.999Z），再大 PostgreSQL 无法表示，会变成 500。 */

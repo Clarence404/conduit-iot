@@ -24,6 +24,7 @@ import { problemMessage } from '@/api/errors'
 import type { CodecView, DeviceView, ProductView, PropertyView } from '@/api/types'
 import { dataTypeLabel, formatRange } from '@/utils/thingModel'
 import { formatCount, formatDateTime } from '@/utils/format'
+import { nodeTypeLabel } from '@/utils/gateway'
 import { copyText } from '@/utils/clipboard'
 import { PAGE_SIZES, pageSlice } from '@/utils/pagination'
 import { modelTabFromQuery, modelTabQuery, tabFromQuery, tabQuery, type ModelTab, type ProductTab } from '@/utils/productTabs'
@@ -274,6 +275,7 @@ onMounted(() => {
         产品 Key：<code>{{ productKey }}</code>
         <el-button link type="primary" :icon="DocumentCopy" @click="copyProductKey">复制</el-button>
         <span v-if="product" class="summary"> · {{ deviceSummary }}</span>
+        <el-tag v-if="product" data-test="node-type" class="node-type" :type="product.nodeType === 'GATEWAY' ? 'warning' : 'info'" size="small" disable-transitions>{{ nodeTypeLabel(product.nodeType) }}</el-tag>
       </template>
       <template v-if="canBatch" #actions>
         <el-button data-test="batch-create" @click="openBatchCreate">新建批量任务</el-button>
@@ -289,6 +291,10 @@ onMounted(() => {
             </el-form-item>
             <el-form-item label="描述">
               <el-input v-model="basic.description" type="textarea" maxlength="512" />
+            </el-form-item>
+            <el-form-item label="节点类型">
+              <span data-test="node-type-text">{{ nodeTypeLabel(product?.nodeType) }}</span>
+              <span class="cd-muted node-hint">（在产品列表的「编辑」中修改；已有设备后不能修改）</span>
             </el-form-item>
             <el-form-item label="解码器">
               <el-select v-model="basic.codec">
@@ -429,6 +435,12 @@ onMounted(() => {
 <style scoped>
 .basic {
   max-width: 560px;
+}
+.node-type {
+  margin-left: var(--cd-space-2);
+}
+.node-hint {
+  margin-left: var(--cd-space-2);
 }
 .toolbar {
   display: flex;

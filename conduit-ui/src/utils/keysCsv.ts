@@ -42,13 +42,13 @@ export function keysCsvFilename(productName: string, at: Date = new Date()): str
 }
 
 /**
- * 导入模板：表头 name,siteCode,assetCode,deviceKey 与两行中文示例。
+ * 导入模板：表头 name,siteCode,assetCode,deviceKey,gatewayKey（最后一列可选，填网关的设备 Key 即导入后绑定为其子设备）与两行中文示例。
  * 第一行只填名称（归入默认站点、由平台生成 Key）；第二行指定默认站点与自定义 Key（如出厂序列号）。
  */
 export function importTemplateCsv(): string {
   return toCsv([
-    ['name', 'siteCode', 'assetCode', 'deviceKey'],
-    ['1号楼配电室 电表01', '', '', ''],
-    ['1号楼配电室 电表02（自定义 Key）', 'default', '', 'SN20261204001'],
+    ['name', 'siteCode', 'assetCode', 'deviceKey', 'gatewayKey'],
+    ['1号楼配电室 电表01', '', '', '', ''],
+    ['1号楼配电室 电表02（自定义 Key）', 'default', '', 'SN20261204001', ''],
   ])
 }

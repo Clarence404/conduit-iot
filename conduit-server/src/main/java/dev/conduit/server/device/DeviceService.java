@@ -12,9 +12,11 @@ import dev.conduit.server.device.DeviceDtos.DeviceView;
 import dev.conduit.server.device.DeviceDtos.SecretView;
 import dev.conduit.server.device.DeviceDtos.UpdateDeviceRequest;
 import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.credential.ActiveRotations;
 import dev.conduit.server.credential.CredentialRotation;
 import dev.conduit.server.credential.CredentialDtos.ActiveRotationView;
+import dev.conduit.server.device.gateway.SubDeviceUnboundEvent;
 import dev.conduit.server.ota.ActiveUpgrades;
 import dev.conduit.server.ota.OtaDtos.ActiveUpgradeView;
 import dev.conduit.server.ota.OtaUpgrade;
@@ -35,6 +37,7 @@ import dev.conduit.server.web.ApiException;
 import dev.conduit.server.web.PageView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -44,6 +47,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -73,6 +77,7 @@ public class DeviceService {
     private final DeviceKeyTombstoneMapper tombstones;
     private final ActiveRotations activeRotations;
     private final ActiveUpgrades activeUpgrades;
+    private final ApplicationEventPublisher events;
     private final TransactionTemplate tx;
     private final DeviceScopeCache scopeCache;
 
@@ -81,7 +86,8 @@ public class DeviceService {
                          LatestValueStore latest, PresenceStore presence, Clock clock,
                          SiteMapper sites, OrganizationService organizations, DeviceKeyPolicy keyPolicy,
                          DeviceKeyTombstoneMapper tombstones, ActiveRotations activeRotations,
-                         ActiveUpgrades activeUpgrades, TransactionTemplate tx, DeviceScopeCache scopeCache) {
+                         ActiveUpgrades activeUpgrades, ApplicationEventPublisher events,
+                         TransactionTemplate tx, DeviceScopeCache scopeCache) {
         this.devices = devices;
         this.products = products;
         this.productService = productService;
@@ -97,6 +103,7 @@ public class DeviceService {
         this.tombstones = tombstones;
         this.activeRotations = activeRotations;
         this.activeUpgrades = activeUpgrades;
+        this.events = events;
         this.tx = tx;
         this.scopeCache = scopeCache;
     }
@@ -162,6 +169,14 @@ public class DeviceService {
         }
         if (filter.createdTo() != null) {
             query.lt(Device::getCreatedAt, utc(filter.createdTo()));
+        }
+        if (filter.access() != null) {
+            // V0.4-D：GATEWAY = 已绑定网关（经网关接入），DIRECT = 未绑定网关
+            if (filter.access() == DeviceFilter.Access.GATEWAY) {
+                query.isNotNull(Device::getGatewayDeviceId);
+            } else {
+                query.isNull(Device::getGatewayDeviceId);
+            }
         }
         if (!filter.needsRedis()) {
             Page<Device> result = devices.selectPage(new Page<>(page, size), query);
@@ -234,13 +249,20 @@ public class DeviceService {
      * 修改名称与启用状态。只更新这两列（以及更新时间），不会覆盖并发重置的密钥。事务内锁设备行：
      * 设备已退役一律 409 DEVICE_RETIRED（退役不可逆）；改为 DISABLED 时同一事务结束进行中的密钥轮换（CANCELLED / DISABLED）
      * 并清待生效密钥，进行中的固件升级同样 CANCELLED / DISABLED（令牌失效）。提交后，状态确有变化或结束了轮换时清除身份缓存（尽力而为，失败只记 WARN），使禁用 / 启用立即对鉴权生效。
+     * 停用网关设备时另为其子设备写来源为该网关的下线（见 {@link #releaseChildrenPresence}）。
      */
     public DeviceView update(String deviceKey, UpdateDeviceRequest request) {
         Device d = require(deviceKey);
+        List<String> children = new ArrayList<>();
         boolean evict = Boolean.TRUE.equals(tx.execute(status -> {
+            children.clear();
             Device locked = lockFresh(d.getId());
             boolean statusChanged = !locked.getStatus().equals(request.status());
             boolean disabling = Device.DISABLED.equals(request.status());
+            if (disabling && statusChanged) {
+                // 停用网关：提交后为其子设备写来源为该网关的下线（绑定保留，终审 I2）
+                children.addAll(childKeysOf(locked.getId()));
+            }
             if (disabling) {
                 OffsetDateTime now = OffsetDateTime.now(clock);
                 activeRotations.end(locked.getId(), CredentialRotation.CANCELLED, CredentialRotation.REASON_DISABLED,
@@ -261,7 +283,34 @@ public class DeviceService {
             // 告警定时器按映射缓存里的设备状态判断是否开告警：停用 / 启用后本实例立即生效（V0.5-B）
             scopeCache.invalidate(deviceKey);
         }
+        releaseChildrenPresence(d.getTenantId(), deviceKey, children, "disabled");
         return toViews(List.of(require(deviceKey))).getFirst();
+    }
+
+    /** 网关设备的子设备 Key（跨授权范围：子设备可能不在调用者的范围内）。 */
+    private List<String> childKeysOf(long gatewayId) {
+        return AuthorizationContext.unscoped(() -> devices.selectChildKeys(gatewayId)).stream()
+                .map(Device::getDeviceKey).toList();
+    }
+
+    /**
+     * 网关停用或退役提交后（终审 I2），为其子设备发布一条 {@link SubDeviceUnboundEvent}（不是删除），由
+     * {@link dev.conduit.server.device.gateway.GatewayPresenceCascade#onUnbound} 写来源为该网关的下线（source = unbind，
+     * 尽力而为，失败只记 WARN），使子设备不停留在「经已停用网关在线」。绑定关系保留；之后经该网关的上报被绑定校验拒绝
+     * （网关停用），子设备可直连上线。直连在线的子设备不受影响（下线按 via 匹配）。
+     */
+    private void releaseChildrenPresence(Long tenantId, String gatewayKey, List<String> children, String why) {
+        if (children.isEmpty()) {
+            return;
+        }
+        try {
+            events.publishEvent(new SubDeviceUnboundEvent(tenantId, children, gatewayKey, false));
+        } catch (RuntimeException e) {
+            log.warn("Failed to publish sub-device offline after gateway {}: gateway={}: {}", why, gatewayKey,
+                    e.toString());
+            return;
+        }
+        log.info("Gateway {}, sub-devices set offline: gateway={}, count={}", why, gatewayKey, children.size());
     }
 
     /**
@@ -354,11 +403,15 @@ public class DeviceService {
      * 退役设备（不可逆）：事务内锁行，已退役 409 DEVICE_RETIRED；{@code status = RETIRED}、当前哈希与盐改为占位值、
      * 结束进行中的轮换（CANCELLED / RETIRED，清待生效列）与进行中的固件升级（CANCELLED / RETIRED）、写 retired_at 与 retired_by_name。提交后清身份缓存与在线状态
      * （尽力而为），记一行 INFO（设备、操作人）。已连接的 MQTT 会话不会被踢下线，之后的上报进死信 DEVICE_DISABLED，下一次连接被拒。
+     * 退役网关设备时另为其子设备写来源为该网关的下线（见 {@link #releaseChildrenPresence}）。
      */
     public DeviceView retire(AuthPrincipal actor, String deviceKey) {
         Device d = require(deviceKey);
+        List<String> children = new ArrayList<>();
         tx.executeWithoutResult(status -> {
+            children.clear();
             Device locked = lockFresh(d.getId());
+            children.addAll(childKeysOf(locked.getId()));
             OffsetDateTime now = OffsetDateTime.now(clock);
             activeRotations.end(locked.getId(), CredentialRotation.CANCELLED, CredentialRotation.REASON_RETIRED, now);
             activeUpgrades.end(locked.getId(), OtaUpgrade.CANCELLED, OtaUpgrade.REASON_RETIRED, now);
@@ -375,22 +428,33 @@ public class DeviceService {
         bestEffort(deviceKey, "presence", () -> presence.delete(deviceKey));
         scopeCache.invalidate(deviceKey);
         log.info("Device retired: deviceKey={}, operator={}", deviceKey, actor == null ? null : actor.username());
+        releaseChildrenPresence(d.getTenantId(), deviceKey, children, "retired");
         return toViews(List.of(require(deviceKey))).getFirst();
     }
 
     /**
      * 删除设备。事务内锁行；退役设备同一事务把 deviceKey 写入保留表 device_key_tombstone（该 Key 永不复用），轮换记录随外键级联消失。
+     * 删除网关设备时其子设备由外键置空而回到直连，提交后为这些子设备清身份缓存并发布一条 {@link SubDeviceUnboundEvent}。
      * 提交后尽力清理 Redis（身份缓存、最新值、在线状态），失败只记告警，不影响删除结果。InfluxDB 历史数据不删，随保留期过期。
      */
     public void delete(String deviceKey) {
         Device d = require(deviceKey);
-        tx.executeWithoutResult(status -> {
+        Long tenantId = d.getTenantId();
+        // 网关设备的子设备：外键 on delete set null 使它们回到直连，须在同一事务内取出以便提交后清缓存、发布解绑事件
+        List<String> freedChildren = tx.execute(status -> {
             Device locked = lockFreshAllowRetired(d.getId());
             if (Device.RETIRED.equals(locked.getStatus())) {
                 tombstones.insert(locked.getDeviceKey(), TenantContext.require(), locked.getRetiredAt());
             }
+            List<String> children = childKeysOf(locked.getId());
             devices.deleteById(locked.getId());
+            return children;
         });
+        if (freedChildren != null && !freedChildren.isEmpty()) {
+            bestEffort(deviceKey, "auth", () -> identityCache.evictAll(freedChildren));
+            events.publishEvent(new SubDeviceUnboundEvent(tenantId, freedChildren, deviceKey, true));
+            log.info("Gateway deleted, sub-devices released: gateway={}, count={}", deviceKey, freedChildren.size());
+        }
         scopeCache.invalidate(deviceKey);
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         bestEffort(deviceKey, "latest", () -> latest.delete(deviceKey));
@@ -417,6 +481,13 @@ public class DeviceService {
             throw ApiException.notFound("设备不存在: " + deviceKey);
         }
         return d;
+    }
+
+    /**
+     * 把一页设备实体转为响应视图（含在线状态、最近上报、网关信息等），供其他服务复用（如网关的子设备列表）。
+     */
+    public List<DeviceView> views(List<Device> list) {
+        return toViews(list);
     }
 
     /**
@@ -447,8 +518,13 @@ public class DeviceService {
         var authorization=dev.conduit.server.authorization.AuthorizationContext.current();
         Map<Long,Site> siteById=authorization==null ? Map.of() : sites.selectBatchIds(list.stream().map(Device::getSiteId).distinct().toList())
                 .stream().collect(Collectors.toMap(Site::getId,s->s));
+        // 所属网关：整页一次批量查询（按调用者的授权范围，网关不在范围内时视图里网关信息为空，hasGateway 仍为 true）
+        List<Long> gatewayIds = list.stream().map(Device::getGatewayDeviceId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, Device> gateways = gatewayIds.isEmpty() ? Map.of()
+                : devices.selectBatchIds(gatewayIds).stream().collect(Collectors.toMap(Device::getId, g -> g));
         return list.stream().map(d -> {
             Presence p = presenceByDevice.get(d.getDeviceKey());
+            Device gateway = d.getGatewayDeviceId() == null ? null : gateways.get(d.getGatewayDeviceId());
             java.util.Set<String> permissions=null;
             if(authorization!=null) {
                 Site site=siteById.get(d.getSiteId());
@@ -457,8 +533,23 @@ public class DeviceService {
             return new DeviceView(d.getDeviceKey(), d.getName(), productKeys.get(d.getProductId()), d.getStatus(),
                     p != null && p.online(), lastReports.get(d.getDeviceKey()), d.getCreatedAt(), permissions,
                     d.getSecretUpdatedAt(), rotations.get(d.getId()), d.getFirmwareVersion(),
-                    d.getFirmwareChangedAt(), upgrades.get(d.getId()));
+                    d.getFirmwareChangedAt(), upgrades.get(d.getId()),
+                    gateway == null ? null : gateway.getDeviceKey(), gateway == null ? null : gateway.getName(),
+                    visibleOnlineVia(p, gateway),
+                    d.getGatewayDeviceId() != null);
         }).toList();
+    }
+
+    /**
+     * 视图的在线来源：离线为 null，直连为 direct，经网关为 gateway:{Key}；
+     * 经网关但网关不在调用者范围内（视图里查不到网关）时只返回 gateway，不透露网关 Key。
+     */
+    static String visibleOnlineVia(Presence p, Device visibleGateway) {
+        if (p == null || !p.online()) {
+            return null;
+        }
+        String via = p.via() == null ? PresenceStore.VIA_DIRECT : p.via();
+        return visibleGateway == null && via.startsWith("gateway:") ? "gateway" : via;
     }
 
     private Site defaultSite() {

@@ -36,6 +36,7 @@ describe('parseDeviceQuery', () => {
       online: 'true',
       status: 'DISABLED',
       reported: 'STALE',
+      access: '',
       createdFrom: 1000,
       createdTo: 2000,
     })
@@ -135,5 +136,17 @@ describe('device status (V0.4-B RETIRED)', () => {
     expect(deviceStatusMeta('DISABLED')).toEqual({ label: '禁用', tagType: 'info', effect: 'light' })
     expect(deviceStatusMeta('RETIRED')).toEqual({ label: '已退役', tagType: 'info', effect: 'plain' })
     expect(DEVICE_STATUS_OPTIONS.map((o) => o.label)).toEqual(['启用', '禁用', '已退役'])
+  })
+
+})
+
+describe('access filter (V0.4-D)', () => {
+  it('parses, serializes and sends DIRECT / GATEWAY and ignores invalid values', () => {
+    expect(parseDeviceQuery({ access: 'GATEWAY' }).access).toBe('GATEWAY')
+    expect(parseDeviceQuery({ access: 'DIRECT' }).access).toBe('DIRECT')
+    expect(parseDeviceQuery({ access: 'x' }).access).toBe('')
+    expect(toDeviceQuery({ ...emptyDeviceFilters(), access: 'GATEWAY' })).toEqual({ access: 'GATEWAY' })
+    expect(toDeviceParams({ ...emptyDeviceFilters(), access: 'DIRECT' })).toEqual({ access: 'DIRECT' })
+    expect(hasAnyFilter({ ...emptyDeviceFilters(), access: 'GATEWAY' })).toBe(true)
   })
 })

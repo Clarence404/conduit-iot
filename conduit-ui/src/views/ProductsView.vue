@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 产品列表页：服务端分页（useTable，默认每页 10 条）；支持新建、编辑、删除产品，行内按钮可直接进入产品详情的各个标签页，
- * 「设备（在线/总数）」点击进入产品详情的设备标签。首次加载显示骨架屏；没有产品时引导新建，加载失败时改为「加载失败，点击重试」。新建时可选解码器，编辑时不能改。只读身份（usePermission().canWrite 为 false）看不到新建、编辑、删除。
+ * 「设备（在线/总数）」点击进入产品详情的设备标签。首次加载显示骨架屏；没有产品时引导新建，加载失败时改为「加载失败，点击重试」。新建时可选解码器，编辑时不能改。「节点类型」（V0.4-D）为直连设备 / 网关单选，产品下已有设备后只读并提示；列表以标签显示类型。只读身份（usePermission().canWrite 为 false）看不到新建、编辑、删除。
  */
 
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -11,9 +11,10 @@ import { Plus } from '@element-plus/icons-vue'
 import { productApi } from '@/api/products'
 import { codecApi } from '@/api/codecs'
 import { problemMessage } from '@/api/errors'
-import type { CodecView, ProductView } from '@/api/types'
+import type { CodecView, NodeType, ProductView } from '@/api/types'
 import { formatCount, formatDateTime } from '@/utils/format'
 import { codecLabel } from '@/utils/thingModel'
+import { nodeTypeLabel } from '@/utils/gateway'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { tabQuery, type ProductTab } from '@/utils/productTabs'
 import { useTable } from '@/composables/useTable'
@@ -33,7 +34,9 @@ const dialogVisible = ref(false)
 const editingKey = ref<string | null>(null)
 const saving = ref(false)
 const removing = ref(false)
-const form = reactive({ name: '', description: '', codec: 'standard-json' })
+/** 编辑的产品已有设备：节点类型只读 */
+const nodeTypeLocked = ref(false)
+const form = reactive({ name: '', description: '', codec: 'standard-json', nodeType: 'DIRECT' as NodeType })
 
 /** 加载解码器列表，用于新建表单的下拉和列表里的显示名称。 */
 async function loadCodecs() {
@@ -55,6 +58,8 @@ function openCreate() {
   form.name = ''
   form.description = ''
   form.codec = 'standard-json'
+  form.nodeType = 'DIRECT'
+  nodeTypeLocked.value = false
   dialogVisible.value = true
 }
 
@@ -64,6 +69,8 @@ function openEdit(row: ProductView) {
   form.name = row.name
   form.description = row.description ?? ''
   form.codec = row.codec
+  form.nodeType = row.nodeType ?? 'DIRECT'
+  nodeTypeLocked.value = row.deviceCount > 0
   dialogVisible.value = true
 }
 
@@ -78,9 +85,10 @@ async function save() {
   const req = { name: form.name.trim(), description: form.description.trim() || null }
   try {
     if (editingKey.value) {
-      await productApi.update(editingKey.value, req)
+      // 已有设备的产品不传节点类型（服务端会以 409 NODE_TYPE_LOCKED 拒绝改变）
+      await productApi.update(editingKey.value, nodeTypeLocked.value ? req : { ...req, nodeType: form.nodeType })
     } else {
-      await productApi.create({ ...req, codec: form.codec })
+      await productApi.create({ ...req, codec: form.codec, nodeType: form.nodeType })
     }
     dialogVisible.value = false
     ElMessage.success('已保存')
@@ -137,6 +145,11 @@ onMounted(() => {
             </template>
           </el-table-column>
           <el-table-column prop="productKey" label="产品 Key" width="190" />
+          <el-table-column label="节点类型" width="100">
+            <template #default="{ row }">
+              <el-tag data-test="node-type" :type="row.nodeType === 'GATEWAY' ? 'warning' : 'info'" size="small" disable-transitions>{{ nodeTypeLabel(row.nodeType) }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column label="解码器" width="120">
             <template #default="{ row }">{{ codecLabel(codecs, row.codec) }}</template>
           </el-table-column>
@@ -196,6 +209,14 @@ onMounted(() => {
         <el-form-item label="描述">
           <el-input v-model="form.description" type="textarea" maxlength="512" />
         </el-form-item>
+        <el-form-item label="节点类型">
+          <el-radio-group v-model="form.nodeType" data-test="node-type-radio" :disabled="nodeTypeLocked">
+            <el-radio value="DIRECT">直连设备</el-radio>
+            <el-radio value="GATEWAY">网关</el-radio>
+          </el-radio-group>
+          <div v-if="nodeTypeLocked" class="cd-muted hint">已有设备的产品不能修改节点类型</div>
+          <div v-else class="cd-muted hint">网关产品的设备可代子设备上报与接收控制；创建设备后不能再改。</div>
+        </el-form-item>
         <el-form-item v-if="!editingKey" label="解码器">
           <el-select v-model="form.codec">
             <el-option v-for="c in codecs" :key="c.name" :label="c.displayName" :value="c.name" />
@@ -209,3 +230,11 @@ onMounted(() => {
     </el-dialog>
   </div>
 </template>
+
+<style scoped>
+.hint {
+  flex-basis: 100%;
+  line-height: 1.4;
+  margin-top: var(--cd-space-1);
+}
+</style>

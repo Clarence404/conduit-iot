@@ -104,6 +104,37 @@ class DownlinkDispatcherTest {
     }
 
     @Test
+    void entryWithFullTopicIsPublishedToItAsIsAndReportedForTheChild() {
+        FakeAdapter a = adapter(DispatchOutcome.SENT);
+        String payload = "{\"id\":\"c-1\",\"deviceKey\":\"dk1\"}";
+        bus.toRead.add(new DownlinkDelivery("1-0", new DownlinkCommand("c-1", "pk1", "dk1", "down/service",
+                payload, NOW + 10_000, DownlinkCommand.Kind.COMMAND, "conduit/gwpk/gw-1/down/sub/service"), 1));
+
+        dispatcher.pollOnce();
+
+        assertThat(a.calls).singleElement().satisfies(c -> {
+            assertThat(c.topic()).isEqualTo("conduit/gwpk/gw-1/down/sub/service");
+            assertThat(new String(c.payload(), StandardCharsets.UTF_8)).isEqualTo(payload);
+        });
+        // 发送报告仍按子设备与指令 id 回写
+        assertReport(0, "c-1", CommandDispatch.Outcome.SENT, null);
+        assertThat(up.published.getFirst().deviceKey()).isEqualTo("dk1");
+        assertThat(bus.acked).containsExactly("1-0");
+    }
+
+    @Test
+    void entryWithFullTopicWithoutSubscriberIsNotSent() {
+        adapter(DispatchOutcome.NO_SUBSCRIBER);
+        bus.toRead.add(new DownlinkDelivery("1-0", new DownlinkCommand("c-1", "pk1", "dk1", "down/service",
+                "{}", NOW + 10_000, DownlinkCommand.Kind.COMMAND, "conduit/gwpk/gw-1/down/sub/service"), 1));
+
+        dispatcher.pollOnce();
+
+        assertReport(0, "c-1", CommandDispatch.Outcome.NOT_SENT, "NO_SUBSCRIBER");
+        assertThat(bus.acked).containsExactly("1-0");
+    }
+
+    @Test
     void expirySecondsIsRoundedUpAndAtLeastOne() {
         FakeAdapter a = adapter(DispatchOutcome.SENT);
         bus.toRead.add(delivery("1-0", "c-1", NOW + 1, 1));
@@ -673,6 +704,11 @@ class DownlinkDispatcherTest {
 
         @Override
         public void recordDead(Delivery delivery, String reason, java.util.Map<String, String> details) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void recordRawDead(RawMessage raw, String reason, java.util.Map<String, String> details) {
             throw new UnsupportedOperationException();
         }
 

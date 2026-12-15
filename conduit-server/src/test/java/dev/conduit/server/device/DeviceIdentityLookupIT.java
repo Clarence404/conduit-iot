@@ -284,4 +284,18 @@ class DeviceIdentityLookupIT extends IntegrationTestBase {
         }
         return n;
     }
+
+    @Test
+    void batchLookupCarriesGatewayDeviceId() {
+        TestDevice gateway = createDevice(defaultTenantId(), "ENABLED");
+        TestDevice child = createDevice(defaultTenantId(), "ENABLED");
+        long gwId = jdbc.queryForObject("select id from device where device_key = ?", Long.class, gateway.deviceKey());
+        jdbc.update("update device set gateway_device_id = ? where device_key = ?", gwId, child.deviceKey());
+
+        Map<String, DeviceIdentity> found = lookup.findAll(List.of(gateway.deviceKey(), child.deviceKey()));
+
+        assertThat(found.get(child.deviceKey()).gatewayDeviceId()).isEqualTo(gwId);
+        assertThat(found.get(gateway.deviceKey()).gatewayDeviceId()).isNull();
+        assertThat(cache.get(child.deviceKey()).orElseThrow().gatewayDeviceId()).isEqualTo(gwId);
+    }
 }

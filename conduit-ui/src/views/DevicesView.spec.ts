@@ -58,7 +58,7 @@ describe('DevicesView', () => {
           productKey: 'pk1',
           name: '三相电表（演示）',
           description: null,
-          codec: 'standard-json',
+          codec: 'standard-json', nodeType: 'DIRECT',
           propertyCount: 8,
           deviceCount: 1,
           onlineCount: 1,
@@ -494,5 +494,42 @@ describe('DevicesView', () => {
     const admin = await mountView('/devices', 'TENANT_ADMIN')
     expect(admin.wrapper.find('.el-empty').text()).toContain('还没有设备，先新建一台设备')
     admin.wrapper.unmount()
+  })
+
+  it('shows the access column: 直连 / 经网关 with a link to the gateway / 网关 (V0.4-D)', async () => {
+    vi.mocked(productApi.list).mockResolvedValue({
+      items: [
+        { productKey: 'pk1', name: '三相电表（演示）', description: null, codec: 'standard-json', nodeType: 'DIRECT', propertyCount: 1, deviceCount: 2, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' },
+        { productKey: 'pk-gw', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY', propertyCount: 0, deviceCount: 1, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' },
+      ],
+      total: 2, page: 1, size: 100,
+    })
+    vi.mocked(deviceApi.list).mockResolvedValue({
+      items: [
+        device({ deviceKey: 'a', name: '直连表' }),
+        device({ deviceKey: 'b', name: '子表', gatewayKey: 'gw1', gatewayName: '1号网关', onlineVia: 'gateway:gw1' }),
+        device({ deviceKey: 'gw1', name: '1号网关', productKey: 'pk-gw' }),
+        // 网关不在调用者范围内：gatewayKey 为空、hasGateway 为 true
+        device({ deviceKey: 'c', name: '范围外网关的子表', gatewayKey: null, hasGateway: true }),
+      ],
+      total: 4, page: 1, size: 10,
+    })
+    const { wrapper } = await mountView()
+
+    const cells = wrapper.findAll('[data-test="access-cell"]')
+    expect(cells.map((c) => c.text())).toEqual(['直连', '经网关 1号网关', '网关', '经网关（无权查看）'])
+    expect(cells[3].find('a').exists()).toBe(false)
+    const link = cells[1].find('a')
+    expect(link.exists()).toBe(true)
+    expect(link.attributes('href')).toContain('/devices/gw1')
+    wrapper.unmount()
+  })
+
+  it('sends the access filter and syncs it to the query', async () => {
+    const { wrapper, router } = await mountView('/devices?access=GATEWAY')
+
+    expect(deviceApi.list).toHaveBeenCalledWith(expect.objectContaining({ access: 'GATEWAY' }))
+    expect(router.currentRoute.value.query).toEqual({ access: 'GATEWAY' })
+    wrapper.unmount()
   })
 })

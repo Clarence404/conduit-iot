@@ -1,8 +1,8 @@
 package dev.conduit.transport.downlink;
 
 import dev.conduit.common.bus.MessageBus;
-import dev.conduit.common.command.CommandDispatch;
 import dev.conduit.common.command.CommandDispatch.Outcome;
+import dev.conduit.common.command.CommandDispatch;
 import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.common.command.DownlinkCommand;
 import dev.conduit.common.command.DownlinkDelivery;
@@ -24,7 +24,8 @@ import java.util.function.Supplier;
 
 /**
  * 下行指令分发器（V0.4-A1 spec 6.3）：以消费组读取下行流 {@code conduit:stream:down}，经本实例已连接的身份以 QoS 1
- * 发布到 {@code conduit/{pk}/{dk}/{topic}}，把结果（COMMAND_DISPATCH）写回上行流，写成功后才 ack 下行条目。
+ * 发布到 {@code conduit/{pk}/{dk}/{topic}}（条目带完整 topic {@code fullTopic} 时原样发布到它，如经网关下发的
+ * {@code conduit/{gwPk}/{gwDk}/down/sub/service}；V0.4-D），把结果（COMMAND_DISPATCH）写回上行流，写成功后才 ack 下行条目。
  *
  * <p>每轮：本实例没有已连接的身份时不读也不认领，条目留在流里给其他实例（不拿到手里再发不出去）；
  * 否则先认领空闲超过 claimIdle 的遗留条目，再读新条目，逐条顺序处理：
@@ -296,7 +297,7 @@ public class DownlinkDispatcher implements SmartLifecycle {
     }
 
     /**
-     * 轮流选一个已连接的适配器发布，等待 PUBACK 至多 publishTimeout。
+     * 轮流选一个已连接的适配器发布，等待 PUBACK 至多 publishTimeout。topic 取条目的 fullTopic，缺省按后缀拼出。
      *
      * @return broker 的结论；没有确定结论（无可用连接、异常、超时、被打断）时返回 null
      */
@@ -307,7 +308,9 @@ public class DownlinkDispatcher implements SmartLifecycle {
             return null;
         }
         ProtocolAdapter adapter = connected.get((int) Math.floorMod(roundRobin++, (long) connected.size()));
-        String topic = "conduit/" + c.productKey() + "/" + c.deviceKey() + "/" + c.topic();
+        // 条目带完整 topic（经网关下发的子设备条目，V0.4-D）时原样发布；否则按旧规则由本设备与后缀拼出
+        String topic = c.fullTopic() != null ? c.fullTopic()
+                : "conduit/" + c.productKey() + "/" + c.deviceKey() + "/" + c.topic();
         long expirySeconds = Math.max(1, (c.expiresAt() - now + 999) / 1000);
         try {
             CompletableFuture<DispatchOutcome> future = adapter.publishDownlink(topic,

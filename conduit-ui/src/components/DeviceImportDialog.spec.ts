@@ -21,7 +21,7 @@ vi.mock('element-plus', async (importOriginal) => {
 })
 
 const products: ProductView[] = [
-  { productKey: 'pk1', name: '光伏逆变器', description: null, codec: 'standard-json', propertyCount: 2, deviceCount: 10, onlineCount: 8, createdAt: '2026-12-01T00:00:00Z' },
+  { productKey: 'pk1', name: '光伏逆变器', description: null, codec: 'standard-json', nodeType: 'DIRECT', propertyCount: 2, deviceCount: 10, onlineCount: 8, createdAt: '2026-12-01T00:00:00Z' },
 ]
 
 const okPreview: ImportPreview = {
@@ -210,7 +210,7 @@ describe('DeviceImportDialog', () => {
     const [filename, text] = vi.mocked(downloadText).mock.calls[0]!
     expect(filename).toBe('设备导入模板.csv')
     const lines = (text as string).replace(/^﻿/, '').trim().split('\r\n')
-    expect(lines[0]).toBe('name,siteCode,assetCode,deviceKey')
+    expect(lines[0]).toBe('name,siteCode,assetCode,deviceKey,gatewayKey')
     expect(lines).toHaveLength(3)
     wrapper.unmount()
   })

@@ -15,6 +15,9 @@ import java.time.OffsetDateTime;
 @Data
 @TableName("product")
 public class Product {
+    public static final String DIRECT = "DIRECT";
+    public static final String GATEWAY = "GATEWAY";
+
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long tenantId;
@@ -25,6 +28,8 @@ public class Product {
     private String description;
     /** 解码器名称，见 DecoderRegistry；新建产品默认 standard-json。 */
     private String codec;
+    /** 节点类型（V0.4-D）：DIRECT 直连设备（缺省）或 GATEWAY 网关；有设备后不可修改。 */
+    private String nodeType;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

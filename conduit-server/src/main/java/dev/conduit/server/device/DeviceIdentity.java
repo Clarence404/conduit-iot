@@ -16,15 +16,26 @@ import org.apache.ibatis.annotations.AutomapConstructor;
  * @param secretVerifier    当前密钥哈希的校验值
  * @param pendingVerifier   待生效密钥哈希的校验值；没有进行中的轮换时与 pendingSalt、pendingRotationId 同为 null
  * @param pendingRotationId 待生效密钥所属的轮换 id，提升时据此在库中复核
+ * @param gatewayDeviceId   所属网关的设备 id（V0.4-D），直连设备为 null；server 逐条校验经网关上报的子设备绑定关系时使用，
+ *                         绑定变化提交后清缓存；V0.4-D 之前写入的缓存条目没有该字段，读出为 null
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record DeviceIdentity(Long deviceId, String deviceKey, long tenantId, String status,
                              String secretVerifier, String secretSalt, String productKey, String tenantStatus,
-                             String pendingVerifier, String pendingSalt, String pendingRotationId) {
+                             String pendingVerifier, String pendingSalt, String pendingRotationId,
+                             Long gatewayDeviceId) {
 
     /** 规范构造器；MyBatis 按列名映射到它（类里有多个构造器时必须标注）。 */
     @AutomapConstructor
     public DeviceIdentity {
+    }
+
+    /** V0.4-D 之前的 11 参构造（不带网关 id，直连）。 */
+    public DeviceIdentity(Long deviceId, String deviceKey, long tenantId, String status,
+                          String secretVerifier, String secretSalt, String productKey, String tenantStatus,
+                          String pendingVerifier, String pendingSalt, String pendingRotationId) {
+        this(deviceId, deviceKey, tenantId, status, secretVerifier, secretSalt, productKey, tenantStatus,
+                pendingVerifier, pendingSalt, pendingRotationId, null);
     }
 
     /**
@@ -33,7 +44,7 @@ public record DeviceIdentity(Long deviceId, String deviceKey, long tenantId, Str
     public DeviceIdentity(String deviceKey, long tenantId, String status, String secretVerifier, String secretSalt,
                           String productKey, String tenantStatus) {
         this(null, deviceKey, tenantId, status, secretVerifier, secretSalt, productKey, tenantStatus,
-                null, null, null);
+                null, null, null, null);
     }
 
     /**

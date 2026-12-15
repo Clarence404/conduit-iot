@@ -1,8 +1,8 @@
 package dev.conduit.server.pipeline;
 
 import dev.conduit.common.bus.Delivery;
-import dev.conduit.common.command.CommandDispatch;
 import dev.conduit.common.bus.MessageBus;
+import dev.conduit.common.command.CommandDispatch;
 import dev.conduit.common.message.MessageType;
 import dev.conduit.common.message.RawMessage;
 import dev.conduit.common.message.RawMessageCodec;
@@ -12,8 +12,9 @@ import dev.conduit.server.credential.CredentialAckHandler;
 import dev.conduit.server.credential.CredentialAckParser;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.device.DeviceIdentityLookup;
-import dev.conduit.server.ota.OtaInformHandler;
+import dev.conduit.server.device.gateway.DownlinkRoute;
 import dev.conduit.server.ota.OtaInformHandler.InformItem;
+import dev.conduit.server.ota.OtaInformHandler;
 import dev.conduit.server.ota.OtaMessage;
 import dev.conduit.server.ota.OtaProgressHandler;
 import dev.conduit.server.pipeline.codec.DecodedPayload;
@@ -52,11 +53,11 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyMap;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -160,7 +161,8 @@ class PipelineProcessorTest {
         processor.process(List.of(deliveryAt("1-0", "d1", 100), deliveryAt("2-0", "d1", 300),
                 deliveryAt("3-0", "d2", 200)));
 
-        verify(presence, times(1)).applyDataBatch(Map.of("d1", 300L, "d2", 200L));
+        verify(presence, times(1)).applyDataBatch(Map.of("d1", new PresenceStore.DataSeen(300L, PresenceStore.VIA_DIRECT),
+                "d2", new PresenceStore.DataSeen(200L, PresenceStore.VIA_DIRECT)));
     }
 
     @Test
@@ -171,7 +173,7 @@ class PipelineProcessorTest {
 
         InOrder order = inOrder(bus, presence);
         order.verify(bus).ack(eq(GROUP), acked("1-0"));
-        order.verify(presence).applyDataBatch(Map.of("d1", 100L));
+        order.verify(presence).applyDataBatch(Map.of("d1", new PresenceStore.DataSeen(100L, PresenceStore.VIA_DIRECT)));
     }
 
     @Test
@@ -827,7 +829,7 @@ class PipelineProcessorTest {
         order.verify(writer).write(anyList());
         order.verify(bus).ack(eq(GROUP), acked("2-0"));
         order.verify(shadows).handle(7L, "pk-real", "d1",
-                new ShadowMessage(ShadowMessage.Method.ACK, 3, 0, null, null));
+                new ShadowMessage(ShadowMessage.Method.ACK, 3, 0, null, null), DownlinkRoute.DIRECT);
         order.verify(bus).ack(eq(GROUP), acked("1-0"));
         assertThat(processed("shadow")).isEqualTo(1.0);
     }
@@ -840,14 +842,14 @@ class PipelineProcessorTest {
         processor.process(List.of(d));
 
         verifyDeadLettered(d, "INVALID_SHADOW");
-        verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any());
+        verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any(), any());
     }
 
     @Test
     void shadowDecodeErrorFromHandlerIsDeadLettered() {
         when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
         doThrow(new DecodeException(DeadReason.INVALID_SHADOW, "ahead")).when(shadows)
-                .handle(anyLong(), anyString(), anyString(), any());
+                .handle(anyLong(), anyString(), anyString(), any(), any());
         Delivery d = shadowMsg("1-0", "d1", "{\"method\":\"ack\",\"version\":99,\"code\":0}");
 
         processor.process(List.of(d));
@@ -864,18 +866,18 @@ class PipelineProcessorTest {
         processor.process(List.of(d));
 
         verifyDeadLettered(d, "DEVICE_DISABLED");
-        verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any());
+        verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any(), any());
     }
 
     @Test
     void shadowUpdateIsNotRetriedInPlaceWhenDatabaseIsDown() {
         when(identities.find("d1")).thenReturn(Optional.of(identity("d1")));
         doThrow(new CannotGetJdbcConnectionException("down")).when(shadows)
-                .handle(anyLong(), anyString(), anyString(), any());
+                .handle(anyLong(), anyString(), anyString(), any(), any());
 
         processor.process(List.of(shadowMsg("1-0", "d1", "{\"method\":\"ack\",\"version\":1,\"code\":0}")));
 
-        verify(shadows, times(1)).handle(anyLong(), anyString(), anyString(), any());
+        verify(shadows, times(1)).handle(anyLong(), anyString(), anyString(), any(), any());
         verify(bus, never()).ack(anyString(), anyList());
         verify(bus, never()).recordDead(any(), anyString(), anyMap());
     }
@@ -890,7 +892,7 @@ class PipelineProcessorTest {
 
         verifyDeadLettered(bad, "INVALID_SHADOW");
         verify(bus, never()).ack(eq(GROUP), acked("2-0"));
-        verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any());
+        verify(shadows, never()).handle(anyLong(), anyString(), anyString(), any(), any());
     }
 
     @Test
@@ -925,12 +927,13 @@ class PipelineProcessorTest {
                 "pk-real", "ACTIVE")));
         when(identities.find("d2")).thenReturn(Optional.of(new DeviceIdentity("d2", 7L, "ENABLED", "h", "s",
                 "pk-real", "ACTIVE")));
-        when(shadows.handle(anyLong(), anyString(), anyString(), any())).thenReturn(true);
+        when(shadows.handle(anyLong(), anyString(), anyString(), any(), any())).thenReturn(true);
 
         processor.process(List.of(connectedEvent("1-0", "d1"), connectedEvent("2-0", "d2"),
                 shadowMsg("3-0", "d1", "{\"method\":\"get\"}")));
 
-        verify(shadows).handle(7L, "pk-real", "d1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null));
+        verify(shadows).handle(7L, "pk-real", "d1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null),
+                DownlinkRoute.DIRECT);
         verify(shadows).onConnected(7L, Map.of("d2", "pk-real"));
         verify(shadows, never()).onConnected(eq(7L), argThat((Map<String, String> m) -> m.containsKey("d1")));
     }
@@ -940,11 +943,12 @@ class PipelineProcessorTest {
         // get 被节流（没有下发）：上次下发可能发给了已失效的连接而丢失，同批的上线补发照常进行（RECONNECT 不看节流与退避）
         when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 7L, "ENABLED", "h", "s",
                 "pk-real", "ACTIVE")));
-        when(shadows.handle(anyLong(), anyString(), anyString(), any())).thenReturn(false);
+        when(shadows.handle(anyLong(), anyString(), anyString(), any(), any())).thenReturn(false);
 
         processor.process(List.of(connectedEvent("1-0", "d1"), shadowMsg("2-0", "d1", "{\"method\":\"get\"}")));
 
-        verify(shadows).handle(7L, "pk-real", "d1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null));
+        verify(shadows).handle(7L, "pk-real", "d1", new ShadowMessage(ShadowMessage.Method.GET, 0, 0, null, null),
+                DownlinkRoute.DIRECT);
         verify(shadows).onConnected(7L, Map.of("d1", "pk-real"));
         verify(bus).ack(eq(GROUP), acked("2-0"));
     }
@@ -954,7 +958,7 @@ class PipelineProcessorTest {
         when(identities.find("d1")).thenReturn(Optional.of(new DeviceIdentity("d1", 7L, "ENABLED", "h", "s",
                 "pk-real", "ACTIVE")));
         doThrow(new CannotGetJdbcConnectionException("down")).when(shadows)
-                .handle(anyLong(), anyString(), anyString(), any());
+                .handle(anyLong(), anyString(), anyString(), any(), any());
 
         processor.process(List.of(connectedEvent("1-0", "d1"), shadowMsg("2-0", "d1", "{\"method\":\"get\"}")));
 

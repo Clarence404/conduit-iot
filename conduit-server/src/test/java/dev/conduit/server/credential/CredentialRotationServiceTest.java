@@ -38,6 +38,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -119,6 +120,22 @@ class CredentialRotationServiceTest {
         ApiException e = (ApiException) t;
         assertThat(e.status()).isEqualTo(status);
         assertThat(e.code()).isEqualTo(code);
+    }
+
+    @Test
+    void rotationRejectedWhenViaGateway() {
+        // 子设备经网关在线：409 SUB_DEVICE_VIA_GATEWAY（在离线检查之后），不建记录、不下发；批量同样抛出（执行器记 SKIPPED）
+        when(presence.get("dk1")).thenReturn(Optional.of(new Presence(true, 1L, "", PresenceStore.viaGateway("gw-1"))));
+
+        Throwable t = catchThrowable(() -> service.issue(admin, "dk1"));
+
+        assertCode(t, HttpStatus.CONFLICT, "SUB_DEVICE_VIA_GATEWAY");
+        assertThat(((ApiException) t).getMessage()).contains("子设备经网关接入");
+        verify(rotations, never()).insert(any(CredentialRotation.class));
+        verify(downlink, never()).publish(any());
+        // 经网关的在线记录已离线：仍是 DEVICE_OFFLINE
+        when(presence.get("dk1")).thenReturn(Optional.of(new Presence(false, 1L, "", PresenceStore.viaGateway("gw-1"))));
+        assertCode(catchThrowable(() -> service.issue(admin, "dk1")), HttpStatus.CONFLICT, "DEVICE_OFFLINE");
     }
 
     @Test

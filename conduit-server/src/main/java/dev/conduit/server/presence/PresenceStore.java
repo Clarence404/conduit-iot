@@ -1,11 +1,11 @@
 package dev.conduit.server.presence;
 
+import dev.conduit.common.redis.LuaScripts;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.connection.ReturnType;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import dev.conduit.common.redis.LuaScripts;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 设备在线状态的 Redis 存储（hash：online / since / clientIp / source / lastSeen）。写入通过 Lua 脚本保证原子与乱序保护，
+ * 设备在线状态的 Redis 存储（hash：online / since / clientIp / source / lastSeen / via）。写入通过 Lua 脚本保证原子与乱序保护，
  * 由流水线的 {@link PresenceHandler}（EMQX 上下线事件）与 {@link dev.conduit.server.pipeline.PipelineProcessor}（上报数据）写入，
  * REST 查询设备在线状态时读取。
  * <p>
@@ -28,6 +28,9 @@ import java.util.Optional;
  *       没有收到连接事件」。时间是 transport 主机的接收时间，与 EMQX 时钟不同源，所以<b>数据永远不推进 since</b>：
  *       已在线时不改任何状态（只记 lastSeen）；离线时只有数据时间超过 {@code since + 宽限期} 才翻转为在线。</li>
  * </ul>
+ * 另有来源维度 {@code via}（V0.4-D）：{@code direct}（设备自己连 MQTT）或 {@code gateway:{网关 deviceKey}}（经网关）。
+ * 上线按上述规则生效并记下自己的 via；下线事件只撤销同 via 的在线状态（记录已离线时按 since 规则照常），
+ * 因此直连断开不会下线正由网关承载的设备，反之亦然。旧记录没有 via，按 direct 处理。
  */
 @Component
 public class PresenceStore {
@@ -39,6 +42,36 @@ public class PresenceStore {
      * 时钟存在偏差，宽限期内（含边界）的数据不会让刚断连的设备复活。所有者接受 10 秒。
      */
     public static final long DATA_ONLINE_GRACE_MILLIS = 10_000L;
+
+    /** 在线来源：设备自己连 MQTT。 */
+    public static final String VIA_DIRECT = "direct";
+
+    /** 在线来源：经网关（网关 deviceKey 为 gwDk）。 */
+    public static String viaGateway(String gwDk) {
+        return VIA_GATEWAY_PREFIX + gwDk;
+    }
+
+    /** 经网关来源的前缀。 */
+    private static final String VIA_GATEWAY_PREFIX = "gateway:";
+
+    /**
+     * 来源对应的网关 deviceKey（V0.4-D 下行路由用）：{@code gateway:{gwDk}} 返回 gwDk；直连、空值或前缀后为空返回 null。
+     */
+    public static String gatewayKeyOf(String via) {
+        if (via == null || !via.startsWith(VIA_GATEWAY_PREFIX) || via.length() == VIA_GATEWAY_PREFIX.length()) {
+            return null;
+        }
+        return via.substring(VIA_GATEWAY_PREFIX.length());
+    }
+
+    /**
+     * 一台设备在一批数据里的最新接收时间与来源。
+     *
+     * @param ts  数据接收时间（毫秒，transport 时钟）
+     * @param via 数据来源：{@link #VIA_DIRECT} 或 {@link #viaGateway}
+     */
+    public record DataSeen(long ts, String via) {
+    }
 
     /** 文本型脚本源（见 {@link LuaScripts}）：批量路径按设备逐条取 SHA1，不能每次回 jar 检查资源。 */
     private static final RedisScript<Long> APPLY = LuaScripts.load("redis/presence-apply.lua", Long.class);
@@ -62,10 +95,18 @@ public class PresenceStore {
      * 防止快速断连重连时旧事件后到覆盖新状态；例外：当前记录由数据推断（source=data）时 since 不可信，事件总是生效。
      * 上线事件的 clientIp 为空时保留原有 IP，下线事件按传入值写入。
      *
-     * @return 是否真正写入（false 表示事件过期被丢弃）
+     * 下线事件只撤销同来源的在线状态：记录在线且 via 不同时被忽略。
+     *
+     * @param via 事件来源：{@link #VIA_DIRECT} 或 {@link #viaGateway}
+     * @return 是否真正写入（false 表示事件过期被丢弃，或下线事件来源与当前在线来源不同）
      */
+    public boolean apply(String deviceKey, boolean online, long eventTime, String clientIp, String via) {
+        return run(deviceKey, online, eventTime, clientIp == null ? "" : clientIp, "event", via);
+    }
+
+    /** 直连来源的 {@link #apply(String, boolean, long, String, String)}。 */
     public boolean apply(String deviceKey, boolean online, long eventTime, String clientIp) {
-        return run(deviceKey, online, eventTime, clientIp == null ? "" : clientIp, "event");
+        return apply(deviceKey, online, eventTime, clientIp, VIA_DIRECT);
     }
 
     /**
@@ -73,18 +114,25 @@ public class PresenceStore {
      * 没有记录 → 置在线、since=ts；已在线 → 不改状态（只刷新 lastSeen）；已离线 → 仅当 {@code ts > since + 宽限期}
      * （见 {@link #DATA_ONLINE_GRACE_MILLIS}）才翻转为在线并令 since=ts。不会改动 clientIp。
      *
+     * 创建记录或复活时 via 取 {@code via}；已在线时不改 via。
+     *
      * @return 是否改变了在线状态（false 表示无变化或被宽限期挡下）
      */
+    public boolean applyData(String deviceKey, long ts, String via) {
+        return run(deviceKey, true, ts, "", "data", via);
+    }
+
+    /** 直连来源的 {@link #applyData(String, long, String)}。 */
     public boolean applyData(String deviceKey, long ts) {
-        return run(deviceKey, true, ts, "", "data");
+        return applyData(deviceKey, ts, VIA_DIRECT);
     }
 
     /**
      * 批量版 {@link #applyData}：一次 pipeline 往返处理多台设备，语义与逐个调用相同。
      *
-     * @param lastSeenByDevice deviceKey → 数据接收时间（毫秒）
+     * @param lastSeenByDevice deviceKey → 数据接收时间（毫秒）与来源
      */
-    public void applyDataBatch(Map<String, Long> lastSeenByDevice) {
+    public void applyDataBatch(Map<String, DataSeen> lastSeenByDevice) {
         if (lastSeenByDevice.isEmpty()) {
             return;
         }
@@ -95,11 +143,12 @@ public class PresenceStore {
         // pipeline 内无法按 NOSCRIPT 回退到 EVAL，所以先在 pipeline 外加载（幂等）。
         redis.execute((RedisCallback<String>) c -> c.scriptingCommands().scriptLoad(SCRIPT_BYTES));
         List<Object> results = redis.executePipelined((RedisCallback<Object>) connection -> {
-            lastSeenByDevice.forEach((dk, ts) -> connection.scriptingCommands().evalSha(SCRIPT_SHA1,
+            lastSeenByDevice.forEach((dk, seen) -> connection.scriptingCommands().evalSha(SCRIPT_SHA1,
                     ReturnType.INTEGER, 1,
                     key(dk).getBytes(StandardCharsets.UTF_8), "true".getBytes(StandardCharsets.UTF_8),
-                    Long.toString(ts).getBytes(StandardCharsets.UTF_8), new byte[0],
-                    "data".getBytes(StandardCharsets.UTF_8), grace));
+                    Long.toString(seen.ts()).getBytes(StandardCharsets.UTF_8), new byte[0],
+                    "data".getBytes(StandardCharsets.UTF_8), grace,
+                    (seen.via() == null ? VIA_DIRECT : seen.via()).getBytes(StandardCharsets.UTF_8)));
             return null;
         });
         logDataBatch(lastSeenByDevice, results);
@@ -109,7 +158,7 @@ public class PresenceStore {
      * 记录数据批量上线的结果：DEBUG 一行（设备数与实际改变在线状态的数量）；TRACE 逐设备列出 applied / ignored。
      * 脚本返回 1 表示改变了在线状态，与执行顺序（即 map 迭代顺序）一一对应。
      */
-    private static void logDataBatch(Map<String, Long> lastSeenByDevice, List<Object> results) {
+    private static void logDataBatch(Map<String, DataSeen> lastSeenByDevice, List<Object> results) {
         if (!log.isDebugEnabled()) {
             return;
         }
@@ -118,9 +167,9 @@ public class PresenceStore {
                 applied, lastSeenByDevice.size() - applied);
         if (log.isTraceEnabled()) {
             int i = 0;
-            for (Map.Entry<String, Long> e : lastSeenByDevice.entrySet()) {
+            for (Map.Entry<String, DataSeen> e : lastSeenByDevice.entrySet()) {
                 boolean changed = i < results.size() && results.get(i) instanceof Long n && n == 1L;
-                log.trace("Presence data: deviceKey={} ts={} {}", e.getKey(), e.getValue(),
+                log.trace("Presence data: deviceKey={} ts={} via={} {}", e.getKey(), e.getValue().ts(), e.getValue().via(),
                         changed ? "applied" : "ignored");
                 i++;
             }
@@ -128,12 +177,13 @@ public class PresenceStore {
     }
 
     /** 执行 Lua 脚本并在 DEBUG 记录这次事件/数据是被应用还是被忽略（过期或无变化）。 */
-    private boolean run(String deviceKey, boolean online, long time, String clientIp, String source) {
+    private boolean run(String deviceKey, boolean online, long time, String clientIp, String source, String via) {
+        String v = via == null ? VIA_DIRECT : via;
         Long applied = redis.execute(APPLY, List.of(key(deviceKey)), Boolean.toString(online), Long.toString(time),
-                clientIp, source, Long.toString(DATA_ONLINE_GRACE_MILLIS));
+                clientIp, source, Long.toString(DATA_ONLINE_GRACE_MILLIS), v);
         boolean changed = applied != null && applied == 1L;
-        log.debug("Presence {}: deviceKey={} online={} time={} source={}", changed ? "applied" : "ignored",
-                deviceKey, online, time, source);
+        log.debug("Presence {}: deviceKey={} online={} time={} source={} via={}", changed ? "applied" : "ignored",
+                deviceKey, online, time, source, v);
         return changed;
     }
 
@@ -178,6 +228,7 @@ public class PresenceStore {
         return new Presence(
                 Boolean.parseBoolean((String) hash.get("online")),
                 Long.parseLong((String) hash.get("since")),
-                (String) hash.getOrDefault("clientIp", ""));
+                (String) hash.getOrDefault("clientIp", ""),
+                (String) hash.getOrDefault("via", VIA_DIRECT));
     }
 }

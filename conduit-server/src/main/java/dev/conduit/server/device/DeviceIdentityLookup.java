@@ -46,6 +46,14 @@ public class DeviceIdentityLookup {
     }
 
     /**
+     * 下行路由查网关身份（V0.4-D：取网关的 productKey 拼 {@code down/sub/*} topic）。缓存优先，未命中时以
+     * {@code callAsSystem("downlink-route")} 回源（每次回源一行 INFO；缓存 5 分钟，通常每台网关每 5 分钟至多一次）。
+     */
+    public Optional<DeviceIdentity> findForDownlink(String deviceKey) {
+        return findWithPurpose(deviceKey, "downlink-route");
+    }
+
+    /**
      * 批量查设备身份（流水线按批使用）：先一次 MGET 查缓存，未命中的一次进入系统模式、按每块 {@value #DB_CHUNK} 个
      * IN 查询回源 PostgreSQL，再一次 pipeline 回填缓存。Redis 不可用时（DataAccessException）全部回源且不回填，回填失败只记告警。
      * 返回 deviceKey 到身份的映射，查不到的设备不出现在结果中。数据库异常原样抛出（由调用方决定重试或逐条隔离）。

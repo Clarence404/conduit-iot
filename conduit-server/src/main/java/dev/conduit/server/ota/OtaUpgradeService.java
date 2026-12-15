@@ -13,6 +13,7 @@ import dev.conduit.server.command.CommandIds;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.device.DeviceService;
+import dev.conduit.server.device.gateway.DownlinkRouter;
 import dev.conduit.server.ota.OtaDtos.IssueRequest;
 import dev.conduit.server.ota.OtaDtos.UpgradeView;
 import dev.conduit.server.presence.Presence;
@@ -49,7 +50,7 @@ import java.util.Optional;
  * <p>设备一律经 {@link DeviceService#require} 取得（租户与项目 / 站点范围过滤，范围外 404），再按 device_id 读写升级。
  * <p><b>发起</b>：范围 404 → 缺包 id 400 INVALID_REQUEST → 未配置下载地址 503 OTA_NOT_CONFIGURED → 已退役 409 DEVICE_RETIRED →
  * 停用 409 DEVICE_DISABLED →
- * 不在线 409 DEVICE_OFFLINE → 包不存在或不属于设备的产品 404 PACKAGE_NOT_FOUND → 已上报版本等于目标 409 ALREADY_AT_VERSION
+ * 不在线 409 DEVICE_OFFLINE → 经网关在线 409 SUB_DEVICE_VIA_GATEWAY（V0.4-D，批量同样抛出，执行器记 SKIPPED）→ 包不存在或不属于设备的产品 404 PACKAGE_NOT_FOUND → 已上报版本等于目标 409 ALREADY_AT_VERSION
  * （未上报过版本的照常发起）→ 有效期不在 5～1440 分钟 400 → 事务内（批量时先经租约栅栏锁任务行）锁设备行并复核、
  * 以共享锁锁包行（与删除包互斥）、把原有进行中的升级记为 CANCELLED(SUPERSEDED)、插入 NOTIFIED → 提交后写下行流（条目种类 OTA）。
  * 数据库只存令牌哈希、平台不能重新生成同一通知：写流失败时在新事务里把该升级作废（CANCELLED / DISPATCH_FAILED），单台接口
@@ -125,7 +126,7 @@ public class OtaUpgradeService {
      * @param actor 发起人；用户名写入记录快照
      * @return NOTIFIED 状态的升级视图（不含令牌）
      * @throws ApiException 404 设备不存在 / 范围外、404 PACKAGE_NOT_FOUND；400 INVALID_REQUEST（缺包 id、有效期越界）；
-     *                      409 DEVICE_RETIRED / DEVICE_DISABLED / DEVICE_OFFLINE / ALREADY_AT_VERSION；
+     *                      409 DEVICE_RETIRED / DEVICE_DISABLED / DEVICE_OFFLINE / SUB_DEVICE_VIA_GATEWAY / ALREADY_AT_VERSION；
      *                      503 OTA_NOT_CONFIGURED / OTA_DISPATCH_FAILED（升级已作废，可重新发起）
      */
     public UpgradeView issue(AuthPrincipal actor, String deviceKey, IssueRequest req) {
@@ -151,7 +152,7 @@ public class OtaUpgradeService {
      *   <li>事务先经 {@link BatchLeaseFence#hold} 锁任务行确认租约，再锁设备行；租约失效抛
      *       {@link dev.conduit.server.batch.BatchLeaseLostException}（不建记录、不下发）。</li>
      * </ul>
-     * 设备不存在 / 范围外、包不存在（404）、已退役 / 停用（409）、未配置下载地址（503）、有效期越界（400）仍抛
+     * 设备不存在 / 范围外、包不存在（404）、已退役 / 停用 / 经网关在线（409）、未配置下载地址（503）、有效期越界（400）仍抛
      * {@link ApiException}。在调用方已设置的租户与授权上下文中执行。
      *
      * @param trackingUntil 任务结果跟踪截止（{@code deadline + tracking-grace}）
@@ -181,8 +182,14 @@ public class OtaUpgradeService {
                     "平台未配置固件下载地址（conduit.ota.download-base-url），不能发起升级", "OTA_NOT_CONFIGURED");
         }
         requireUpgradable(device);
-        if (!presence.get(device.getDeviceKey()).map(Presence::online).orElse(false)) {
+        Optional<Presence> state = presence.get(device.getDeviceKey());
+        if (!state.map(Presence::online).orElse(false)) {
             return new Attempt(new UpgradeOutcome(UpgradeOutcome.Kind.OFFLINE, null), null);
+        }
+        // 子设备经网关在线（V0.4-D spec 8）：本期不支持经网关升级固件；直连在线照常
+        if (DownlinkRouter.onlineViaGateway(state)) {
+            throw new ApiException(HttpStatus.CONFLICT, "子设备经网关接入，不支持此操作",
+                    DownlinkRouter.SUB_DEVICE_VIA_GATEWAY);
         }
         OtaPackage pkg = packageService.findForProduct(device.getProductId(), packageId)
                 .orElseThrow(OtaPackageService::packageNotFound);

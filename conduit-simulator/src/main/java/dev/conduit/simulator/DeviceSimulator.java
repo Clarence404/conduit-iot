@@ -824,7 +824,7 @@ public class DeviceSimulator {
     }
 
     /** 从发布结果中提取失败原因；成功（含 result 为 null）返回 null。 */
-    private static String problemOf(Mqtt5PublishResult result) {
+    static String problemOf(Mqtt5PublishResult result) {
         if (result == null) {
             return null;
         }

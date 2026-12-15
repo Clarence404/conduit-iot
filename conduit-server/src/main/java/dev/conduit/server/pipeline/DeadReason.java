@@ -42,5 +42,15 @@ public enum DeadReason {
      */
     INVALID_OTA,
     /** OTA 进度上报按租户 + 设备 + id 找不到对应升级（id 不存在、属于别的设备，或升级随设备删除）；不改变任何记录。 */
-    UNKNOWN_UPGRADE
+    UNKNOWN_UPGRADE,
+    /**
+     * 经网关上报的子设备消息未通过绑定校验（V0.4-D spec 6.3）：子设备不存在、未绑定或绑定到别的网关、网关不存在、
+     * 网关停用或退役、网关所在租户停用、子设备与网关不同租户。逐条判断，只影响不合格的那一条。
+     */
+    SUB_DEVICE_NOT_BOUND,
+    /**
+     * 网关批量报文（up/sub/*）拆分失败（V0.4-D spec 6.1）：非 JSON、devices 缺失 / 为空 / 超 200 个、条目缺 deviceKey 或
+     * deviceKey 非法、报文超限。由 transport 直接写死信流（detail 为原因码），server 流水线不产生；列在这里使原因名集中可查。
+     */
+    INVALID_GATEWAY_BATCH
 }

@@ -80,4 +80,14 @@ class SimulationPlannerTest {
                 .mapToObj(i -> IntermittentSchedule.phaseOffset("device-" + i)).distinct().count();
         assertThat(distinct).isGreaterThan(10);
     }
+
+    @Test
+    void intermittentGatewaysAreTheLastByKeyButNeverTheOnlyOne() {
+        List<DeviceCredentials> two = List.of(dev("demo-gw-02"), dev("demo-gw-01"));
+
+        assertThat(SimulationPlanner.intermittentGatewayKeys(two, 1)).isEqualTo(Set.of("demo-gw-02"));
+        assertThat(SimulationPlanner.intermittentGatewayKeys(two, 5)).isEqualTo(Set.of("demo-gw-02"));
+        assertThat(SimulationPlanner.intermittentGatewayKeys(two, 0)).isEmpty();
+        assertThat(SimulationPlanner.intermittentGatewayKeys(List.of(dev("demo-gw-01")), 1)).isEmpty();
+    }
 }

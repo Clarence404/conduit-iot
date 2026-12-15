@@ -40,6 +40,17 @@ public enum BatchJobType {
     }
 
     /**
+     * 能否对经网关在线的子设备执行（V0.4-D spec 8）：指令与影子经网关下发（SET_DESIRED、INVOKE_SERVICE 为 true）；
+     * 凭据轮换与 OTA 本期不支持经网关（ROTATE_SECRET、UPGRADE_FIRMWARE 为 false），这类设备 SKIPPED(SUB_DEVICE_VIA_GATEWAY)。
+     */
+    public boolean supportsGatewayRoute() {
+        return switch (this) {
+            case SET_DESIRED, INVOKE_SERVICE -> true;
+            case ROTATE_SECRET, UPGRADE_FIRMWARE -> false;
+        };
+    }
+
+    /**
      * 跟踪期内是否有可被迟到证据改写的 UNKNOWN 设备：INVOKE_SERVICE（指令的 NOT_SENT / TIMED_OUT 是暂定终态）与
      * UPGRADE_FIRMWARE（升级 TIMED_OUT(NO_RESULT) 之后可被目标版本的 inform 改写为成功）为 true。
      * 为 true 时执行器在跟踪期内继续扫描并持有仍有这类设备的终态任务。

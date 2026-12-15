@@ -5,7 +5,7 @@ import dev.conduit.common.message.MessageType;
 import java.util.Optional;
 
 /**
- * MQTT topic 解析器（纯函数）：把设备上行 topic 与 EMQX 的 $SYS 上下线 topic 映射为 {@link ParsedTopic}，
+ * MQTT topic 解析器（纯函数）：把设备上行 topic、网关批量 topic 与 EMQX 的 $SYS 上下线 topic 映射为 {@link ParsedTopic}，
  * 供 {@link MqttProtocolAdapter} 决定消息的产品、设备与类型。
  */
 public final class TopicParser {
@@ -22,9 +22,15 @@ public final class TopicParser {
         return topic.startsWith("$SYS/") ? parseSystemTopic(topic) : parseDeviceTopic(topic);
     }
 
-    /** conduit/{productKey}/{deviceKey}/up/{property|event|reply|shadow|credential|ota}；reply 为设备对下行指令的回执，shadow 为影子上报，credential 为凭据轮换确认。 */
+    /**
+     * conduit/{productKey}/{deviceKey}/up/{property|event|reply|shadow|credential|ota}；reply 为设备对下行指令的回执，
+     * shadow 为影子上报，credential 为凭据轮换确认。另有 6 段的网关 topic，见 {@link #parseGatewayTopic}。
+     */
     private static Optional<ParsedTopic> parseDeviceTopic(String topic) {
         String[] p = topic.split("/", -1);
+        if (p.length == 6) {
+            return parseGatewayTopic(p);
+        }
         if (p.length != 5 || !"conduit".equals(p[0]) || !"up".equals(p[3])
                 || p[1].isEmpty() || p[2].isEmpty()) {
             return Optional.empty();
@@ -39,6 +45,26 @@ public final class TopicParser {
             default -> null;
         };
         return Optional.ofNullable(type).map(t -> new ParsedTopic(p[1], p[2], t));
+    }
+
+    /**
+     * 网关批量 topic conduit/{gwPk}/{gwDk}/up/sub/{login|logout|property|reply|shadow}（V0.4-D spec 6.1）：
+     * 段全在网关自己的 Key 下（EMQX ACL 已限制网关只能发自己的 topic，transport 直接信任 gwDk）。其余子类型不识别。
+     */
+    private static Optional<ParsedTopic> parseGatewayTopic(String[] p) {
+        if (!"conduit".equals(p[0]) || !"up".equals(p[3]) || !"sub".equals(p[4])
+                || p[1].isEmpty() || p[2].isEmpty()) {
+            return Optional.empty();
+        }
+        MessageType type = switch (p[5]) {
+            case "login" -> MessageType.PRESENCE_CONNECTED;
+            case "logout" -> MessageType.PRESENCE_DISCONNECTED;
+            case "property" -> MessageType.PROPERTY;
+            case "reply" -> MessageType.COMMAND_REPLY;
+            case "shadow" -> MessageType.SHADOW;
+            default -> null;
+        };
+        return Optional.ofNullable(type).map(t -> new ParsedTopic(p[1], p[2], t, true));
     }
 
     /** $SYS/brokers/{node}/clients/{clientid}/{connected|disconnected} */

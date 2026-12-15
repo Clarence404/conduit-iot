@@ -14,7 +14,7 @@ vi.mock('@/api/auth', () => ({ authApi: { login: vi.fn(), refresh: vi.fn(), logo
 vi.mock('@/api/me', () => ({ meApi: { update: vi.fn(), changePassword: vi.fn() } }))
 vi.mock('@/api/platform', () => ({ platformApi: { enter: vi.fn() } }))
 vi.mock('@/layouts/AppLayout.vue', () => ({ default: { template: '<div><router-view /></div>' } }))
-for (const view of ['LoginView', 'HomeEntry', 'ProductsView', 'OrganizationView', 'TenantsView', 'UsersView', 'NotFoundView']) {
+for (const view of ['LoginView', 'HomeEntry', 'ProductsView', 'OrganizationView', 'TenantsView', 'UsersView', 'NotFoundView', 'DashboardScreenView']) {
   vi.doMock(`@/views/${view}.vue`, () => ({ default: { template: '<div />' } }))
 }
 
@@ -89,5 +89,21 @@ describe('router guard (real router)', () => {
     expect(path).toBe('/users')
     // 改密码由强制改密码对话框接管，守卫不拦截页面
     expect(useAuthStore().needsPasswordChange).toBe(true)
+  })
+
+  it('guards the screen route outside AppLayout like any other page', async () => {
+    // 未登录且无法恢复：带 redirect 去登录页
+    vi.mocked(authApi.refresh).mockRejectedValue(new Error('401'))
+    await visit('/dashboards/1/screen', null)
+    expect(router.currentRoute.value.name).toBe('login')
+    expect(router.currentRoute.value.query.redirect).toBe('/dashboards/1/screen')
+
+    // 没有 dashboard.read：带到首页
+    await router.push('/login')
+    expect(await visit('/dashboards/1/screen', { authorizationEnforced: true, permissions: ['device.read'], tenantPermissions: ['device.read'] })).toBe('/home')
+
+    // 有 dashboard.read：进入大屏
+    await router.push('/login')
+    expect(await visit('/dashboards/1/screen', { authorizationEnforced: true, permissions: ['dashboard.read'], tenantPermissions: [] })).toBe('/dashboards/1/screen')
   })
 })

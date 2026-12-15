@@ -9,6 +9,7 @@ import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { AxiosError } from 'axios'
 import DashboardView from './DashboardView.vue'
 import GridEditor from '@/components/dashboard/GridEditor.vue'
+import OrgTreeSelect from '@/components/org/OrgTreeSelect.vue'
 import { dashboardApi, type DashboardView as Board, type DashboardWidget } from '@/api/dashboards'
 import { telemetryApi } from '@/api/telemetry'
 import { historyApi } from '@/api/history'
@@ -268,6 +269,39 @@ describe('DashboardView', () => {
       await router.push('/dashboards')
       await settle()
       expect(router.currentRoute.value.fullPath).toBe('/dashboards')
+    })
+
+    it('pointsInvalidLayoutToTheWidget', async () => {
+      const { wrapper } = await mountView('/dashboards/1?edit=1')
+      await edit(wrapper)
+      vi.mocked(dashboardApi.update).mockRejectedValue(new AxiosError('x', 'ERR_BAD_REQUEST', undefined, undefined, {
+        status: 400, data: { code: 'INVALID_LAYOUT', detail: '范围编码不合法', path: 'widgets[1].config.scope.code' }, statusText: '', headers: {}, config: {} as never,
+      } as never))
+      await wrapper.find('[data-test="save"]').trigger('click')
+      await settle()
+      expect(ElMessage.error).toHaveBeenCalledWith('组件「设备状态」：范围编码不合法')
+      const cell = wrapper.find('[data-test="editor-cell"][data-id="s1"]')
+      expect(cell.classes()).toContain('conflict')
+      expect(wrapper.find('[data-test="editor-cell"][data-id="v1"]').classes()).not.toContain('conflict')
+      // 改动布局后清除标红
+      await edit(wrapper, WIDGETS)
+      expect(wrapper.find('[data-test="editor-cell"][data-id="s1"]').classes()).not.toContain('conflict')
+    })
+
+    it('clearing the scope means tenant-wide for tenant-level managers', async () => {
+      const { wrapper } = await mountView('/dashboards/1?edit=1')
+      await wrapper.find('[data-test="board-settings"]').trigger('click')
+      await settle()
+      wrapper.findAllComponents(OrgTreeSelect).at(-1)!.vm.$emit('update:modelValue', null)
+      await settle()
+      ;(document.querySelector('[data-test="settings-apply"]') as HTMLElement).click()
+      await settle()
+      expect(document.body.textContent).not.toContain('请选择项目或站点')
+      expect(wrapper.find('[data-test="board-scope"]').text()).toBe('全租户')
+      vi.mocked(dashboardApi.update).mockResolvedValue({ ...board(), version: 5 })
+      await wrapper.find('[data-test="save"]').trigger('click')
+      await settle()
+      expect(vi.mocked(dashboardApi.update).mock.calls[0][1].scope).toEqual({ type: 'TENANT' })
     })
 
     it('opens screen mode from the view page', async () => {

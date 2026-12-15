@@ -5,6 +5,7 @@
  *   与其他组件重叠时预览标红；
  * - 移动时位置限制在网格内，缩放时 w 2～24、h 2～24、x + w ≤ 24；松手时若与其他组件重叠，退回原位并提示（不自动挤开别的组件）；
  * - 标题栏上的「配置」「删除」发出 configure / remove，由页面打开配置抽屉或确认删除；
+ * - errorId 指向的组件（保存时布局校验出错的那个）同样标红；
  * - 位置变化经 update:widgets 发出新数组，不修改传入的数组。
  */
 import { computed, onBeforeUnmount, ref } from 'vue'
@@ -13,7 +14,14 @@ import { Delete, Setting } from '@element-plus/icons-vue'
 import type { DashboardWidget } from '@/api/dashboards'
 import { GRID_COLUMNS, MAX_H, MAX_Y, MIN_SIZE, ROW_HEIGHT, WIDGET_TYPE_LABELS, moveWidget, overlaps, resizeWidget, snap } from '@/utils/dashboardLayout'
 
-const props = defineProps<{ widgets: DashboardWidget[] }>()
+const props = withDefaults(
+  defineProps<{
+    widgets: DashboardWidget[]
+    /** 保存时服务端或前端校验指出有错误的组件 id：用与重叠预览相同的红框标出 */
+    errorId?: string | null
+  }>(),
+  { errorId: null },
+)
 const emit = defineEmits<{ 'update:widgets': [widgets: DashboardWidget[]]; configure: [id: string]; remove: [id: string] }>()
 defineSlots<{ default(props: { widget: DashboardWidget }): unknown }>()
 
@@ -129,7 +137,7 @@ onBeforeUnmount(cancel)
       v-for="w in widgets"
       :key="w.id"
       class="cell"
-      :class="{ dragging: drag?.id === w.id, conflict: drag?.id === w.id && previewConflict }"
+      :class="{ dragging: drag?.id === w.id, conflict: (drag?.id === w.id && previewConflict) || w.id === errorId }"
       data-test="editor-cell"
       :data-id="w.id"
       :style="cellStyle(w)"

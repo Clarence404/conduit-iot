@@ -129,6 +129,27 @@ describe('DashboardScreenView', () => {
     expect(html.classList.contains('dark')).toBe(false)
   })
 
+  it('exits fullscreen that is granted only after the page has already been left', async () => {
+    let grant: () => void = () => undefined
+    Object.defineProperty(html, 'requestFullscreen', {
+      configurable: true,
+      value: vi.fn(() => new Promise<void>((resolve) => {
+        grant = () => {
+          fullscreenElement = html
+          resolve()
+        }
+      })),
+    })
+    const { router } = await mountScreen()
+    await router.push('/dashboards')
+    await flushPromises()
+    expect(exitFullscreen).not.toHaveBeenCalled()
+    grant()
+    await flushPromises()
+    expect(exitFullscreen).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.name).toBe('dashboards')
+  })
+
   it('clockTicksEverySecond', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
     vi.setSystemTime(new Date(2026, 11, 16, 9, 5, 7))

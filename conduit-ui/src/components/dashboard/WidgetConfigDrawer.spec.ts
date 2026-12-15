@@ -121,6 +121,32 @@ describe('WidgetConfigDrawer', () => {
     expect(bad.find('[data-test="drawer-error"]').text()).toContain('kWh')
   })
 
+  it('lineWaitsForKnownUnits', async () => {
+    const line: DashboardWidget = { id: 'l1', type: 'LINE', x: 0, y: 4, w: 12, h: 8, config: { series: [{ deviceKey: 'dk1', property: 'pac' }] } }
+    // 单位读取中：不能保存
+    const pending: (() => void)[] = []
+    const release = () => pending.splice(0).forEach((r) => r())
+    vi.mocked(deviceApi.get).mockImplementation((key: string) => new Promise((resolve) => {
+      pending.push(() => resolve(deviceView(key, key)))
+    }))
+    vi.mocked(thingModelApi.list).mockResolvedValue([propertyView('pac', '交流功率', 'DOUBLE', 'kW')])
+    const w = mountDrawer(line)
+    await settle()
+    expect(saveButton(w).attributes('disabled')).toBeDefined()
+    expect(w.find('[data-test="drawer-error"]').text()).toContain('正在读取序列单位')
+    release()
+    await settle()
+    expect(saveButton(w).attributes('disabled')).toBeUndefined()
+
+    // 单位无法确定（设备查不到）：不能保存并说明
+    clearPropertyCache()
+    vi.mocked(deviceApi.get).mockRejectedValue(new Error('404'))
+    const bad = mountDrawer(line)
+    await settle()
+    expect(saveButton(bad).attributes('disabled')).toBeDefined()
+    expect(bad.find('[data-test="drawer-error"]').text()).toContain('第 1 条序列的单位无法确定')
+  })
+
   it('textLimitedTo2000', async () => {
     const w = mountDrawer(EXISTING[0])
     await settle()

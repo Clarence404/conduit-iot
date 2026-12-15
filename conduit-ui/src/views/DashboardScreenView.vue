@@ -7,6 +7,7 @@
  * - 顶部：看板名称、时钟（浏览器本地时间，每秒更新，YYYY-MM-DD HH:mm:ss）、最后刷新时间与「退出」；
  * - 按 Esc、点「退出」，或在全屏中按 Esc 让浏览器退出全屏，都回到查看页（带上时间范围与刷新间隔的 query）；
  * - 不论以哪种方式离开（含浏览器后退与其他路由切换），都在 onBeforeUnmount 中恢复主题并退出全屏（Review Focus 3）；
+ *   全屏请求在离开之后才被批准时，批准后立即退出；
  * - 刷新规则同查看页：按看板刷新间隔（可被 ?refresh= 覆盖），只在页面可见时轮询。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -72,13 +73,29 @@ const wasDark = document.documentElement.classList.contains('dark')
 /** 本页是否已进入全屏（浏览器拒绝时始终为 false） */
 let inFullscreen = false
 let leaving = false
+/** 本页已卸载：全屏请求在卸载之后才被批准时，要立即退出 */
+let unmounted = false
 
-/** 请求全屏；拒绝（无用户手势、权限策略）或不支持时只记下没进入，页面照常显示 */
+/** 退出全屏（只在确实处于全屏时调用，否则浏览器会拒绝） */
+function leaveFullscreen() {
+  if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+    void document.exitFullscreen().catch(() => undefined)
+  }
+}
+
+/**
+ * 请求全屏；拒绝（无用户手势、权限策略）或不支持时只记下没进入，页面照常显示。
+ * 请求在离开本页之后才被批准（竞态）时立即退出全屏，不把全屏留给其他页面。
+ */
 async function enterFullscreen() {
   const el = document.documentElement
   if (typeof el.requestFullscreen !== 'function') return
   try {
     await el.requestFullscreen()
+    if (unmounted) {
+      leaveFullscreen()
+      return
+    }
     inFullscreen = document.fullscreenElement !== null
   } catch {
     inFullscreen = false
@@ -129,10 +146,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   if (clock) clearInterval(clock)
+  unmounted = true
   applyTheme(wasDark)
-  if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-    void document.exitFullscreen().catch(() => undefined)
-  }
+  leaveFullscreen()
   inFullscreen = false
 })
 </script>

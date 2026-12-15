@@ -8,7 +8,8 @@
  *   WidgetConfigDrawer、「整理」向上压紧、「看板设置」改名称 / 说明 / 范围 / 缺省时间范围与刷新间隔；
  * - 「保存」整体提交（PUT 必带范围，全租户显式写 {type:'TENANT'}；说明总是带上当前值），expectedVersion 取进入编辑时的版本，
  *   保存成功后以服务端返回的新版本继续编辑；409 DASHBOARD_VERSION_CONFLICT 时提示「看板已被 <更新人> 修改」，
- *   提供「重新加载（丢弃我的修改）」与「另存为副本」（以我的修改新建仪表盘）；400 INVALID_LAYOUT 提示带 JSON 路径；
+ *   提供「重新加载（丢弃我的修改）」与「另存为副本」（以我的修改新建仪表盘）；布局错误（前端校验或 400 INVALID_LAYOUT 的 path）
+ *   定位到 widgets[i] 对应的组件：提示「组件「标题」：…」并在网格中标红；
  * - 有未保存修改时离开本页或退出编辑先确认（路由守卫；关闭 / 刷新浏览器标签由 beforeunload 提示）；
  * - 「大屏」进入 /dashboards/:id/screen（带上时间范围与刷新间隔的 query）；
  * - 「编辑」「复制」「删除」按 dashboard.manage（enforce 看仪表盘行级 permissions，shadow 按角色）显示，只读身份隐藏；
@@ -44,6 +45,7 @@ import {
   RANGE_PRESETS,
   REFRESH_LABELS,
   REFRESH_OPTIONS,
+  WIDGET_TYPE_LABELS,
   compact,
   effectiveRefresh,
   effectiveTimeRange,
@@ -214,11 +216,14 @@ watch(rangeKey, () => {
   pickingCustom.value = false
 })
 
-/** 范围标签：编辑中按草稿 */
+/** 范围标签：编辑中按草稿的范围（与看板原范围相同时用看板返回的名称，改过的只有编码） */
 const scopeLabel = computed(() => {
-  const s = board.value?.scope
+  const b = board.value
+  if (!b) return ''
+  const s: OrgRef | null = editing.value && draft.value ? draft.value.scope : scopeRef(b)
   if (!s || s.type === 'TENANT') return '全租户'
-  return `${s.type === 'PROJECT' ? '项目' : '站点'}：${s.name ?? s.code ?? ''}`
+  const name = s.type === b.scope.type && s.code === b.scope.code ? b.scope.name : null
+  return `${s.type === 'PROJECT' ? '项目' : '站点'}：${name ?? s.code ?? ''}`
 })
 
 /** 看板刷新间隔毫秒（LINE 按 max(refresh, 1m) 节流用） */
@@ -363,13 +368,15 @@ function applySettings() {
     settingsError.value = '说明不能超过 256 字'
     return
   }
-  if (!settingsForm.scope || (settingsForm.scope.type === 'TENANT' && !canTenantScope.value && d.scope?.type !== 'TENANT')) {
+  // 租户级管理者清空范围 = 全租户；其他人必须选项目或站点（原本就是全租户的保留）
+  const scope: OrgRef | null = settingsForm.scope ?? (canTenantScope.value ? { type: 'TENANT' } : null)
+  if (!scope || (scope.type === 'TENANT' && !canTenantScope.value && d.scope?.type !== 'TENANT')) {
     settingsError.value = '请选择项目或站点'
     return
   }
   d.name = name
   d.description = settingsForm.description.trim()
-  d.scope = settingsForm.scope
+  d.scope = scope
   if (settingsForm.range !== 'custom') d.settings.timeRange = { preset: settingsForm.range as (typeof RANGE_PRESETS)[number] }
   d.settings.refresh = settingsForm.refresh
   settingsVisible.value = false
@@ -381,6 +388,27 @@ function draftLayout(d: Draft): DashboardLayout {
 }
 
 const saving = ref(false)
+/** 保存时布局校验出错的组件 id（GridEditor 标红）；布局再有改动即清除 */
+const errorWidgetId = ref<string | null>(null)
+watch(
+  () => draft.value?.widgets,
+  () => {
+    errorWidgetId.value = null
+  },
+  { deep: true },
+)
+
+/**
+ * 把带 JSON 路径的布局错误定位到组件：路径以 widgets[i] 开头时，按提交时的组件顺序取第 i 个，
+ * 返回「组件「标题」：说明」并记下该组件（标红）；不是组件路径时为 null，由调用方按原样提示。
+ */
+function widgetError(path: string | null, message: string, submitted: DashboardWidget[]): string | null {
+  const m = path ? /^widgets\[(\d+)\]/.exec(path) : null
+  const w = m ? submitted[Number(m[1])] : undefined
+  if (!w) return null
+  errorWidgetId.value = w.id
+  return `组件「${w.title || WIDGET_TYPE_LABELS[w.type]}」：${message}`
+}
 /** 版本冲突：当前更新人；非 null 时显示冲突对话框 */
 const conflict = ref<{ updatedByName: string | null } | null>(null)
 
@@ -391,7 +419,9 @@ async function save() {
   const layout = draftLayout(d)
   const error = validateLayout(layout)
   if (error) {
-    ElMessage.error(`布局不合法：${error}`)
+    // 前端校验的说明以 JSON 路径开头（如「widgets[2].w 须为 2～24 的整数」）
+    const path = /^\S+/.exec(error)?.[0] ?? null
+    ElMessage.error(widgetError(path, error.slice(path?.length ?? 0).trim() || error, layout.widgets) ?? `布局不合法：${error}`)
     return
   }
   saving.value = true
@@ -414,7 +444,8 @@ async function save() {
       return
     }
     const path = problemCode(e) === 'INVALID_LAYOUT' ? problemPath(e) : null
-    ElMessage.error(path ? `${problemMessage(e)}（${path}）` : problemMessage(e))
+    const message = problemMessage(e)
+    ElMessage.error(widgetError(path, message, layout.widgets) ?? (path ? `${message}（${path}）` : message))
   } finally {
     saving.value = false
   }
@@ -548,7 +579,7 @@ defineExpose({ rangeKey, refresh, applyRange, applyRefresh, dirty })
 
       <template v-if="editing && draft">
         <el-empty v-if="draft.widgets.length === 0" :image-size="64" description="点「添加组件」开始搭建看板" />
-        <GridEditor :widgets="draft.widgets" @update:widgets="draft.widgets = $event" @configure="openConfigure" @remove="removeWidget">
+        <GridEditor :widgets="draft.widgets" :error-id="errorWidgetId" @update:widgets="draft.widgets = $event" @configure="openConfigure" @remove="removeWidget">
           <template #default="{ widget: w }">
             <WidgetView :widget="w" :latest="latest" :tables="tables" :round="round" :range="effective.range" :refresh-ms="refreshInterval" @retry="refreshNow" />
           </template>
@@ -587,9 +618,9 @@ defineExpose({ rangeKey, refresh, applyRange, applyRefresh, dirty })
             v-model="settingsForm.scope"
             :levels="['PROJECT', 'SITE']"
             :allow-tenant="canTenantScope || draft?.scope?.type === 'TENANT'"
-            :placeholder="canTenantScope ? '全租户' : '选择项目或站点'"
+            :placeholder="canTenantScope ? '全租户（不选即全租户）' : '选择项目或站点'"
           />
-          <div class="cd-muted hint">决定谁能看到这个仪表盘；组件里的数据仍按查看者自己的设备权限显示。</div>
+          <div class="cd-muted hint">{{ canTenantScope ? '不选范围即为全租户。' : '' }}决定谁能看到这个仪表盘；组件里的数据仍按查看者自己的设备权限显示。</div>
         </el-form-item>
         <el-form-item label="缺省时间范围">
           <el-select v-model="settingsForm.range" class="range-select">

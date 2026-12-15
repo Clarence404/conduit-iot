@@ -4,7 +4,8 @@
  * - 设备只能从设备列表接口选（DevicePicker，只列看得到的设备）；属性取所选设备产品的物模型（PropertyPicker）；
  *   范围用共享组件 OrgTreeSelect（组件范围可到资产，提供「全租户」）；
  * - 前端按 spec 5.2 / 5.3 同一规则校验（validateLayout，服务端为准），另有必填项的中文提示；不合格时「保存」不可用并说明原因；
- * - 折线最多两种单位：单位取各序列属性的物模型单位，出现第三种不能保存（取数时的兜底见 LineWidget）；
+ * - 折线最多两种单位：单位取各序列属性的物模型单位，出现第三种不能保存（取数时的兜底见 LineWidget）；单位还在读取或无法确定
+ *   （设备查不到、属性已删除）时同样不能保存并说明；
  * - 文本限 2000 字、纯文本显示；可选的单位、小数位、标题留空即不写入布局（取物模型缺省）；
  * - 抽屉内即时预览：组件按当前表单渲染（标题、文本等立即变化），取数用独立的 useDashboardData（配置停止输入 400 毫秒后再取，不自动轮询）；
  * - 新组件放在全部组件的下方（placeAtBottom），id 取 nextWidgetId；修改保留 id 与位置。
@@ -54,8 +55,16 @@ const NUMERIC = ['DOUBLE', 'INT']
 const MAX_TEXT = 2000
 const MAX_SERIES = 8
 
+/** 序列行标识的递增序号 */
+let seriesKey = 0
+function newSeries(deviceKey: string | null = null, property: string | null = null, label = ''): SeriesForm {
+  return { key: ++seriesKey, deviceKey, property, label }
+}
+
 /** 折线的一条序列（表单） */
 interface SeriesForm {
+  /** 行的稳定标识（v-for key；不进布局） */
+  key: number
   deviceKey: string | null
   property: string | null
   label: string
@@ -91,7 +100,7 @@ function emptyForm(): Form {
   return {
     type: null, title: '', deviceKey: null, property: null, unit: '', decimals: null,
     thrEnabled: false, thrDirection: 'ABOVE', thrWarning: null, thrCritical: null, min: null, max: null,
-    series: [{ deviceKey: null, property: null, label: '' }], barProduct: null, deviceKeys: [], sort: 'NONE',
+    series: [newSeries()], barProduct: null, deviceKeys: [], sort: 'NONE',
     scope: { type: 'TENANT' }, productKey: null, properties: [], limit: null, severities: [], text: '',
   }
 }
@@ -125,7 +134,7 @@ function fill(w: DashboardWidget) {
       break
     }
     case 'LINE':
-      f.series = w.config.series.map((s) => ({ deviceKey: s.deviceKey, property: s.property, label: s.label ?? '' }))
+      f.series = w.config.series.map((s) => newSeries(s.deviceKey, s.property, s.label ?? ''))
       break
     case 'BAR':
       Object.assign(f, { property: w.config.property, deviceKeys: [...w.config.deviceKeys], sort: w.config.sort, unit: w.config.unit ?? '', decimals: w.config.decimals ?? null })
@@ -163,7 +172,7 @@ function selectType(t: WidgetType) {
 }
 
 function addSeries() {
-  if (form.series.length < MAX_SERIES) form.series.push({ deviceKey: null, property: null, label: '' })
+  if (form.series.length < MAX_SERIES) form.series.push(newSeries())
 }
 
 function removeSeries(i: number) {
@@ -248,31 +257,38 @@ const built = computed<DashboardWidget | null>(() => {
   return { id, type, ...(title ? { title } : {}), ...box, config } as unknown as DashboardWidget
 })
 
-/** 折线各序列的单位（物模型；'' 为无单位；取不到为 undefined，不计入） */
-const seriesUnits = ref<(string | undefined)[]>([])
+/** 折线各序列的「设备|属性」：单位按它解析 */
+const unitKeys = computed(() => (form.type === 'LINE' ? form.series.map((s) => `${s.deviceKey ?? ''}|${s.property ?? ''}`) : []))
+/** 已解析的单位：keys 为解析时的 unitKeys（JSON），units 逐条为物模型单位（'' 为无单位），取不到为 null */
+const resolvedUnits = ref<{ keys: string; units: (string | null)[] }>({ keys: '[]', units: [] })
 let unitSeq = 0
 watch(
-  () => (form.type === 'LINE' ? form.series.map((s) => `${s.deviceKey ?? ''}|${s.property ?? ''}`) : []),
+  unitKeys,
   async (keys) => {
     const seq = ++unitSeq
     const units = await Promise.all(
-      form.series.slice(0, keys.length).map(async (s) => {
-        if (!s.deviceKey || !s.property) return undefined
+      keys.map(async (k): Promise<string | null> => {
+        const i = k.indexOf('|')
+        const deviceKey = k.slice(0, i)
+        const property = k.slice(i + 1)
+        if (!deviceKey || !property) return null
         try {
-          const p = (await loadDeviceProperties(s.deviceKey)).find((x) => x.identifier === s.property)
-          return p ? (p.unit ?? '') : undefined
+          const p = (await loadDeviceProperties(deviceKey)).find((x) => x.identifier === property)
+          return p ? (p.unit ?? '') : null
         } catch {
-          return undefined
+          return null
         }
       }),
     )
-    if (seq === unitSeq) seriesUnits.value = units
+    if (seq === unitSeq) resolvedUnits.value = { keys: JSON.stringify(keys), units }
   },
   { immediate: true },
 )
 
-/** 折线用到的不同单位（按出现顺序） */
-const lineUnits = computed(() => [...new Set(seriesUnits.value.filter((u): u is string => u !== undefined))])
+/** 单位还在读取（序列刚改过、物模型请求未返回） */
+const unitsLoading = computed(() => resolvedUnits.value.keys !== JSON.stringify(unitKeys.value))
+/** 折线用到的不同单位（按出现顺序；取不到的不计入） */
+const lineUnits = computed(() => [...new Set(resolvedUnits.value.units.filter((u): u is string => u !== null))])
 
 /** 表单错误：必填项中文提示 → 折线单位 → 与服务端同口径的布局校验；合法为 null */
 const formError = computed<string | null>(() => {
@@ -295,6 +311,10 @@ const formError = computed<string | null>(() => {
       if (form.series.length === 0) return '至少添加一条序列'
       const i = form.series.findIndex((s) => !s.deviceKey || !s.property)
       if (i >= 0) return `第 ${i + 1} 条序列未选择设备或属性`
+      // 单位未知时无法判断「最多两种单位」，不允许保存
+      if (unitsLoading.value) return '正在读取序列单位，稍候即可保存'
+      const unknown = resolvedUnits.value.units.findIndex((u) => u === null)
+      if (unknown >= 0) return `第 ${unknown + 1} 条序列的单位无法确定（设备不存在、无权查看或属性已删除），请改选或删除该序列`
       if (lineUnits.value.length > 2) {
         return `单位超过两种（${lineUnits.value.map((u) => u || '无单位').join('、')}），一张折线图最多两种单位，请删去或改选序列`
       }
@@ -448,7 +468,7 @@ defineExpose({ form, formError, built })
         <template v-else-if="form.type === 'LINE'">
           <el-form-item label="序列" required>
             <div class="series">
-              <div v-for="(s, i) in form.series" :key="i" class="series-row" data-test="series-row">
+              <div v-for="(s, i) in form.series" :key="s.key" class="series-row" data-test="series-row">
                 <DevicePicker v-model="s.deviceKey" />
                 <div class="series-sub">
                   <PropertyPicker v-model="s.property" :device-key="s.deviceKey" />

@@ -950,7 +950,7 @@
 - 参数：productKey、keyword、`online`、`status`（ENABLED / DISABLED / RETIRED，默认全部）、`reported`（RECENT / STALE / NEVER）、`createdFrom` / `createdTo`（毫秒，左闭右开）、`access`（DIRECT 没有网关，含网关自身 / GATEWAY 经网关，V0.4-D）。非法值返回 400。
 - 范围（V0.6-A）：`projectCode` | `siteCode` | `assetCode` 至多一个（否则 400 `INVALID_FILTER`），`includeDescendants` 缺省 true、只对资产有意义；编码不存在或不可见 400 `ORGANIZATION_NOT_FOUND`（不区分）。资产后代在 Java 中展开（`AssetTree.subtree`），不用递归 CTE。
 - `sort`：缺省按 id 倒序；`name` 按名称升序、Key 为次序（PostgreSQL 排序规则，不按拼音）；其他值 400 `INVALID_FILTER`。
-- 视图带 `siteCode` / `siteName` / `assetCode` / `assetName`（一次 join 取回）。
+- 视图带 `siteCode` / `siteName` / `assetCode` / `assetName`（批量取回：按页先查站点、再查资产，共两次查询，不逐行查）。
 - `online` 与 `reported` 依赖 Redis，走内存过滤与分页：开销 O(设备数)，Redis 不可用时返回 503。
 - 前端把已应用的筛选经 `router.replace` 同步到 query。
 

@@ -196,7 +196,7 @@ export interface DeviceView {
   onlineVia?: string | null
   /** 是否绑定了网关，不按授权范围过滤：为 true 而 gatewayKey 为空表示网关不在调用者范围内（V0.4-D） */
   hasGateway?: boolean
-  /** 所属站点编码与名称（V0.6-A，列表一次 join 取回） */
+  /** 所属站点编码与名称（V0.6-A，列表按页批量取回：站点、资产各一次批量查询） */
   siteCode?: string | null
   siteName?: string | null
   /** 所属资产编码与名称，不挂资产为 null（V0.6-A） */

@@ -4,6 +4,7 @@
  */
 import { http } from './client'
 import type { PageView } from './types'
+import type { ScopeParams } from '@/utils/orgScope'
 
 /** 告警级别：紧急 / 重要 / 次要 */
 export type AlarmSeverity = 'CRITICAL' | 'MAJOR' | 'MINOR'
@@ -77,8 +78,11 @@ export interface AckResult {
   skipped: number[]
 }
 
-/** 列表查询条件，均可选；from / to 为开启时刻毫秒（左闭右开） */
-export interface AlarmQuery {
+/**
+ * 列表查询条件，均可选；from / to 为开启时刻毫秒（左闭右开）。
+ * 范围参数（V0.6-A spec 4.3）按告警设备的当前归属过滤，语义同设备列表。
+ */
+export interface AlarmQuery extends ScopeParams {
   state?: AlarmStateFilter
   severity?: AlarmSeverity
   type?: AlarmRuleType

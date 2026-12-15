@@ -25,8 +25,11 @@ declare module 'vue-router' {
      * 不设表示所有登录用户（首页、404）。规则见 router/access.ts。
      */
     scope?: 'tenant' | 'platform'
-    /** 额外要求：manageUsers 只有租户管理员（含代入的平台管理员）可以进入；batchRead 需要批量任务查看权限；alarmRead 需要告警查看权限（alarm.read） */
-    requires?: 'manageUsers' | 'batchRead' | 'alarmRead'
+    /**
+     * 额外要求：manageUsers 只有租户管理员（含代入的平台管理员）可以进入；batchRead 需要批量任务查看权限；alarmRead 需要告警查看权限（alarm.read）；
+     * assetRead 需要资产查看权限（asset.read，V0.6-A 资产工作台）；dashboardRead 需要仪表盘查看权限（dashboard.read）
+     */
+    requires?: 'manageUsers' | 'batchRead' | 'alarmRead' | 'assetRead' | 'dashboardRead'
   }
 }
 

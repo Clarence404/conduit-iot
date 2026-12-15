@@ -1,7 +1,7 @@
 /** permissions 单元测试：各身份的权限（平台管理员、代入、租户管理员、只读用户、未登录）与角色、状态、名称的显示 */
 import { describe, expect, it } from 'vitest'
 import type { UserView } from '@/api/types'
-import { displayNameOf, permissionsOf, hasPermission, roleLabel, statusLabel } from './permissions'
+import { canManage, canRead, canReadBatch, displayNameOf, permissionsOf, hasPermission, roleLabel, statusLabel } from './permissions'
 
 function user(patch: Partial<UserView>): UserView {
   return {
@@ -60,5 +60,30 @@ describe('labels', () => {
     expect(displayNameOf({ username: 'east-admin', displayName: '华东管理员' })).toBe('华东管理员')
     expect(displayNameOf({ username: 'east-admin', displayName: null })).toBe('east-admin')
     expect(displayNameOf(null)).toBe('')
+  })
+})
+
+describe('canRead / canManage', () => {
+  it('canReadDashboardShadowAndEnforce', () => {
+    // shadow：租户管理员与只读用户都能看，未代入的平台管理员与未登录不显示
+    expect(canRead(user({}), 'dashboard.read')).toBe(true)
+    expect(canRead(user({ role: 'TENANT_VIEWER' }), 'dashboard.read')).toBe(true)
+    expect(canRead(user({ role: 'PLATFORM_ADMIN', tenantCode: null, tenantName: null }), 'dashboard.read')).toBe(false)
+    expect(canRead(null, 'dashboard.read')).toBe(false)
+    // enforce：租户级或项目 / 站点级持有即可
+    expect(canRead(user({ authorizationEnforced: true, permissions: ['dashboard.read'], tenantPermissions: [] }), 'dashboard.read')).toBe(true)
+    expect(canRead(user({ authorizationEnforced: true, permissions: [], tenantPermissions: ['dashboard.read'] }), 'dashboard.read')).toBe(true)
+    expect(canRead(user({ authorizationEnforced: true, permissions: ['device.read'], tenantPermissions: [] }), 'dashboard.read')).toBe(false)
+    // canReadBatch 与 canRead 同一规则
+    const scoped = user({ authorizationEnforced: true, permissions: ['batch.read'], tenantPermissions: [] })
+    expect(canReadBatch(scoped)).toBe(canRead(scoped, 'batch.read'))
+  })
+
+  it('canManage follows the manage rule: admins in shadow, permission codes in enforce', () => {
+    expect(canManage(user({}), 'dashboard.manage')).toBe(true)
+    expect(canManage(user({ role: 'TENANT_VIEWER' }), 'dashboard.manage')).toBe(false)
+    expect(canManage(user({ role: 'PLATFORM_ADMIN', tenantCode: null, tenantName: null }), 'dashboard.manage')).toBe(false)
+    expect(canManage(user({ authorizationEnforced: true, permissions: ['dashboard.manage'] }), 'dashboard.manage')).toBe(true)
+    expect(canManage(user({ authorizationEnforced: true, permissions: ['dashboard.read'] }), 'dashboard.manage')).toBe(false)
   })
 })

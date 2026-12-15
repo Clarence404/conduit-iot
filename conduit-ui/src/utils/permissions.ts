@@ -35,20 +35,33 @@ export function hasPermission(user: UserView | null, permission: string, tenant 
 }
 
 /**
- * 能否查看批量任务（batch.read）：细粒度授权下租户级或项目 / 站点级持有即可；兼容窗口（shadow）下租户管理员与只读用户都能看。
- * 平台管理员未代入租户时没有租户数据，不显示。
+ * 能否查看某类数据（如 dashboard.read、asset.read）：细粒度授权下租户级或项目 / 站点级持有即可；兼容窗口（shadow）下租户管理员与只读用户都能看。
+ * 平台管理员未代入租户时没有租户数据，不显示。只用于入口显隐，具体对象以行级 permissions 与后端为准。
  */
-export function canReadBatch(user: UserView | null): boolean {
+export function canRead(user: UserView | null, permission: string): boolean {
   if (!user || user.role === 'PLATFORM_ADMIN') return false
   if (!user.authorizationEnforced) return true
-  return Boolean(user.permissions?.includes('batch.read') || user.tenantPermissions?.includes('batch.read'))
+  return Boolean(user.permissions?.includes(permission) || user.tenantPermissions?.includes(permission))
 }
 
-/** 能否创建与控制批量任务（batch.manage）：细粒度授权下按权限码，兼容窗口下为租户管理员（含代入的平台管理员） */
-export function canManageBatch(user: UserView | null): boolean {
+/**
+ * 能否管理某类数据（如 dashboard.manage）：细粒度授权下租户级或项目 / 站点级持有即可（具体对象看行级 permissions），
+ * 兼容窗口下为租户管理员（含代入的平台管理员）；未代入的平台管理员为 false。
+ */
+export function canManage(user: UserView | null, permission: string): boolean {
   if (!user || user.role === 'PLATFORM_ADMIN') return false
   if (!user.authorizationEnforced) return user.role === 'TENANT_ADMIN'
-  return Boolean(user.permissions?.includes('batch.manage') || user.tenantPermissions?.includes('batch.manage'))
+  return Boolean(user.permissions?.includes(permission) || user.tenantPermissions?.includes(permission))
+}
+
+/** 能否查看批量任务（batch.read），规则见 canRead */
+export function canReadBatch(user: UserView | null): boolean {
+  return canRead(user, 'batch.read')
+}
+
+/** 能否创建与控制批量任务（batch.manage），规则见 canManage */
+export function canManageBatch(user: UserView | null): boolean {
+  return canManage(user, 'batch.manage')
 }
 
 /** 能否查看告警（alarm.read）：规则同 canReadBatch；兼容窗口下租户管理员与只读用户都能看，未代入的平台管理员不显示 */

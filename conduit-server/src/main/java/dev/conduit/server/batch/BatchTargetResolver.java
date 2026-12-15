@@ -10,6 +10,7 @@ import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.organization.Asset;
 import dev.conduit.server.organization.AssetMapper;
+import dev.conduit.server.organization.AssetTree;
 import dev.conduit.server.organization.Project;
 import dev.conduit.server.organization.ProjectMapper;
 import dev.conduit.server.organization.Site;
@@ -18,14 +19,9 @@ import dev.conduit.server.product.Product;
 import dev.conduit.server.web.ApiException;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Deque;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -212,24 +208,9 @@ public class BatchTargetResolver {
         return Set.copyOf(out);
     }
 
-    /** 资产及其全部子孙资产的 id（同站点内按 parent_id 广度遍历；数据有环时也会终止）。 */
+    /** 资产及其全部子孙资产的 id，见 {@link AssetTree#subtree}。 */
     static List<Long> subtree(long rootId, List<Asset> inSite) {
-        Map<Long, List<Long>> children = new HashMap<>();
-        for (Asset a : inSite) {
-            if (a.getParentId() != null) {
-                children.computeIfAbsent(a.getParentId(), k -> new ArrayList<>()).add(a.getId());
-            }
-        }
-        Set<Long> seen = new LinkedHashSet<>();
-        Deque<Long> queue = new ArrayDeque<>();
-        queue.add(rootId);
-        while (!queue.isEmpty()) {
-            Long id = queue.poll();
-            if (seen.add(id)) {
-                queue.addAll(children.getOrDefault(id, List.of()));
-            }
-        }
-        return List.copyOf(seen);
+        return AssetTree.subtree(rootId, inSite);
     }
 
     /**

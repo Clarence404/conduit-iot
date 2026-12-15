@@ -8,6 +8,7 @@ import dev.conduit.server.device.DeviceDtos.DeviceCreated;
 import dev.conduit.server.device.DeviceDtos.DeviceView;
 import dev.conduit.server.device.DeviceDtos.SecretView;
 import dev.conduit.server.device.DeviceDtos.UpdateDeviceRequest;
+import dev.conduit.server.organization.OrganizationScopeResolver;
 import dev.conduit.server.web.PageView;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -33,15 +34,20 @@ import org.springframework.web.bind.annotation.RestController;
 public class DeviceController {
 
     private final DeviceService service;
+    private final OrganizationScopeResolver scopes;
 
-    public DeviceController(DeviceService service) {
+    public DeviceController(DeviceService service, OrganizationScopeResolver scopes) {
         this.service = service;
+        this.scopes = scopes;
     }
 
     /**
      * 分页列出设备。可选筛选：productKey、keyword（名称或 deviceKey）、status（ENABLED|DISABLED|RETIRED）、
      * online（true|false）、reported（RECENT|STALE|NEVER，RECENT 为最近 1 小时内有上报）、
      * createdFrom（毫秒，含）、createdTo（毫秒，不含）、access（DIRECT|GATEWAY，V0.4-D：未绑定 / 已绑定网关）。非法参数返回 400；online / reported 依赖 Redis，Redis 不可用时返回 503。
+     * <p>V0.6-A 组织范围：projectCode | siteCode | assetCode 至多一个（否则 400 INVALID_FILTER）；站点含其下全部资产的设备；
+     * includeDescendants 缺省 true，只对 assetCode 有意义，false 时只列直接挂在该资产上的设备；
+     * 编码不存在或调用者看不到该对象 400 ORGANIZATION_NOT_FOUND。
      */
     @GetMapping
     public PageView<DeviceView> list(@RequestParam(required = false) String productKey,
@@ -52,10 +58,14 @@ public class DeviceController {
                                      @RequestParam(required = false) String createdFrom,
                                      @RequestParam(required = false) String createdTo,
                                      @RequestParam(required = false) String access,
+                                     @RequestParam(required = false) String projectCode,
+                                     @RequestParam(required = false) String siteCode,
+                                     @RequestParam(required = false) String assetCode,
+                                     @RequestParam(required = false) Boolean includeDescendants,
                                      @RequestParam(defaultValue = "1") @Min(1) int page,
                                      @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
-        return service.list(DeviceFilter.parse(productKey, keyword, status, online, reported, createdFrom, createdTo, access),
-                page, size);
+        DeviceFilter filter = DeviceFilter.parse(productKey, keyword, status, online, reported, createdFrom, createdTo, access);
+        return service.list(filter, scopes.resolve(projectCode, siteCode, assetCode, includeDescendants), page, size);
     }
 
     @PostMapping

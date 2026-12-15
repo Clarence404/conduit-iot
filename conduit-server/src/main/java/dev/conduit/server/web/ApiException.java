@@ -2,6 +2,10 @@ package dev.conduit.server.web;
 
 import org.springframework.http.HttpStatus;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * 业务层抛出的、需要映射为特定 HTTP 状态码的异常，由 {@link GlobalExceptionHandler} 转成 problem+json。
  * 优先使用 badRequest / unauthorized / notFound / conflict 工厂方法。
@@ -10,6 +14,8 @@ public class ApiException extends RuntimeException {
 
     private final HttpStatus status;
     private final String code;
+    /** 附加到 ProblemDetail 的额外属性（如冲突时的当前版本号），按加入顺序。 */
+    private final Map<String, Object> properties = new LinkedHashMap<>();
 
     public ApiException(HttpStatus status, String detail) {
         this(status, detail, null);
@@ -32,6 +38,22 @@ public class ApiException extends RuntimeException {
     /** 稳定错误码；没有时返回 null。 */
     public String code() {
         return code;
+    }
+
+    /**
+     * 附加一项属性，由 {@link GlobalExceptionHandler} 原样写进 ProblemDetail（如 {@code with("version", 3)}）。
+     * 键不得为 {@code code}、{@code detail} 等标准字段；值须可被 JSON 序列化，且不得含密钥等敏感数据。
+     *
+     * @return 本异常，便于链式调用
+     */
+    public ApiException with(String key, Object value) {
+        properties.put(key, value);
+        return this;
+    }
+
+    /** 附加属性（只读视图）；没有时为空。 */
+    public Map<String, Object> properties() {
+        return Collections.unmodifiableMap(properties);
     }
 
     public static ApiException badRequest(String detail) {

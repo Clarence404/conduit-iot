@@ -23,6 +23,8 @@ import dev.conduit.server.ota.OtaUpgrade;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.organization.Asset;
+import dev.conduit.server.organization.AssetMapper;
+import dev.conduit.server.organization.OrganizationScope;
 import dev.conduit.server.organization.OrganizationService;
 import dev.conduit.server.organization.Site;
 import dev.conduit.server.organization.SiteMapper;
@@ -80,6 +82,7 @@ public class DeviceService {
     private final ApplicationEventPublisher events;
     private final TransactionTemplate tx;
     private final DeviceScopeCache scopeCache;
+    private final AssetMapper assets;
 
     public DeviceService(DeviceMapper devices, ProductMapper products, ProductService productService,
                          KeyGenerator keys, SecretHasher hasher, DeviceIdentityCache identityCache,
@@ -87,7 +90,7 @@ public class DeviceService {
                          SiteMapper sites, OrganizationService organizations, DeviceKeyPolicy keyPolicy,
                          DeviceKeyTombstoneMapper tombstones, ActiveRotations activeRotations,
                          ActiveUpgrades activeUpgrades, ApplicationEventPublisher events,
-                         TransactionTemplate tx, DeviceScopeCache scopeCache) {
+                         TransactionTemplate tx, DeviceScopeCache scopeCache, AssetMapper assets) {
         this.devices = devices;
         this.products = products;
         this.productService = productService;
@@ -106,6 +109,7 @@ public class DeviceService {
         this.events = events;
         this.tx = tx;
         this.scopeCache = scopeCache;
+        this.assets = assets;
     }
 
     /**
@@ -153,7 +157,20 @@ public class DeviceService {
      * 应改为维护在线集合（如 Redis Set / ZSet）后直接分页，不再逐设备读取。
      */
     public PageView<DeviceView> list(DeviceFilter filter, int page, int size) {
+        return list(filter, null, page, size);
+    }
+
+    /**
+     * 同 {@link #list(DeviceFilter, int, int)}，另按组织范围筛选（V0.6-A spec 3.2）：范围转为 {@code site_id} / {@code asset_id}
+     * 条件，与其他 SQL 筛选、租户与授权范围拦截器组合在同一条设备查询中；online / reported 仍在其结果上走内存过滤。
+     *
+     * @param scope 由 {@code OrganizationScopeResolver} 解析的范围；null 表示不按组织筛选
+     */
+    public PageView<DeviceView> list(DeviceFilter filter, OrganizationScope scope, int page, int size) {
         LambdaQueryWrapper<Device> query = new LambdaQueryWrapper<Device>().orderByDesc(Device::getId);
+        if (scope != null) {
+            scope.applyTo(query);
+        }
         if (filter.productKey() != null) {
             query.eq(Device::getProductId, productService.require(filter.productKey()).getId());
         }
@@ -502,7 +519,8 @@ public class DeviceService {
     }
 
     /**
-     * 用已经读好的在线状态与最近上报时间构建视图（筛选路径复用，避免再读一次 Redis）；产品标识、进行中的轮换与固件升级各批量查一次库。
+     * 用已经读好的在线状态与最近上报时间构建视图（筛选路径复用，避免再读一次 Redis）；产品标识、进行中的轮换与固件升级、
+     * 所属站点与资产各批量查一次库（站点、资产按当前授权上下文查询，不可见的为 null）。
      */
     private List<DeviceView> toViews(List<Device> list, Map<String, Presence> presenceByDevice,
                                      Map<String, Long> lastReports) {
@@ -516,8 +534,13 @@ public class DeviceService {
         Map<Long, ActiveRotationView> rotations = activeRotations.findActive(ids);
         Map<Long, ActiveUpgradeView> upgrades = activeUpgrades.findActive(ids);
         var authorization=dev.conduit.server.authorization.AuthorizationContext.current();
-        Map<Long,Site> siteById=authorization==null ? Map.of() : sites.selectBatchIds(list.stream().map(Device::getSiteId).distinct().toList())
-                .stream().collect(Collectors.toMap(Site::getId,s->s));
+        // 所属站点与资产：整页各一次批量查询（站点也用于计算行级权限）
+        List<Long> siteIds = list.stream().map(Device::getSiteId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, Site> siteById = siteIds.isEmpty() ? Map.of()
+                : sites.selectBatchIds(siteIds).stream().collect(Collectors.toMap(Site::getId, s -> s));
+        List<Long> assetIds = list.stream().map(Device::getAssetId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, Asset> assetById = assetIds.isEmpty() ? Map.of()
+                : assets.selectBatchIds(assetIds).stream().collect(Collectors.toMap(Asset::getId, a -> a));
         // 所属网关：整页一次批量查询（按调用者的授权范围，网关不在范围内时视图里网关信息为空，hasGateway 仍为 true）
         List<Long> gatewayIds = list.stream().map(Device::getGatewayDeviceId).filter(Objects::nonNull).distinct().toList();
         Map<Long, Device> gateways = gatewayIds.isEmpty() ? Map.of()
@@ -525,9 +548,10 @@ public class DeviceService {
         return list.stream().map(d -> {
             Presence p = presenceByDevice.get(d.getDeviceKey());
             Device gateway = d.getGatewayDeviceId() == null ? null : gateways.get(d.getGatewayDeviceId());
+            Site site=siteById.get(d.getSiteId());
+            Asset asset = d.getAssetId() == null ? null : assetById.get(d.getAssetId());
             java.util.Set<String> permissions=null;
             if(authorization!=null) {
-                Site site=siteById.get(d.getSiteId());
                 permissions=dev.conduit.server.authorization.AuthorizationContext.permissions(site==null ? null : site.getProjectId(),d.getSiteId());
             }
             return new DeviceView(d.getDeviceKey(), d.getName(), productKeys.get(d.getProductId()), d.getStatus(),
@@ -536,7 +560,9 @@ public class DeviceService {
                     d.getFirmwareChangedAt(), upgrades.get(d.getId()),
                     gateway == null ? null : gateway.getDeviceKey(), gateway == null ? null : gateway.getName(),
                     visibleOnlineVia(p, gateway),
-                    d.getGatewayDeviceId() != null);
+                    d.getGatewayDeviceId() != null,
+                    site == null ? null : site.getCode(), site == null ? null : site.getName(),
+                    asset == null ? null : asset.getCode(), asset == null ? null : asset.getName());
         }).toList();
     }
 

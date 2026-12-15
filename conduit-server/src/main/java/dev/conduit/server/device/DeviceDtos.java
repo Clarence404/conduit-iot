@@ -40,13 +40,30 @@ public final class DeviceDtos {
      * @param onlineVia 在线来源：{@code direct}（设备自己连 MQTT）或 {@code gateway:{网关 deviceKey}}（经网关）；离线或没有在线记录为 null；经网关但网关不在调用者授权范围内时只返回 {@code gateway}（不含 Key，与 gatewayKey 为 null 一致）（V0.4-D）
      * @param hasGateway 是否绑定了网关（V0.4-D 终审）：<b>不按授权范围过滤</b>，使界面能区分「直连」与「经网关但网关不在调用者范围内」
      *                   （后者 gatewayKey / gatewayName 为 null、hasGateway 为 true）；只透露有无绑定，不透露网关身份
+     * @param siteCode 所属站点编码（V0.6-A）；站点不在调用者当前权限的可见范围内时为 null
+     * @param siteName 所属站点名称（V0.6-A），同 siteCode
+     * @param assetCode 所挂资产编码（V0.6-A）；直接挂在站点上的设备为 null
+     * @param assetName 所挂资产名称（V0.6-A），同 assetCode
      */
     public record DeviceView(String deviceKey, String name, String productKey, String status,
                              boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
                              OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation,
                              String firmwareVersion, OffsetDateTime firmwareChangedAt,
                              ActiveUpgradeView activeUpgrade,
-                             String gatewayKey, String gatewayName, String onlineVia, boolean hasGateway) {
+                             String gatewayKey, String gatewayName, String onlineVia, boolean hasGateway,
+                             String siteCode, String siteName, String assetCode, String assetName) {
+
+        /** V0.6-A 之前的构造（不带站点与资产）。 */
+        public DeviceView(String deviceKey, String name, String productKey, String status,
+                          boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
+                          OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation,
+                          String firmwareVersion, OffsetDateTime firmwareChangedAt,
+                          ActiveUpgradeView activeUpgrade,
+                          String gatewayKey, String gatewayName, String onlineVia, boolean hasGateway) {
+            this(deviceKey, name, productKey, status, online, lastReportAt, createdAt, permissions, secretUpdatedAt,
+                    activeRotation, firmwareVersion, firmwareChangedAt, activeUpgrade, gatewayKey, gatewayName, onlineVia,
+                    hasGateway, null, null, null, null);
+        }
 
         /** 不带 hasGateway 的构造：按 gatewayKey 是否为空推断（调用方没有范围外网关的情况）。 */
         public DeviceView(String deviceKey, String name, String productKey, String status,

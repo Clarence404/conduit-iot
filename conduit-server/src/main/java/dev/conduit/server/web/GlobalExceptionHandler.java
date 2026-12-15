@@ -20,13 +20,14 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
-    /** 按异常自带的状态码与消息返回；异常带稳定错误码时写入 problem 的 code 属性。 */
+    /** 按异常自带的状态码与消息返回；异常带稳定错误码时写入 problem 的 code 属性，附加属性逐项写入。 */
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ProblemDetail> handleApi(ApiException e) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(e.status(), e.getMessage());
         if (e.code() != null) {
             problem.setProperty("code", e.code());
         }
+        e.properties().forEach(problem::setProperty);
         return ResponseEntity.status(e.status()).body(problem);
     }
 

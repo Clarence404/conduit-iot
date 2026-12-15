@@ -56,4 +56,12 @@ describe('menuGroupsFor', () => {
     )
     expect(layout(viewer).join('|')).not.toContain('/assets')
   })
+
+  it('puts 仪表盘 after 首页 under 概览 only when dashboard.read is held (V0.6-A)', () => {
+    const viewer = { isPlatformAdmin: false, isImpersonating: false, canWrite: false, canManageUsers: false }
+    expect(menuGroupsFor(viewer, false, false, false, true).map((g) => `${g.title}:${g.items.map((i) => i.path).join(',')}`)[0]).toBe(
+      '概览:/home,/dashboards',
+    )
+    expect(layout(viewer).join('|')).not.toContain('/dashboards')
+  })
 })

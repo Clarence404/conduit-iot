@@ -20,6 +20,8 @@ export function createTestRouter(): Router {
     routes: [
       { path: '/login', name: 'login', component: Empty, meta: ROUTE_META.login },
       { path: '/home', name: 'home', component: Empty, meta: ROUTE_META.home },
+      { path: '/dashboards', name: 'dashboards', component: Empty, meta: ROUTE_META.dashboards },
+      { path: '/dashboards/:id', name: 'dashboard-view', component: Empty, props: true, meta: ROUTE_META['dashboard-view'] },
       { path: '/products', name: 'products', component: Empty, meta: ROUTE_META.products },
       {
         path: '/products/:productKey',

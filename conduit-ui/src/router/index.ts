@@ -35,6 +35,19 @@ export const routes: RouteRecordRaw[] = [
         meta: ROUTE_META.home,
       },
       {
+        path: 'dashboards',
+        name: 'dashboards',
+        component: () => import('@/views/DashboardListView.vue'),
+        meta: ROUTE_META.dashboards,
+      },
+      {
+        path: 'dashboards/:id',
+        name: 'dashboard-view',
+        component: () => import('@/views/DashboardView.vue'),
+        props: true,
+        meta: ROUTE_META['dashboard-view'],
+      },
+      {
         path: 'products',
         name: 'products',
         component: () => import('@/views/ProductsView.vue'),

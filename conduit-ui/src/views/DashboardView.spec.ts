@@ -1,0 +1,145 @@
+/**
+ * DashboardView 组件测试（V0.6-A spec 5.5、5.6）：query 覆盖时间范围与刷新间隔（不保存，改设置后同步到 query）、
+ * 单个组件失败只影响该组件（「加载失败，重试」）、只读身份隐藏编辑 / 复制 / 删除、不存在或无权时显示空状态。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount, type VueWrapper } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
+import { AxiosError } from 'axios'
+import DashboardView from './DashboardView.vue'
+import { dashboardApi, type DashboardView as Board, type DashboardWidget } from '@/api/dashboards'
+import { telemetryApi } from '@/api/telemetry'
+import { historyApi } from '@/api/history'
+import { deviceStatsApi } from '@/api/deviceStats'
+import type { UserView } from '@/api/types'
+import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+
+vi.mock('@/utils/echarts', () => ({
+  echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
+}))
+vi.mock('@/api/dashboards', () => ({ dashboardApi: { get: vi.fn(), update: vi.fn(), copy: vi.fn(), remove: vi.fn() } }))
+vi.mock('@/api/telemetry', () => ({ telemetryApi: { latestBatch: vi.fn() } }))
+vi.mock('@/api/history', () => ({ historyApi: { query: vi.fn() } }))
+vi.mock('@/api/deviceStats', () => ({ deviceStatsApi: { get: vi.fn() } }))
+vi.mock('@/api/devices', () => ({ deviceApi: { list: vi.fn() } }))
+vi.mock('@/api/alarms', () => ({ listAlarms: vi.fn() }))
+
+const WIDGETS: DashboardWidget[] = [
+  { id: 'v1', type: 'VALUE', title: '功率', x: 0, y: 0, w: 6, h: 4, config: { deviceKey: 'dk1', property: 'pac' } },
+  { id: 's1', type: 'DEVICE_STATUS', title: '设备状态', x: 6, y: 0, w: 6, h: 4, config: { scope: { type: 'TENANT' } } },
+  { id: 'l1', type: 'LINE', title: '曲线', x: 0, y: 4, w: 12, h: 6, config: { series: [{ deviceKey: 'dk1', property: 'pac' }] } },
+]
+
+function board(permissions: string[] | null = null): Board {
+  return {
+    id: 1, name: '电站总览', description: null, scope: { type: 'SITE', code: 'demo-site-1', name: '西北光伏东区' }, widgetCount: 3,
+    version: 4, createdByName: 'admin', updatedByName: 'admin', createdAt: '', updatedAt: '', permissions,
+    layout: { schema: 1, settings: { timeRange: { preset: '24h' }, refresh: '30s' }, widgets: WIDGETS },
+  }
+}
+
+function httpError(status: number, code: string) {
+  return new AxiosError('x', 'ERR_BAD_REQUEST', undefined, undefined, {
+    status, data: { code, detail: '失败' }, statusText: '', headers: {}, config: {} as never,
+  } as never)
+}
+
+const mounted: VueWrapper[] = []
+
+async function mountView(url = '/dashboards/1', user: Partial<UserView> = {}) {
+  const router = createTestRouter()
+  await router.push(url)
+  await router.isReady()
+  const wrapper = mount(DashboardView, {
+    props: { id: String(router.currentRoute.value.params.id) },
+    global: { plugins: [createTestPinia(user), router, ElementPlus] },
+    attachTo: document.body,
+  })
+  mounted.push(wrapper)
+  await settle()
+  return { wrapper, router }
+}
+
+describe('DashboardView', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(dashboardApi.get).mockResolvedValue(board())
+    vi.mocked(telemetryApi.latestBatch).mockResolvedValue({
+      items: [{ deviceKey: 'dk1', deviceName: '一号', online: true, values: [{ identifier: 'pac', name: '功率', value: 41.37, ts: 1, unit: 'kW', decimals: 2, type: 'DOUBLE', enumLabel: null }] }],
+      missing: [],
+    })
+    vi.mocked(historyApi.query).mockImplementation(async (deviceKey, props, from, to) => ({ deviceKey, from, to, bucketMs: null, series: [] }))
+    vi.mocked(deviceStatsApi.get).mockResolvedValue({ total: 3, enabled: 3, disabled: 0, retired: 0, online: 2, offline: 1 })
+  })
+
+  afterEach(() => {
+    mounted.splice(0).forEach((w) => w.unmount())
+  })
+
+  it('renders the header and every widget', async () => {
+    const { wrapper } = await mountView()
+    expect(dashboardApi.get).toHaveBeenCalledWith(1)
+    expect(wrapper.find('[data-test="board-name"]').text()).toBe('电站总览')
+    expect(wrapper.find('[data-test="board-scope"]').text()).toContain('西北光伏东区')
+    expect(wrapper.findAll('[data-test="widget-cell"]')).toHaveLength(3)
+    expect(wrapper.find('[data-test="value"]').text()).toBe('41.37')
+  })
+
+  it('queryOverridesNotSavedAndSynced', async () => {
+    const { wrapper, router } = await mountView('/dashboards/1?range=1h&refresh=off')
+    const vm = wrapper.vm as unknown as { rangeKey: string; refresh: string; applyRange(k: string): void; applyRefresh(r: string): void }
+    expect(vm.rangeKey).toBe('1h')
+    expect(vm.refresh).toBe('off')
+    const [, , from, to] = vi.mocked(historyApi.query).mock.calls[0]
+    expect(to - from).toBe(3_600_000)
+
+    vm.applyRefresh('10s')
+    await settle()
+    expect(router.currentRoute.value.query).toMatchObject({ range: '1h', refresh: '10s' })
+    vm.applyRange('7d')
+    await settle()
+    expect(router.currentRoute.value.query).toMatchObject({ range: '7d', refresh: '10s' })
+    expect(vm.rangeKey).toBe('7d')
+    expect(dashboardApi.update).not.toHaveBeenCalled()
+  })
+
+  it('ignores an invalid query override and uses the board setting', async () => {
+    const { wrapper } = await mountView('/dashboards/1?range=99d&refresh=7s')
+    const vm = wrapper.vm as unknown as { rangeKey: string; refresh: string }
+    expect(vm.rangeKey).toBe('24h')
+    expect(vm.refresh).toBe('30s')
+  })
+
+  it('singleWidgetFailureIsolated', async () => {
+    vi.mocked(deviceStatsApi.get).mockRejectedValue(httpError(500, 'X'))
+    const { wrapper } = await mountView()
+    const cells = wrapper.findAll('[data-test="widget-cell"]')
+    expect(cells[1].text()).toContain('加载失败，重试')
+    expect(cells[0].text()).not.toContain('加载失败')
+    expect(cells[0].find('[data-test="value"]').text()).toBe('41.37')
+
+    vi.mocked(deviceStatsApi.get).mockResolvedValue({ total: 3, enabled: 3, disabled: 0, retired: 0, online: 2, offline: 1 })
+    await cells[1].find('[data-test="widget-retry"]').trigger('click')
+    await settle()
+    expect(wrapper.findAll('[data-test="widget-cell"]')[1].text()).not.toContain('加载失败')
+  })
+
+  it('readOnlyHidesEditCopyDelete', async () => {
+    const viewer = await mountView('/dashboards/1', { role: 'TENANT_VIEWER' })
+    for (const t of ['edit', 'copy', 'delete']) expect(viewer.wrapper.find(`[data-test="${t}"]`).exists()).toBe(false)
+
+    vi.mocked(dashboardApi.get).mockResolvedValue(board(['dashboard.read']))
+    const enforcedViewer = await mountView('/dashboards/1', { authorizationEnforced: true, permissions: ['dashboard.read'], tenantPermissions: [] })
+    for (const t of ['edit', 'copy', 'delete']) expect(enforcedViewer.wrapper.find(`[data-test="${t}"]`).exists()).toBe(false)
+
+    vi.mocked(dashboardApi.get).mockResolvedValue(board(['dashboard.read', 'dashboard.manage']))
+    const manager = await mountView('/dashboards/1', { authorizationEnforced: true, permissions: ['dashboard.read', 'dashboard.manage'], tenantPermissions: [] })
+    for (const t of ['edit', 'copy', 'delete']) expect(manager.wrapper.find(`[data-test="${t}"]`).exists()).toBe(true)
+  })
+
+  it('shows an empty state when the dashboard is missing or not visible', async () => {
+    vi.mocked(dashboardApi.get).mockRejectedValue(httpError(404, 'DASHBOARD_NOT_FOUND'))
+    const { wrapper } = await mountView()
+    expect(wrapper.text()).toContain('仪表盘不存在或无权查看')
+  })
+})

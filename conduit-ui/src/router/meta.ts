@@ -36,6 +36,20 @@ declare module 'vue-router' {
 /** 各路由的元信息，键为路由名称 */
 export const ROUTE_META = {
   home: { title: '首页', menu: '/home', breadcrumb: [{ label: '概览' }, { label: '首页' }] },
+  dashboards: {
+    title: '仪表盘',
+    menu: '/dashboards',
+    scope: 'tenant',
+    requires: 'dashboardRead',
+    breadcrumb: [{ label: '概览' }, { label: '仪表盘' }],
+  },
+  'dashboard-view': {
+    title: '仪表盘',
+    menu: '/dashboards',
+    scope: 'tenant',
+    requires: 'dashboardRead',
+    breadcrumb: [{ label: '概览' }, { label: '仪表盘', to: { name: 'dashboards' } }],
+  },
   login: { public: true, title: '登录' },
   'accept-invitation': { public: true, title: '接受邀请' },
   products: {

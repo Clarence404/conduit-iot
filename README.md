@@ -468,6 +468,7 @@ cd conduit-ui && npm install && npm test && npm run dev
 | 15 | 负载下把上行流数 S 从 16 扩到 32 | 2 分钟内封口、32 条新流都有持有者、16 条旧流全部交接；入库与自检计数守恒 |
 | 16 | 从旧单流升级：旧版 server 与 transport 写旧单流，换新版 server 后逐个重启 transport | 布局以 prevEpoch 0 初始化，旧单流封口，旧数据恰好入库一次；之后的数据自检计数守恒 |
 | 17 | 背景负载下对一台设备的阈值规则反复越限 / 回落，告警开启（恢复）刚写库、存档尚未越过这条消息时强制结束持有其流的 server | 接手者重放到同一事件，效果键去重：每次越限恰好一条告警，开启 / 恢复时刻与设备上报的 ts 一致，时间线与通知行各一条；入库与自检计数守恒 |
+| 18 | 网关代 20 台子设备批量上报（240 批、每批 20 条、带批次 id），负载下先强制结束一个 transport、再强制结束持有子设备流的 server 并重启 | 网关收不到 `down/sub/ack` 按批重发，每台子设备点数恰好等于批数、无死信、无待确认；断开网关后全部子设备级联离线 |
 
 场景 1～9 断言 InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 `conduit-server` 在全部上行流上都没有待确认消息，最后全部身份都有存活实例持有、各实例持有数相差不超过 1；场景 10 断言 20 条指令全部 SUCCEEDED、设备对每个 `id` 只执行一次，结束时重启被结束的 transport；结束时删除所建产品与设备。口令与 token 每次运行随机生成。
 
@@ -478,7 +479,7 @@ E2E_DEV_HOST=<dev-host> mvn -B verify -Pe2e -pl conduit-e2e
 
 - `E2E_DEV_HOST`（必填）：Docker 宿主机访问测试机的地址。EMQX 的鉴权回调打到测试机上本地运行的 server，未设置时测试直接失败并说明原因；测试机防火墙需允许该 JDK 的 java 接受入站连接。
 - 其余沿用 `DOCKER_HOST` / `TESTCONTAINERS_HOST_OVERRIDE`。
-- 全量约 40 分钟（2026-12-10 的 16 个场景 1809 秒；场景 17 单独约 10 分钟，V0.5-B 全量结果见 `docs/test-reports/2026-12-11-v0.5b-rules-alarms.md`），不进默认构建。进程日志在 `conduit-e2e/target/e2e-logs/<时间>/`（每个 server 与 transport 各一个目录），失败时先看这里。
+- 全量约 41 分钟（2026-12-15 全部 18 个场景，含告警场景 17 与网关场景 18：`ReliabilityE2EIT` 2456 秒，`verify` 共 41 分钟；见 `docs/test-reports/2026-12-14-v0.4d-gateway-subdevices.md`），不进默认构建。进程日志在 `conduit-e2e/target/e2e-logs/<时间>/`（每个 server 与 transport 各一个目录），失败时先看这里。
 
 ## 运维：InfluxDB 断电后恢复
 

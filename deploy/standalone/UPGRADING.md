@@ -8,6 +8,7 @@
 - **先升级 server，再升级 transport**：新 server 认识新的死信原因与可选的下行字段 `fullTopic`；旧 transport 收到网关的 `up/sub/*` 只当作无法解析的 topic 丢弃，旧 server 不会收到拆分出的子设备消息。全部 transport 升级完成之前不要绑定子设备、不要让网关开始批量上报。
 - Flyway V24（表结构）/ V25（演示数据）随 server 启动执行，无需手动操作；EMQX 配置不变。
 - 回滚：见下面「回滚到 V0.4-D 之前的版本」；绑定列与节点类型不被旧版读取。
+- **有多个 server 实例时（如分布式部署）尽快升完全部 server**：本版离线规则的状态改为格式 3（记下接入来源），V0.5-B 的 server 解码失败；滚动期间旧 server 接手某条流时，处理线程原地重试、一直持有该流的租约，这条流上的全部规则处理器停顿，直到它被新 server 接手。本部署包只有一个 server，升级时规则运行时整体停顿，不受影响。
 
 升级已有部署：
 
@@ -24,8 +25,13 @@ docker compose up -d --build
    ```bash
    docker exec conduit-redis redis-cli XINFO GROUPS conduit:stream:down
    ```
-4. **再回滚 server**（旧包 `docker compose up -d --build`）。
-5. 之后**要再次升级到 V0.4-D 时，升级前**先删掉在线状态里残留的 `via` 字段（只用 `SCAN`，不得用 `KEYS`，不阻塞 Redis）：
+4. **回滚 server 之前先清规则状态**：停掉 server（`docker compose stop conduit-server`），清空规则状态与存档：
+   ```bash
+   docker exec conduit-postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -c "truncate rule_slot_state, rule_stream_checkpoint"'
+   ```
+   原因：离线规则状态已是格式 3，V0.5-B 的 server 读到即解码失败，该流原地重试、持有租约不放，流上全部规则停顿。清空后旧 server 从各流现存最早的条目重算规则状态（追上之前规则积压偏高；与清空前相同的开启 / 恢复按确定性的效果键去重，不会重复写告警、重复发邮件）。**代价**：告警进度丢失——持续计时、离线定时器与当日累计从头开始；清空前已开着的告警要等条件再次触发、恢复判定重新累计后才会恢复（离线告警要等设备之后某次离线满 N 分钟再上线或来数据），也可在「告警中心」确认，或停用再启用规则。
+5. **再回滚 server**（旧包 `docker compose up -d --build`）。
+6. 之后**要再次升级到 V0.4-D 时，升级前**先删掉在线状态里残留的 `via` 字段（只用 `SCAN`，不得用 `KEYS`，不阻塞 Redis）：
    ```bash
    docker exec conduit-redis sh -c "redis-cli --scan --pattern 'conduit:presence:*' --count 1000 \
      | awk '{print \"HDEL\", \$0, \"via\"}' | redis-cli > /dev/null"

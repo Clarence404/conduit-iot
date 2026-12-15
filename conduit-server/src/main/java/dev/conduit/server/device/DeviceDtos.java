@@ -137,7 +137,8 @@ public final class DeviceDtos {
     }
 
     /**
-     * 批量调整设备归属（V0.6-A）。字段校验在服务内进行（错误码 INVALID_REQUEST / TOO_MANY_DEVICES），不用 Bean Validation。
+     * 批量调整设备归属（V0.6-A）。经 {@code BatchRequestReader} 严格读取（未知字段 400 UNKNOWN_FIELD）；
+     * 取值校验在服务内进行（错误码 INVALID_REQUEST / TOO_MANY_DEVICES），不用 Bean Validation。
      *
      * @param deviceKeys 设备 Key，去重后 1～200 个
      * @param siteCode   目标站点，必填

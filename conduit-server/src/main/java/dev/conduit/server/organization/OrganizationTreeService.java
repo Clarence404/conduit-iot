@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
  * <p>项目、站点、资产分别在 {@code project.read} / {@code site.read} / {@code asset.read} 的授权上下文中查询，由 SQL 范围拦截器过滤；
  * 设备计数在 {@code device.read} 上下文中一次 {@code group by (site_id, asset_id)}，在 Java 中沿树累加，不查 Redis。
  * 只因站点可见才出现的项目（拦截器对 project 表会放行「含有授权站点的项目」，或该项目本身不在 project.read 结果中）
- * 记为占位节点：{@code accessible = false}、两个计数为 null。站点不可见的资产不出现。shadow 模式不设上下文，只按租户过滤。
+ * 记为占位节点：只有编码与名称，{@code accessible = false}，状态、是否默认与两个计数都为 null。站点不可见的资产不出现。shadow 模式不设上下文，只按租户过滤。
  */
 @Service
 public class OrganizationTreeService {
@@ -42,8 +42,8 @@ public class OrganizationTreeService {
     private final SiteMapper sites;
     private final AssetMapper assets;
     private final DeviceMapper devices;
-    /** 可见节点（项目 + 站点 + 资产）上限；非 final 只为测试调小。 */
-    private int maxNodes;
+    /** 可见节点（项目 + 站点 + 资产）上限；只供测试调小的内部属性。 */
+    private final int maxNodes;
 
     public OrganizationTreeService(ProjectMapper projects, SiteMapper sites, AssetMapper assets, DeviceMapper devices,
                                    @Value("${conduit.organization.tree-max-nodes:2000}") int maxNodes) {
@@ -117,9 +117,15 @@ public class OrganizationTreeService {
             List<TreeNode> siteNodes = sitesByProject.getOrDefault(p.getId(), List.of()).stream()
                     .map(s -> siteNode(s, assetsBySite.getOrDefault(s.getId(), List.of()), counts)).toList();
             boolean isAccessible = accessible.containsKey(p.getId());
-            Integer total = isAccessible ? siteNodes.stream().mapToInt(TreeNode::deviceCount).sum() : null;
-            nodes.add(new TreeNode("PROJECT", p.getCode(), p.getName(), isAccessible, null, p.getStatus(),
-                    p.getIsDefault(), total, isAccessible ? 0 : null, siteNodes));
+            if (isAccessible) {
+                int total = siteNodes.stream().mapToInt(TreeNode::deviceCount).sum();
+                nodes.add(new TreeNode("PROJECT", p.getCode(), p.getName(), true, null, p.getStatus(),
+                        p.getIsDefault(), total, 0, siteNodes));
+            } else {
+                // 占位项目只给编码与名称（spec 3.1）：不暴露状态、是否默认与计数
+                nodes.add(new TreeNode("PROJECT", p.getCode(), p.getName(), false, null, null,
+                        null, null, null, siteNodes));
+            }
         }
         return new OrganizationTreeView(nodes, nodeCount);
     }

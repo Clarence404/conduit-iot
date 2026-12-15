@@ -1,6 +1,9 @@
 package dev.conduit.server.device;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.batch.BatchRequestReader;
 import dev.conduit.server.device.DeviceDtos.CreateDeviceRequest;
 import dev.conduit.server.device.DeviceDtos.AssignDeviceRequest;
 import dev.conduit.server.device.DeviceDtos.BatchAssignRequest;
@@ -38,11 +41,14 @@ public class DeviceController {
     private final DeviceService service;
     private final OrganizationScopeResolver scopes;
     private final DeviceAssignmentService assignments;
+    private final ObjectMapper json;
 
-    public DeviceController(DeviceService service, OrganizationScopeResolver scopes, DeviceAssignmentService assignments) {
+    public DeviceController(DeviceService service, OrganizationScopeResolver scopes, DeviceAssignmentService assignments,
+                            ObjectMapper json) {
         this.service = service;
         this.scopes = scopes;
         this.assignments = assignments;
+        this.json = json;
     }
 
     /**
@@ -96,11 +102,12 @@ public class DeviceController {
     /**
      * 批量调整设备归属（V0.6-A）：去重后 1～200 台移到同一站点或站点内资产，全有或全无；
      * 有设备不存在 / 无权或已退役时 400 ASSIGNMENT_INVALID（带 errors），无一改动。
+     * 请求体经 {@link BatchRequestReader} 严格读取：未知字段 400 UNKNOWN_FIELD（拼错的 assetCode 不能被静默忽略而把设备挂回站点）。
      */
     @PostMapping("/assignment/batch")
     public BatchAssignResult assignBatch(@AuthenticationPrincipal AuthPrincipal actor,
-                                         @RequestBody BatchAssignRequest request) {
-        return assignments.assign(actor, request);
+                                         @RequestBody(required = false) JsonNode body) {
+        return assignments.assign(actor, BatchRequestReader.read(json, body, BatchAssignRequest.class));
     }
 
     @PutMapping("/{deviceKey}/assignment")

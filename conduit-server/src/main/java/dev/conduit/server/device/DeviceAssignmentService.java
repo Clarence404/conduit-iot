@@ -13,6 +13,8 @@ import dev.conduit.server.organization.SiteMapper;
 import dev.conduit.server.web.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DeadlockLoserDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -33,13 +35,19 @@ import java.util.stream.Collectors;
  * 批量调整设备归属 {@code POST /api/v1/devices/assignment/batch}（V0.6-A spec 3.4）：把一组设备移到同一站点或站点内资产，
  * 规则与单台 {@code PUT /devices/{key}/assignment} 相同（资产须属于目标站点，产品归属不变）。
  * <p>全有或全无：一个事务内按 Key 一次查设备 → 校验目标 → 按 id 升序 {@code for update} 锁设备行 → 锁后重读逐台判断，
- * 收集全部失败项后整体抛出，否则一条 {@code update … where id in (…)}。固定升序加锁，相互重叠的并发请求不会死锁。
+ * 收集全部失败项后整体抛出，否则一条 {@code update … where id in (…)}。固定升序加锁只保证批量归属请求之间不会互相死锁：
+ * 网关绑定 / 解绑先锁网关、再锁子设备，与本请求的加锁顺序可能相反，PostgreSQL 检测到死锁时可能选本请求回滚；
+ * 死锁或锁等待失败（{@link DeadlockLoserDataAccessException} / {@link CannotAcquireLockException}）映射为
+ * 409 {@code ASSIGNMENT_CONFLICT}「设备正被其他操作修改，请重试」，整体未改动。
  * <p>范围：请求在网关登记为 {@code device.manage}，源设备、目标站点与资产都在该授权上下文中查询，拦截器限定授权范围且只含
  * 启用中的站点与项目；查不到的源设备记 {@code DEVICE_NOT_FOUND}（与不存在不区分），目标站点查不到 404 {@code SITE_NOT_FOUND}。
  * <p>不做任何网关相关校验，也不改 {@code gateway_device_id}：子设备可以与网关不在同一站点（V0.4-D spec 5.2）。
  */
 @Service
 public class DeviceAssignmentService {
+
+    /** 加锁冲突（死锁被选为回滚方或锁等待失败）。 */
+    static final String ASSIGNMENT_CONFLICT = "ASSIGNMENT_CONFLICT";
 
     /** 一次最多调整的设备数（去重后）。 */
     static final int MAX_DEVICES = 200;
@@ -71,11 +79,20 @@ public class DeviceAssignmentService {
      * @return 移动与未变化的台数
      * @throws ApiException 400 {@code INVALID_REQUEST} / {@code TOO_MANY_DEVICES}（字段）；404 {@code SITE_NOT_FOUND} /
      *                      {@code ASSET_NOT_FOUND}；400 {@code ASSET_NOT_IN_SITE}；400 {@code ASSIGNMENT_INVALID}（带
-     *                      {@code errors: [{deviceKey, code}]}，code 为 {@code DEVICE_NOT_FOUND} / {@code DEVICE_RETIRED}，整体回滚）
+     *                      {@code errors: [{deviceKey, code}]}，code 为 {@code DEVICE_NOT_FOUND} / {@code DEVICE_RETIRED}，整体回滚）；
+     *                      409 {@code ASSIGNMENT_CONFLICT}（与其他操作加锁冲突，整体回滚，可重试）
      */
     public BatchAssignResult assign(AuthPrincipal actor, BatchAssignRequest request) {
         List<String> keys = validate(request);
-        Outcome outcome = tx.execute(status -> apply(keys, request.siteCode().trim(), blankToNull(request.assetCode())));
+        Outcome outcome;
+        try {
+            outcome = tx.execute(status -> apply(keys, request.siteCode().trim(), blankToNull(request.assetCode())));
+        } catch (DeadlockLoserDataAccessException | CannotAcquireLockException e) {
+            // 与其他按不同顺序锁设备行的操作（如网关绑定 / 解绑）冲突，事务已整体回滚
+            log.warn("Batch device assignment lock conflict: devices={} by={} error={}", keys.size(), actor.username(),
+                    e.getClass().getSimpleName());
+            throw new ApiException(HttpStatus.CONFLICT, "设备正被其他操作修改，请重试", ASSIGNMENT_CONFLICT);
+        }
         outcome.moved().forEach(scopeCache::invalidate);
         log.info("Batch device assignment: devices={} changed={} unchanged={} site={} asset={} by={}",
                 keys.size(), outcome.moved().size(), outcome.unchanged(), outcome.siteCode(), outcome.assetCode(),

@@ -9,7 +9,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.ResultActions;
 
 import java.nio.charset.StandardCharsets;
@@ -19,21 +18,17 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 组织树接口 {@code GET /api/v1/organization/tree}（V0.6-A spec 3.1，shadow 授权模式）：后代计数跨 8 层资产累加、
- * 站点直接设备只算不挂资产的设备、停用与退役设备计入、可见节点超过上限 400、只读用户看到本租户整棵树。
+ * 站点直接设备只算不挂资产的设备、停用与退役设备计入、只读用户看到本租户整棵树（上限见 {@link OrganizationTreeLimitIT}）。
  * <p>每个测试用独立租户：默认项目 / 默认站点之外，项目 P（站点 S）。
  */
 class OrganizationTreeIT extends IntegrationTestBase {
 
     @Autowired
     ObjectMapper json;
-
-    @Autowired
-    OrganizationTreeService treeService;
 
     private long tenant;
     private String admin;
@@ -165,27 +160,6 @@ class OrganizationTreeIT extends IntegrationTestBase {
         assertThat(node(tree, "ASSET", areaCode)).containsEntry("deviceCount", 2);
         assertThat(node(tree, "SITE", siteCode)).containsEntry("deviceCount", 3).containsEntry("directDeviceCount", 1);
         assertThat(node(tree, "PROJECT", projectCode)).containsEntry("deviceCount", 3);
-    }
-
-    @Test
-    void treeTooLargeRejected() throws Exception {
-        Long parent = null;
-        for (int level = 1; level <= 4; level++) {
-            parent = asset(parent, unique("a"), "第" + level + "层资产");
-        }
-        // 2 个项目 + 2 个站点 + 4 个资产 = 8 个可见节点
-        Object original = ReflectionTestUtils.getField(treeService, "maxNodes");
-        try {
-            ReflectionTestUtils.setField(treeService, "maxNodes", 5);
-            tree(admin).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("TREE_TOO_LARGE"));
-            // 恰好等于上限放行
-            ReflectionTestUtils.setField(treeService, "maxNodes", 8);
-            tree(admin).andExpect(status().isOk()).andExpect(jsonPath("$.nodeCount").value(8));
-            ReflectionTestUtils.setField(treeService, "maxNodes", 7);
-            tree(admin).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("TREE_TOO_LARGE"));
-        } finally {
-            ReflectionTestUtils.setField(treeService, "maxNodes", original);
-        }
     }
 
     @Test

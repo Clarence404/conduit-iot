@@ -1,12 +1,14 @@
 package dev.conduit.server.device;
 
 import com.jayway.jsonpath.JsonPath;
+import dev.conduit.server.alarm.DeviceScopeCache;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.support.IntegrationTestBase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpHeaders;
@@ -31,13 +33,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 批量调整设备归属 {@code POST /api/v1/devices/assignment/batch}（V0.6-A spec 3.4，shadow 授权模式）：全有或全无、
- * 已在目标位置计为未变化、资产须属于目标站点、200 台上限（去重后计数）、不涉及网关绑定、按 id 升序加锁不死锁、日志不列 Key。
+ * 已在目标位置计为未变化、资产须属于目标站点、200 台上限（去重后计数）、请求体严格读取、只读用户 403、不涉及网关绑定、
+ * 批量请求之间按 id 升序加锁不死锁、日志不列 Key。
  * <p>每个测试用独立租户：项目 P（站点 S1 含资产 B、站点 S2 含资产 A）。
  */
 @ExtendWith(OutputCaptureExtension.class)
 class DeviceAssignmentBatchIT extends IntegrationTestBase {
 
     private static final String PATH = "/api/v1/devices/assignment/batch";
+
+    @Autowired
+    DeviceScopeCache scopeCache;
 
     private long tenant;
     private String admin;
@@ -233,8 +239,33 @@ class DeviceAssignmentBatchIT extends IntegrationTestBase {
             jdbc.update("update device set site_id = ?, asset_id = ? where id = ?", gw.get("site_id"), gw.get("asset_id"), gwId);
             jdbc.update("update device set site_id = ?, asset_id = ? where device_key = ?",
                     child.get("site_id"), child.get("asset_id"), childKey);
+            // 直接写库恢复，告警范围映射缓存须一并失效，否则后续测试会读到搬动后的站点
+            scopeCache.invalidate("demo-gw-01");
+            scopeCache.invalidate(childKey);
             jdbc.update("delete from app_user where username = ?", username);
         }
+    }
+
+    @Test
+    void unknownFieldRejected() throws Exception {
+        String d1 = device(s2Id, assetAId, "d1", "ENABLED");
+        // 拼错的 assetCode 不能被忽略而把设备挂回站点
+        mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deviceKeys\":[\"%s\"],\"siteCode\":\"%s\",\"assetcode\":\"%s\"}".formatted(d1, s2, assetA)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNKNOWN_FIELD"));
+        assertThat(placement(d1)).containsEntry("site_id", s2Id).containsEntry("asset_id", assetAId);
+        // 字段类型不符
+        mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deviceKeys\":\"%s\",\"siteCode\":\"%s\"}".formatted(d1, s2)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    void shadowViewerGets403() throws Exception {
+        String d1 = device(s1Id, null, "d1", "ENABLED");
+        String viewer = bearer(login(createUser(tenant, Roles.TENANT_VIEWER, false), TEST_PASSWORD));
+        assign(viewer, List.of(d1), s2, null).andExpect(status().isForbidden());
+        assertThat(placement(d1)).containsEntry("site_id", s1Id);
     }
 
     @Test

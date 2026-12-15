@@ -134,7 +134,8 @@ class OrganizationTreeEnforceIT extends IntegrationTestBase {
         assertThat(roots).extracting(n -> n.get("code")).containsExactly(pa);
         Map<String, Object> project = roots.get(0);
         assertThat(project).containsEntry("accessible", false).containsEntry("name", "项目甲")
-                .containsEntry("deviceCount", null).containsEntry("directDeviceCount", null);
+                .containsEntry("deviceCount", null).containsEntry("directDeviceCount", null)
+                .containsEntry("status", null).containsEntry("isDefault", null);
         assertThat(childCodes(project)).containsExactly(a1);
         assertThat(node(tree, "SITE", a1)).containsEntry("accessible", true).containsEntry("deviceCount", 2)
                 .containsEntry("directDeviceCount", 1);
@@ -188,7 +189,8 @@ class OrganizationTreeEnforceIT extends IntegrationTestBase {
                  {"roleKey":"VIEWER","scopeType":"SITE","projectCode":"%s","siteCode":"%s"}]
                 """.formatted(pa, pa, a1));
         Map<String, Object> tree = treeBody(user);
-        assertThat(node(tree, "PROJECT", pa)).containsEntry("accessible", false);
+        assertThat(node(tree, "PROJECT", pa)).containsEntry("accessible", false).containsEntry("status", null)
+                .containsEntry("isDefault", null).containsEntry("deviceCount", null);
         assertThat(node(tree, "ASSET", assetX)).isNotNull();
         assertThat(node(tree, "SITE", a2)).isNull();
         assertThat(node(tree, "ASSET", assetY)).isNull();

@@ -167,7 +167,20 @@ public class DeviceService {
      * @param scope 由 {@code OrganizationScopeResolver} 解析的范围；null 表示不按组织筛选
      */
     public PageView<DeviceView> list(DeviceFilter filter, OrganizationScope scope, int page, int size) {
-        LambdaQueryWrapper<Device> query = new LambdaQueryWrapper<Device>().orderByDesc(Device::getId);
+        return list(filter, scope, DeviceSort.ID_DESC, page, size);
+    }
+
+    /**
+     * 同 {@link #list(DeviceFilter, OrganizationScope, int, int)}，另指定排序（V0.6-A）：{@link DeviceSort#NAME} 按名称升序、
+     * deviceKey 兜底，否则按 id 倒序。online / reported 的内存路径保留 SQL 的顺序，因此排序对两条路径都生效。
+     */
+    public PageView<DeviceView> list(DeviceFilter filter, OrganizationScope scope, DeviceSort sort, int page, int size) {
+        LambdaQueryWrapper<Device> query = new LambdaQueryWrapper<>();
+        if (sort == DeviceSort.NAME) {
+            query.orderByAsc(Device::getName).orderByAsc(Device::getDeviceKey);
+        } else {
+            query.orderByDesc(Device::getId);
+        }
         if (scope != null) {
             scope.applyTo(query);
         }

@@ -58,6 +58,7 @@ public class DeviceController {
      * <p>V0.6-A 组织范围：projectCode | siteCode | assetCode 至多一个（否则 400 INVALID_FILTER）；站点含其下全部资产的设备；
      * includeDescendants 缺省 true，只对 assetCode 有意义，false 时只列直接挂在该资产上的设备；
      * 编码不存在或调用者看不到该对象 400 ORGANIZATION_NOT_FOUND。
+     * <p>sort（V0.6-A）：缺省按 id 倒序；{@code name} 按名称升序、deviceKey 兜底；其他值 400 INVALID_FILTER。
      */
     @GetMapping
     public PageView<DeviceView> list(@RequestParam(required = false) String productKey,
@@ -72,10 +73,12 @@ public class DeviceController {
                                      @RequestParam(required = false) String siteCode,
                                      @RequestParam(required = false) String assetCode,
                                      @RequestParam(required = false) Boolean includeDescendants,
+                                     @RequestParam(required = false) String sort,
                                      @RequestParam(defaultValue = "1") @Min(1) int page,
                                      @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
         DeviceFilter filter = DeviceFilter.parse(productKey, keyword, status, online, reported, createdFrom, createdTo, access);
-        return service.list(filter, scopes.resolve(projectCode, siteCode, assetCode, includeDescendants), page, size);
+        DeviceSort order = DeviceSort.parse(sort);
+        return service.list(filter, scopes.resolve(projectCode, siteCode, assetCode, includeDescendants), order, page, size);
     }
 
     @PostMapping

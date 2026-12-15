@@ -109,9 +109,14 @@ class DeviceScopeFilterIT extends IntegrationTestBase {
     }
 
     private ResultActions list(String... kv) throws Exception {
-        var req = get("/api/v1/devices").header(HttpHeaders.AUTHORIZATION, admin).param("size", "100");
+        var req = get("/api/v1/devices").header(HttpHeaders.AUTHORIZATION, admin);
+        boolean sized = false;
         for (int i = 0; i < kv.length; i += 2) {
             req.param(kv[i], kv[i + 1]);
+            sized |= kv[i].equals("size");
+        }
+        if (!sized) {
+            req.param("size", "100");
         }
         return mvc.perform(req);
     }
@@ -186,6 +191,26 @@ class DeviceScopeFilterIT extends IntegrationTestBase {
                 .containsExactlyInAnyOrderElementsOf(keys("a", "a2"));
         // 分页与 total 也在范围内计算
         list("siteCode", s1, "size", "2").andExpect(status().isOk()).andExpect(jsonPath("$.total").value(4));
+    }
+
+    @Test
+    void sortsByNameWithinScopeAndOnlineFilter() throws Exception {
+        // 用 ASCII 名称，排序不受数据库排序规则影响；a 与 a1 同名，按 deviceKey 兜底
+        jdbc.update("update device set name = ? where device_key = ?", "C 东区气象站", key("s1"));
+        jdbc.update("update device set name = ? where device_key = ?", "B 电表", key("a"));
+        jdbc.update("update device set name = ? where device_key = ?", "B 电表", key("a1"));
+        jdbc.update("update device set name = ? where device_key = ?", "A 采集器", key("a2"));
+        assertThat(listed("siteCode", s1, "sort", "name")).containsExactly(key("a2"), key("a"), key("a1"), key("s1"));
+        // 分页取前 N 台按名称
+        assertThat(listed("siteCode", s1, "sort", "name", "size", "2")).containsExactly(key("a2"), key("a"));
+        // 内存路径（online）沿用同一顺序
+        presence.apply(key("s1"), true, 1000, "ip");
+        presence.apply(key("a1"), true, 1000, "ip");
+        presence.apply(key("a2"), true, 1000, "ip");
+        assertThat(listed("siteCode", s1, "online", "true", "sort", "name")).containsExactly(key("a2"), key("a1"), key("s1"));
+        // 缺省仍按 id 倒序（最后插入的在前）
+        assertThat(listed("siteCode", s1)).containsExactly(key("a2"), key("a1"), key("a"), key("s1"));
+        list("sort", "id").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_FILTER"));
     }
 
     @Test

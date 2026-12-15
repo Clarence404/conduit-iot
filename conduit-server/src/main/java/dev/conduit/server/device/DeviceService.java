@@ -258,6 +258,8 @@ public class DeviceService {
         }));
         if (evict) {
             bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
+            // 告警定时器按映射缓存里的设备状态判断是否开告警：停用 / 启用后本实例立即生效（V0.5-B）
+            scopeCache.invalidate(deviceKey);
         }
         return toViews(List.of(require(deviceKey))).getFirst();
     }
@@ -371,6 +373,7 @@ public class DeviceService {
         });
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         bestEffort(deviceKey, "presence", () -> presence.delete(deviceKey));
+        scopeCache.invalidate(deviceKey);
         log.info("Device retired: deviceKey={}, operator={}", deviceKey, actor == null ? null : actor.username());
         return toViews(List.of(require(deviceKey))).getFirst();
     }

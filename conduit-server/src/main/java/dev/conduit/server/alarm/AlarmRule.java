@@ -1,5 +1,10 @@
 package dev.conduit.server.alarm;
 
+import dev.conduit.server.alarm.RuleParams.DailyParams;
+import dev.conduit.server.alarm.RuleParams.OfflineParams;
+import dev.conduit.server.alarm.RuleParams.ThresholdParams;
+
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
 
@@ -22,6 +27,28 @@ public record AlarmRule(long id, long tenantId, long productId, String productKe
             return scopeProjectId == scope.projectId();
         }
         return true;
+    }
+
+    /**
+     * 判定指纹（spec 6.1）：类型与判定参数（属性、比较符、阈值、持续 / 恢复分钟、离线分钟、按日的算法 / 方向 / 限值）
+     * 的 64 位 FNV-1a 哈希，与名称、级别、附加邮箱、通知设置、范围、版本无关。处理器在规则版本变化时比较指纹：
+     * 相同只更新版本，不重新计时、不清当日累计；不同才按新参数重置。确定性（跨实例、跨 JVM 相同），从不为 0
+     * （状态里的 0 表示「未知」，按已变处理）。
+     */
+    public long judgmentFingerprint() {
+        String canonical = type.name() + '|' + switch (params) {
+            case ThresholdParams t -> t.property() + '|' + t.op() + '|' + t.value() + '|' + t.durationMinutes() + '|'
+                    + t.recoverMinutes();
+            case OfflineParams o -> Integer.toString(o.offlineMinutes());
+            case DailyParams d -> d.property() + '|' + d.method() + '|' + d.direction() + '|'
+                    + Double.doubleToLongBits(d.limit());
+        };
+        long h = 0xcbf29ce484222325L;
+        for (byte b : canonical.getBytes(StandardCharsets.UTF_8)) {
+            h ^= b & 0xFF;
+            h *= 0x100000001b3L;
+        }
+        return h == 0 ? 1 : h;
     }
 
     /**

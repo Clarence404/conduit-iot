@@ -104,6 +104,26 @@ public class AlarmRuleCache implements SmartLifecycle {
     }
 
     /**
+     * 该租户的产品是否有该类型的启用规则（不看范围与属性）。处理器在查设备映射之前先用它过滤掉没有规则的产品，
+     * 免得没有规则的设备也去查库（spec 6.2）。
+     *
+     * @throws DataAccessResourceFailureException 缓存尚未成功加载过（不能当作「没有规则」，否则会丢掉状态）
+     */
+    public boolean hasAny(long tenantId, String productKey, RuleType type) {
+        requireLoaded();
+        TenantRules t = snapshot.tenants().get(tenantId);
+        if (t == null) {
+            return false;
+        }
+        for (AlarmRule r : t.byProduct().getOrDefault(productKey, List.of())) {
+            if (r.type() == type && r.enabled()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 按 id 取规则，包括已停用的（调用方自己检查 {@code enabled}）；不存在返回 empty。
      *
      * @throws DataAccessResourceFailureException 缓存尚未成功加载过

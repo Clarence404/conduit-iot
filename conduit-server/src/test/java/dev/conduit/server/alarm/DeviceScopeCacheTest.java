@@ -19,16 +19,31 @@ class DeviceScopeCacheTest {
     @Test
     void hitsInvalidatesAndFallsBackOnBadZone() {
         DeviceScopeMapper mapper = mock(DeviceScopeMapper.class);
-        when(mapper.find("dk")).thenReturn(new DeviceScopeMapper.Row(1, 2, 3, "Not/AZone"));
+        when(mapper.find("dk")).thenReturn(new DeviceScopeMapper.Row(1, 2, 3, "Not/AZone", "DISABLED", "ACTIVE"));
         DeviceScopeCache cache = new DeviceScopeCache(mapper, AlarmProperties.defaults());
 
         DeviceScope s = cache.of(7, "dk");
-        assertThat(s).isEqualTo(new DeviceScope(1, 2, 3, ZoneId.of("Asia/Shanghai")));
+        assertThat(s).isEqualTo(new DeviceScope(1, 2, 3, ZoneId.of("Asia/Shanghai"), "DISABLED", "ACTIVE"));
+        assertThat(s.active()).isFalse();
+        assertThat(new DeviceScope(1, 2, 3, ZoneId.of("Asia/Shanghai")).active()).isTrue();
+        assertThat(new DeviceScope(1, 2, 3, ZoneId.of("Asia/Shanghai"), "ENABLED", "DISABLED").active()).isFalse();
         cache.of(7, "dk");
         verify(mapper, times(1)).find("dk");
         cache.invalidate("dk");
         cache.of(7, "dk");
         verify(mapper, times(2)).find("dk");
+    }
+
+    @Test
+    void expiryIsJitteredAroundTtl() {
+        Duration ttl = Duration.ofMinutes(5);
+        assertThat(DeviceScopeCache.jittered(ttl, 0.0)).isEqualTo(Duration.ofMinutes(4));
+        assertThat(DeviceScopeCache.jittered(ttl, 0.5)).isEqualTo(ttl);
+        assertThat(DeviceScopeCache.jittered(ttl, 1.0)).isEqualTo(Duration.ofMinutes(6));
+        for (int i = 0; i < 100; i++) {
+            long nanos = DeviceScopeCache.jittered(ttl).toNanos();
+            assertThat(nanos).isBetween(Duration.ofMinutes(4).toNanos(), Duration.ofMinutes(6).toNanos());
+        }
     }
 
     @Test

@@ -37,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -82,12 +83,18 @@ class ThresholdProcessorTest {
     }
 
     private static AlarmRule rule(long version, String property, Comparator op, JsonNode value, int n, int m) {
-        return new AlarmRule(RULE, TENANT, 100, "pk", null, null, "油温过高", RuleType.THRESHOLD, Severity.CRITICAL,
+        return rule(version, "油温过高", property, op, value, n, m);
+    }
+
+    private static AlarmRule rule(long version, String name, String property, Comparator op, JsonNode value, int n,
+                                  int m) {
+        return new AlarmRule(RULE, TENANT, 100, "pk", null, null, name, RuleType.THRESHOLD, Severity.CRITICAL,
                 true, new ThresholdParams(property, op, value, n, m), List.of(), version);
     }
 
     /** 让假缓存返回该规则（模拟规则缓存重载到新版本）。 */
     private void useRule(AlarmRule r) {
+        when(rules.hasAny(TENANT, "pk", RuleType.THRESHOLD)).thenReturn(true);
         when(rules.applicable(eq(TENANT), eq("pk"), any(), eq(RuleType.THRESHOLD))).thenReturn(List.of(r));
         when(rules.get(TENANT, RULE)).thenReturn(Optional.of(r));
         when(rules.byId(RULE)).thenReturn(Optional.of(r));
@@ -232,13 +239,38 @@ class ThresholdProcessorTest {
     @Test
     void configChangeWhileSatisfyingRestartsDuration() {
         temp(T0, 91);
-        useRule(rule(2, "oilTemp", Comparator.GT, IntNode.valueOf(90), 3, 0));
+        // 判定参数变了（阈值 90 → 89）：起点清空
+        useRule(rule(2, "oilTemp", Comparator.GT, IntNode.valueOf(89), 3, 0));
         // 起点清空：这条重新起算，T0 + 3m 不开
         temp(T0 + 2 * MIN, 92);
         temp(T0 + 3 * MIN, 93);
         assertThat(effects.effectKeys()).isEmpty();
         temp(T0 + 5 * MIN, 93);
         assertThat(effects.effectKeys()).containsExactly(opened(T0 + 5 * MIN));
+    }
+
+    @Test
+    void nonJudgmentEditKeepsDuration() {
+        temp(T0, 91);
+        // 只改名称、级别等非判定字段：版本加一但不重新计时，告警按原起点开启，告警行用新名称
+        useRule(rule(2, "绕组温度过高", "oilTemp", Comparator.GT, IntNode.valueOf(90), 3, 0));
+        temp(T0 + 2 * MIN, 92);
+        temp(T0 + 3 * MIN, 93);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 3 * MIN));
+        verify(writer).open(eq(opened(T0 + 3 * MIN)), argThat(r -> r.name().equals("绕组温度过高")), eq(DEVICE_ID),
+                eq(T0 + 3 * MIN), eq("93"), anyString());
+    }
+
+    @Test
+    void backfillAfterReconnectIsEvaluated() {
+        // 断网期间缓存的数据在重连之后补传：设备时间早于上线事件（EMQX 时间），但比本规则见过的属性数据新，照常判定
+        temp(T0, 80);
+        engine.apply(slot, new DeviceEvent("p-1", TENANT, "pk", "dk", MessageType.PRESENCE_CONNECTED, T0 + 10 * MIN,
+                T0 + 10 * MIN, Map.of(), false));
+        temp(T0 + MIN, 91);
+        temp(T0 + 2 * MIN, 92);
+        temp(T0 + 4 * MIN, 94);
+        assertThat(effects.effectKeys()).containsExactly(opened(T0 + 4 * MIN));
     }
 
     @Test
@@ -275,6 +307,14 @@ class ThresholdProcessorTest {
     }
 
     @Test
+    void instanceKeysSkipScopeLookupWhenProductHasNoRules() {
+        DeviceEvent e = new DeviceEvent("1-0", TENANT, "pk2", "other", MessageType.PROPERTY, T0, T0, Map.of(), false);
+        when(rules.hasAny(TENANT, "pk2", RuleType.THRESHOLD)).thenReturn(false);
+        assertThat(processor.instanceKeys(e)).isEmpty();
+        verify(scopes, never()).of(anyLong(), eq("other"));
+    }
+
+    @Test
     void instanceKeysEmptyForDeletedDeviceAndThrowOnFailure() {
         DeviceEvent gone = new DeviceEvent("1-0", TENANT, "pk", "gone", MessageType.PROPERTY, T0, T0, Map.of(), false);
         when(scopes.of(TENANT, "gone")).thenReturn(null);
@@ -288,10 +328,14 @@ class ThresholdProcessorTest {
 
     @Test
     void stateRoundTripsWithFormatVersion() {
-        ThresholdState s = new ThresholdState(TENANT, 3, T0, -1, true);
+        ThresholdState s = new ThresholdState(TENANT, 3, 42, T0, -1, T0 + 5, true);
         byte[] bytes = processor.encode(s);
-        assertThat(bytes[0]).isEqualTo((byte) 1);
+        assertThat(bytes[0]).isEqualTo((byte) 2);
         assertThat(processor.decode(bytes)).isEqualTo(s);
+        // 格式 1：没有判定指纹（0 = 未知，下次改规则按判定参数已变处理）与属性数据最大 ts（不限制）
+        byte[] v1 = java.nio.ByteBuffer.allocate(34).put((byte) 1).putLong(TENANT).putLong(3).putLong(T0)
+                .putLong(-1).put((byte) 1).array();
+        assertThat(processor.decode(v1)).isEqualTo(new ThresholdState(TENANT, 3, 0, T0, -1, Long.MIN_VALUE, true));
         assertThatThrownBy(() -> processor.decode(new byte[]{9, 0})).isInstanceOf(IllegalArgumentException.class);
     }
 

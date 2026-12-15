@@ -58,13 +58,14 @@ class DailyProcessorTest {
     private InMemoryEffects effects;
     private SlotState slot;
     private ZoneId zone;
+    private DeviceScopeCache scopes;
     private int seq;
 
     /** 以给定规则参数与站点时区新建一套处理器与槽。 */
     private void setUp(Method method, Direction direction, double limit, ZoneId siteZone) {
         zone = siteZone;
         rules = mock(AlarmRuleCache.class);
-        DeviceScopeCache scopes = mock(DeviceScopeCache.class);
+        scopes = mock(DeviceScopeCache.class);
         writer = mock(AlarmWriter.class);
         ThingModelCache thingModels = mock(ThingModelCache.class);
         when(thingModels.find(anyString())).thenReturn(Optional.empty());
@@ -83,6 +84,7 @@ class DailyProcessorTest {
     private void useRule(DailyParams params, long version, boolean enabled) {
         AlarmRule r = new AlarmRule(RULE, TENANT, 100, "pk", null, null, "日发电量", RuleType.DAILY,
                 Severity.MAJOR, enabled, params, List.of(), version);
+        when(rules.hasAny(TENANT, "pk", RuleType.DAILY)).thenReturn(true);
         when(rules.applicable(eq(TENANT), eq("pk"), any(), eq(RuleType.DAILY))).thenReturn(List.of(r));
         when(rules.get(TENANT, RULE)).thenReturn(Optional.of(r));
         when(rules.byId(RULE)).thenReturn(Optional.of(r));
@@ -308,8 +310,8 @@ class DailyProcessorTest {
         setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
         warmUp("2026-11-30T10:00", 60);
         send(at("2026-12-01T08:00"), 20);
-        useRule(new DailyParams("eday", Method.DEVICE_TOTAL, Direction.BELOW, 50), 2, true);
-        send(at("2026-12-01T10:00"), 30); // 改规则当天：累计重置、当天不判定低于
+        useRule(new DailyParams("eday", Method.DEVICE_TOTAL, Direction.BELOW, 55), 2, true);
+        send(at("2026-12-01T10:00"), 30); // 改了判定参数的当天：累计重置、当天不判定低于
         fire("2026-12-02T00:10");
         assertThat(effects.effectKeys()).isEmpty();
         send(at("2026-12-02T10:00"), 20);
@@ -324,8 +326,8 @@ class DailyProcessorTest {
         send(at("2026-12-01T10:00"), 20);
         fire("2026-12-02T00:10");
         assertThat(effects.effectKeys()).containsExactly(opened(at("2026-12-02T00:00")));
-        // 12-02 期间改了规则且没有数据：定时器先看到新版本，自己应用配置变化（12-02 不判定），不丢状态
-        useRule(new DailyParams("eday", Method.DEVICE_TOTAL, Direction.BELOW, 50), 2, true);
+        // 12-02 期间改了判定参数且没有数据：定时器先看到新版本，自己应用配置变化（12-02 不判定），不丢状态
+        useRule(new DailyParams("eday", Method.DEVICE_TOTAL, Direction.BELOW, 55), 2, true);
         fire("2026-12-03T00:10");
         assertThat(state()).isNotNull();
         assertThat(state().ruleVersion()).isEqualTo(2);
@@ -335,6 +337,49 @@ class DailyProcessorTest {
         fire("2026-12-04T00:10");
         assertThat(effects.effectKeys()).containsExactly(opened(at("2026-12-02T00:00")),
                 recovered(at("2026-12-04T00:00")));
+    }
+
+    @Test
+    void nonJudgmentEditKeepsDailyTotal() {
+        setUp(Method.SUM, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
+        send(at("2026-12-01T08:00"), 20);
+        // 只改名称、级别等（判定参数不变）：版本加一，当天累计保留、当天照常判定
+        useRule(new DailyParams("eday", Method.SUM, Direction.BELOW, 50), 2, true);
+        send(at("2026-12-01T10:00"), 10);
+        assertThat(state().value()).isEqualTo(30);
+        assertThat(state().partial()).isFalse();
+        fire("2026-12-02T00:10");
+        assertThat(effects.effectKeys()).containsExactly(opened(at("2026-12-02T00:00")));
+        assertThat(state().ruleVersion()).isEqualTo(2);
+    }
+
+    @Test
+    void nonJudgmentEditSeenFirstByTimerKeepsTotal() {
+        setUp(Method.SUM, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
+        send(at("2026-12-01T08:00"), 20);
+        useRule(new DailyParams("eday", Method.SUM, Direction.BELOW, 50), 2, true);
+        fire("2026-12-02T00:10");
+        assertThat(effects.effectKeys()).containsExactly(opened(at("2026-12-02T00:00")));
+    }
+
+    @Test
+    void timerSkipsDisabledDeviceOrTenant() {
+        setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
+        send(at("2026-12-01T10:00"), 20);
+        when(scopes.of(TENANT, "dk")).thenReturn(new DeviceScope(DEVICE_ID, 2, 3, SHANGHAI, "RETIRED", "ACTIVE"));
+        fire("2026-12-02T00:10");
+        assertThat(effects.effectKeys()).isEmpty();
+        assertThat(state()).isNull();
+
+        setUp(Method.DEVICE_TOTAL, Direction.BELOW, 50);
+        warmUp("2026-11-30T10:00", 60);
+        send(at("2026-12-01T10:00"), 20);
+        when(scopes.of(TENANT, "dk")).thenReturn(new DeviceScope(DEVICE_ID, 2, 3, SHANGHAI, "ENABLED", "DISABLED"));
+        fire("2026-12-02T00:10");
+        assertThat(effects.effectKeys()).isEmpty();
     }
 
     @Test
@@ -365,11 +410,20 @@ class DailyProcessorTest {
 
     @Test
     void stateEncodingRoundTrips() {
-        DailyState s = new DailyState(TENANT, 3, 20_000, 12.5, true, 1_800_000_000_000L,
+        DailyState s = new DailyState(TENANT, 3, -77, 20_000, 12.5, true, 1_800_000_000_000L,
                 new long[]{1_799_999_990_000L, 1_800_000_000_000L}, true, 19_999, true);
+        assertThat(s.encode()[0]).isEqualTo((byte) 2);
         DailyState d = DailyState.decode(s.encode());
         assertThat(d).isEqualTo(s);
-        DailyState empty = new DailyState(TENANT, 1, 20_000, 0, false, Long.MIN_VALUE, new long[0], false, 19_999, false);
+        DailyState empty = new DailyState(TENANT, 1, 5, 20_000, 0, false, Long.MIN_VALUE, new long[0], false, 19_999,
+                false);
         assertThat(DailyState.decode(empty.encode())).isEqualTo(empty);
+        // 格式 1 没有判定指纹（格式 2 把它追加在末尾）：读成 0（未知），其余字段不变
+        DailyState unknown = new DailyState(TENANT, 1, 0, 20_000, 0, false, Long.MIN_VALUE, new long[0], false,
+                19_999, false);
+        byte[] v2 = unknown.encode();
+        byte[] v1 = java.util.Arrays.copyOf(v2, v2.length - 1); // 指纹 0 编码为 1 个字节
+        v1[0] = 1;
+        assertThat(DailyState.decode(v1)).isEqualTo(unknown);
     }
 }

@@ -32,11 +32,16 @@ public class RuleProcessorSupport {
     /**
      * 事件所属设备当前适用的该类型规则 id（启用、范围覆盖、属性仍在物模型中）。
      * 对所有消息类型都返回同一集合（非属性消息也不能让状态被丢弃）。
+     * 先按（租户，产品，类型）看规则缓存里有没有启用的规则，没有就直接返回空集合、不查设备映射（spec 6.2）：
+     * 绝大多数设备没有规则，不能每条消息都去查库或占缓存。
      *
-     * @return 设备已不存在时为空集合
+     * @return 设备已不存在、或该产品没有该类型的启用规则时为空集合
      * @throws RuntimeException 读设备映射或规则失败时原样抛出
      */
     public Set<String> instanceKeys(DeviceEvent e, RuleType type) {
+        if (!rules.hasAny(e.tenantId(), e.productKey(), type)) {
+            return Set.of();
+        }
         DeviceScope scope = scopes.of(e.tenantId(), e.deviceKey());
         if (scope == null) {
             return Set.of();
@@ -52,6 +57,12 @@ public class RuleProcessorSupport {
     public long configVersion(String instanceKey) {
         long id = ruleId(instanceKey);
         return id < 0 ? -1 : rules.byId(id).map(AlarmRule::version).orElse(-1L);
+    }
+
+    /** 规则当前的判定指纹（见 {@link AlarmRule#judgmentFingerprint}）；规则不存在时为 0（未知）。 */
+    public long fingerprint(String instanceKey) {
+        long id = ruleId(instanceKey);
+        return id < 0 ? 0 : rules.byId(id).map(AlarmRule::judgmentFingerprint).orElse(0L);
     }
 
     /** 按事件租户取实例键对应的规则（含已停用的）；不存在、不属于该租户或实例键非法时为 empty。 */

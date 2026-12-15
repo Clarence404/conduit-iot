@@ -27,6 +27,9 @@ import java.util.Set;
  *   <li>消息带该属性且不满足：清除满足起点；告警开着时同样累计「不满足」起点，{@code ts − 起点 ≥ M 分钟}恢复。</li>
  *   <li>缺测（消息不带该属性，或值的类型与阈值不可比）、乱序消息：不改变任何状态。</li>
  * </ul>
+ * 乱序只按本规则见过的属性数据判断（ts 不大于 {@link ThresholdState#lastTs}，设备时钟），不用引擎的 {@code outOfOrder}：
+ * 后者把上下线事件（EMQX 时钟）、回执（平台接收时间）也算进设备最大 ts，重连后补传的断网期间数据会被整段误判为乱序。
+ * 规则改了判定参数时按新参数重新计时；只改名称、级别、邮箱等（判定指纹相同）不重新计时。
  * 比较：阈值为布尔时只比较布尔值（只允许 = / ≠），为数字时按 double 比较（INT / ENUM / DOUBLE）。
  * 告警说明用物模型的属性名称与单位（取不到时用属性标识），如「绕组温度 92.3 ℃ > 90 ℃ 持续 3 分钟」。
  * 设备离线不自动恢复（离线另有规则）。
@@ -70,27 +73,25 @@ public class ThresholdProcessor implements KeyedProcessor<ThresholdState> {
      */
     @Override
     public ThresholdState onMessage(DeviceEvent e, String instanceKey, ThresholdState state, Effects fx) {
-        if (e.outOfOrder()) {
-            return state;
-        }
         AlarmRule rule = support.rule(e.tenantId(), instanceKey).orElse(null);
         if (rule == null || !(rule.params() instanceof ThresholdParams p)) {
             return state;
         }
-        ThresholdState s = state == null ? ThresholdState.initial(e.tenantId(), rule.version()) : state;
+        ThresholdState s = state == null
+                ? ThresholdState.initial(e.tenantId(), rule.version(), rule.judgmentFingerprint()) : state;
         Object value = e.properties() == null ? null : e.properties().get(p.property());
         Boolean satisfied = satisfied(value, p.op(), p.value());
-        if (satisfied == null) {
-            return s;
-        }
         long ts = e.ts();
+        if (satisfied == null || ts <= s.lastTs()) {
+            return s; // 缺测，或不晚于本规则已判定过的属性数据（重复 / 乱序）
+        }
         if (satisfied) {
             if (s.open()) {
-                return new ThresholdState(s.tenantId(), s.ruleVersion(), -1, -1, true);
+                return s.next(-1, -1, ts, true);
             }
             long since = s.satisfiedSince() < 0 ? ts : s.satisfiedSince();
             if (ts - since < p.durationMinutes() * MINUTE) {
-                return new ThresholdState(s.tenantId(), s.ruleVersion(), since, -1, false);
+                return s.next(since, -1, ts, false);
             }
             DeviceScope scope = support.scope(e.tenantId(), e.deviceKey());
             if (scope == null) {
@@ -98,14 +99,14 @@ public class ThresholdProcessor implements KeyedProcessor<ThresholdState> {
             }
             alarms.open(fx, e.tenantId(), rule, e.deviceKey(), scope.deviceId(), ts, format(value),
                     describe(rule, p, value, " ", p.durationMinutes()));
-            return new ThresholdState(s.tenantId(), s.ruleVersion(), -1, -1, true);
+            return s.next(-1, -1, ts, true);
         }
         if (!s.open()) {
-            return new ThresholdState(s.tenantId(), s.ruleVersion(), -1, -1, false);
+            return s.next(-1, -1, ts, false);
         }
         long since = s.unsatisfiedSince() < 0 ? ts : s.unsatisfiedSince();
         if (ts - since < p.recoverMinutes() * MINUTE) {
-            return new ThresholdState(s.tenantId(), s.ruleVersion(), -1, since, true);
+            return s.next(-1, since, ts, true);
         }
         DeviceScope scope = support.scope(e.tenantId(), e.deviceKey());
         if (scope == null) {
@@ -113,7 +114,7 @@ public class ThresholdProcessor implements KeyedProcessor<ThresholdState> {
         }
         alarms.recover(fx, e.tenantId(), rule, e.deviceKey(), scope.deviceId(), ts, format(value),
                 describe(rule, p, value, " 不满足 ", p.recoverMinutes()));
-        return new ThresholdState(s.tenantId(), s.ruleVersion(), -1, -1, false);
+        return s.next(-1, -1, ts, false);
     }
 
     /** 不使用定时器（判断完全由数据驱动），原样返回。 */
@@ -122,10 +123,13 @@ public class ThresholdProcessor implements KeyedProcessor<ThresholdState> {
         return state;
     }
 
-    /** 规则参数变化：保留「告警开着」（不结束活跃告警），清空两个起点，按新参数重新计时。 */
+    /**
+     * 规则版本变化：判定指纹相同只更新版本；判定参数变了则保留「告警开着」（不结束活跃告警），清空两个起点，
+     * 按新参数重新计时（见 {@link ThresholdState#configChanged}）。
+     */
     @Override
     public ThresholdState onConfigChanged(String instanceKey, ThresholdState state, Effects fx) {
-        return state == null ? null : state.configChanged(configVersion(instanceKey));
+        return state == null ? null : state.configChanged(configVersion(instanceKey), support.fingerprint(instanceKey));
     }
 
     @Override

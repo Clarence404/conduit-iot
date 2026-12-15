@@ -50,7 +50,9 @@ import java.util.Set;
  * 结束时不判定「低于下限」：不开、不记 NOTE，已开的告警也不恢复（证据不足）。「超过上限」由数据证明，不受影响。
  *
  * <p>定时器回调不经过 {@code instanceKeys} / {@code onConfigChanged}，因此回调里自己复核规则：缺失、停用时丢弃状态；
- * 版本变了则自己应用配置变化（同 {@link #onConfigChanged}），不丢状态。规则生效（首条数据）之前的日子不回溯。
+ * 版本变了则自己应用配置变化（同 {@link #onConfigChanged}），不丢状态；设备已停用 / 退役或租户已停用时丢弃状态、不判定。
+ * 规则生效（首条数据）之前的日子不回溯。只处理属性数据，先后只与本规则当天的属性数据比较（{@link DailyState#maxTs}），
+ * 不用引擎的 {@code outOfOrder}（它混入了上下线事件等其他时钟）。
  */
 @Component
 public class DailyProcessor implements KeyedProcessor<DailyState> {
@@ -134,7 +136,7 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
         ZoneId zone = zone(scope);
         long ts = e.ts();
         long d = dayOf(ts, zone);
-        DailyState s = state == null ? DailyState.start(e.tenantId(), rule.version(), d, false) : state;
+        DailyState s = state == null ? DailyState.start(e.tenantId(), rule.version(), rule.judgmentFingerprint(), d, false) : state;
         if (d < s.day() || d <= s.finalizedThroughDay()) {
             skipped(LATE_FOR_DAY);
             return s;
@@ -143,7 +145,7 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
         int days = 0;
         while (s.day() < d) {
             if (++days > MAX_CATCH_UP_DAYS) {
-                s = DailyState.start(s.tenantId(), s.ruleVersion(), d, s.open());
+                s = DailyState.start(s.tenantId(), s.ruleVersion(), s.fingerprint(), d, s.open());
                 break;
             }
             s = finalizeDay(s, rule, p, e.deviceKey(), scope.deviceId(), zone, fx);
@@ -164,8 +166,8 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
     /**
      * 「该日结束」定时器：判定状态中正在累计的那一天，进入下一天并登记下一天的结束定时器
      * （已到期的留到下一次触发，无数据的日子也因此逐日判定）。该天已由消息判定过时只重新登记。
-     * 规则版本变了先自己应用配置变化（当天标为部分观测，不判定低于），不丢状态；
-     * 规则缺失 / 停用 / 参数类型不符、设备已不存在时返回 null（丢弃状态，不判定）。
+     * 规则版本变了先自己应用配置变化（判定参数变了才清当天累计并标为部分观测、不判定低于），不丢状态；
+     * 规则缺失 / 停用 / 参数类型不符、设备已不存在或已停用 / 退役、租户已停用时返回 null（丢弃状态，不判定）。
      */
     @Override
     public DailyState onTimer(DeviceTimer t, String instanceKey, DailyState state, Effects fx) {
@@ -177,11 +179,11 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
             return null;
         }
         DeviceScope scope = support.scope(state.tenantId(), t.deviceKey());
-        if (scope == null) {
+        if (scope == null || !scope.active()) {
             return null;
         }
         ZoneId zone = zone(scope);
-        DailyState s = state.configChanged(rule.version());
+        DailyState s = state.configChanged(rule.version(), rule.judgmentFingerprint());
         if (t.fireAt() >= endFireAt(s.day(), zone)) {
             s = finalizeDay(s, rule, p, t.deviceKey(), scope.deviceId(), zone, fx);
         }
@@ -190,12 +192,14 @@ public class DailyProcessor implements KeyedProcessor<DailyState> {
     }
 
     /**
-     * 规则参数变化：保留「告警开着」与已判定到的日子，清空当天的累计、从下一条消息重新累计，当天标为部分观测
-     * （结束时不判定低于）；结束定时器保留不变。定时器已先应用过同一版本时原样返回。
+     * 规则版本变化：判定指纹相同（只改了名称、级别、邮箱等）只更新版本，当天累计照旧；判定参数变了则保留「告警开着」与
+     * 已判定到的日子，清空当天的累计、从下一条消息重新累计，当天标为部分观测（结束时不判定低于）。结束定时器保留不变。
+     * 定时器已先应用过同一版本时原样返回。
      */
     @Override
     public DailyState onConfigChanged(String instanceKey, DailyState state, Effects fx) {
-        return state == null ? null : state.configChanged(configVersion(instanceKey));
+        return state == null ? null
+                : state.configChanged(configVersion(instanceKey), support.fingerprint(instanceKey));
     }
 
     @Override

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * 个人设置对话框（用户菜单「个人设置」）：「基本信息」显示用户名、角色与租户，可修改显示名称（留空即显示用户名）；
+ * 个人设置对话框（用户菜单「个人设置」）：「基本信息」显示用户名、角色与租户，可修改显示名称（留空即显示用户名）、告警邮箱（留空即清除）与「接收告警邮件」开关；
+ * 保存时只提交有改动的字段（服务端对缺省字段保持原值），没有改动直接关闭；
  * 「修改密码」输入原密码与两次新密码（规则同强制改密码）；平台管理员代入租户期间不能修改密码，提示先退出租户。
  * 保存成功后更新会话、提示并关闭；错误显示在对话框内。
  */
@@ -9,8 +10,9 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { usePermission } from '@/composables/usePermission'
 import { problemMessage } from '@/api/errors'
-import { passwordProblem } from '@/utils/accountRules'
+import { emailProblem, passwordProblem } from '@/utils/accountRules'
 import { roleLabel } from '@/utils/permissions'
+import type { UpdateMeRequest } from '@/api/types'
 import { sessionsApi, type UserSession } from '@/api/sessions'
 
 const visible = defineModel<boolean>({ required: true })
@@ -21,6 +23,8 @@ const tab = ref<'profile' | 'password' | 'sessions'>('profile')
 const userSessions = ref<UserSession[]>([])
 const sessionsLoading = ref(false)
 const displayName = ref('')
+const email = ref('')
+const alarmEmailEnabled = ref(true)
 const pw = reactive({ oldPassword: '', newPassword: '', confirm: '' })
 const error = ref('')
 const saving = ref(false)
@@ -38,6 +42,8 @@ watch(
     }
     tab.value = 'profile'
     displayName.value = auth.user?.displayName ?? ''
+    email.value = auth.user?.email ?? ''
+    alarmEmailEnabled.value = auth.user?.alarmEmailEnabled ?? true
     pw.oldPassword = ''
     pw.newPassword = ''
     pw.confirm = ''
@@ -89,7 +95,7 @@ async function revokeAllSessions() {
   }
 }
 
-/** 保存显示名称（去首尾空白，空白即清除），成功后关闭 */
+/** 保存个人资料：显示名称与邮箱去首尾空白、空白即清除；只提交有改动的字段，成功后关闭 */
 async function saveProfile() {
   if (saving.value) return
   const name = displayName.value.trim()
@@ -97,10 +103,23 @@ async function saveProfile() {
     error.value = '显示名称最多 64 个字符'
     return
   }
+  const mail = email.value.trim()
+  if (mail && emailProblem(mail)) {
+    error.value = '邮箱格式不正确'
+    return
+  }
+  const patch: UpdateMeRequest = {}
+  if (name !== (auth.user?.displayName ?? '').trim()) patch.displayName = name || null
+  if (mail !== (auth.user?.email ?? '').trim()) patch.email = mail || null
+  if (alarmEmailEnabled.value !== (auth.user?.alarmEmailEnabled ?? true)) patch.alarmEmailEnabled = alarmEmailEnabled.value
+  if (Object.keys(patch).length === 0) {
+    visible.value = false
+    return
+  }
   saving.value = true
   error.value = ''
   try {
-    await auth.updateProfile(name || null)
+    await auth.updateProfile(patch)
     ElMessage.success('已保存')
     visible.value = false
   } catch (e) {
@@ -145,12 +164,18 @@ async function savePassword() {
     <el-alert v-if="error" class="error" type="error" :title="error" show-icon :closable="false" />
     <el-tabs v-model="tab">
       <el-tab-pane label="基本信息" name="profile">
-        <el-form label-width="80px" @submit.prevent="saveProfile">
+        <el-form label-width="104px" @submit.prevent="saveProfile">
           <el-form-item label="用户名">{{ auth.user?.username }}</el-form-item>
           <el-form-item label="角色">{{ auth.user ? roleLabel(auth.user.role) : '' }}</el-form-item>
           <el-form-item v-if="auth.user?.tenantName" label="租户">{{ auth.user.tenantName }}</el-form-item>
           <el-form-item label="显示名称">
             <el-input v-model="displayName" maxlength="64" placeholder="不填则显示用户名" />
+          </el-form-item>
+          <el-form-item label="告警邮箱">
+            <el-input v-model="email" maxlength="254" placeholder="不填则不会收到告警邮件" />
+          </el-form-item>
+          <el-form-item label="接收告警邮件">
+            <el-switch v-model="alarmEmailEnabled" />
           </el-form-item>
           <el-form-item>
             <el-button type="primary" :loading="saving" @click="saveProfile">保存</el-button>

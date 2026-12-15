@@ -14,6 +14,8 @@ vi.mock('@/api/platform', () => ({ platformApi: { enter: vi.fn() } }))
 
 type Vm = {
   displayName: string
+  email: string
+  alarmEmailEnabled: boolean
   pw: { oldPassword: string; newPassword: string; confirm: string }
   error: string
   saveProfile(): Promise<void>
@@ -66,6 +68,36 @@ describe('PersonalSettingsDialog', () => {
     await vm.saveProfile()
 
     expect(meApi.update).toHaveBeenCalledWith({ displayName: null })
+    wrapper.unmount()
+  })
+
+  it('saves a new email and the alarm-mail switch without touching the display name', async () => {
+    vi.mocked(meApi.update).mockResolvedValue({ ...me, email: 'ops@example.com', alarmEmailEnabled: false })
+    const { wrapper, vm } = await mountDialog({ email: null, alarmEmailEnabled: true })
+    expect(vm.email).toBe('')
+    expect(vm.alarmEmailEnabled).toBe(true)
+
+    vm.email = '  ops@example.com '
+    vm.alarmEmailEnabled = false
+    await vm.saveProfile()
+
+    expect(meApi.update).toHaveBeenCalledWith({ email: 'ops@example.com', alarmEmailEnabled: false })
+    expect(useAuthStore().user?.email).toBe('ops@example.com')
+    wrapper.unmount()
+  })
+
+  it('clears the email with an explicit null and rejects a malformed address locally', async () => {
+    vi.mocked(meApi.update).mockResolvedValue({ ...me, email: null })
+    const { wrapper, vm } = await mountDialog({ email: 'old@example.com', alarmEmailEnabled: true })
+
+    vm.email = 'not-an-email'
+    await vm.saveProfile()
+    expect(vm.error).toBe('邮箱格式不正确')
+    expect(meApi.update).not.toHaveBeenCalled()
+
+    vm.email = ' '
+    await vm.saveProfile()
+    expect(meApi.update).toHaveBeenCalledWith({ email: null })
     wrapper.unmount()
   })
 

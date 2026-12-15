@@ -32,6 +32,10 @@ export interface UserView {
   permissions?: string[] | null
   tenantPermissions?: string[] | null
   authorizationEnforced?: boolean
+  /** 告警邮件收件地址；未填为 null（旧服务端不返回时为 undefined） */
+  email?: string | null
+  /** 是否接收告警邮件（缺省按开启） */
+  alarmEmailEnabled?: boolean
 }
 
 export interface TokenResponse {
@@ -527,6 +531,10 @@ export interface TenantUserView {
   status: AccountStatus
   mustChangePassword: boolean
   createdAt: string
+  /** 告警邮件收件地址；未填为 null */
+  email?: string | null
+  /** 是否接收告警邮件（本人在个人设置里改） */
+  alarmEmailEnabled?: boolean
 }
 
 /** 用户列表查询：分页 + 可选的关键字（用户名或显示名称）、角色与状态 */
@@ -550,11 +558,18 @@ export interface CreateUserRequest {
 export interface UpdateUserRequest {
   displayName: string | null
   role: TenantRole
+  /** 告警邮箱：出现才修改，null 清除；不带该字段保持原值 */
+  email?: string | null
 }
 
 /** 修改自己的显示名称（null 或空白即清除） */
 export interface UpdateMeRequest {
-  displayName: string | null
+  /** 只在出现时修改（null 或空白清除） */
+  displayName?: string | null
+  /** 只在出现时修改（null 清除） */
+  email?: string | null
+  /** 告警邮件开关；不带表示不改 */
+  alarmEmailEnabled?: boolean
 }
 
 /** 修改自己的密码 */

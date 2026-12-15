@@ -308,6 +308,25 @@ public class ConduitApiClient implements AutoCloseable {
         return send("GET", "/api/v1/devices/" + encode(deviceKey), null, 200).path("online").asBoolean(false);
     }
 
+    /** 为产品新增属性；json 是 PropertyRequest 的 JSON 文本，原样作为请求体，成功返回 201。 */
+    public void createProperty(String productKey, String json) {
+        send("POST", "/api/v1/products/" + encode(productKey) + "/properties", parse(json), 201);
+    }
+
+    /**
+     * 创建告警规则（V0.5-B）；json 是规则请求的 JSON 文本，原样作为请求体，成功返回 201。
+     *
+     * @return 规则 id
+     */
+    public long createAlarmRule(String json) {
+        return send("POST", "/api/v1/alarm-rules", parse(json), 201).get("id").asLong();
+    }
+
+    /** 删除告警规则（已有告警保留，服务端返回 204）；产品被规则引用时不能删除，清理时先删规则。 */
+    public void deleteAlarmRule(long id) {
+        send("DELETE", "/api/v1/alarm-rules/" + id, null, 204);
+    }
+
     /** 为产品新增服务定义；json 是 ServiceRequest 的 JSON 文本，原样作为请求体，成功返回 201。 */
     public void createService(String productKey, String json) {
         send("POST", "/api/v1/products/" + encode(productKey) + "/services", parse(json), 201);

@@ -266,4 +266,28 @@ class UserApiIT extends IntegrationTestBase {
         mvc.perform(delete("/api/v1/users/{u}", disabled).header(HttpHeaders.AUTHORIZATION, bearer(platform)))
                 .andExpect(status().isNoContent());
     }
+
+    @Test
+    void adminUpdatesTheEmail() throws Exception {
+        String viewer = createUser(tenant, Roles.TENANT_VIEWER, false);
+        mvc.perform(put("/api/v1/users/{u}", viewer).header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"李工\",\"role\":\"TENANT_VIEWER\",\"email\":\"li@example.test\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("li@example.test"))
+                .andExpect(jsonPath("$.alarmEmailEnabled").value(true));
+        // 不带 email 时保持原值
+        update(token, viewer, "李工", Roles.TENANT_VIEWER).andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("li@example.test"));
+        mvc.perform(put("/api/v1/users/{u}", viewer).header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"李工\",\"role\":\"TENANT_VIEWER\",\"email\":\"bad\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_EMAIL"));
+        mvc.perform(put("/api/v1/users/{u}", viewer).header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"李工\",\"role\":\"TENANT_VIEWER\",\"email\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").isEmpty());
+    }
 }

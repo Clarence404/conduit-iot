@@ -24,7 +24,7 @@ import static org.awaitility.Awaitility.await;
 
 /**
  * 规则运行时按生产装配启用（测试配置默认关闭）：完整的 Spring 上下文里分配器、处理线程管理器、处理器注册表都能装配并启动，
- * 注册表含 {@code builtin.device-counter}、默认不含 {@code builtin.effect-probe}；
+ * 注册表含 {@code builtin.device-counter} 与三个告警处理器（{@code rule.threshold} / {@code rule.offline} / {@code rule.daily}）、默认不含 {@code builtin.effect-probe}；
  * 经总线（当前布局）写几条遥测后，存档里的去重计数可由 {@link DeviceCounterQuery} 读到。
  * <p>
  * 类结束后关闭上下文（{@code @DirtiesContext}）：否则这个上下文里的分配器与处理线程会留在缓存中继续抢流、
@@ -86,6 +86,10 @@ class RulesRuntimeWiringIT extends IntegrationTestBase {
     void runtimeStartsAndCountsDedupedTelemetry() {
         assertThat(registry.get(DeviceCounterProcessor.ID)).isNotNull();
         assertThat(registry.get(EffectProbeProcessor.ID)).isNull();
+        // V0.5-B 的三个告警处理器在真实装配的注册表里（以 id 为键，重复或缺失都会在启动时失败）
+        assertThat(registry.get(dev.conduit.server.alarm.processor.ThresholdProcessor.ID)).isNotNull();
+        assertThat(registry.get(dev.conduit.server.alarm.processor.OfflineProcessor.ID)).isNotNull();
+        assertThat(registry.get(dev.conduit.server.alarm.processor.DailyProcessor.ID)).isNotNull();
 
         await().atMost(15, TimeUnit.SECONDS).until(layout::layoutReady);
         await().atMost(20, TimeUnit.SECONDS).until(() -> !workers.activeStreams().isEmpty());

@@ -5,8 +5,10 @@ import com.hivemq.client.mqtt.MqttClient;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5BlockingClient;
 import com.hivemq.client.mqtt.mqtt5.exceptions.Mqtt5ConnAckException;
 import com.hivemq.client.mqtt.mqtt5.message.connect.connack.Mqtt5ConnAckReasonCode;
+import dev.conduit.common.bus.BusSlots;
 import dev.conduit.simulator.ConduitApiClient;
 import dev.conduit.simulator.DeviceCredentials;
+import dev.conduit.simulator.PayloadFormat;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,9 +51,10 @@ import static org.awaitility.Awaitility.await;
  * 另有场景 0：设备凭据连只供 transport 使用的内部监听器必须被拒（验证 EMQX 回调确实带上 X-Conduit-Listener）。
  * V0.5-A 起环境有 2 个 server（都开规则运行时与副作用探针），另有三个规则运行时场景：场景 14 负载下强杀持有流较多的 server、
  * 场景 15 负载下把流条数 S 从 16 扩到 32、场景 16 从旧单流升级；三者另断言自检计数与入库守恒、探针副作用无重复无遗漏、
- * 最终全部流都有持有者。场景 16 会删除布局与全部上行流、清空规则运行时表，必须排在最后（Order 16）。
- * V0.4-D 另有场景 17（Order 13）：网关代 20 台子设备批量上报，负载中强杀 transport 与持有子设备流较多的 server，
+ * 最终全部流都有持有者。V0.5-B 另有场景 17（Order 16）：负载下阈值告警（N = 0）的开启与恢复在强杀持有设备所在流的 server、接手者从存档重放之后仍恰好一次。
+ * V0.4-D 另有场景 18（Order 13）：网关代 20 台子设备批量上报，负载中强杀 transport 与持有子设备流较多的 server，
  * 按子设备守恒，断开网关后子设备全部离线。
+ * 场景 16 会删除布局与全部上行流、清空规则运行时表，必须排在最后（Order 17）。共 18 个场景。
  * 每个场景断言：InfluxDB 中该产品恰好为发送总数、死信流中没有该产品、消费组 conduit-server 在全部上行流上没有待确认消息；
  * 最后等到全部身份都有运行中的实例持有、各实例持有数相差不超过 1。结束时删除所建产品与设备。
  * 每个场景开始前把 server 与 3 个 transport 恢复运行并等分配收敛，所以场景之间互不依赖（K 除外，见场景 9）。
@@ -568,7 +571,7 @@ class ReliabilityE2EIT {
     }
 
     /**
-     * 场景 17：网关批量上报（V0.4-D spec 第 11 节）。新建网关产品（GATEWAY）与 1 台网关、一个直连产品的 20 台子设备并全部绑定；
+     * 场景 18：网关批量上报（V0.4-D spec 第 11 节）。新建网关产品（GATEWAY）与 1 台网关、一个直连产品的 20 台子设备并全部绑定；
      * 网关连设备监听器、login 20 台，等它们经网关在线后，每 {@link #INTERVAL} 发一批（带批次 id，每批 20 个条目、每台一个，
      * 条目 ts 在批内与跨批都严格递增），没等到 {@code down/sub/ack} 就原样重发。负载中先强杀 transport-a、等身份重新分完，
      * 再强杀持有子设备流较多的 server（按 BusSlots 算子设备所在的流、对照规则运行时的流持有者）并重启。
@@ -581,16 +584,16 @@ class ReliabilityE2EIT {
         awaitRuntimeSettled(E2eEnvironment.SERVERS);
         String suffix = Long.toString(System.currentTimeMillis() % 1_000_000, 36);
         try (ConduitApiClient api = env.api()) {
-            String childProduct = api.findOrCreateProduct("e2e 场景 17 子设备电表 " + suffix, "standard-json");
+            String childProduct = api.findOrCreateProduct("e2e 场景 18 子设备电表 " + suffix, "standard-json");
             String gatewayProduct = null;
             GatewayE2eDevice gateway = null;
             Thread sender = null;
             try {
-                gatewayProduct = api.createProduct("e2e 场景 17 配电房网关 " + suffix, "standard-json", "GATEWAY");
-                DeviceCredentials gw = api.createDevice(gatewayProduct, "e2e 场景17 网关01");
+                gatewayProduct = api.createProduct("e2e 场景 18 配电房网关 " + suffix, "standard-json", "GATEWAY");
+                DeviceCredentials gw = api.createDevice(gatewayProduct, "e2e 场景18 网关01");
                 List<String> childKeys = new ArrayList<>();
                 for (int i = 1; i <= GATEWAY_CHILDREN; i++) {
-                    childKeys.add(api.createDevice(childProduct, "e2e 场景17 电表%02d".formatted(i)).deviceKey());
+                    childKeys.add(api.createDevice(childProduct, "e2e 场景18 电表%02d".formatted(i)).deviceKey());
                 }
                 assertThat(api.bindSubDevices(gw.deviceKey(), childKeys)).as("sub-devices bound")
                         .isEqualTo(GATEWAY_CHILDREN);
@@ -609,7 +612,7 @@ class ReliabilityE2EIT {
 
                 AtomicInteger acknowledged = new AtomicInteger();
                 CompletableFuture<Void> sending = new CompletableFuture<>();
-                sender = Thread.ofPlatform().name("e2e-scenario17-gateway").daemon().start(() -> {
+                sender = Thread.ofPlatform().name("e2e-scenario18-gateway").daemon().start(() -> {
                     try {
                         long lastTs = 0;
                         long next = System.currentTimeMillis();
@@ -646,7 +649,7 @@ class ReliabilityE2EIT {
                 int beforeTransportKill = acknowledged.get();
                 assertThat(beforeTransportKill).as("batches acknowledged before the transport kill")
                         .isPositive().isLessThan(GATEWAY_BATCHES);
-                log.info("Scenario 17: killing transport 0 after {} acknowledged batches", beforeTransportKill);
+                log.info("Scenario 18: killing transport 0 after {} acknowledged batches", beforeTransportKill);
                 env.killTransport(0);
                 env.awaitAllIdentitiesHeld(REBALANCE_TIMEOUT);
                 // 强杀 transport、身份重新分完之后仍有批次得到回执：负载跨过了这次故障
@@ -654,20 +657,20 @@ class ReliabilityE2EIT {
                         .untilAsserted(() -> assertThat(acknowledged.get())
                                 .as("batches acknowledged after the transport kill (before: %d)", beforeTransportKill)
                                 .isGreaterThan(beforeTransportKill));
-                log.info("Scenario 17: {} batches acknowledged after the transport kill", acknowledged.get());
+                log.info("Scenario 18: {} batches acknowledged after the transport kill", acknowledged.get());
 
                 int victim = serverHoldingMostStreamsOf(childKeys);
                 int beforeServerKill = acknowledged.get();
                 assertThat(beforeServerKill).as("batches acknowledged before the server kill")
                         .isPositive().isLessThan(GATEWAY_BATCHES);
-                log.info("Scenario 17: killing server-{} after {} acknowledged batches", victim, beforeServerKill);
+                log.info("Scenario 18: killing server-{} after {} acknowledged batches", victim, beforeServerKill);
                 env.killServer(victim);
                 // server 停着期间仍有批次得到回执（回执由 transport 写总线后发出，不经 server）：负载跨过了这次故障
                 await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(200))
                         .untilAsserted(() -> assertThat(acknowledged.get())
                                 .as("batches acknowledged after the server kill (before: %d)", beforeServerKill)
                                 .isGreaterThan(beforeServerKill));
-                log.info("Scenario 17: {} batches acknowledged while server-{} was down", acknowledged.get(), victim);
+                log.info("Scenario 18: {} batches acknowledged while server-{} was down", acknowledged.get(), victim);
                 Thread.sleep(3_000);
                 env.startServer();
                 assertThat(sending.isDone()).as("the gateway must still be sending when both faults have been handled "
@@ -676,7 +679,7 @@ class ReliabilityE2EIT {
                 // 等待时间随批数增长：按节奏发完所需的 2 倍再加 2 分钟（覆盖重发与接手）
                 sending.get(INTERVAL.toMillis() * GATEWAY_BATCHES * 2 + Duration.ofMinutes(2).toMillis(),
                         TimeUnit.MILLISECONDS);
-                log.info("Scenario 17: all {} batches acknowledged; gateway retransmissions = {}, logins = {}",
+                log.info("Scenario 18: all {} batches acknowledged; gateway retransmissions = {}, logins = {}",
                         GATEWAY_BATCHES, g.retransmissions(), g.logins());
 
                 Map<String, Long> expected = new TreeMap<>();
@@ -685,7 +688,7 @@ class ReliabilityE2EIT {
                         .untilAsserted(() -> assertThat(env.influxCountByDevice(childProduct))
                                 .as("points per sub-device in InfluxDB").isEqualTo(expected));
                 String dead = env.deadLetters();
-                assertThat(dead).as("dead letters of scenario 17").doesNotContain(childProduct)
+                assertThat(dead).as("dead letters of scenario 18").doesNotContain(childProduct)
                         .doesNotContain(gatewayProduct).doesNotContain(gw.deviceKey());
                 childKeys.forEach(k -> assertThat(dead).as("dead letters of sub-device %s", k).doesNotContain(k));
                 await().atMost(E2eEnvironment.CLAIM_MIN_IDLE.plusSeconds(60)).pollInterval(Duration.ofSeconds(3))
@@ -701,7 +704,7 @@ class ReliabilityE2EIT {
                 await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1)).untilAsserted(() ->
                         assertThat(childKeys.stream().filter(api::isDeviceOnline).toList())
                                 .as("children still online after the gateway disconnected").isEmpty());
-                log.info("Scenario 17: every sub-device went offline after the gateway disconnected");
+                log.info("Scenario 18: every sub-device went offline after the gateway disconnected");
             } finally {
                 if (sender != null) {
                     sender.interrupt();
@@ -740,7 +743,7 @@ class ReliabilityE2EIT {
                         + ": " + heldStreams(status)));
         int index = E2eEnvironment.serverIndexOf(busiest);
         assertThat(index).as("server of runtime instance %s", busiest).isNotNegative();
-        log.info("Scenario 17: sub-device streams {} (S = {}) per owner {}", childStreams, streams, perOwner);
+        log.info("Scenario 18: sub-device streams {} (S = {}) per owner {}", childStreams, streams, perOwner);
         return index;
     }
 
@@ -875,7 +878,9 @@ class ReliabilityE2EIT {
                     assertThat(sending.isDone()).as("devices must still be sending when the fault has been handled "
                             + "(%d of %d acknowledged)", fleet.acked(), fleet.total()).isFalse();
                 }
-                sending.get(5, TimeUnit.MINUTES);
+                // 等发送结束的上限 = 名义发送时长 + 5 分钟：负载很长时（场景 17 每台 1000 条 × 500 毫秒 = 500 秒），
+                // 故障部分若很快结束，剩余的名义发送时间本身就可能超过固定的 5 分钟
+                sending.get(INTERVAL.multipliedBy(messagesPerDevice).plusMinutes(5).toMillis(), TimeUnit.MILLISECONDS);
                 log.info("Scenario {}: all {} messages acknowledged by EMQX", n, fleet.total());
 
                 await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(3))
@@ -976,6 +981,282 @@ class ReliabilityE2EIT {
         });
     }
 
+    // ------------------------------------------------------------------ V0.5-B 告警场景
+
+    /** 场景 17 每轮越限与正常各发的条数。 */
+    static final int ALARM_MESSAGES_PER_PHASE = 4;
+    static final double ALARM_OVER = 95.0;
+    static final double ALARM_NORMAL = 50.0;
+    /** 新规则进入各实例规则缓存的等待：缓存每 5 秒（缺省 rule-poll）轮询一次，取两个周期加余量。 */
+    static final Duration RULE_CACHE_WAIT = Duration.ofSeconds(12);
+    /**
+     * 场景 17 背景负载每台设备的条数：1000 × 500ms ≈ 500 秒。两次「换主 + 重启」各约 70～80 秒，每次最多再试
+     * {@value #ALARM_KILL_ATTEMPTS} 轮，场景主体结束时负载须仍在发送。
+     */
+    static final int ALARM_LOAD_MESSAGES_PER_DEVICE = 1000;
+    /** 每个强杀点最多尝试的轮数：强杀时存档已越过越限 / 恢复那条消息（重放覆盖不到）就换下一轮再试。 */
+    static final int ALARM_KILL_ATTEMPTS = 3;
+
+    /** 场景 17 强杀的时机：告警开启之后，或恢复之后。 */
+    enum AlarmCrossing { OPEN, RECOVER }
+
+    /**
+     * 场景 17（V0.5-B spec 10）：负载下告警在换主时恰好一次。背景负载为另一产品 10 台设备（同场景 14 的守恒断言：入库、
+     * 自检计数、探针副作用）。告警部分建「temp > 90，N = 0、M = 0」的阈值规则，一台设备逐轮交替上报越限值与正常值
+     * （每轮 4 + 4 条，间隔 500 毫秒，ts 严格递增），N = 0 时每轮的第一条越限值即开、第一条正常值即恢复。
+     * <p>两个强杀点：①某轮告警开启已写入数据库之后立即强杀持有该设备所在流的 server；②某轮告警恢复已写入之后同样强杀。
+     * 强杀后读该流的存档位置 {@code resume_id}：它必须早于发送那条越限（正常）值之前读到的 Redis 时刻，
+     * 即接手者必定从存档重放这次开启（恢复）——这样才验证了重放去重。存档已越过（每 5 秒一次）时换一轮重试，
+     * 每个强杀点最多 {@value #ALARM_KILL_ATTEMPTS} 轮，都没落进窗口即失败。每次强杀后等幸存者接手全部流，再重启被杀的 server。
+     * <p>断言：告警条数 = 轮数，按开启时刻排序后开启 / 恢复时刻与每轮第一条越限 / 正常值的 ts 逐一相等；每条告警的时间线
+     * 恰为 OPENED、RECOVERED 各一条（没有「重复开启」备注），开启、恢复通知行各一条；该规则的 alarm_effect_key 恰为
+     * 每轮的 OPENED / RECOVERED 键；再等两个存档周期后复查。
+     */
+    @Test
+    @Order(16)
+    void alarmExactlyOnceAcrossServerKill() throws Exception {
+        awaitRuntimeSettled(E2eEnvironment.SERVERS);
+        runScenario(17, ALARM_LOAD_MESSAGES_PER_DEVICE, true, this::alarmAcrossServerKills, (keys, total) -> {
+            assertRuntimeConservation(keys, total);
+            assertThat(unownedCurrentStreams(env.platformApi().status())).as("unowned streams at the end").isEmpty();
+        });
+    }
+
+    /** 场景 17 的告警部分（在背景负载之下运行，见 {@link #alarmExactlyOnceAcrossServerKill}）；结束时删除所建规则、设备与产品。 */
+    private void alarmAcrossServerKills() throws Exception {
+        try (ConduitApiClient api = env.api()) {
+            String productKey = api.findOrCreateProduct("e2e 场景 17 温控器 "
+                    + Long.toString(System.currentTimeMillis() % 1_000_000, 36), "standard-json");
+            Long ruleId = null;
+            E2eDevice device = null;
+            try {
+                api.createProperty(productKey, "{\"identifier\":\"temp\",\"name\":\"温度\",\"dataType\":\"DOUBLE\","
+                        + "\"unit\":\"℃\",\"decimals\":1}");
+                ruleId = api.createAlarmRule(("{\"name\":\"e2e 场景17 温度越限\",\"type\":\"THRESHOLD\","
+                        + "\"severity\":\"CRITICAL\",\"productKey\":\"%s\",\"params\":{\"property\":\"temp\","
+                        + "\"op\":\"GT\",\"value\":90,\"durationMinutes\":0,\"recoverMinutes\":0}}")
+                        .formatted(productKey));
+                DeviceCredentials creds = api.createDevice(productKey, "e2e 场景17 温控器01");
+                device = new E2eDevice(env.mqttHost(), env.mqttPort(), creds);
+                AlarmSender sender = new AlarmSender(device);
+                int stream = BusSlots.streamOf(BusSlots.slotOf(creds.deviceKey()),
+                        env.platformApi().status().path("layout").path("streams").asInt());
+                Thread.sleep(RULE_CACHE_WAIT.toMillis());
+
+                // 基线与第 1 轮：确认规则已生效（第 1 轮的告警出现并恢复）
+                sender.send(ALARM_NORMAL, 2);
+                sender.episode();
+                awaitAlarms(ruleId, 1, Duration.ofSeconds(60));
+
+                killAfterCrossing(ruleId, stream, sender, AlarmCrossing.OPEN);
+                killAfterCrossing(ruleId, stream, sender, AlarmCrossing.RECOVER);
+
+                // 最后一轮：重启之后照常
+                sender.episode();
+                int episodes = sender.opens().size();
+                awaitAlarms(ruleId, episodes, RUNTIME_TIMEOUT);
+                assertAlarmsExactlyOnce(ruleId, creds.deviceKey(), sender);
+                // 再等两个存档周期（5 秒）：换主重放不会在之后补出重复
+                Thread.sleep(10_000);
+                assertAlarmsExactlyOnce(ruleId, creds.deviceKey(), sender);
+                log.info("Scenario 17: {} alarms opened and recovered exactly once across two server kills that "
+                        + "forced a replay of the opening and of the recovery", episodes);
+            } finally {
+                if (device != null) {
+                    device.close();
+                }
+                if (ruleId != null) {
+                    try {
+                        api.deleteAlarmRule(ruleId);
+                    } catch (RuntimeException e) {
+                        log.warn("Failed to delete e2e alarm rule {}", ruleId, e);
+                    }
+                }
+                cleanUp(api, productKey);
+            }
+        }
+    }
+
+    /**
+     * 发一轮（越限 4 条、正常 4 条），在 crossing 指定的那条（第一条越限 / 第一条正常值）的效果写入数据库后立即强杀
+     * 持有该流的 server，再读该流的存档位置：早于发送那条之前读到的 Redis 时刻，说明接手者必定重放它，算一次有效强杀；
+     * 否则（存档已越过）记一行日志、换一轮重试。每次强杀后都等幸存者接手全部流、重启被杀的 server、等收敛。
+     *
+     * @throws AssertionError {@value #ALARM_KILL_ATTEMPTS} 轮都没有落进窗口
+     */
+    private void killAfterCrossing(long ruleId, int stream, AlarmSender sender, AlarmCrossing crossing)
+            throws Exception {
+        for (int attempt = 1; attempt <= ALARM_KILL_ATTEMPTS; attempt++) {
+            int victim = holderOf(stream);
+            long before;
+            long crossingTs;
+            if (crossing == AlarmCrossing.OPEN) {
+                before = redisMillis();
+                sender.send(ALARM_OVER, 1);
+                crossingTs = sender.opens().getLast();
+                awaitAlarmEffect("opened_at", ruleId, crossingTs);
+            } else {
+                sender.send(ALARM_OVER, ALARM_MESSAGES_PER_PHASE);
+                before = redisMillis();
+                sender.send(ALARM_NORMAL, 1);
+                crossingTs = sender.recoveries().getLast();
+                awaitAlarmEffect("recovered_at", ruleId, crossingTs);
+            }
+            env.killServer(victim);
+            String resumeId = checkpointOf(stream);
+            long resumeMs = resumeId == null ? 0 : Long.parseLong(resumeId.substring(0, resumeId.indexOf('-')));
+            boolean replays = resumeMs < before;
+            log.info("Scenario 17: {} attempt {}: killed server-{} (holder of stream {}) after the {} at ts {} was "
+                    + "written; checkpoint resume_id {} vs Redis time {} before the message -> {}", crossing, attempt,
+                    victim, stream, crossing, crossingTs, resumeId, before,
+                    replays ? "the survivor must replay it" : "checkpoint already past it, retrying");
+            // 本轮剩下的消息
+            if (crossing == AlarmCrossing.OPEN) {
+                sender.send(ALARM_OVER, ALARM_MESSAGES_PER_PHASE - 1);
+                sender.send(ALARM_NORMAL, ALARM_MESSAGES_PER_PHASE);
+            } else {
+                sender.send(ALARM_NORMAL, ALARM_MESSAGES_PER_PHASE - 1);
+            }
+            awaitRuntimeSettled(1);
+            env.startServer();
+            awaitRuntimeSettled(E2eEnvironment.SERVERS);
+            if (replays) {
+                return;
+            }
+        }
+        throw new AssertionError("Scenario 17: no " + crossing + " kill landed before the stream checkpoint in "
+                + ALARM_KILL_ATTEMPTS + " attempts, so the replay path was not exercised");
+    }
+
+    /** 等到该规则开启（opened_at）或恢复（recovered_at）时刻为 ts 的告警出现在数据库中（每 50 毫秒发起一次查询，psql 本身约需几十毫秒）。 */
+    private void awaitAlarmEffect(String column, long ruleId, long ts) {
+        await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(50)).until(() -> !env.psql(
+                "select 1 from alarm where rule_id = " + ruleId + " and (extract(epoch from " + column
+                        + ") * 1000)::bigint = " + ts).isEmpty());
+    }
+
+    /** 当前 epoch 第 stream 条流的存档位置 resume_id；还没有存档时为 null。 */
+    private String checkpointOf(int stream) throws Exception {
+        long epoch = env.platformApi().status().path("layout").path("epoch").asLong();
+        List<String> rows = env.psql("select resume_id from rule_stream_checkpoint where epoch = " + epoch
+                + " and stream_index = " + stream);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** Redis 服务端当前时刻（毫秒）：条目 id 取同一时钟，此刻之后写入的条目 id 的毫秒不小于它。 */
+    private long redisMillis() throws Exception {
+        List<String> lines = env.redisCli("TIME").lines().map(String::trim).filter(l -> !l.isEmpty()).toList();
+        return Long.parseLong(lines.get(0)) * 1000 + Long.parseLong(lines.get(1)) / 1000;
+    }
+
+    /**
+     * 场景 17 的设备：按 500 毫秒间隔逐条上报 temp（ts 严格递增），每条等到 PUBACK；记下每轮第一条越限值与第一条正常值的 ts。
+     */
+    private static final class AlarmSender {
+        private final E2eDevice device;
+        private final String topic;
+        private final List<Long> opens = new ArrayList<>();
+        private final List<Long> recoveries = new ArrayList<>();
+        private long lastTs;
+        private int seq;
+        private boolean over;
+
+        AlarmSender(E2eDevice device) {
+            this.device = device;
+            this.topic = "conduit/%s/%s/up/property".formatted(device.productKey(), device.deviceKey());
+        }
+
+        /** 发一整轮：越限值与正常值各 ALARM_MESSAGES_PER_PHASE（4）条。 */
+        void episode() throws InterruptedException {
+            send(ALARM_OVER, ALARM_MESSAGES_PER_PHASE);
+            send(ALARM_NORMAL, ALARM_MESSAGES_PER_PHASE);
+        }
+
+        /** 连发 n 条取值为 value 的上报；从正常转为越限（或反之）的那一条记为开启（恢复）时刻。 */
+        void send(double value, int n) throws InterruptedException {
+            for (int i = 0; i < n; i++) {
+                long ts = Math.max(System.currentTimeMillis(), lastTs + 1);
+                lastTs = ts;
+                boolean isOver = value > 90;
+                if (isOver && !over) {
+                    opens.add(ts);
+                } else if (!isOver && over) {
+                    recoveries.add(ts);
+                }
+                over = isOver;
+                seq++;
+                device.publishUntilAcked(topic, PayloadFormat.STANDARD.encode(device.deviceKey() + "-" + seq, ts,
+                        Map.of("temp", value)), () -> false);
+                Thread.sleep(INTERVAL.toMillis());
+            }
+        }
+
+        List<Long> opens() {
+            return opens;
+        }
+
+        List<Long> recoveries() {
+            return recoveries;
+        }
+    }
+
+    /** 当前持有第 stream 条流（当前 epoch）的 server 下标。 */
+    private int holderOf(int stream) {
+        JsonNode status = env.platformApi().status();
+        long epoch = status.path("layout").path("epoch").asLong();
+        for (JsonNode s : status.path("streams")) {
+            if (s.path("epoch").asLong() == epoch && s.path("index").asInt() == stream) {
+                int index = E2eEnvironment.serverIndexOf(s.path("owner").asText(""));
+                assertThat(index).as("server holding stream %d: %s", stream, s).isNotNegative();
+                return index;
+            }
+        }
+        throw new AssertionError("stream " + stream + " of epoch " + epoch + " not in the status: " + status);
+    }
+
+    /** 等到该规则恰有 count 条告警且全部已恢复。 */
+    private void awaitAlarms(long ruleId, int count, Duration timeout) {
+        await().atMost(timeout).pollInterval(Duration.ofSeconds(2)).untilAsserted(() -> assertThat(env.psql(
+                "select count(*) || '|' || count(*) filter (where status = 'RECOVERED') from alarm where rule_id = "
+                        + ruleId)).as("alarms of rule %d (total|recovered)", ruleId)
+                .containsExactly(count + "|" + count));
+    }
+
+    /**
+     * 恰好一次：告警按开启时刻排序后与设备记下的每轮开启 / 恢复 ts 一一对应；每条告警的时间线恰为 OPENED、RECOVERED
+     * 各一条（总数 2，没有「重复开启已忽略」之类的备注），OPENED / RECOVERED 通知行各恰好一条；该规则的副作用键恰为每轮的
+     * OPENED 与 RECOVERED 键。
+     */
+    private void assertAlarmsExactlyOnce(long ruleId, String deviceKey, AlarmSender sender) throws Exception {
+        List<String> expectedAlarms = new ArrayList<>();
+        Set<String> expectedKeys = new TreeSet<>();
+        assertThat(sender.recoveries()).as("recoveries sent").hasSameSizeAs(sender.opens());
+        for (int i = 0; i < sender.opens().size(); i++) {
+            long open = sender.opens().get(i);
+            long recover = sender.recoveries().get(i);
+            expectedAlarms.add(open + "|" + recover + "|RECOVERED|1|1|2|1|1");
+            expectedKeys.add("alarm:" + ruleId + ":" + deviceKey + ":OPENED:" + open);
+            expectedKeys.add("alarm:" + ruleId + ":" + deviceKey + ":RECOVERED:" + recover);
+        }
+        List<String> alarms = env.psql("""
+                select (extract(epoch from a.opened_at) * 1000)::bigint || '|'
+                       || (extract(epoch from a.recovered_at) * 1000)::bigint || '|' || a.status || '|'
+                       || (select count(*) from alarm_event e where e.alarm_id = a.id and e.kind = 'OPENED') || '|'
+                       || (select count(*) from alarm_event e where e.alarm_id = a.id and e.kind = 'RECOVERED') || '|'
+                       || (select count(*) from alarm_event e where e.alarm_id = a.id) || '|'
+                       || (select count(*) from alarm_notification n where n.alarm_id = a.id and n.event = 'OPENED') || '|'
+                       || (select count(*) from alarm_notification n where n.alarm_id = a.id and n.event = 'RECOVERED')
+                from alarm a where a.rule_id = %d order by a.opened_at, a.id
+                """.formatted(ruleId));
+        assertThat(alarms).as("alarms of rule %d: opened|recovered|status|OPENED events|RECOVERED events|"
+                + "all events|OPENED notifications|RECOVERED notifications", ruleId)
+                .containsExactlyElementsOf(expectedAlarms);
+        List<String> keys = env.psql("select effect_key from alarm_effect_key where effect_key like 'alarm:"
+                + ruleId + ":%' order by effect_key");
+        assertThat(keys).as("effect keys of rule %d", ruleId).doesNotHaveDuplicates()
+                .containsExactlyInAnyOrderElementsOf(expectedKeys);
+    }
+
     /**
      * 场景 16：从旧单流升级（spec 第 9 节）。停掉全部进程、删除布局键与全部上行流、清空运行时表，模拟升级前的环境；
      * server-0 以「旧版」方式启动（关闭布局服务与规则运行时，只读旧单流），transport 无布局时写旧单流；
@@ -993,7 +1274,7 @@ class ReliabilityE2EIT {
      */
     @Test
     // 必须是最后一个场景：会删除布局键与全部上行流、清空规则运行时表（resetBusToLegacy）
-    @Order(16)
+    @Order(17)
     void upgradeFromLegacyStream() throws Exception {
         env.killServers();
         env.killTransports();

@@ -19,6 +19,14 @@ export function passwordProblem(value: string): string | null {
   return ok ? null : '密码须为 8～64 位，且同时包含字母和数字'
 }
 
+/** 邮箱格式（与服务端 EmailPolicy 一致）：一个 @，两侧非空，域名含点，不含空白与 , ; < > */
+export const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/
+
+/** 校验单个邮箱（已去首尾空白）：长度 ≤ 254 且格式合法 */
+export function emailProblem(value: string): string | null {
+  return value.length <= 254 && EMAIL_PATTERN.test(value) ? null : '邮箱格式不正确'
+}
+
 /** 校验租户编码 */
 export function tenantCodeProblem(value: string): string | null {
   return TENANT_CODE_PATTERN.test(value) ? null : '租户编码须为 2～32 位，小写字母开头，只能包含小写字母、数字和 -'

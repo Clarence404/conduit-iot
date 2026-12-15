@@ -52,4 +52,10 @@ describe('accessRedirect', () => {
     expect(accessRedirect({ meta: ROUTE_META.users }, viewer)).toEqual({ name: 'home' })
     expect(accessRedirect({ meta: ROUTE_META.products }, viewer)).toBeNull()
   })
+
+  it('requires alarm.read for the alarm pages', () => {
+    expect(accessRedirect({ meta: ROUTE_META.alarms }, user({ authorizationEnforced: true, permissions: [], tenantPermissions: [] }))).toEqual({ name: 'home' })
+    expect(accessRedirect({ meta: ROUTE_META.alarms }, user({ authorizationEnforced: true, permissions: ['alarm.read'] }))).toBeNull()
+    expect(accessRedirect({ meta: ROUTE_META['alarm-detail'] }, viewer)).toBeNull()
+  })
 })

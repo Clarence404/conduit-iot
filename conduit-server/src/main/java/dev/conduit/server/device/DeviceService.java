@@ -3,6 +3,7 @@ package dev.conduit.server.device;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import dev.conduit.server.alarm.DeviceScopeCache;
 import dev.conduit.server.device.DeviceDtos.CreateDeviceRequest;
 import dev.conduit.server.device.DeviceDtos.AssignDeviceRequest;
 import dev.conduit.server.device.DeviceDtos.DeviceAssignmentView;
@@ -78,6 +79,7 @@ public class DeviceService {
     private final ActiveUpgrades activeUpgrades;
     private final ApplicationEventPublisher events;
     private final TransactionTemplate tx;
+    private final DeviceScopeCache scopeCache;
 
     public DeviceService(DeviceMapper devices, ProductMapper products, ProductService productService,
                          KeyGenerator keys, SecretHasher hasher, DeviceIdentityCache identityCache,
@@ -85,7 +87,7 @@ public class DeviceService {
                          SiteMapper sites, OrganizationService organizations, DeviceKeyPolicy keyPolicy,
                          DeviceKeyTombstoneMapper tombstones, ActiveRotations activeRotations,
                          ActiveUpgrades activeUpgrades, ApplicationEventPublisher events,
-                         TransactionTemplate tx) {
+                         TransactionTemplate tx, DeviceScopeCache scopeCache) {
         this.devices = devices;
         this.products = products;
         this.productService = productService;
@@ -103,6 +105,7 @@ public class DeviceService {
         this.activeUpgrades = activeUpgrades;
         this.events = events;
         this.tx = tx;
+        this.scopeCache = scopeCache;
     }
 
     /**
@@ -277,6 +280,8 @@ public class DeviceService {
         }));
         if (evict) {
             bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
+            // 告警定时器按映射缓存里的设备状态判断是否开告警：停用 / 启用后本实例立即生效（V0.5-B）
+            scopeCache.invalidate(deviceKey);
         }
         releaseChildrenPresence(d.getTenantId(), deviceKey, children, "disabled");
         return toViews(List.of(require(deviceKey))).getFirst();
@@ -357,6 +362,8 @@ public class DeviceService {
                 .set(Device::getSiteId, site.getId())
                 .set(Device::getAssetId, asset == null ? null : asset.getId())
                 .set(Device::getUpdatedAt, OffsetDateTime.now(clock)));
+        // 告警规则的范围匹配按站点判断：设备换站点后立即失效映射缓存（V0.5-B spec 6.2）
+        scopeCache.invalidate(deviceKey);
         return new DeviceAssignmentView(deviceKey, site.getCode(), asset == null ? null : asset.getCode());
     }
 
@@ -419,6 +426,7 @@ public class DeviceService {
         });
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         bestEffort(deviceKey, "presence", () -> presence.delete(deviceKey));
+        scopeCache.invalidate(deviceKey);
         log.info("Device retired: deviceKey={}, operator={}", deviceKey, actor == null ? null : actor.username());
         releaseChildrenPresence(d.getTenantId(), deviceKey, children, "retired");
         return toViews(List.of(require(deviceKey))).getFirst();
@@ -447,6 +455,7 @@ public class DeviceService {
             events.publishEvent(new SubDeviceUnboundEvent(tenantId, freedChildren, deviceKey, true));
             log.info("Gateway deleted, sub-devices released: gateway={}, count={}", deviceKey, freedChildren.size());
         }
+        scopeCache.invalidate(deviceKey);
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         bestEffort(deviceKey, "latest", () -> latest.delete(deviceKey));
         bestEffort(deviceKey, "presence", () -> presence.delete(deviceKey));

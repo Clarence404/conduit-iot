@@ -1,19 +1,19 @@
 <script setup lang="ts">
 /**
- * 新建/编辑用户对话框：新建时填写用户名、显示名称、角色与初始密码（对方首次登录须修改）；编辑时只改显示名称与角色，
+ * 新建/编辑用户对话框：新建时填写用户名、显示名称、角色与初始密码（对方首次登录须修改）；编辑时改显示名称、角色与告警邮箱（留空即清除），
  * 编辑自己时角色锁定（editingSelf）。提交前按账号规则校验，错误显示在对话框内；成功后发出 saved（保存后的用户）并关闭。
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { userApi } from '@/api/users'
 import { problemMessage } from '@/api/errors'
-import type { TenantRole, TenantUserView } from '@/api/types'
-import { passwordProblem, usernameProblem } from '@/utils/accountRules'
+import type { TenantRole, TenantUserView, UpdateUserRequest } from '@/api/types'
+import { emailProblem, passwordProblem, usernameProblem } from '@/utils/accountRules'
 
 const visible = defineModel<boolean>({ required: true })
 const props = withDefaults(defineProps<{ user: TenantUserView | null; editingSelf?: boolean }>(), { editingSelf: false })
 const emit = defineEmits<{ saved: [user: TenantUserView] }>()
 
-const form = reactive({ username: '', displayName: '', role: 'TENANT_VIEWER' as TenantRole, password: '' })
+const form = reactive({ username: '', displayName: '', role: 'TENANT_VIEWER' as TenantRole, password: '', email: '' })
 const error = ref('')
 const saving = ref(false)
 /** 是否在编辑已有用户（否则为新建） */
@@ -32,6 +32,7 @@ watch(
     form.displayName = props.user?.displayName ?? ''
     form.role = props.user?.role ?? 'TENANT_VIEWER'
     form.password = ''
+    form.email = props.user?.email ?? ''
     error.value = ''
   },
   { immediate: true },
@@ -40,7 +41,7 @@ watch(
 /** 校验表单，返回第一条错误；编辑时只校验显示名称长度 */
 function validate(): string | null {
   if (form.displayName.trim().length > 64) return '显示名称最多 64 个字符'
-  if (editing.value) return null
+  if (editing.value) return form.email.trim() && emailProblem(form.email.trim()) ? '邮箱格式不正确' : null
   return usernameProblem(form.username.trim()) ?? passwordProblem(form.password)
 }
 
@@ -52,8 +53,12 @@ async function submit() {
   saving.value = true
   const displayName = form.displayName.trim() || null
   try {
+    // 邮箱只在与打开时不同才提交（清空为 null），避免陈旧列表覆盖他人刚改的邮箱
+    const email = form.email.trim()
+    const patch: UpdateUserRequest = { displayName, role: form.role }
+    if (props.user && email !== (props.user.email ?? '')) patch.email = email || null
     const saved = props.user
-      ? await userApi.update(props.user.username, { displayName, role: form.role })
+      ? await userApi.update(props.user.username, patch)
       : await userApi.create({ username: form.username.trim(), displayName, role: form.role, password: form.password })
     visible.value = false
     emit('saved', saved)
@@ -81,6 +86,10 @@ async function submit() {
           <el-radio value="TENANT_VIEWER">只读用户</el-radio>
         </el-radio-group>
         <div v-if="editingSelf" class="cd-muted hint">不能修改自己的角色。</div>
+      </el-form-item>
+      <el-form-item v-if="editing" label="告警邮箱">
+        <el-input v-model="form.email" maxlength="254" placeholder="不填则不会收到告警邮件" />
+        <div v-if="user && user.alarmEmailEnabled === false" class="cd-muted hint">该用户已关闭「接收告警邮件」（本人可在个人设置中打开）。</div>
       </el-form-item>
       <el-form-item v-if="!editing" label="初始密码" required>
         <el-input v-model="form.password" type="password" show-password autocomplete="new-password" placeholder="8～64 位，同时包含字母和数字" />

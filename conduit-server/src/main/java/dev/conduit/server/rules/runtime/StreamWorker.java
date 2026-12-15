@@ -247,7 +247,10 @@ final class StreamWorker implements Runnable {
             if (!records.isEmpty()) {
                 process(records);
             }
-            fireTimers();
+            // 只在追上流尾（本批不满，含读空）时才触发定时器：落后时按数据 ts 推进的状态尚未到位，提前触发会基于过期状态
+            if (records.size() < ctx.props().batch()) {
+                fireTimers();
+            }
             maybeCheckpoint();
             if (records.isEmpty()) {
                 pause(ctx.idleWait().toMillis());
@@ -403,6 +406,15 @@ final class StreamWorker implements Runnable {
      * {@value #MAX_TIMER_ERRORS_PER_ROUND} 次错误（防止回调反复登记已到期的定时器再出错），余下的下一轮再触发。
      */
     private void fireTimers() {
+        long orphansBefore = engine.orphanTimers();
+        try {
+            fireTimersInSlots();
+        } finally {
+            ctx.metrics().timersOrphaned(engine.orphanTimers() - orphansBefore);
+        }
+    }
+
+    private void fireTimersInSlots() {
         long now = ctx.clock().getAsLong();
         for (SlotState st : slots.values()) {
             int errors = 0;

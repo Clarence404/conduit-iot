@@ -8,7 +8,7 @@ import { defineStore } from 'pinia'
 import { authApi } from '@/api/auth'
 import { meApi } from '@/api/me'
 import { platformApi } from '@/api/platform'
-import type { TokenResponse, UserView } from '@/api/types'
+import type { TokenResponse, UpdateMeRequest, UserView } from '@/api/types'
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
@@ -67,9 +67,12 @@ export const useAuthStore = defineStore('auth', {
     async changePassword(oldPassword: string, newPassword: string) {
       this.setSession(await meApi.changePassword({ oldPassword, newPassword }))
     },
-    /** 修改自己的显示名称（null 即清除），用服务端返回的用户更新会话。 */
-    async updateProfile(displayName: string | null) {
-      this.user = await meApi.update({ displayName })
+    /**
+     * 修改自己的资料，用服务端返回的用户更新会话。传字符串或 null 为只改显示名称（null 即清除）；
+     * 传对象时只提交其中出现的字段（显示名称、告警邮箱、告警邮件开关），缺省的字段服务端保持原值。
+     */
+    async updateProfile(patch: UpdateMeRequest | string | null) {
+      this.user = await meApi.update(typeof patch === 'object' && patch !== null ? patch : { displayName: patch })
     },
     /** 清空本地会话（token、用户与改密码标记），不请求服务端；登录失效或登出时使用。 */
     clear() {

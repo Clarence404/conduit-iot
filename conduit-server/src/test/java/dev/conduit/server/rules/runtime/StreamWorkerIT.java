@@ -102,8 +102,12 @@ class StreamWorkerIT extends IntegrationTestBase {
     // ------------------------------------------------------------------ 构造
 
     private static RuleRuntimeProperties props(Duration checkpointInterval, int checkpointMessages) {
+        return props(checkpointInterval, checkpointMessages, 50);
+    }
+
+    private static RuleRuntimeProperties props(Duration checkpointInterval, int checkpointMessages, int batch) {
         return new RuleRuntimeProperties(true, Duration.ofMillis(100), Duration.ofSeconds(5), Duration.ofSeconds(15),
-                Duration.ofSeconds(30), 50, checkpointInterval, checkpointMessages);
+                Duration.ofSeconds(30), batch, checkpointInterval, checkpointMessages);
     }
 
     /** 以数据库为准的租约视图：每次查询本实例是否仍以该号持有。 */
@@ -142,8 +146,13 @@ class StreamWorkerIT extends IntegrationTestBase {
 
     private StreamWorker start(String owner, StreamRef ref, long token, StreamWorker.LeaseView view,
                                Duration checkpointInterval, int checkpointMessages) {
+        return start(owner, ref, token, view, checkpointInterval, checkpointMessages, 50);
+    }
+
+    private StreamWorker start(String owner, StreamRef ref, long token, StreamWorker.LeaseView view,
+                               Duration checkpointInterval, int checkpointMessages, int batch) {
         CheckpointStore store = new CheckpointStore(jdbc, txManager, leases, registry, owner);
-        StreamWorker.Context ctx = new StreamWorker.Context(props(checkpointInterval, checkpointMessages), reader, decoder, store, registry,
+        StreamWorker.Context ctx = new StreamWorker.Context(props(checkpointInterval, checkpointMessages, batch), reader, decoder, store, registry,
                 () -> Optional.ofNullable(layout), sealed::contains, view, metrics, System::currentTimeMillis,
                 Duration.ofMillis(50));
         StreamWorker w = new StreamWorker(ref, token, ctx, null);
@@ -410,6 +419,25 @@ class StreamWorkerIT extends IntegrationTestBase {
 
         assertThat(counter("conduit.rules.runtime.gap", "stream", key)).isEqualTo(1.0);
         assertThat(total()).isEqualTo(2);
+    }
+
+    @Test
+    void timersFireOnlyAfterCatchingUpToTail() {
+        layout = new BusLayout(1, 1, null, null, 0L);
+        StreamRef ref = new StreamRef(1, 0);
+        String key = BusLayout.key(1, 0);
+        TestDevice d = device(0, 1);
+        // 先写满 2.5 个批次（batch = 4，共 10 条），第 1 条登记一个早已到期的定时器
+        add(key, d.productKey(), d.deviceKey(), tsBase, "\"timerDelay\":1000");
+        String last = null;
+        for (int i = 1; i < 10; i++) {
+            last = add(key, d);
+        }
+        start("a", ref, claim("a", ref), dbLeases("a"), Duration.ofMillis(200), 50_000, 4);
+        awaitResume(ref, last);
+        await().atMost(Duration.ofSeconds(10)).until(() -> !counter.timerSeenAt.isEmpty());
+        // 前两批（各 4 条）处理期间定时器不触发；读到不足一批（2 条）的那一轮之后才触发，此时 10 条都已处理
+        assertThat(counter.timerSeenAt).containsExactly(10);
     }
 
     @Test

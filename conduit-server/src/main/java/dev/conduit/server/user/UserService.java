@@ -7,6 +7,7 @@ import dev.conduit.server.auth.AppUser;
 import dev.conduit.server.auth.AppUserMapper;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.auth.DisplayNamePolicy;
+import dev.conduit.server.auth.EmailPolicy;
 import dev.conduit.server.auth.PasswordPolicy;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.auth.UsernamePolicy;
@@ -110,9 +111,10 @@ public class UserService {
     }
 
     /**
-     * 修改显示名称与角色。
+     * 修改显示名称、角色与（请求带 email 时）告警邮箱。
      *
-     * @throws ApiException 404：用户不在当前租户；409：修改自己的角色，或降级最后一个启用的租户管理员
+     * @throws ApiException 404：用户不在当前租户；409：修改自己的角色，或降级最后一个启用的租户管理员；
+     *                      400 {@code INVALID_EMAIL}：邮箱格式不对或超过 254 个字符
      */
     @Transactional
     public UserItem update(AuthPrincipal actor, String username, UpdateUserRequest request) {
@@ -120,6 +122,7 @@ public class UserService {
         AppUser target = require(tenantId, username);
         String role = requireTenantRole(request.role());
         String displayName = DisplayNamePolicy.normalize(request.displayName());
+        String email = request.emailPresent() ? EmailPolicy.normalize(request.email()) : null;
         boolean roleChanged = !role.equals(target.getRole());
         if(authorization!=null && authorization.enforcing()) authorization.guardUserChange(username,roleChanged,actor);
         if (roleChanged) {
@@ -132,6 +135,7 @@ public class UserService {
                 .eq(AppUser::getId, target.getId())
                 .set(AppUser::getDisplayName, displayName)
                 .set(AppUser::getRole, role)
+                .set(request.emailPresent(), AppUser::getEmail, email)
                 .set(AppUser::getUpdatedAt, OffsetDateTime.now(clock)));
         if (roleChanged) {
             sessionRegistry.bumpVersion(target.getId());

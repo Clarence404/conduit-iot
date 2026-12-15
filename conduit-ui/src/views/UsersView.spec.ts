@@ -155,4 +155,15 @@ describe('UsersView', () => {
     expect(vm.editing).toBeNull()
     wrapper.unmount()
   })
+
+  it('shows the alarm email column with the receive switch state', async () => {
+    vi.mocked(userApi.list).mockResolvedValue({
+      items: [user({ email: 'east@example.com', alarmEmailEnabled: true }), user({ username: 'b', email: null, alarmEmailEnabled: true }), user({ username: 'c', email: 'c@example.com', alarmEmailEnabled: false })],
+      total: 3, page: 1, size: 10,
+    })
+    const { wrapper } = await mountView()
+    expect(wrapper.text()).toContain('east@example.com')
+    expect(wrapper.text()).toContain('未填写')
+    expect(wrapper.text()).toContain('已关闭告警邮件')
+  })
 })

@@ -51,6 +51,12 @@ class RulesRuntimeApiIT extends IntegrationTestBase {
     BusLayoutStore store;
     @Autowired
     RulesRuntimeHealthIndicator health;
+    @Autowired
+    dev.conduit.common.bus.MessageBusProperties busProps;
+    @Autowired
+    RuleRuntimeProperties runtimeProps;
+    @Autowired
+    io.micrometer.core.instrument.MeterRegistry meterRegistry;
 
     String sys;
 
@@ -280,5 +286,49 @@ class RulesRuntimeApiIT extends IntegrationTestBase {
         checkpoint(1, 0, 900, 1000, 1);
         assertThat(health.health().getStatus()).isEqualTo(Status.UP);
         assertThat(health.health().getDetails()).containsKey("streams");
+    }
+
+    /**
+     * 存档年龄由 PostgreSQL 的 {@code now() - updated_at} 计算，与应用时钟无关。
+     * 注入的应用时钟拨快 10 分钟：若年龄按「应用时钟 - updated_at」计算（旧做法的等价形式），
+     * 刚更新（updated_at = now()）的存档会被误报约 600 秒；按数据库时钟则不报。
+     * 存档 61 秒前更新时只报一条。
+     */
+    @Test
+    void checkpointAgeAlarmUsesDatabaseClock() {
+        lease(1, 0, "inst-a");
+        checkpoint(1, 0, 0, 1000, 1);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<StreamAllocator> allocator =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        StreamAllocator a = org.mockito.Mockito.mock(StreamAllocator.class);
+        org.mockito.Mockito.when(a.instanceId()).thenReturn("inst-a");
+        org.mockito.Mockito.when(allocator.getIfAvailable()).thenReturn(a);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<dev.conduit.server.bus.BusLayoutService> layout =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        // 应用时钟拨快 10 分钟：存档年龄若误用应用时钟，updated_at = now() 也会被判超过 60 秒
+        long skew = 600_000L;
+        RulesRuntimeService svc = new RulesRuntimeService(store, jdbc, busProps, runtimeProps, meterRegistry, layout,
+                allocator, java.time.Duration.ofSeconds(15), () -> System.currentTimeMillis() + skew);
+
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(RulesRuntimeService.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            svc.checkAlarms();
+            assertThat(appender.list).as("updated_at = now() 不报").noneMatch(e -> e.getFormattedMessage()
+                    .contains("no successful checkpoint"));
+            jdbc.update("update rule_stream_checkpoint set updated_at = now() - interval '61 seconds' "
+                    + "where epoch = 1 and stream_index = 0");
+            svc.checkAlarms();
+            assertThat(appender.list).filteredOn(e -> e.getFormattedMessage().contains("no successful checkpoint"))
+                    .hasSize(1);
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 }

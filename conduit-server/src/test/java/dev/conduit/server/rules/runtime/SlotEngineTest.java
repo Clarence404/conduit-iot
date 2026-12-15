@@ -134,4 +134,51 @@ class SlotEngineTest {
         assertThat(fa.effectKeys()).isEqualTo(fb.effectKeys()).hasSizeGreaterThan(6);
         assertThat(SlotStateCodec.encode(sa, ra)).isEqualTo(SlotStateCodec.encode(sb, rb));
     }
+
+    /** 登记定时器后状态为 null：到期时该定时器被删除并计入孤儿数，不回调。 */
+    @Test
+    void timerOfNullStateIsRemovedAndCounted() {
+        KeyedProcessor<String> p = new TestProcessors.Recorder("p", Set.of("r1")) {
+            @Override
+            public String onMessage(DeviceEvent e, String ik, String st, Effects fx) {
+                fx.schedule(e.deviceKey(), ik, e.ts() + 10);
+                return null;
+            }
+        };
+        SlotEngine eng = new SlotEngine(TestProcessors.registry(p), fx);
+        SlotState s = new SlotState(0);
+        eng.apply(s, ev("1-0", "d1", 100));
+        assertThat(s.timers()).hasSize(1);
+        assertThat(eng.fireDue(s, 999)).isZero();
+        assertThat(s.timers()).isEmpty();
+        assertThat(eng.orphanTimers()).isEqualTo(1);
+    }
+
+    /** onTimer 以 fireAt = now 重新登记：一次 fireDue 只回调一次，定时器留到下一次。 */
+    @Test
+    void rescheduleAtOrBeforeNowDoesNotLoop() {
+        int[] calls = {0};
+        KeyedProcessor<String> p = new TestProcessors.Recorder("p", Set.of("r1")) {
+            @Override
+            public String onMessage(DeviceEvent e, String ik, String st, Effects fx) {
+                fx.schedule(e.deviceKey(), ik, 500);
+                return "M";
+            }
+
+            @Override
+            public String onTimer(DeviceTimer t, String ik, String st, Effects fx) {
+                calls[0]++;
+                fx.schedule(t.deviceKey(), ik, 500);
+                return st;
+            }
+        };
+        SlotEngine eng = new SlotEngine(TestProcessors.registry(p), fx);
+        SlotState s = new SlotState(0);
+        eng.apply(s, ev("1-0", "d1", 100));
+        assertThat(eng.fireDue(s, 500)).isEqualTo(1);
+        assertThat(calls[0]).isEqualTo(1);
+        assertThat(s.timers()).extracting(DeviceTimer::fireAt).containsExactly(500L);
+        assertThat(eng.fireDue(s, 500)).isEqualTo(1);
+        assertThat(calls[0]).isEqualTo(2);
+    }
 }

@@ -48,6 +48,12 @@ export const routes: RouteRecordRaw[] = [
         meta: ROUTE_META['product-detail'],
       },
       {
+        path: 'assets',
+        name: 'assets',
+        component: () => import('@/views/AssetWorkbenchView.vue'),
+        meta: ROUTE_META.assets,
+      },
+      {
         path: 'organization',
         name: 'organization',
         component: () => import('@/views/OrganizationView.vue'),

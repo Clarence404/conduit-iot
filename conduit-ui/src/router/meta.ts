@@ -56,6 +56,13 @@ export const ROUTE_META = {
     scope: 'tenant',
     breadcrumb: [{ label: '设备接入' }, { label: '设备' }],
   },
+  assets: {
+    title: '资产',
+    menu: '/assets',
+    scope: 'tenant',
+    requires: 'assetRead',
+    breadcrumb: [{ label: '组织管理' }, { label: '资产' }],
+  },
   organization: {
     title: '组织',
     menu: '/organization',

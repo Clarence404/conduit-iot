@@ -48,4 +48,12 @@ describe('menuGroupsFor', () => {
     const viewer = { isPlatformAdmin: false, isImpersonating: false, canWrite: false, canManageUsers: false }
     expect(menuGroupsFor(viewer, false, true).map((g) => `${g.title}:${g.items.map((i) => i.path).join(',')}`)).toContain('告警:/alarms,/alarm-rules')
   })
+
+  it('puts 资产 before 组织 under 组织管理 only when asset.read is held (V0.6-A)', () => {
+    const viewer = { isPlatformAdmin: false, isImpersonating: false, canWrite: false, canManageUsers: false }
+    expect(menuGroupsFor(viewer, false, false, true).map((g) => `${g.title}:${g.items.map((i) => i.path).join(',')}`)).toContain(
+      '组织管理:/assets,/organization',
+    )
+    expect(layout(viewer).join('|')).not.toContain('/assets')
+  })
 })

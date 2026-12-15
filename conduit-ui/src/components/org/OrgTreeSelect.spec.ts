@@ -140,6 +140,36 @@ describe('OrgTreeSelect', () => {
     expect(wrapper.emitted('update:modelValue')).toEqual([[{ type: 'SITE', code: 's2' }]])
   })
 
+  it('clears an asset value that is outside the new site', async () => {
+    const wrapper = mountSelect({ levels: ['ASSET'], site: 's1', modelValue: { type: 'ASSET', code: 'a1-1' } })
+    await settle()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    await wrapper.setProps({ site: 's2' })
+    await settle()
+    expect(wrapper.emitted('update:modelValue')).toEqual([[null]])
+
+    // 值改为 s2 下的资产（父组件回写），再切回 s1：a2 不在 s1，清空；切到 s2 时 a2 在站内，不发出
+    await wrapper.setProps({ modelValue: { type: 'ASSET', code: 'a2' } })
+    await wrapper.setProps({ site: 's1' })
+    await settle()
+    expect(wrapper.emitted('update:modelValue')).toEqual([[null], [null]])
+    await wrapper.setProps({ site: 's2' })
+    await settle()
+    expect(wrapper.emitted('update:modelValue')).toHaveLength(2)
+  })
+
+  it('never shows undefined for a ref without a code', async () => {
+    vi.mocked(organizationApi.tree).mockRejectedValue(
+      new AxiosError('too large', 'ERR_BAD_REQUEST', undefined, undefined, { status: 400, data: { code: 'TREE_TOO_LARGE' } } as AxiosResponse),
+    )
+    const wrapper = mountSelect({ levels: ['SITE'], modelValue: { type: 'SITE' } })
+    await settle()
+    const vm = wrapper.vm as unknown as { selectedKey: string; selectOptions: { label: string }[] }
+    expect(vm.selectedKey).toBe('')
+    expect(vm.selectOptions.some((o) => o.label.includes('undefined'))).toBe(false)
+  })
+
   it('treeFetchedOncePerPage', async () => {
     mountSelect({ levels: ['SITE'] })
     mountSelect({ levels: ['ASSET'], site: 's1' })

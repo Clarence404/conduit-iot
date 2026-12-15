@@ -1,9 +1,12 @@
 /**
  * 组织范围工具（V0.6-A spec 3.2、3.5、5.4）：组织引用 OrgRef 与接口范围参数（projectCode / siteCode / assetCode /
- * includeDescendants）、下拉选项键（"SITE:demo-site-1"）、仪表盘范围请求之间的互转，以及整页共用一次的组织树请求缓存。
+ * includeDescendants）、下拉选项键（"SITE:demo-site-1"）、仪表盘范围请求之间的互转，以及整页共用一次的组织树请求缓存
+ * （按会话身份区分：换用户、换租户、进入 / 退出代入后自动重新请求；auth store 在登录、登出、进入 / 退出租户时也显式清除）。
  * 占位项目从不作为范围发出：由选择组件把它设为不可选，这里不做判断。
  */
+import { getActivePinia } from 'pinia'
 import { organizationApi } from '@/api/organization'
+import { useAuthStore } from '@/stores/auth'
 import { problemCode } from '@/api/errors'
 import type { OrgNodeType, OrgRef, OrgTreeView } from '@/api/types'
 import type { DashboardScopeInput } from '@/api/dashboards'
@@ -65,28 +68,43 @@ export function dashboardScopeInput(ref: OrgRef | null): DashboardScopeInput {
 /** 组织树的加载结果：正常的树，或可见节点过多（400 TREE_TOO_LARGE，界面改为搜索） */
 export type OrgTreeLoad = { kind: 'tree'; view: OrgTreeView } | { kind: 'tooLarge' }
 
-/** 模块级缓存：同一页面的多个选择组件与工作台共用一次树请求 */
-let cached: Promise<OrgTreeLoad> | null = null
+/** 模块级缓存：同一页面的多个选择组件与工作台共用一次树请求；key 为请求时的会话身份 */
+let cached: { key: string; request: Promise<OrgTreeLoad> } | null = null
 
 /**
- * 取组织树（有缓存用缓存）。TREE_TOO_LARGE 作为结果缓存（不重复请求）；其他错误抛给调用方并清除缓存，下次调用重新请求。
+ * 当前会话身份：用户名（全平台唯一）+ 租户 + 代入者。UserView 不含用户 id 与租户 id，用等价的唯一键。
+ * 自动刷新 token 身份不变，键不变；没有活动的 Pinia（如单元测试）时为空串。
  */
-export function loadOrgTree(): Promise<OrgTreeLoad> {
-  if (cached) return cached
-  const request: Promise<OrgTreeLoad> = organizationApi.tree().then(
-    (view): OrgTreeLoad => ({ kind: 'tree', view }),
-    (error: unknown): OrgTreeLoad => {
-      if (problemCode(error) === 'TREE_TOO_LARGE') return { kind: 'tooLarge' }
-      // 只清自己这次请求；期间已被 invalidate 并重新发起的不动
-      if (cached === request) cached = null
-      throw error
-    },
-  )
-  cached = request
-  return request
+function sessionKey(): string {
+  if (!getActivePinia()) return ''
+  const user = useAuthStore().user
+  return user ? `${user.username}|${user.tenantCode ?? ''}|${user.impersonatedBy ?? ''}` : ''
 }
 
-/** 清除组织树缓存：进入新页面、调整归属或增删组织对象后调用，下次 loadOrgTree 重新请求 */
+/**
+ * 取组织树（同一会话身份有缓存用缓存，身份变化后重新请求）。TREE_TOO_LARGE 作为结果缓存（不重复请求）；
+ * 其他错误抛给调用方并清除缓存，下次调用重新请求。
+ */
+export function loadOrgTree(): Promise<OrgTreeLoad> {
+  const key = sessionKey()
+  if (cached && cached.key === key) return cached.request
+  const entry: { key: string; request: Promise<OrgTreeLoad> } = {
+    key,
+    request: organizationApi.tree().then(
+      (view): OrgTreeLoad => ({ kind: 'tree', view }),
+      (error: unknown): OrgTreeLoad => {
+        if (problemCode(error) === 'TREE_TOO_LARGE') return { kind: 'tooLarge' }
+        // 只清自己这次请求；期间已被 invalidate 并重新发起的不动
+        if (cached === entry) cached = null
+        throw error
+      },
+    ),
+  }
+  cached = entry
+  return entry.request
+}
+
+/** 清除组织树缓存：会话切换、进入新页面、调整归属或增删组织对象后调用，下次 loadOrgTree 重新请求 */
 export function invalidateOrgTree(): void {
   cached = null
 }

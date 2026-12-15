@@ -4,10 +4,10 @@
  * 「全租户」为 {type:'TENANT'}，清空为 null。
  * - 数据来自 GET /organization/tree，同一页面的多个实例共用一次请求（utils/orgScope.loadOrgTree 模块级缓存）；
  * - 占位项目（accessible=false）与不在 levels 内的节点 disabled：灰显、可展开、不可选，占位项目的编码从不作为范围发出；
- * - site 给定时只列该站点下的资产（不含站点本身与其他节点，也不提供「全租户」）；
+ * - site 给定时只列该站点下的资产（不含站点本身与其他节点，也不提供「全租户」）；site 变化时若当前值是不属于新站点的资产，发出 null；
  * - 可见节点过多（400 TREE_TOO_LARGE）时改为远程搜索：按名称 / 编码过滤 /projects、/sites、/assets 列表（只取 levels 需要的列表，各取一次）。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { assetApi, projectApi, siteApi } from '@/api/organization'
 import { problemMessage } from '@/api/errors'
@@ -90,8 +90,13 @@ const treeData = computed<TreeOption[]>(() => {
   return options
 })
 
-/** 当前值对应的键；null 为空串（el-tree-select / el-select 按空值显示占位） */
-const selectedKey = computed(() => (props.modelValue ? orgRefKey(props.modelValue) : ''))
+/** 当前值是否为完整的引用：全租户，或带编码的项目 / 站点 / 资产（缺编码的视为未选） */
+function isComplete(v: OrgRef | null): v is OrgRef {
+  return Boolean(v && (v.type === 'TENANT' || v.code))
+}
+
+/** 当前值对应的键；null 或不完整的引用为空串（el-tree-select / el-select 按空值显示占位） */
+const selectedKey = computed(() => (isComplete(props.modelValue) ? orgRefKey(props.modelValue) : ''))
 
 /** 下拉值变化：键转回组织引用；清空为 null */
 function onChange(key: string | null | undefined) {
@@ -165,28 +170,72 @@ const selectOptions = computed<SearchOption[]>(() => {
   const key = selectedKey.value
   if (!key || searchOptions.value.some((o) => o.value === key)) return searchOptions.value
   const current = props.modelValue!
-  const label = current.type === 'TENANT' ? TENANT_LABEL : `${TYPE_LABELS[current.type]} · ${current.code}`
+  const label = current.type === 'TENANT' ? TENANT_LABEL : `${TYPE_LABELS[current.type]} · ${current.code ?? ''}`
   return [...searchOptions.value, { value: key, label }]
 })
 
 /* ---------- 加载 ---------- */
 
-/** 加载组织树（页面内共用缓存）：过大改为搜索模式，其他失败显示可重试的提示 */
+/** 加载组织树（页面内共用缓存）：过大改为搜索模式，其他失败显示可重试的提示；加载后检查当前资产是否属于限定站点 */
 async function load(): Promise<void> {
   mode.value = 'loading'
   try {
     const result = await loadOrgTree()
     if (result.kind === 'tooLarge') {
       mode.value = 'search'
-      return
+    } else {
+      nodes.value = result.view.nodes
+      mode.value = 'tree'
     }
-    nodes.value = result.view.nodes
-    mode.value = 'tree'
   } catch (e) {
     errorText.value = problemMessage(e)
     mode.value = 'error'
+    return
   }
+  // 加载期间限定站点可能已变：补做一次站点归属检查
+  await checkSiteChange()
 }
+
+/** 在树中查找指定编码的资产是否位于 siteCode 站点之下 */
+function assetInSiteTree(siteCode: string, assetCode: string): boolean {
+  const key = orgRefKey({ type: 'ASSET', code: assetCode })
+  const walk = (list: OrgTreeNode[]): boolean =>
+    list.some((n) => orgRefKey({ type: n.type, code: n.code }) === key || walk(n.children))
+  return walk(findSite(nodes.value, siteCode)?.children ?? [])
+}
+
+/**
+ * 限定站点变化：当前值是资产且不属于新站点时清空（发出 null）。树模式按树判断；搜索模式按资产列表的 siteCode 判断
+ * （列表未加载时先加载一次，加载失败则保守地清空）；树尚未加载完时由加载后的同一判断处理。
+ */
+async function checkSiteChange(): Promise<void> {
+  const site = props.site
+  const v = props.modelValue
+  if (!site || !v || v.type !== 'ASSET' || !v.code) return
+  let inside: boolean
+  if (mode.value === 'tree') {
+    inside = assetInSiteTree(site, v.code)
+  } else if (mode.value === 'search') {
+    try {
+      inside = (await (assets ??= assetApi.list())).some((a) => a.code === v.code && a.siteCode === site)
+    } catch {
+      assets = null
+      inside = false
+    }
+  } else {
+    return
+  }
+  // 等待期间值或站点又变了：以最新一次为准，这次结果作废
+  if (props.site === site && props.modelValue === v && !inside) emit('update:modelValue', null)
+}
+
+watch(
+  () => props.site,
+  () => {
+    searchOptions.value = []
+    void checkSiteChange()
+  },
+)
 
 onMounted(load)
 

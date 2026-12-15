@@ -66,23 +66,17 @@ export function canManageBatch(user: UserView | null): boolean {
 
 /** 能否查看告警（alarm.read）：规则同 canReadBatch；兼容窗口下租户管理员与只读用户都能看，未代入的平台管理员不显示 */
 export function canReadAlarm(user: UserView | null): boolean {
-  if (!user || user.role === 'PLATFORM_ADMIN') return false
-  if (!user.authorizationEnforced) return true
-  return Boolean(user.permissions?.includes('alarm.read') || user.tenantPermissions?.includes('alarm.read'))
+  return canRead(user, 'alarm.read')
 }
 
 /** 能否确认告警（alarm.ack）：细粒度授权下租户级或项目 / 站点级持有即可（具体到某条告警看行上的 canAck），兼容窗口下为租户管理员 */
 export function canAckAlarm(user: UserView | null): boolean {
-  if (!user || user.role === 'PLATFORM_ADMIN') return false
-  if (!user.authorizationEnforced) return user.role === 'TENANT_ADMIN'
-  return Boolean(user.permissions?.includes('alarm.ack') || user.tenantPermissions?.includes('alarm.ack'))
+  return canManage(user, 'alarm.ack')
 }
 
 /** 能否管理告警规则（rule.manage）：细粒度授权下租户级或项目 / 站点级持有即可（具体到某条规则看行上的 permissions），兼容窗口下为租户管理员 */
 export function canManageRule(user: UserView | null): boolean {
-  if (!user || user.role === 'PLATFORM_ADMIN') return false
-  if (!user.authorizationEnforced) return user.role === 'TENANT_ADMIN'
-  return Boolean(user.permissions?.includes('rule.manage') || user.tenantPermissions?.includes('rule.manage'))
+  return canManage(user, 'rule.manage')
 }
 
 const ROLE_LABELS: Record<Role, string> = {

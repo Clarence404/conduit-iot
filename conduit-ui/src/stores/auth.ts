@@ -2,6 +2,7 @@
  * 认证状态（Pinia）：access token 只放内存，页面刷新后靠 HttpOnly refresh Cookie 恢复。
  * 同时保存当前用户（有效角色、所属租户、代入者、是否需改密码）与「接口要求先改密码」标记，
  * 并提供进入/退出租户、修改密码、修改显示名称；这些操作返回的新会话都经 setSession 写入。
+ * 登录、登出 / 清空、进入 / 退出租户时清除组织树缓存（换了身份或租户）；自动刷新 token 不清除。
  */
 
 import { defineStore } from 'pinia'
@@ -9,6 +10,7 @@ import { authApi } from '@/api/auth'
 import { meApi } from '@/api/me'
 import { platformApi } from '@/api/platform'
 import type { TokenResponse, UpdateMeRequest, UserView } from '@/api/types'
+import { invalidateOrgTree } from '@/utils/orgScope'
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
@@ -36,6 +38,7 @@ export const useAuthStore = defineStore('auth', {
     /** 用户名密码登录，成功后保存会话；失败时抛出接口错误，由调用方提示。 */
     async login(username: string, password: string) {
       this.setSession(await authApi.login(username, password))
+      invalidateOrgTree()
     },
     /** 页面刷新后内存里的 token 没了，用 HttpOnly refresh Cookie 恢复会话；失败时清空并返回 false。 */
     async restore(): Promise<boolean> {
@@ -58,10 +61,12 @@ export const useAuthStore = defineStore('auth', {
     /** 平台管理员进入租户：换成代入令牌；失败时抛出接口错误，会话不变。 */
     async enterTenant(code: string) {
       this.setSession(await platformApi.enter(code))
+      invalidateOrgTree()
     },
     /** 退出代入的租户，换回平台管理员自己的令牌。 */
     async exitTenant() {
       this.setSession(await authApi.exitTenant())
+      invalidateOrgTree()
     },
     /** 修改自己的密码：成功后换用新令牌（不再带需改密码标记）；失败时抛出接口错误。 */
     async changePassword(oldPassword: string, newPassword: string) {
@@ -76,6 +81,7 @@ export const useAuthStore = defineStore('auth', {
     },
     /** 清空本地会话（token、用户与改密码标记），不请求服务端；登录失效或登出时使用。 */
     clear() {
+      invalidateOrgTree()
       this.generation++
       this.token = null
       this.user = null

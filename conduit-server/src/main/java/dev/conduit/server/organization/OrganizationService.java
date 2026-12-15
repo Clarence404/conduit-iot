@@ -1,6 +1,7 @@
 package dev.conduit.server.organization;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import dev.conduit.server.dashboard.DashboardMapper;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.organization.OrganizationDtos.AssetView;
@@ -12,6 +13,8 @@ import dev.conduit.server.organization.OrganizationDtos.SaveProjectRequest;
 import dev.conduit.server.organization.OrganizationDtos.SaveSiteRequest;
 import dev.conduit.server.organization.OrganizationDtos.SiteView;
 import dev.conduit.server.web.ApiException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,7 +26,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** V0.3-B1 组织骨架的增删改查与层级约束。 */
+/**
+ * V0.3-B1 组织骨架的增删改查与层级约束。
+ * <p>V0.6-A：被仪表盘引用为范围的项目 / 站点不能删除（409 {@code SCOPE_IN_USE}）；先查引用数，范围外键（不级联）作为并发兜底，
+ * 撞上时同样翻译为该错误。
+ */
 @Service
 public class OrganizationService {
     private static final int MAX_ASSET_DEPTH = 8;
@@ -33,17 +40,19 @@ public class OrganizationService {
     private final SiteMapper sites;
     private final AssetMapper assets;
     private final DeviceMapper devices;
+    private final DashboardMapper dashboards;
     private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired
     private dev.conduit.server.authorization.AuthorizationMapper authorizations;
 
     public OrganizationService(CustomerMapper customers, ProjectMapper projects, SiteMapper sites,
-                               AssetMapper assets, DeviceMapper devices, Clock clock) {
+                               AssetMapper assets, DeviceMapper devices, DashboardMapper dashboards, Clock clock) {
         this.customers = customers;
         this.projects = projects;
         this.sites = sites;
         this.assets = assets;
         this.devices = devices;
+        this.dashboards = dashboards;
         this.clock = clock;
     }
 
@@ -123,7 +132,16 @@ public class OrganizationService {
         if (sites.exists(new LambdaQueryWrapper<Site>().eq(Site::getProjectId, value.getId()))) {
             throw ApiException.conflict("项目下仍有站点，不能删除");
         }
-        projects.deleteById(value.getId());
+        requireNoDashboards(dashboards.countByProject(value.getId()));
+        try {
+            projects.deleteById(value.getId());
+        } catch (DataIntegrityViolationException e) {
+            // 查引用与删除之间新建了以此为范围的仪表盘：外键 fk_dashboard_project 兜底
+            if (String.valueOf(e.getMessage()).contains("fk_dashboard_project")) {
+                throw scopeInUse(dashboards.countByProject(value.getId()));
+            }
+            throw e;
+        }
     }
 
     public List<SiteView> sites() {
@@ -178,7 +196,29 @@ public class OrganizationService {
                 || devices.exists(new LambdaQueryWrapper<Device>().eq(Device::getSiteId, value.getId()))) {
             throw ApiException.conflict("站点下仍有资产或设备，不能删除");
         }
-        sites.deleteById(value.getId());
+        requireNoDashboards(dashboards.countBySite(value.getId()));
+        try {
+            sites.deleteById(value.getId());
+        } catch (DataIntegrityViolationException e) {
+            // 查引用与删除之间新建了以此为范围的仪表盘：外键 fk_dashboard_site 兜底
+            if (String.valueOf(e.getMessage()).contains("fk_dashboard_site")) {
+                throw scopeInUse(dashboards.countBySite(value.getId()));
+            }
+            throw e;
+        }
+    }
+
+    /** 引用数大于 0 时 409 {@code SCOPE_IN_USE}。 */
+    private static void requireNoDashboards(long references) {
+        if (references > 0) {
+            throw scopeInUse(references);
+        }
+    }
+
+    /** 409 {@code SCOPE_IN_USE}：「有 N 个仪表盘以此为范围，请先修改或删除」（兜底路径上 N 至少记为 1）。 */
+    private static ApiException scopeInUse(long references) {
+        return new ApiException(HttpStatus.CONFLICT,
+                "有 " + Math.max(references, 1) + " 个仪表盘以此为范围，请先修改或删除", "SCOPE_IN_USE");
     }
 
     public List<AssetView> assets() {

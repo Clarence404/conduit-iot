@@ -257,4 +257,42 @@ class PermissionGateFilterTest {
     @Test void deviceStatsMapsToDeviceRead() {
         assertThat(PermissionGateFilter.permission("/api/v1/device-stats",true)).isEqualTo("device.read");
     }
+    /** V0.6-A：仪表盘 GET 为 dashboard.read，其余为 dashboard.manage；内置角色只读集合有 read，项目管理员及以上有 manage。 */
+    @Test void dashboardsReadAndManageMapping() {
+        assertThat(PermissionGateFilter.permission("/api/v1/dashboards",true)).isEqualTo("dashboard.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/dashboards/7",true)).isEqualTo("dashboard.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/dashboards",false)).isEqualTo("dashboard.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/dashboards/7",false)).isEqualTo("dashboard.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/dashboards/7/copy",false)).isEqualTo("dashboard.manage");
+        assertThat(PermissionCatalog.ALL).contains("dashboard.read","dashboard.manage");
+        for(String role:List.of("TENANT_OWNER","TENANT_ADMIN","PROJECT_ADMIN"))
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).contains("dashboard.read","dashboard.manage");
+        for(String role:List.of("OPERATOR","VIEWER")) {
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).contains("dashboard.read");
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).doesNotContain("dashboard.manage");
+        }
+    }
+    /** V0.6-A：enforce 下无 dashboard.manage 时，单个仪表盘（含复制）越权 404，集合入口（创建）403。 */
+    @Test void dashboardIdIsResource404() throws Exception {
+        var actor=actor();
+        var service=mock(AuthorizationService.class);
+        when(service.enforcing()).thenReturn(true);
+        var viewer=new AuthorizedScope.Grant("VIEWER","TENANT",null,null,PermissionCatalog.ROLES.get("VIEWER").permissions());
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(viewer),true));
+        var chain=mock(FilterChain.class);
+        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        for(String[] req:List.of(new String[]{"PUT","/api/v1/dashboards/5"},new String[]{"DELETE","/api/v1/dashboards/5"},
+                new String[]{"POST","/api/v1/dashboards/5/copy"})) {
+            var response=new MockHttpServletResponse();
+            filter.doFilter(new MockHttpServletRequest(req[0],req[1]),response,chain);
+            assertThat(response.getStatus()).as(req[0]+" "+req[1]).isEqualTo(404);
+        }
+        var create=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("POST","/api/v1/dashboards"),create,chain);
+        assertThat(create.getStatus()).isEqualTo(403);
+        verifyNoInteractions(chain);
+        var read=new MockHttpServletRequest("GET","/api/v1/dashboards/5");
+        filter.doFilter(read,new MockHttpServletResponse(),chain);
+        verify(chain).doFilter(eq(read),any());
+    }
 }

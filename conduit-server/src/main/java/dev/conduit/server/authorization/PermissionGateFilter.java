@@ -51,6 +51,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                             || path.matches("/api/v1/alarm-rules/\\d+(?:/.*)?")
                             // 告警详情：设备范围外统一 404（批量确认 /alarms/ack 是集合入口，缺权限 403、范围外的逐条跳过）
                             || path.matches("/api/v1/alarms/\\d+(?:/.*)?")
+                            // 仪表盘（V0.6-A）：单个仪表盘（含复制）越权统一 404；列表与创建是集合入口，403
+                            || path.matches("/api/v1/dashboards/\\d+(?:/.*)?")
                             || (path.equals("/api/v1/alarm-rules") && "POST".equals(request.getMethod()));
                     throw resource ? ApiException.notFound("资源不存在") : AuthorizationService.forbidden();
                 }
@@ -114,6 +116,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.equals("/api/v1/alarm-rules") || path.startsWith("/api/v1/alarm-rules/")) return read ? "alarm.read" : "rule.manage";
         // 告警：查看 alarm.read，批量确认 alarm.ack（设备范围在服务内判断）
         if(path.equals("/api/v1/alarms") || path.startsWith("/api/v1/alarms/")) return read ? "alarm.read" : "alarm.ack";
+        // 仪表盘（V0.6-A）：查看 dashboard.read，创建 / 修改 / 删除 / 复制 dashboard.manage（仪表盘范围在服务内显式判断）
+        if(path.equals("/api/v1/dashboards") || path.startsWith("/api/v1/dashboards/")) return read ? "dashboard.read" : "dashboard.manage";
         if(path.equals("/api/v1/overview")) return "device.read";
         if(path.equals("/api/v1/codecs")) return "product.read";
         return "__unregistered__";

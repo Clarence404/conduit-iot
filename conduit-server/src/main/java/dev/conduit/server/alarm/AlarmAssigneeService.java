@@ -183,7 +183,9 @@ public class AlarmAssigneeService {
             }
             // 用户只绑定了调用者某个项目内的站点
             for (long site : siteGrants(s)) {
-                if (grants.projects().contains(projectBySite.get(site))) {
+                // 站点可能已删除（没有所属项目）：不可变集合的 contains(null) 会抛 NullPointerException
+                Long project = projectBySite.get(site);
+                if (project != null && grants.projects().contains(project)) {
                     return true;
                 }
             }

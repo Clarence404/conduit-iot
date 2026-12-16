@@ -76,6 +76,23 @@ class AlarmMailContentTest {
     }
 
     @Test
+    void assignedSubjectAndBody() {
+        Facts f = new Facts(42, "CRITICAL", "温度\r\nBcc: x@example.test", "1 号\u0000变压器\u2028", "dk-transformer-1",
+                "变压器温控器", "华东一站", ZoneId.of("Asia/Shanghai"), "ACTIVE", null, OPENED, "92.3", "绕组温度过高",
+                null, null, null);
+        Mail m = AlarmMailContent.assigned(f, "张工", "李主管", "请今天到现场", "https://iot.example.test/");
+        assertThat(m.subject()).startsWith("[告警指派] ").contains("温度").contains("Bcc: x@example.test")
+                .contains(" · 1 号").doesNotContain("\r").doesNotContain("\n").doesNotContain("\u2028");
+        assertThat(m.subject().codePoints().noneMatch(Character::isISOControl)).isTrue();
+        assertThat(m.body()).contains("被指派人：张工").contains("指派人：李主管").contains("备注：请今天到现场")
+                .contains("dk-transformer-1").contains("变压器温控器").contains("华东一站").contains("绕组温度过高")
+                .contains("2026-12-11 10:00:00").contains("https://iot.example.test/alarms/42");
+        Mail noNote = AlarmMailContent.assigned(facts("ACTIVE", ZoneId.of("Asia/Shanghai")), "张工", "李主管", null, "");
+        assertThat(noNote.subject()).isEqualTo("[告警指派] 绕组温度过高 · 1 号变压器");
+        assertThat(noNote.body()).doesNotContain("备注").doesNotContain("http");
+    }
+
+    @Test
     void noSecretFields() {
         Mail m = AlarmMailContent.opened(facts("ACTIVE", ZoneId.of("Asia/Shanghai")), "https://iot.example.test");
         String all = (m.subject() + m.body()).toLowerCase();

@@ -83,9 +83,15 @@ public class AlarmWorkflowService {
         if (text.codePointCount(0, text.length()) > MAX_COMMENT) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "评论不能超过 " + MAX_COMMENT + " 个字符", "INVALID_REQUEST");
         }
+        // 先不加锁读取并检查设备范围，范围外与不存在都在加锁之前 404
+        AlarmEntity found = alarms.selectById(id);
+        if (found == null
+                || BatchAccess.withPermission(AlarmService.ACK, () -> devices.selectById(found.getDeviceId())) == null) {
+            throw ApiException.notFound("告警不存在");
+        }
         EventView view = tx.execute(status -> {
             AlarmEntity a = alarms.selectForUpdate(id);
-            if (a == null || BatchAccess.withPermission(AlarmService.ACK, () -> devices.selectById(a.getDeviceId())) == null) {
+            if (a == null) {
                 throw ApiException.notFound("告警不存在");
             }
             long count = events.selectCount(new LambdaQueryWrapper<AlarmEventEntity>()
@@ -117,7 +123,7 @@ public class AlarmWorkflowService {
                     skipped.add(new Skipped(a.getId(), "CLOSED"));
                     return;
                 }
-                alarms.closeManually(a.getId(), now, actor.username(), note);
+                expectOne(alarms.closeManually(a.getId(), now, actor.username(), note), a.getId());
                 if ("ACTIVE".equals(a.getStatus())) {
                     event(a, "RECOVERED", now, MANUAL_CLOSE_MESSAGE, actor.username(), null);
                 }
@@ -148,7 +154,7 @@ public class AlarmWorkflowService {
                     skipped.add(new Skipped(a.getId(), "NOT_CLOSED"));
                     return;
                 }
-                alarms.reopen(a.getId());
+                expectOne(alarms.reopen(a.getId()), a.getId());
                 event(a, "REOPENED", now, null, actor.username(), note);
                 changed.add(a.getId());
             });
@@ -211,6 +217,13 @@ public class AlarmWorkflowService {
                     "INVALID_REQUEST");
         }
         return note;
+    }
+
+    /** 行已锁定且状态已判定，条件 UPDATE 必须恰好改 1 行；否则说明锁或状态判断有误，抛出以回滚整个请求。 */
+    private static void expectOne(int updated, long id) {
+        if (updated != 1) {
+            throw new IllegalStateException("Alarm " + id + " expected 1 updated row but was " + updated);
+        }
     }
 
     /** 写一条时间线事件并返回（id 已回填）。 */

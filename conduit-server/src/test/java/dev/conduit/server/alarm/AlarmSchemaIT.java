@@ -127,6 +127,7 @@ class AlarmSchemaIT extends IntegrationTestBase {
         assertThatThrownBy(() -> insertAlarm(t2, rule1, productId(d2), deviceId(d2), "ACTIVE"))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
+
     /** V28（V0.6-B spec 3.1）：告警指派与关闭人列、指派外键置空、事件新种类与 1000 字备注、发件箱 ASSIGNED 与其三列。 */
     @Test
     void v28Columns() {

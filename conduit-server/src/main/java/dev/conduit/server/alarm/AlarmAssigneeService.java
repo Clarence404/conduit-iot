@@ -16,11 +16,19 @@ import dev.conduit.server.organization.Site;
 import dev.conduit.server.organization.SiteMapper;
 import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.web.ApiException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -29,21 +37,26 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li>{@link #canReceive}：被指派人能否看到（并接收）某台设备的告警 —— 同租户、账号与租户启用、在设备所在（项目，站点）上有
  *       {@code alarm.read}，与告警收件人计算同一方法（{@link AuthorizationService#userAllowedAt}，shadow 下本租户启用用户都可）。
- *       指派校验与 Task 3 指派邮件发送时的复核共用。</li>
+ *       Task 3 指派邮件发送时的复核复用它；指派请求内批量判断用 {@link #receivableSites}（同一语义，按站点去重）。</li>
  *   <li>{@link #forAlarm}：单条告警的候选人（调用者须对告警设备有 {@code alarm.ack}，否则 404）。</li>
- *   <li>{@link #forTenant}：告警中心「指派给」筛选用的租户级候选人，只列与调用者共享 {@code alarm.read} 位置的用户，
+ *   <li>{@link #forTenant}：告警中心「指派给」筛选用的租户级候选人，只列与调用者的 {@code alarm.read} 授权范围有重叠的用户，
  *       不泄露全租户用户名单（spec 第 11 节决定 8）。</li>
  * </ul>
  * {@code app_user} 不受租户拦截器过滤，查询一律显式带当前租户。候选人先在 SQL 中按 keyword（用户名或显示名包含，通配符按字面量）
- * 取最多 {@value #SCAN_LIMIT} 个启用用户、按用户名排序，逐个判断授权后截取前 {@value #RESULT_LIMIT} 个。
+ * 取最多 {@value #SCAN_LIMIT} 个启用用户、按用户名排序，每 {@value #CHUNK} 个一批解析授权（租户状态与兼容所有者每请求只查一次，
+ * 站点所属项目按批一次查询），凑满 {@value #RESULT_LIMIT} 个即停。
  */
 @Service
 public class AlarmAssigneeService {
+
+    private static final Logger log = LoggerFactory.getLogger(AlarmAssigneeService.class);
 
     /** SQL 中最多扫描的候选用户数。 */
     static final int SCAN_LIMIT = 1000;
     /** 返回的候选人上限。 */
     static final int RESULT_LIMIT = 50;
+    /** 逐批解析授权的用户数（每批一次站点查询）。 */
+    static final int CHUNK = 100;
 
     private final AlarmMapper alarms;
     private final DeviceMapper devices;
@@ -74,6 +87,24 @@ public class AlarmAssigneeService {
     }
 
     /**
+     * 批量版 {@link #canReceive}（指派请求在事务前调用）：对一组设备的不同站点各判断一次，站点一次查询、被指派人的授权只解析一次。
+     *
+     * @return 站点 id → 被指派人能否接收该站点设备的告警；没有站点的设备不在结果中（视为不能）
+     */
+    public Map<Long, Boolean> receivableSites(AppUser user, Collection<Device> devs) {
+        List<Long> siteIds = devs.stream().map(Device::getSiteId).filter(Objects::nonNull).distinct().toList();
+        if (siteIds.isEmpty()) {
+            return Map.of();
+        }
+        AuthorizationService.UserScopes scopes = authorization.userScopes();
+        Map<Long, Boolean> out = new HashMap<>();
+        for (Site s : AuthorizationContext.unscoped(() -> sites.selectBatchIds(siteIds))) {
+            out.put(s.getId(), scopes.allowedAt(user, AlarmService.READ, s.getProjectId(), s.getId()));
+        }
+        return out;
+    }
+
+    /**
      * 单条告警的候选人：对告警设备有 {@code alarm.read} 的本租户启用用户（最多 50 个，按用户名排序）。
      *
      * @throws ApiException 404（告警不存在、其他租户或设备不在调用者 alarm.ack 范围）
@@ -85,37 +116,60 @@ public class AlarmAssigneeService {
         if (device == null) {
             throw ApiException.notFound("告警不存在");
         }
-        return filter(keyword, u -> canReceive(u.getId(), device));
+        Site site = device.getSiteId() == null ? null
+                : AuthorizationContext.unscoped(() -> sites.selectById(device.getSiteId()));
+        if (site == null) {
+            return List.of();
+        }
+        AuthorizationService.UserScopes scopes = authorization.userScopes();
+        return filter(keyword, chunk -> { },
+                u -> scopes.allowedAt(u, AlarmService.READ, site.getProjectId(), site.getId()));
     }
 
     /**
-     * 租户级候选人（告警中心「指派给」筛选）。shadow 授权模式下为本租户全部启用用户；enforce / read-only 下保留在调用者持有
-     * {@code alarm.read} 的任一位置上也持有 {@code alarm.read} 的用户：调用者租户级持有时为任意位置持有的用户；否则为租户级持有，
-     * 或在调用者 {@code alarm.read} 授权的某个项目（项目级 / 租户级绑定）或某个站点（该站点、其项目或租户级绑定）上持有的用户。
+     * 租户级候选人（告警中心「指派给」筛选）。shadow 授权模式下为本租户全部启用用户；enforce / read-only 下保留与调用者的
+     * {@code alarm.read} 授权范围有重叠的用户：
+     * <ul>
+     *   <li>调用者租户级持有：在任意位置持有 {@code alarm.read} 的用户；</li>
+     *   <li>否则：用户租户级持有；或对调用者的某个项目 P，用户在 P 上（项目级绑定）或 P 内某个站点上（站点级绑定）持有；
+     *       或对调用者的某个站点 S，用户在 S 上（含 S 所属项目的项目级绑定）持有。</li>
+     * </ul>
+     * enforce 下没有请求授权上下文时失败关闭（返回空）。
      */
     public List<UserRef> forTenant(AuthPrincipal actor, String keyword) {
         if (!authorization.enforcing()) {
-            return filter(keyword, u -> true);
+            return filter(keyword, chunk -> { }, u -> true);
         }
         AuthorizationContext.State state = AuthorizationContext.current();
         if (state == null) {
-            // enforce 下请求必经权限网关设置范围；没有范围时失败关闭
+            log.debug("Alarm assignee candidates without authorization context, returning none: user={}",
+                    actor.username());
             return List.of();
         }
         AuthorizedScope caller = state.scope();
+        AuthorizationService.UserScopes scopes = authorization.userScopes();
         if (caller.tenantPermission(AlarmService.READ)) {
-            return filter(keyword, u -> {
-                AuthorizedScope s = authorization.userScope(u.getId());
+            return filter(keyword, chunk -> { }, u -> {
+                AuthorizedScope s = scopes.scope(u);
                 return s != null && s.any(AlarmService.READ);
             });
         }
         ScopeAccess.Grants grants = ScopeAccess.grants(caller, AlarmService.READ);
-        // 调用者的站点授权要连同所属项目判断（项目级绑定的用户在该站点上同样持有）
-        Map<Long, Long> projectBySite = grants.sites().isEmpty() ? Map.of()
-                : AuthorizationContext.unscoped(() -> sites.selectBatchIds(grants.sites())).stream()
-                .collect(Collectors.toMap(Site::getId, Site::getProjectId));
-        return filter(keyword, u -> {
-            AuthorizedScope s = authorization.userScope(u.getId());
+        // 站点 → 所属项目：调用者的站点授权与候选用户的站点授权共用，按批一次查询（不按调用者范围过滤）
+        Map<Long, Long> projectBySite = new HashMap<>();
+        loadProjects(grants.sites(), projectBySite);
+        Consumer<List<AppUser>> prepare = chunk -> {
+            Set<Long> missing = new HashSet<>();
+            for (AppUser u : chunk) {
+                AuthorizedScope s = scopes.scope(u);
+                if (s != null) {
+                    siteGrants(s).stream().filter(id -> !projectBySite.containsKey(id)).forEach(missing::add);
+                }
+            }
+            loadProjects(missing, projectBySite);
+        };
+        return filter(keyword, prepare, u -> {
+            AuthorizedScope s = scopes.scope(u);
             if (s == null) {
                 return false;
             }
@@ -127,8 +181,15 @@ public class AlarmAssigneeService {
                     return true;
                 }
             }
-            for (Map.Entry<Long, Long> e : projectBySite.entrySet()) {
-                if (s.permissionsAt(e.getValue(), e.getKey()).contains(AlarmService.READ)) {
+            // 用户只绑定了调用者某个项目内的站点
+            for (long site : siteGrants(s)) {
+                if (grants.projects().contains(projectBySite.get(site))) {
+                    return true;
+                }
+            }
+            for (long site : grants.sites()) {
+                Long project = projectBySite.get(site);
+                if (project != null && s.permissionsAt(project, site).contains(AlarmService.READ)) {
                     return true;
                 }
             }
@@ -136,8 +197,28 @@ public class AlarmAssigneeService {
         });
     }
 
-    /** SQL 取最多 1,000 个匹配 keyword 的本租户启用用户（按用户名），逐个判断后截取前 50 个。 */
-    private List<UserRef> filter(String keyword, Predicate<AppUser> keep) {
+    /** 用户持有 alarm.read 的站点级绑定的站点 id。 */
+    private static Set<Long> siteGrants(AuthorizedScope s) {
+        return s.grants().stream()
+                .filter(g -> "SITE".equals(g.scope()) && g.site() != null && g.permissions().contains(AlarmService.READ))
+                .map(AuthorizedScope.Grant::site).collect(Collectors.toSet());
+    }
+
+    /** 一次查询补齐站点所属项目（不按调用者范围过滤，与其他 unscoped 读取相同）。 */
+    private void loadProjects(Collection<Long> siteIds, Map<Long, Long> into) {
+        if (siteIds.isEmpty()) {
+            return;
+        }
+        List<Long> ids = List.copyOf(siteIds);
+        AuthorizationContext.unscoped(() -> sites.selectBatchIds(ids))
+                .forEach(s -> into.put(s.getId(), s.getProjectId()));
+    }
+
+    /**
+     * SQL 取最多 1,000 个匹配 keyword 的本租户启用用户（按用户名），每 {@value #CHUNK} 个先调用 {@code prepare}（批量预取），
+     * 再逐个判断，凑满 50 个即停。
+     */
+    private List<UserRef> filter(String keyword, Consumer<List<AppUser>> prepare, Predicate<AppUser> keep) {
         String k = keyword == null || keyword.isBlank() ? null : likeLiteral(keyword.strip());
         // app_user 不受租户拦截器过滤：显式按当前租户查
         List<AppUser> candidates = users.selectList(new LambdaQueryWrapper<AppUser>()
@@ -147,11 +228,15 @@ public class AlarmAssigneeService {
                 .orderByAsc(AppUser::getUsername)
                 .last("limit " + SCAN_LIMIT));
         List<UserRef> out = new ArrayList<>();
-        for (AppUser u : candidates) {
-            if (keep.test(u)) {
-                out.add(new UserRef(u.getUsername(), u.getDisplayName()));
-                if (out.size() >= RESULT_LIMIT) {
-                    break;
+        for (int from = 0; from < candidates.size() && out.size() < RESULT_LIMIT; from += CHUNK) {
+            List<AppUser> chunk = candidates.subList(from, Math.min(from + CHUNK, candidates.size()));
+            prepare.accept(chunk);
+            for (AppUser u : chunk) {
+                if (keep.test(u)) {
+                    out.add(new UserRef(u.getUsername(), u.getDisplayName()));
+                    if (out.size() >= RESULT_LIMIT) {
+                        break;
+                    }
                 }
             }
         }

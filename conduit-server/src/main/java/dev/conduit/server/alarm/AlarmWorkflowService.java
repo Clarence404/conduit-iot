@@ -41,7 +41,7 @@ import java.util.stream.Collectors;
  * <b>不写发件箱、不改处理器状态</b>——规则条件仍满足时处理器认为告警「开着」，要等条件先不满足（此时库中没有活跃告警，
  * {@link AlarmWriter#recover} 只写键行）再满足才会再开，与清理任务恢复的语义相同。
  * <p><b>重新打开</b>：只对已关闭的告警，清确认与关闭字段，状态保持 RECOVERED（视图为待确认），指派保留；不恢复为活跃。
- * <p><b>指派</b>：被指派人须同租户、启用且对告警设备有 {@code alarm.read}（{@link AlarmAssigneeService#canReceive}），
+ * <p><b>指派</b>：被指派人须同租户、启用且对告警设备有 {@code alarm.read}（事务前按站点批量判断，{@link AlarmAssigneeService#receivableSites}），
  * 否则逐条 ASSIGNEE_NO_ACCESS；改变时写 ASSIGNED / UNASSIGNED 事件，被指派人不是操作人、已填邮箱且开着告警邮件时
  * 每条写一行发件箱 {@code event = ASSIGNED}（{@code rule_id} 为空，发送由发件箱发送器负责）。
  * <p><b>评论</b>：1～1000 个字符，每条告警最多 500 条，已关闭的也可评论。
@@ -210,6 +210,8 @@ public class AlarmWorkflowService {
             }
         }
         AppUser assignee = target;
+        // 被指派人能否接收：事务前按告警设备的不同站点各判断一次（授权只解析一次），不在加锁循环里逐条回源
+        Map<Long, Boolean> receivable = assignee == null ? Map.of() : receivableSites(assignee, r.ids());
         boolean mail = assignee != null && assignee.getId() != actor.userId() && assignee.getEmail() != null
                 && !assignee.getEmail().isBlank() && !Boolean.FALSE.equals(assignee.getAlarmEmailEnabled());
         HandleResult result = tx.execute(status -> {
@@ -224,7 +226,7 @@ public class AlarmWorkflowService {
                     unchanged.add(a.getId());
                     return;
                 }
-                if (assignee != null && !assignees.canReceive(assignee.getId(), device)) {
+                if (assignee != null && !receivable(receivable, assignee, device)) {
                     skipped.add(new Skipped(a.getId(), "ASSIGNEE_NO_ACCESS"));
                     return;
                 }
@@ -248,6 +250,26 @@ public class AlarmWorkflowService {
                 result.unchanged().size(), result.skipped().size(), assignee == null ? "-" : assignee.getUsername(),
                 actor.username());
         return result;
+    }
+
+    /** 预取：请求中告警（按租户过滤）的设备（按 alarm.ack 范围）所在站点上，被指派人能否接收。 */
+    private Map<Long, Boolean> receivableSites(AppUser assignee, List<Long> ids) {
+        List<Long> deviceIds = alarms.selectBatchIds(new TreeSet<>(ids)).stream().map(AlarmEntity::getDeviceId)
+                .distinct().toList();
+        if (deviceIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Device> devs = BatchAccess.withPermission(AlarmService.ACK, () -> devices.selectBatchIds(deviceIds));
+        return assignees.receivableSites(assignee, devs);
+    }
+
+    /** 查预取结果；设备在预取后才换到别的站点（结果中没有）时单独回源判断一次。 */
+    private boolean receivable(Map<Long, Boolean> receivable, AppUser assignee, Device device) {
+        if (device.getSiteId() == null) {
+            return false;
+        }
+        Boolean ok = receivable.get(device.getSiteId());
+        return ok != null ? ok : assignees.canReceive(assignee.getId(), device);
     }
 
     /**

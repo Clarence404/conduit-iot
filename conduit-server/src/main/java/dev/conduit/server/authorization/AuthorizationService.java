@@ -43,11 +43,18 @@ public class AuthorizationService {
             return new AuthorizedScope(tenant,List.of(grant("TENANT_OWNER","TENANT",null,null)),!mode.equals("read-only"));
         }
         if(!Objects.equals(current.getTenantId(),tenant)) throw ApiException.unauthorized("租户身份无效");
+        return scopeOf(tenant,current,()->mapper.legacyOwner(tenant));
+    }
+    /**
+     * 按已校验（启用、属于该租户、租户启用）的账号构建授权快照：未接管的旧账号按「兼容旧账号」规则得到租户级角色，
+     * 再加上当前有效的绑定。{@code legacyOwner} 只在需要时调用，批量判断时由调用方缓存（每请求只查一次）。
+     */
+    private AuthorizedScope scopeOf(long tenant,AppUser current,java.util.function.Supplier<Long> legacyOwner) {
         Map<String,Object> user=mapper.user(tenant,current.getUsername());
         List<AuthorizedScope.Grant> grants=new ArrayList<>();
         if(!Boolean.TRUE.equals(user.get("authz_managed"))) {
             String role=Roles.TENANT_ADMIN.equals(current.getRole())
-                    ? Objects.equals(mapper.legacyOwner(tenant),current.getId()) ? "TENANT_OWNER" : "TENANT_ADMIN" : "VIEWER";
+                    ? Objects.equals(legacyOwner.get(),current.getId()) ? "TENANT_OWNER" : "TENANT_ADMIN" : "VIEWER";
             grants.add(grant(role,"TENANT",null,null));
         }
         for(var b:mapper.bindings(current.getId())) {
@@ -83,16 +90,56 @@ public class AuthorizationService {
     /**
      * 后台解析某个租户用户的授权快照（V0.6-B 告警候选人：判断用户「在哪些位置」持有权限，{@link #userAllowedAt} 只能问单个位置）。
      * 须在该用户所属租户的上下文中调用；账号不存在、停用、不属于当前租户，或租户停用时返回 null。绑定解析与 {@link #resolve}
-     * 完全相同（含「兼容旧账号」规则，read-only 下快照不可写）。只在 enforce / read-only 模式下有意义，shadow 模式由调用方自行处理。
+     * 完全相同（含「兼容旧账号」规则，read-only 下快照不可写）。批量判断多个用户时用 {@link #userScopes()}。
      */
     public AuthorizedScope userScope(long userId) {
-        long tenant=TenantContext.require();
         AppUser u=users.selectById(userId);
-        if(u==null || !AppUser.ACTIVE.equals(u.getStatus()) || !Objects.equals(u.getTenantId(),tenant)) return null;
-        try {
-            return resolve(new AuthPrincipal(u.getId(),tenant,u.getUsername(),u.getRole()));
-        } catch(ApiException e) {
-            return null;
+        return u==null ? null : userScopes().scope(u);
+    }
+    /** 同 {@link #userScope(long)}，账号行已由调用方读出（不再重复读取）。 */
+    public AuthorizedScope userScope(AppUser user) {
+        return userScopes().scope(user);
+    }
+    /**
+     * 一次请求内批量判断多个用户授权的解析器（V0.6-B 候选人与指派）：当前租户的状态在创建时读一次，兼容旧账号的
+     * {@code legacyOwner} 最多读一次；每个用户只再读其接管标记与绑定（自定义角色另读权限行）。
+     * 须在当前租户上下文中创建与使用，不跨请求保存。
+     */
+    public UserScopes userScopes() {
+        long tenant=TenantContext.require();
+        Tenant t=tenants.selectById(tenant);
+        return new UserScopes(tenant,t!=null && Tenant.ACTIVE.equals(t.getStatus()));
+    }
+    /** {@link #userScopes()} 的结果：缓存租户状态与 legacyOwner，按已读出的账号行解析快照。非线程安全，只在一个请求内使用。 */
+    public final class UserScopes {
+        private final long tenant;
+        private final boolean tenantActive;
+        private Long legacyOwner;
+        private boolean legacyLoaded;
+        /** 按用户 id 缓存的快照（含 null）：同一用户在多个位置上判断时不重复查绑定。 */
+        private final Map<Long,AuthorizedScope> cache=new HashMap<>();
+        private UserScopes(long tenant,boolean tenantActive) { this.tenant=tenant;this.tenantActive=tenantActive; }
+        private Long legacyOwner() {
+            if(!legacyLoaded) { legacyOwner=mapper.legacyOwner(tenant);legacyLoaded=true; }
+            return legacyOwner;
+        }
+        /** 账号可用时的授权快照；账号为空、停用、不属于当前租户，或租户停用时为 null。 */
+        public AuthorizedScope scope(AppUser u) {
+            if(!usable(u)) return null;
+            if(!cache.containsKey(u.getId())) cache.put(u.getId(),scopeOf(tenant,u,this::legacyOwner));
+            return cache.get(u.getId());
+        }
+        /**
+         * 与 {@link AuthorizationService#userAllowedAt} 同一语义：shadow 下租户内启用用户一律可读（{@code .read}）、写权限只给租户管理员；
+         * 其余模式按快照在（项目，站点）上的权限（read-only 下写权限为 false）。
+         */
+        public boolean allowedAt(AppUser u,String permission,long projectId,long siteId) {
+            if(!usable(u)) return false;
+            if(!enforcing()) return permission.endsWith(".read") || Roles.TENANT_ADMIN.equals(u.getRole());
+            return scope(u).permissionsAt(projectId,siteId).contains(permission);
+        }
+        private boolean usable(AppUser u) {
+            return tenantActive && u!=null && AppUser.ACTIVE.equals(u.getStatus()) && Objects.equals(u.getTenantId(),tenant);
         }
     }
     private static AuthorizedScope.Grant grant(String role,String scope,Long project,Long site) {

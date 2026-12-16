@@ -101,6 +101,16 @@ class AlarmAssignEnforceIT extends IntegrationTestBase {
                         .formatted(role, project, site))).andExpect(status().isOk());
     }
 
+    /** 建一个只读角色用户并把绑定替换为当前项目上的给定角色（项目级），返回用户名。 */
+    private String userOnProject(String role) throws Exception {
+        String username = createUser(tenant, Roles.TENANT_VIEWER, false);
+        mvc.perform(put("/api/v1/users/{u}/bindings", username).header(HttpHeaders.AUTHORIZATION, admin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("[{\"roleKey\":\"%s\",\"scopeType\":\"PROJECT\",\"projectCode\":\"%s\"}]"
+                        .formatted(role, project))).andExpect(status().isOk());
+        return username;
+    }
+
     private ResultActions getAs(String token, String path) throws Exception {
         return mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, token));
     }
@@ -142,6 +152,33 @@ class AlarmAssignEnforceIT extends IntegrationTestBase {
         getAs(operator, "/api/v1/alarms/" + activeA + "/assignees").andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].username", hasItems(adminName, operatorName)))
                 .andExpect(jsonPath("$[*].username", not(hasItem(viewerB))));
+    }
+
+    @Test
+    void projectCallerSeesSiteUsersInsideProject() throws Exception {
+        String callerName = userOnProject("OPERATOR");
+        String caller = bearer(login(callerName, TEST_PASSWORD));
+        String viewerA = userOnSite("VIEWER", siteA);
+        // 另一个项目里的站点
+        String otherProject = unique("p");
+        long otherProjectId = jdbc.queryForObject(
+                "insert into project (tenant_id, code, name) values (?, ?, ?) returning id",
+                Long.class, tenant, otherProject, "项目 " + otherProject);
+        String otherSite = unique("s");
+        site(otherProjectId, otherSite);
+        String outsider = createUser(tenant, Roles.TENANT_VIEWER, false);
+        mvc.perform(put("/api/v1/users/{u}/bindings", outsider).header(HttpHeaders.AUTHORIZATION, admin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("[{\"roleKey\":\"VIEWER\",\"scopeType\":\"SITE\",\"projectCode\":\"%s\",\"siteCode\":\"%s\"}]"
+                        .formatted(otherProject, otherSite))).andExpect(status().isOk());
+        getAs(caller, "/api/v1/alarms/assignees").andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].username", hasItems(adminName, callerName, viewerA)))
+                .andExpect(jsonPath("$[*].username", not(hasItem(outsider))));
+        // 反向：站点 A 的调用者能看到项目级绑定的用户
+        String siteCaller = bearer(login(userOnSite("OPERATOR", siteA), TEST_PASSWORD));
+        getAs(siteCaller, "/api/v1/alarms/assignees").andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].username", hasItems(callerName, viewerA)))
+                .andExpect(jsonPath("$[*].username", not(hasItem(outsider))));
     }
 
     @Test

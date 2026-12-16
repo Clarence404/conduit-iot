@@ -1,22 +1,43 @@
 /**
  * AlarmListView 组件测试（V0.5-B spec 7）：默认筛选「活跃与待确认」、勾选后批量确认调用 ackAlarms 并刷新、
  * 只读身份没有确认按钮与勾选列、行级 canAck 为 false 时不可勾选、空状态引导「去配置规则」、点击行进入详情、可见时每 10 秒刷新。
+ * V0.6-B：「指派给我」切换同步 query assignee=me 并带入请求、进入时读 query、指派人列、手工关闭标签、
+ * 勾选后出现批量确认 / 指派 / 关闭且结果提示「成功 N 条，跳过 M 条」与原因中文、只读身份没有批量处理。
+ * 「导出 CSV」：按已应用的筛选（含 assignee）导出，超过 5 万行直接提示不发请求，服务端 EXPORT_TOO_LARGE 提示行数与上限。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage, ElSelect } from 'element-plus'
 import AlarmListView from './AlarmListView.vue'
-import { ackAlarms, listAlarms } from '@/api/alarms'
+import { ackAlarms, closeAlarms, listAlarms, tenantAlarmAssignees } from '@/api/alarms'
 import type { UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { alarm, alarmPage } from './alarmTestData'
+import { exportAlarms } from '@/api/exports'
+import { downloadBlob } from '@/utils/download'
+import { AxiosError, AxiosHeaders } from 'axios'
 
-vi.mock('@/api/alarms', () => ({ listAlarms: vi.fn(), getAlarm: vi.fn(), ackAlarms: vi.fn() }))
+vi.mock('@/api/exports', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/exports')>()),
+  exportAlarms: vi.fn(),
+}))
+vi.mock('@/utils/download', () => ({ downloadBlob: vi.fn() }))
 
-async function mountView(user: Partial<UserView> = {}) {
+vi.mock('@/api/alarms', () => ({
+  listAlarms: vi.fn(),
+  getAlarm: vi.fn(),
+  ackAlarms: vi.fn(),
+  assignAlarms: vi.fn(),
+  closeAlarms: vi.fn(),
+  reopenAlarms: vi.fn(),
+  alarmCandidates: vi.fn(),
+  tenantAlarmAssignees: vi.fn(),
+}))
+
+async function mountView(user: Partial<UserView> = {}, path = '/alarms') {
   const router = createTestRouter()
   router.addRoute({ path: '/alarm-rules', name: 'alarm-rules', component: { template: '<div />' } })
-  await router.push('/alarms')
+  await router.push(path)
   await router.isReady()
   const wrapper = mount(AlarmListView, {
     global: { plugins: [createTestPinia(user), router, ElementPlus] },
@@ -31,9 +52,11 @@ describe('AlarmListView', () => {
     vi.clearAllMocks()
     vi.mocked(listAlarms).mockResolvedValue(alarmPage([alarm({ id: 1 }), alarm({ id: 2, deviceKey: 'dk2' })]))
     vi.mocked(ackAlarms).mockResolvedValue({ acked: [1, 2], alreadyAcked: [], skipped: [] })
+    vi.mocked(tenantAlarmAssignees).mockResolvedValue([{ username: 'ops', displayName: '运维小王' }])
   })
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
     document.body.innerHTML = ''
   })
 
@@ -120,5 +143,174 @@ describe('AlarmListView', () => {
     const first = vi.mocked(listAlarms).mock.calls.length
     await vi.advanceTimersByTimeAsync(10_100)
     expect(vi.mocked(listAlarms).mock.calls.length).toBeGreaterThan(first)
+  })
+
+  it('switches to 指派给我 and syncs the query', async () => {
+    const { wrapper, router } = await mountView()
+    await wrapper.find('[data-test="assignee-quick"] input[value="me"]').trigger('change')
+    await settle()
+    expect(listAlarms).toHaveBeenLastCalledWith(expect.objectContaining({ assignee: 'me', page: 1 }))
+    expect(router.currentRoute.value.query.assignee).toBe('me')
+    await wrapper.find('[data-test="assignee-quick"] input[value=""]').trigger('change')
+    await settle()
+    expect(vi.mocked(listAlarms).mock.lastCall?.[0]).not.toHaveProperty('assignee')
+    expect(router.currentRoute.value.query.assignee).toBeUndefined()
+  })
+
+  it('reads assignee from the query when opened from the badge', async () => {
+    const { router } = await mountView({}, '/alarms?assignee=me')
+    expect(listAlarms).toHaveBeenCalledWith(expect.objectContaining({ assignee: 'me', page: 1 }))
+    await router.push('/alarms?assignee=none')
+    await settle()
+    expect(listAlarms).toHaveBeenLastCalledWith(expect.objectContaining({ assignee: 'none', page: 1 }))
+  })
+
+  it('selects neither quick button for none or a username', async () => {
+    const { wrapper, router } = await mountView({}, '/alarms?assignee=none')
+    const checked = () => wrapper.findAll('[data-test="assignee-quick"] .el-radio-button.is-active').map((b) => b.text())
+    expect(checked()).toEqual([])
+    await router.push('/alarms?assignee=ops')
+    await settle()
+    expect(checked()).toEqual([])
+    await router.push('/alarms?assignee=me')
+    await settle()
+    expect(checked()).toEqual(['指派给我'])
+    await router.push('/alarms')
+    await settle()
+    expect(checked()).toEqual(['全部'])
+  })
+
+  it('applies only the assignee change from the quick toggle', async () => {
+    const { wrapper } = await mountView()
+    const vm = wrapper.vm as unknown as { filters: { state: string; deviceKey: string }; search: () => Promise<void> }
+    vm.filters.state = 'ALL'
+    await vm.search()
+    // 筛选栏里改了但没点「查询」的条件不随快捷切换生效
+    vm.filters.deviceKey = 'dk-unapplied'
+    vm.filters.state = 'CLOSED'
+    await wrapper.find('[data-test="assignee-quick"] input[value="me"]').trigger('change')
+    await settle()
+    const last = vi.mocked(listAlarms).mock.lastCall?.[0]
+    expect(last).toEqual(expect.objectContaining({ state: 'ALL', assignee: 'me', page: 1 }))
+    expect(last).not.toHaveProperty('deviceKey')
+  })
+
+  it('re-fetches all candidates when the assignee dropdown opens after a keyword search', async () => {
+    vi.useFakeTimers()
+    const { wrapper } = await mountView()
+    const select = wrapper.findAllComponents(ElSelect).find((c) => c.attributes('data-test') === 'assignee-filter')!
+    select.vm.$emit('visible-change', true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(tenantAlarmAssignees).toHaveBeenLastCalledWith(undefined)
+    ;(select.props('remoteMethod') as (q: string) => void)('运维')
+    await vi.advanceTimersByTimeAsync(350)
+    expect(tenantAlarmAssignees).toHaveBeenLastCalledWith('运维')
+    const before = vi.mocked(tenantAlarmAssignees).mock.calls.length
+    select.vm.$emit('visible-change', true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.mocked(tenantAlarmAssignees).mock.calls.length).toBe(before + 1)
+    expect(tenantAlarmAssignees).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('shows the assignee column and the manual close tag', async () => {
+    vi.mocked(listAlarms).mockResolvedValue(
+      alarmPage([
+        alarm({ id: 1 }),
+        // 从待确认手工关闭：恢复原因来自规则，不是 MANUAL，但有关闭人
+        alarm({ id: 2, state: 'CLOSED', status: 'RECOVERED', recoverReason: '已恢复', closedByName: '管理员', assignee: { username: 'ops', displayName: '运维小王' } }),
+        // 手工关闭后又重新打开：recoverReason 仍为 MANUAL，但关闭人已清空
+        alarm({ id: 3, state: 'UNACKED', status: 'RECOVERED', recoverReason: 'MANUAL', closedByName: null }),
+      ]),
+    )
+    const { wrapper } = await mountView()
+    const cells = wrapper.findAll('[data-test="assignee-cell"]').map((c) => c.text())
+    expect(cells).toEqual(['—', '运维小王', '—'])
+    const tags = wrapper.findAll('tbody tr').map((r) => r.find('[data-test="manual-tag"]').exists())
+    expect(tags).toEqual([false, true, false])
+  })
+
+  it('shows batch handling only after selection', async () => {
+    const { wrapper } = await mountView()
+    expect(wrapper.find('[data-test="batch-assign"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="batch-close"]').exists()).toBe(false)
+    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [alarm({ id: 1 })])
+    await settle()
+    expect(wrapper.find('[data-test="batch-ack"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="batch-assign"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="batch-close"]').exists()).toBe(true)
+  })
+
+  it('closes the selected rows and reports skipped reasons in Chinese', async () => {
+    const warning = vi.spyOn(ElMessage, 'success')
+    vi.mocked(closeAlarms).mockResolvedValue({ changed: [1], unchanged: [], skipped: [{ id: 2, reason: 'NOT_FOUND' }] })
+    const { wrapper } = await mountView()
+    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [alarm({ id: 1 }), alarm({ id: 2 })])
+    await settle()
+    await wrapper.find('[data-test="batch-close"]').trigger('click')
+    await settle()
+    const textarea = document.body.querySelector('.handle-dialog textarea') as HTMLTextAreaElement
+    textarea.value = '误报'
+    textarea.dispatchEvent(new Event('input'))
+    await settle()
+    ;(document.body.querySelector('[data-test="handle-submit"]') as HTMLElement).click()
+    await settle()
+    expect(closeAlarms).toHaveBeenCalledWith([1, 2], '误报')
+    expect(warning).toHaveBeenCalledWith('成功 1 条，跳过 1 条（不存在或无权 1 条）')
+  })
+
+  it('opens batch assign with tenant-level candidates', async () => {
+    const { wrapper } = await mountView()
+    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [alarm({ id: 1 }), alarm({ id: 2 })])
+    await settle()
+    await wrapper.find('[data-test="batch-assign"]').trigger('click')
+    await settle()
+    expect(document.body.querySelector('.assign-dialog')).not.toBeNull()
+    expect(tenantAlarmAssignees).toHaveBeenCalled()
+  })
+
+  it('lets acked but open alarms be selected for assign and close', async () => {
+    vi.mocked(listAlarms).mockResolvedValue(alarmPage([alarm({ id: 1, ackedAt: '2026-12-11T02:00:00Z' }), alarm({ id: 2, state: 'CLOSED' })]))
+    const { wrapper } = await mountView()
+    const boxes = wrapper.findAll('tbody .el-checkbox')
+    expect(boxes[0].classes()).not.toContain('is-disabled')
+    expect(boxes[1].classes()).toContain('is-disabled')
+  })
+
+  describe('export CSV', () => {
+    const file = { blob: new Blob(['a']), filename: '告警-20261216093000.csv', partial: false }
+
+    it('exports with the applied filters only', async () => {
+      vi.mocked(exportAlarms).mockResolvedValue(file)
+      const { wrapper } = await mountView({}, '/alarms?assignee=me')
+      // 筛选栏改了级别但未点查询
+      ;(wrapper.vm as unknown as { filters: { severity: string } }).filters.severity = 'CRITICAL'
+      await wrapper.find('[data-test="alarm-export"]').trigger('click')
+      await settle()
+      expect(exportAlarms).toHaveBeenCalledWith({ state: 'OPEN_OR_UNACKED', assignee: 'me' })
+      expect(downloadBlob).toHaveBeenCalledWith(file.blob, '告警-20261216093000.csv')
+    })
+
+    it('rejects locally over 50,000 rows', async () => {
+      vi.mocked(listAlarms).mockResolvedValue({ ...alarmPage([alarm({ id: 1 })]), total: 60_000 })
+      const warn = vi.spyOn(ElMessage, 'warning')
+      const { wrapper } = await mountView()
+      await wrapper.find('[data-test="alarm-export"]').trigger('click')
+      await settle()
+      expect(exportAlarms).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith('超过导出上限（共 60,000 行，上限 50,000 行），请缩小范围')
+    })
+
+    it('shows the server row count when the export is too large', async () => {
+      const config = { headers: new AxiosHeaders() }
+      vi.mocked(exportAlarms).mockRejectedValue(new AxiosError('x', 'ERR', config, null, {
+        status: 400, statusText: '', headers: {}, config,
+        data: { code: 'EXPORT_TOO_LARGE', detail: 'd', total: 50_002, limit: 50_000 },
+      }))
+      const error = vi.spyOn(ElMessage, 'error')
+      const { wrapper } = await mountView()
+      await wrapper.find('[data-test="alarm-export"]').trigger('click')
+      await settle()
+      expect(error).toHaveBeenCalledWith('超过导出上限（共 50,002 行，上限 50,000 行），请缩小范围')
+    })
   })
 })

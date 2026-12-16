@@ -127,4 +127,36 @@ class AlarmSchemaIT extends IntegrationTestBase {
         assertThatThrownBy(() -> insertAlarm(t2, rule1, productId(d2), deviceId(d2), "ACTIVE"))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
+
+    /** V28（V0.6-B spec 3.1）：告警指派与关闭人列、指派外键置空、事件新种类与 1000 字备注、发件箱 ASSIGNED 与其三列。 */
+    @Test
+    void v28Columns() {
+        long tenant = createTenant("al");
+        TestDevice d = createDevice(tenant, "ENABLED");
+        long rule = insertRule(tenant, productId(d));
+        long alarm = insertAlarm(tenant, rule, productId(d), deviceId(d), "RECOVERED");
+        String user = createUser(tenant, "TENANT_ADMIN", false);
+        long userId = userId(user);
+        jdbc.update("update alarm set assignee_user_id = ?, assigned_at = now(), closed_by_name = ? where id = ?",
+                userId, user, alarm);
+        for (String kind : java.util.List.of("ASSIGNED", "UNASSIGNED", "COMMENT", "REOPENED")) {
+            jdbc.update("insert into alarm_event (tenant_id, alarm_id, kind, at, note) values (?, ?, ?, now(), ?)",
+                    tenant, alarm, kind, "评".repeat(1000));
+        }
+        assertThatThrownBy(() -> jdbc.update(
+                "insert into alarm_event (tenant_id, alarm_id, kind, at) values (?, ?, 'BOGUS', now())", tenant, alarm))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        jdbc.update("""
+                insert into alarm_notification (tenant_id, alarm_id, rule_id, device_id, event, status, next_attempt_at,
+                                                recipient_user_id, assigned_by_name, assign_note)
+                values (?, ?, null, ?, 'ASSIGNED', 'PENDING', now(), ?, ?, '请处理')
+                """, tenant, alarm, deviceId(d), userId, user);
+        assertThat(jdbc.queryForObject("select count(*) from alarm_notification where alarm_id = ? and event = 'ASSIGNED'",
+                Integer.class, alarm)).isEqualTo(1);
+        // 用户删除时指派置空
+        jdbc.update("delete from alarm_notification where alarm_id = ?", alarm);
+        jdbc.update("delete from app_user where id = ?", userId);
+        assertThat(jdbc.queryForObject("select assignee_user_id is null and closed_by_name = ? from alarm where id = ?",
+                Boolean.class, user, alarm)).isTrue();
+    }
 }

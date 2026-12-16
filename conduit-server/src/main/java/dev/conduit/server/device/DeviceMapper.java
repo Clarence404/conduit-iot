@@ -90,6 +90,25 @@ public interface DeviceMapper extends BaseMapper<Device> {
     }
 
     /**
+     * 设备导出的明细（V0.6-B spec 4.2）：一次带 join 的查询取产品名与 Key、项目 / 站点 / 资产名、网关 Key、固件版本与创建时间。
+     * 经租户与范围拦截器：主表按当前授权上下文过滤，left join 的关联表条件追加在 ON 上，看不到的关联对象为 null、不丢行
+     * （与设备视图一致：网关不在范围内时不给网关 Key）。不保证顺序，调用方按 id 重排。调用方须保证集合非空。
+     */
+    @Select("<script>select d.id, d.device_key, d.name, d.status, d.firmware_version, d.created_at, d.gateway_device_id, "
+            + "p.name as product_name, p.product_key, pr.name as project_name, s.name as site_name, "
+            + "a.name as asset_name, g.device_key as gateway_key "
+            + "from device d "
+            + "left join product p on p.id = d.product_id "
+            + "left join site s on s.id = d.site_id "
+            + "left join project pr on pr.id = s.project_id "
+            + "left join asset a on a.id = d.asset_id "
+            + "left join device g on g.id = d.gateway_device_id "
+            + "where d.id in "
+            + "<foreach collection=\"ids\" item=\"i\" open=\"(\" separator=\",\" close=\")\">#{i}</foreach>"
+            + "</script>")
+    List<DeviceExportRow> selectExportRows(@Param("ids") Collection<Long> ids);
+
+    /**
      * 在事务中按 id 升序锁定一组设备行（V0.6-A 批量调整归属）。固定升序只保证批量归属请求之间不会互相死锁；
      * 其他按不同顺序锁设备行的操作（如网关绑定 / 解绑先锁网关、再锁子设备）仍可能与之形成死锁，由 PostgreSQL 选一方回滚。
      * id 须来自已经过租户与范围过滤的查询；拦截器仍会追加租户与范围条件。调用方须保证集合非空。

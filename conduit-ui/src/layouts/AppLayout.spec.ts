@@ -2,6 +2,7 @@
  * AppLayout 组件测试：按身份给出的菜单（租户管理员、只读用户、平台管理员）与按路由归属高亮、折叠并保存偏好（点击与键盘 Enter/空格）、
  * 侧栏风格类名、面包屑、租户名称、用户菜单的显示名称与角色、头像文字、退出登录、代入提示条、会话身份变化时离开不匹配的页面、
  * 折叠按钮与用户菜单的无障碍名称、窄屏强制折叠且不改动已保存的折叠偏好、一屏高外壳。
+ * V0.6-B：「告警中心」旁的「我的待处理」徽标（有计数才显示，点击进入 assignee=me），没有 alarm.read 不请求。
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -11,6 +12,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import AppLayout from './AppLayout.vue'
 import { authApi } from '@/api/auth'
+import { myAlarmCount } from '@/api/alarms'
 import type { UserView } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { UI_STORAGE_KEY, useUiStore } from '@/stores/ui'
@@ -19,6 +21,7 @@ import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 vi.mock('@/api/auth', () => ({ authApi: { login: vi.fn(), refresh: vi.fn(), logout: vi.fn(), exitTenant: vi.fn() } }))
 vi.mock('@/api/me', () => ({ meApi: { update: vi.fn(), changePassword: vi.fn() } }))
 vi.mock('@/api/platform', () => ({ platformApi: { enter: vi.fn() } }))
+vi.mock('@/api/alarms', () => ({ myAlarmCount: vi.fn() }))
 
 const PLATFORM: Partial<UserView> = { username: 'sysadmin', role: 'PLATFORM_ADMIN', tenantCode: null, tenantName: null }
 
@@ -41,6 +44,7 @@ describe('AppLayout', () => {
     localStorage.clear()
     vi.clearAllMocks()
     vi.mocked(authApi.logout).mockResolvedValue(undefined)
+    vi.mocked(myAlarmCount).mockResolvedValue(0)
   })
 
   it('gives a tenant admin devices and users, and highlights 设备 on a device detail page', async () => {
@@ -258,5 +262,44 @@ describe('AppLayout', () => {
     expect(source).toMatch(/\.layout\s*\{[^}]*height:\s*100vh;[^}]*height:\s*100dvh;[^}]*overflow:\s*hidden/)
     expect(source).toMatch(/\.content\s*\{[^}]*overflow:\s*auto/)
     expect(source).toMatch(/\.menu\s*\{[^}]*min-height:\s*0/)
+  })
+
+  it('shows my pending alarm count beside 告警中心 and opens the assigned-to-me list', async () => {
+    vi.mocked(myAlarmCount).mockResolvedValue(3)
+    const { wrapper, router } = await mountAt('/home')
+    const badge = wrapper.find('[data-test="mine-badge"]')
+    expect(badge.exists()).toBe(true)
+    expect(badge.text()).toContain('3')
+    await badge.trigger('click')
+    await settle()
+    expect(router.currentRoute.value.path).toBe('/alarms')
+    expect(router.currentRoute.value.query.assignee).toBe('me')
+    wrapper.unmount()
+  })
+
+  it('refreshes the badge when the identity changes', async () => {
+    const { wrapper } = await mountAt('/home')
+    const calls = vi.mocked(myAlarmCount).mock.calls.length
+    const auth = useAuthStore()
+    auth.user = { ...auth.user!, impersonatedBy: 'sysadmin' }
+    await settle()
+    expect(vi.mocked(myAlarmCount).mock.calls.length).toBe(calls + 1)
+    wrapper.unmount()
+  })
+
+  it('hides the badge at zero', async () => {
+    const { wrapper } = await mountAt('/home')
+    expect(myAlarmCount).toHaveBeenCalled()
+    expect(wrapper.find('[data-test="mine-badge"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('does not ask for the count without alarm.read', async () => {
+    const { wrapper } = await mountAt('/home', { authorizationEnforced: true, permissions: ['device.read'], tenantPermissions: [] })
+    expect(myAlarmCount).not.toHaveBeenCalled()
+    wrapper.unmount()
+    const platform = await mountAt('/tenants', PLATFORM)
+    expect(myAlarmCount).not.toHaveBeenCalled()
+    platform.wrapper.unmount()
   })
 })

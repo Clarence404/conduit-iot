@@ -71,6 +71,19 @@ V0.6-A 新增两个权限点 `dashboard.read`（随只读集合给全部内置�
 - 仪表盘 `/api/v1/dashboards`：GET 为 `dashboard.read`，其他为 `dashboard.manage`，`/dashboards/{id}` 加入资源 404 规则。仪表盘只有在调用者于其范围上持有 `dashboard.read` 时可见：全租户看板要租户级绑定，项目看板要该项目或租户级，站点看板要该站点、其项目或租户级——只绑定站点的用户看不到项目级与全租户看板。修改范围要求新旧两端都有 `dashboard.manage`；复制要求源可读、目标范围可管理。只有 `dashboard.manage` 没有 `dashboard.read` 的自定义角色：列表 403、详情 404，修改 / 删除 / 复制照常执行并返回视图。shadow 下租户管理员可管理、只读用户只能看。
 - **看得到看板 ≠ 看得到数据**：组件取数走最新值批量、设备统计、告警列表与历史接口，按查看者自己的设备权限执行；引用了查看者无权或已删除的设备时，该组件（或该序列、该柱、该行）显示「无权查看或已删除」，其余组件正常。同一张看板对不同的人可能显示不同内容。
 - 界面按 `dashboard.manage` 与行级 `permissions` 显示「新建」「编辑」「复制」「删除」，按 `device.manage` 显示工作台的「调整归属」，只读身份隐藏而不是禁用。
+## 告警处理与导出
+
+V0.6-B 不新增权限点（详见 spec `2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md` 第 3.6、4 节）。
+
+- 指派、评论、手工关闭、重新打开都要求告警设备上的 `alarm.ack`（OPERATOR 及以上），与确认相同；行级 `canAck` 同时表示这四种操作可用。
+- `POST /api/v1/alarms/assign|close|reopen` 与 `/alarms/ack` 同为集合入口：缺权限 403，范围外的告警逐条进 `skipped`（`NOT_FOUND`）。
+- `POST /api/v1/alarms/{id}/comments` 与 `GET /api/v1/alarms/{id}/assignees` 走告警详情的资源规则：范围外或无权 404。
+- 单条候选人 `GET /alarms/{id}/assignees` 虽是 GET，网关按写请求处理（权限码 `alarm.ack`）；shadow 下只给租户管理员。只读模式下返回 403（其他资源路径为 404），只在调用者持有 `alarm.ack` 时出现，与告警是否存在无关。
+- 租户级候选人 `GET /alarms/assignees` 与「我的待处理」计数 `GET /alarms/mine/count` 为集合读（`alarm.read`），只读模式可用。enforce 下候选人只列与调用者共享授权位置的用户：调用者租户级持有 `alarm.read` 时列出任意位置持有的用户；否则列出租户级持有、或在调用者某个项目 / 站点授权上（含项目与其站点的重叠）持有 `alarm.read` 的用户。shadow 下为本租户全部启用用户。
+- 被指派人须同租户、账号启用，且对告警设备有 `alarm.read`（`AuthorizationService` 与告警收件人同一判断），否则该条跳过 `ASSIGNEE_NO_ACCESS`；指派邮件发送时再复核一次。用户之后失权不自动解除指派。
+- 导出：`GET /api/v1/device-exports` 为 `device.read`，`GET /api/v1/alarms/export` 为 `alarm.read`，`GET /api/v1/telemetry/history/export` 为 `telemetry.history.read`；三者都在网关显式登记为集合读入口（缺权限 403），范围由同一 SQL 拦截器施加，只读模式允许。只有 `device.read` 的角色导出历史得到 403，而 `/devices/{key}/history` 为 404：权限码相同，状态码按入口类型不同。
+- 界面按 `canAckAlarm` 与行级 `canAck` 显示指派 / 关闭 / 重新打开 / 评论，按 `device.read`、`alarm.read`、`telemetry.history.read` 显示导出入口，只读身份隐藏而不是禁用。
+
 ## 兼容迁移
 
 Flyway V8 只扩展表，不删除旧 `app_user.role` 或 JWT role。`authz_managed=false` 的用户继续按数据库当前旧角色获得兼容权限：最早创建且启用的未接管管理员为兼容 OWNER，其他管理员为 TENANT_ADMIN，旧 viewer 为租户级 VIEWER。新建账号同样适用，直到显式保存资源权限。

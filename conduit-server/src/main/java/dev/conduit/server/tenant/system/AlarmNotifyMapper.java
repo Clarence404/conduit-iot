@@ -22,6 +22,9 @@ import java.util.List;
  * 原持有者的结果写不进去。合并邮件（DIGEST）靠部分唯一索引
  * {@code uq_alarm_notification_digest}（每（规则，设备）最多一封 PENDING）去重。被合并的行（MERGED）以 {@code sent_at}
  * 记「已在哪封合并邮件里报告」：为空表示尚未报告，合并邮件发出时写入该邮件的发出时刻。
+ *
+ * <p>指派邮件行（{@code event = ASSIGNED}，V0.6-B）{@code rule_id} 为空、本就不会被按（规则，设备）的查询选中；
+ * 合并相关的查询（上一封、更早的待发、吸收、未报告、记已报告）仍另外显式排除 {@code ASSIGNED}（纵深防御）。
  */
 @Mapper
 public interface AlarmNotifyMapper {
@@ -75,7 +78,7 @@ public interface AlarmNotifyMapper {
     @InterceptorIgnore(tenantLine = "true")
     @Select("""
             select max(sent_at) from alarm_notification
-             where rule_id = #{ruleId} and device_id = #{deviceId} and status = 'SENT'
+             where rule_id = #{ruleId} and device_id = #{deviceId} and status = 'SENT' and event <> 'ASSIGNED'
             """)
     OffsetDateTime lastSent(@Param("ruleId") long ruleId, @Param("deviceId") long deviceId);
 
@@ -83,8 +86,8 @@ public interface AlarmNotifyMapper {
     @InterceptorIgnore(tenantLine = "true")
     @Select("""
             select count(*) from alarm_notification
-             where rule_id = #{ruleId} and device_id = #{deviceId} and status = 'PENDING' and event <> 'DIGEST'
-               and id < #{id}
+             where rule_id = #{ruleId} and device_id = #{deviceId} and status = 'PENDING'
+               and event not in ('DIGEST', 'ASSIGNED') and id < #{id}
             """)
     int countOlderPending(@Param("ruleId") long ruleId, @Param("deviceId") long deviceId, @Param("id") long id);
 
@@ -178,8 +181,8 @@ public interface AlarmNotifyMapper {
     @InterceptorIgnore(tenantLine = "true")
     @Update("""
             update alarm_notification set status = 'MERGED', sent_at = null
-             where rule_id = #{ruleId} and device_id = #{deviceId} and status = 'PENDING' and event <> 'DIGEST'
-               and attempts > 0
+             where rule_id = #{ruleId} and device_id = #{deviceId} and status = 'PENDING'
+               and event not in ('DIGEST', 'ASSIGNED') and attempts > 0
             """)
     int absorbRetrying(@Param("ruleId") long ruleId, @Param("deviceId") long deviceId);
 
@@ -188,7 +191,7 @@ public interface AlarmNotifyMapper {
     @Select("""
             select id, event, created_at from alarm_notification
              where rule_id = #{ruleId} and device_id = #{deviceId} and status = 'MERGED' and sent_at is null
-               and event <> 'DIGEST'
+               and event not in ('DIGEST', 'ASSIGNED')
              order by id
             """)
     List<AlarmNotificationEntity> unreported(@Param("ruleId") long ruleId, @Param("deviceId") long deviceId);
@@ -198,7 +201,7 @@ public interface AlarmNotifyMapper {
     @Update("""
             <script>
             update alarm_notification set sent_at = #{sentAt}
-             where status = 'MERGED' and sent_at is null and id in
+             where status = 'MERGED' and sent_at is null and event != 'ASSIGNED' and id in
              <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
             </script>
             """)

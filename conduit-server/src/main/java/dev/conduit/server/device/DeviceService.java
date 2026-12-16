@@ -175,12 +175,52 @@ public class DeviceService {
      * deviceKey 兜底，否则按 id 倒序。online / reported 的内存路径保留 SQL 的顺序，因此排序对两条路径都生效。
      */
     public PageView<DeviceView> list(DeviceFilter filter, OrganizationScope scope, DeviceSort sort, int page, int size) {
-        LambdaQueryWrapper<Device> query = new LambdaQueryWrapper<>();
-        if (sort == DeviceSort.NAME) {
-            query.orderByAsc(Device::getName).orderByAsc(Device::getDeviceKey);
-        } else {
-            query.orderByDesc(Device::getId);
+        LambdaQueryWrapper<Device> query = filtered(filter, scope);
+        order(query, sort);
+        if (!filter.needsRedis()) {
+            Page<Device> result = devices.selectPage(new Page<>(page, size), query);
+            return new PageView<>(toViews(result.getRecords()), result.getTotal(), page, size);
         }
+        return listWithRedisFilters(filter, query, page, size);
+    }
+
+    /**
+     * 导出用（V0.6-B spec 4.2）：与 {@link #list(DeviceFilter, OrganizationScope, DeviceSort, int, int)} 同一筛选与排序，
+     * 不分页，只取按序的设备 id。没有 online / reported 时先在 SQL 中计数，超过 {@code limit} 不再取 id（返回空列表，
+     * 由调用方按 total 报错）；有 online / reported 时走与列表相同的内存筛选（Redis 不可用 503）。
+     *
+     * @param limit 行数上限；total 大于它时 ids 为空
+     */
+    public ExportIds exportIds(DeviceFilter filter, OrganizationScope scope, DeviceSort sort, int limit) {
+        if (!filter.needsRedis()) {
+            // 计数不带 ORDER BY（PostgreSQL 不允许聚合与未分组列的排序并存）
+            long total = devices.selectCount(filtered(filter, scope));
+            if (total > limit) {
+                return new ExportIds(total, List.of());
+            }
+            LambdaQueryWrapper<Device> query = filtered(filter, scope);
+            order(query, sort);
+            query.select(Device::getId);
+            return new ExportIds(total, devices.selectList(query).stream().map(Device::getId).toList());
+        }
+        LambdaQueryWrapper<Device> query = filtered(filter, scope);
+        order(query, sort);
+        List<Long> ids = redisFiltered(filter, query).matched().stream().map(Device::getId).toList();
+        return new ExportIds(ids.size(), ids.size() > limit ? List.of() : ids);
+    }
+
+    /**
+     * 导出用的按序设备 id。
+     *
+     * @param total 筛选后的设备数
+     * @param ids   按列表顺序的设备 id；total 超过上限时为空
+     */
+    public record ExportIds(long total, List<Long> ids) {
+    }
+
+    /** 列表与导出共用的 SQL 筛选（产品、关键字、状态、创建时间、接入方式、组织范围），不含排序。产品不存在 404。 */
+    private LambdaQueryWrapper<Device> filtered(DeviceFilter filter, OrganizationScope scope) {
+        LambdaQueryWrapper<Device> query = new LambdaQueryWrapper<>();
         if (scope != null) {
             scope.applyTo(query);
         }
@@ -208,23 +248,32 @@ public class DeviceService {
                 query.isNull(Device::getGatewayDeviceId);
             }
         }
-        if (!filter.needsRedis()) {
-            Page<Device> result = devices.selectPage(new Page<>(page, size), query);
-            return new PageView<>(toViews(result.getRecords()), result.getTotal(), page, size);
+        return query;
+    }
+
+    /** 排序：{@link DeviceSort#NAME} 按名称升序、deviceKey 兜底，否则按 id 倒序。 */
+    private static void order(LambdaQueryWrapper<Device> query, DeviceSort sort) {
+        if (sort == DeviceSort.NAME) {
+            query.orderByAsc(Device::getName).orderByAsc(Device::getDeviceKey);
+        } else {
+            query.orderByDesc(Device::getId);
         }
-        return listWithRedisFilters(filter, query, page, size);
     }
 
     private static OffsetDateTime utc(long epochMillis) {
         return OffsetDateTime.ofInstant(Instant.ofEpochMilli(epochMillis), ZoneOffset.UTC);
     }
 
+    /** online / reported 内存筛选的结果：按 SQL 顺序的匹配设备（只有 id 与 deviceKey），以及读到的在线状态与最近上报。 */
+    private record RedisFiltered(List<Device> matched, Map<String, Presence> presence, Map<String, Long> lastReports) {
+    }
+
     /**
-     * online / reported 筛选的内存路径：SQL 取全部匹配的 id 与 deviceKey，批量读 Redis，过滤后分页，只为当前页构建视图。
-     * Redis 不可用时抛 503。
+     * 取 SQL 匹配的全部设备（只取 id 与 deviceKey，保留 SQL 顺序），批量读在线状态与最近上报，按 online / reported 过滤。
+     *
+     * @throws ApiException 503「在线状态暂不可用」：Redis 不可用
      */
-    private PageView<DeviceView> listWithRedisFilters(DeviceFilter filter, LambdaQueryWrapper<Device> query,
-                                                      int page, int size) {
+    private RedisFiltered redisFiltered(DeviceFilter filter, LambdaQueryWrapper<Device> query) {
         query.select(Device::getId, Device::getDeviceKey);
         List<Device> rows = devices.selectList(query);
         List<String> deviceKeys = rows.stream().map(Device::getDeviceKey).toList();
@@ -258,6 +307,19 @@ public class DeviceService {
             }
             return true;
         }).toList();
+        return new RedisFiltered(matched, presenceByDevice, lastReports);
+    }
+
+    /**
+     * online / reported 筛选的内存路径：SQL 取全部匹配的 id 与 deviceKey，批量读 Redis，过滤后分页，只为当前页构建视图。
+     * Redis 不可用时抛 503。
+     */
+    private PageView<DeviceView> listWithRedisFilters(DeviceFilter filter, LambdaQueryWrapper<Device> query,
+                                                      int page, int size) {
+        RedisFiltered r = redisFiltered(filter, query);
+        List<Device> matched = r.matched();
+        Map<String, Presence> presenceByDevice = r.presence();
+        Map<String, Long> lastReports = r.lastReports();
 
         int from = (int) Math.min((long) (page - 1) * size, matched.size());
         int to = (int) Math.min((long) from + size, matched.size());

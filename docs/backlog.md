@@ -400,3 +400,24 @@
 - 布局整数校验：JS 的 `Number.isInteger(1.0)` 为 true，与 Java `DoubleNode` 的判断存在差异。
 - 没有集成测试覆盖「删除带有仪表盘的租户」。
 - `OrganizationTreeLimitIT` 结束后遗留测试租户与用户，未清理。
+
+## 2026-12-16 V0.6-B 告警工作台与 CSV 导出遗留
+
+设计层面的已知限制见 V0.6-B spec 第 10 节；以下为实施与评审中延后的事项。
+
+**性能**
+- 候选人查询逐个用户回源授权：调用者无租户级 `alarm.read` 时最坏约 2N + 14 次查询（N 为扫描到的用户数，上限 1,000），凑满 50 个即停。可在 `AppUser` 上映射 `authz_managed`、把每用户的绑定查询合成一条 `user_id in (…)` 查询。
+
+**测试缺口**
+- 指派邮件发送时「被指派人已失去 `alarm.read`」没有 enforce 模式的发送器 IT（发送器 IT 跑在 shadow 下；复核复用 `canReceive`，其 enforce 语义由 `AlarmAssignEnforceIT` 覆盖）。
+- `AlarmNotifyMapper` 合并相关查询对 `ASSIGNED` 的显式排除（纵深防御）没有单独测试。
+- 告警导出键集分页没有「开启时刻相同」的 IT（游标按（开启时刻，id）比较，逻辑上覆盖）。
+- 历史聚合导出没有「同一桶内枚举与数值在不同时刻」的 IT。
+- 导出写出途中出错（第二批起 Redis / InfluxDB 失败）中断连接的路径没有自动化测试（MockMvc 观察不到），需手工用 curl 核对：响应被截断、不在 CSV 后追加 JSON、日志一行 ERROR。
+
+**界面**
+- 导出请求的错误体是 Blob，`api/http.ts` 的拦截器读不到 403 `PASSWORD_CHANGE_REQUIRED`，不会弹出强制改密框（只提示服务端说明）。
+- 列表加载中点「导出 CSV」时，上限预判用的是上一次的 `total`。
+- 导出响应头按小写键读取（`x-conduit-partial`、`content-disposition`），未用 `AxiosHeaders.get`。
+- 「我的待处理」徽标的刷新时序细节：身份切换、对话框成功后立即刷新与 60 秒轮询之间只按代次 / 序号丢弃迟到响应，未覆盖全部交错。
+- 「指派给」筛选从 query 带入的用户名不在候选列表中时，下拉显示用户名而不是显示名。

@@ -460,6 +460,134 @@ class AlarmNotificationSenderIT extends IntegrationTestBase {
         assertThat(channel.sent).noneMatch(m -> m.body().contains(deviceKey));
     }
 
+    /** 建一个启用、已填邮箱、开着告警邮件的本租户只读用户（被指派人），返回 {用户 id, 邮箱}。 */
+    private Object[] assignee() {
+        String username = createUser(tenant, dev.conduit.server.auth.Roles.TENANT_VIEWER, false);
+        String email = unique("assignee") + "@example.test";
+        jdbc.update("update app_user set email = ?, display_name = '张工', alarm_email_enabled = true where username = ?",
+                email, username);
+        return new Object[]{userId(username), email};
+    }
+
+    /** 本用例设备最新一条告警。 */
+    private long latestAlarm() {
+        return jdbc.queryForObject("select max(id) from alarm where device_id = ?", Long.class, deviceId);
+    }
+
+    /** 直接写一行指派邮件的发件箱（与 AlarmWorkflowService 写的形状相同：rule_id 为空、收件人固定）。 */
+    private long assignedRow(long userId, String note) {
+        return jdbc.queryForObject("""
+                insert into alarm_notification (tenant_id, alarm_id, rule_id, device_id, event, status, attempts,
+                                                recipient_user_id, assigned_by_name, assign_note)
+                values (?, ?, null, ?, 'ASSIGNED', 'PENDING', 0, ?, '李主管', ?) returning id
+                """, Long.class, tenant, latestAlarm(), deviceId, userId, note);
+    }
+
+    private Map<String, Object> row(long id) {
+        return jdbc.queryForMap("select * from alarm_notification where id = ?", id);
+    }
+
+    private List<Sent> assignedMails(FakeChannel ch) {
+        return ch.sent.stream().filter(m -> m.subject().startsWith("[告警指派]")).toList();
+    }
+
+    @Test
+    void assignedRowSentOnlyToAssignee() {
+        AlarmNotificationSender s = sender(channel);
+        open();
+        drain(s);
+        assertThat(mine(channel)).hasSize(1);
+        Object[] u = assignee();
+        // 同一（规则，设备）10 分钟内刚发过开启邮件：指派邮件仍立即发送，不合并
+        clock.advance(Duration.ofMinutes(1));
+        long id = assignedRow((Long) u[0], "请今天到现场");
+        drain(s);
+        List<Sent> mails = assignedMails(channel);
+        assertThat(mails).hasSize(1);
+        assertThat(mails.getFirst().to()).containsExactly((String) u[1]);
+        assertThat(mails.getFirst().subject()).isEqualTo("[告警指派] 绕组温度过高 · test device");
+        assertThat(mails.getFirst().body()).contains("被指派人：张工").contains("指派人：李主管").contains("备注：请今天到现场")
+                .contains(deviceKey);
+        assertThat(row(id)).containsEntry("status", "SENT").containsEntry("attempts", 1);
+        assertThat(row(id).get("last_error")).isNull();
+        assertThat(rows()).noneMatch(r -> "DIGEST".equals(r.get("event")));
+        assertThat(jdbc.queryForObject("select count(*) from alarm_notification where device_id = ? and event = 'DIGEST'",
+                Integer.class, deviceId)).isZero();
+        // 指派邮件不计入合并窗口的「上一封」：窗口仍从开启邮件起算
+        assertThat(mapper.lastSent(rule.id(), deviceId)).isNotNull();
+        assertThat(mine(channel)).hasSize(1);
+    }
+
+    @Test
+    void assignedRowNotAbsorbedByDigest() {
+        AlarmNotificationSender s = sender(channel);
+        open();
+        drain(s);
+        clock.advance(Duration.ofMinutes(1));
+        recover();
+        drain(s);
+        assertThat(count("RECOVERED", "MERGED")).isEqualTo(1);
+        Object[] u = assignee();
+        long id = assignedRow((Long) u[0], null);
+        channel.failing = true;
+        drain(s);
+        assertThat(row(id)).containsEntry("status", "PENDING").containsEntry("attempts", 1);
+        channel.failing = false;
+        clock.advance(Duration.ofMinutes(10));
+        drain(s);
+        // 合并邮件只报告开启 / 恢复，不吸收、不计入正在退避的指派行
+        List<Sent> digests = mine(channel).stream().filter(m -> m.subject().contains("汇总")).toList();
+        assertThat(digests).hasSize(1);
+        assertThat(digests.getFirst().body()).contains("开启 0 次、恢复 1 次");
+        assertThat(row(id)).containsEntry("status", "SENT").containsEntry("attempts", 2);
+        assertThat(assignedMails(channel)).hasSize(1);
+        assertThat(assignedMails(channel).getFirst().to()).containsExactly((String) u[1]);
+        assertThat(assignedMails(channel).getFirst().body()).doesNotContain("备注");
+    }
+
+    @Test
+    void assignedRowRechecksRecipient() {
+        AlarmNotificationSender s = sender(channel);
+        open();
+        drain(s);
+        // 另一个本租户用户能收这台设备的告警邮件：指派行若按开启邮件计算收件人就会发给他
+        assignee();
+        List<java.util.function.Consumer<Object[]>> breakers = List.of(
+                u -> jdbc.update("update app_user set alarm_email_enabled = false where id = ?", u[0]),
+                u -> jdbc.update("update app_user set email = '  ' where id = ?", u[0]),
+                u -> jdbc.update("update app_user set status = 'DISABLED' where id = ?", u[0]),
+                u -> jdbc.update("update tenant set status = 'DISABLED' where id = ?", tenant));
+        for (java.util.function.Consumer<Object[]> breaker : breakers) {
+            Object[] u = assignee();
+            long id = assignedRow((Long) u[0], "备注");
+            breaker.accept(u);
+            int before = channel.sent.size();
+            drain(s);
+            assertThat(row(id)).containsEntry("status", "SENT").containsEntry("last_error", "NO_RECIPIENTS");
+            assertThat(channel.sent.subList(before, channel.sent.size()))
+                    .noneMatch(m -> m.body().contains(deviceKey));
+        }
+        assertThat(assignedMails(channel)).isEmpty();
+    }
+
+    @Test
+    void assignedRowForClosedAlarmNotMailed() {
+        AlarmNotificationSender s = sender(channel);
+        open();
+        drain(s);
+        Object[] u = assignee();
+        long id = assignedRow((Long) u[0], "请今天到现场");
+        // 指派后、邮件发出前告警被手工关闭：提醒已无意义，不发
+        jdbc.update("""
+                update alarm set status = 'RECOVERED', recovered_at = now(), acked_at = now(), closed_at = now(),
+                                 closed_by_name = '李主管' where id = ?
+                """, latestAlarm());
+        drain(s);
+        assertThat(row(id)).containsEntry("status", "SENT").containsEntry("last_error", "NO_RECIPIENTS");
+        assertThat(assignedMails(channel)).isEmpty();
+        assertThat(channel.sent).noneMatch(m -> m.to().contains((String) u[1]));
+    }
+
     @Test
     void smtpChannelDeliversViaMailpit() throws Exception {
         try (GenericContainer<?> mailpit = new GenericContainer<>(DockerImageName.parse("axllent/mailpit:v1.27.4"))

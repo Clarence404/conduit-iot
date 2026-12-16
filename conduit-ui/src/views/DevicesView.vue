@@ -10,17 +10,21 @@
  * 查询只使用「已应用」的筛选条件（点查询/回车时才从输入框复制）：翻页、刷新、新建默认产品、空态判断都以它为准，不受尚未提交的输入影响。
  * 已应用的筛选同步到路由 query（router.replace，键见 utils/deviceFilters），进入页面时从 query 还原（非法值忽略），
  * 因此 /devices?online=true 之类的链接可直接打开筛选结果；「更多筛选」里有条件生效时保持展开，开关上显示个数。
+ * V0.6-B「导出 CSV」（有 device.read 的身份可见）：按已应用的筛选导出（不含未提交的输入），列表 total 超过 5 万行时直接提示、不发请求；
+ * 导出中按钮显示「导出中…」并禁用，在线状态不可用时提示相关列为空（见 useExport）。
  */
 
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh, Upload } from '@element-plus/icons-vue'
+import { Download, Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
 import { siteApi } from '@/api/organization'
 import { useAuthStore } from '@/stores/auth'
-import { canManageBatch } from '@/utils/permissions'
+import { canManageBatch, canRead } from '@/utils/permissions'
+import { EXPORT_MAX_ROWS, exportDevices } from '@/api/exports'
+import { useExport } from '@/composables/useExport'
 import { problemMessage } from '@/api/errors'
 import type { DeviceStatus, DeviceView, OrgRef, ProductView, SiteView } from '@/api/types'
 import { accessKind, HIDDEN_GATEWAY_TEXT } from '@/utils/gateway'
@@ -55,6 +59,14 @@ const { can } = usePermission()
 const auth = useAuthStore()
 const canWrite = computed(() => can('device.manage'))
 const canBatch = computed(() => canManageBatch(auth.user))
+const canExport = computed(() => canRead(auth.user, 'device.read'))
+const { exporting, runWithin } = useExport()
+
+/** 导出 CSV：只用已应用的筛选；列表 total 超过上限时直接提示 */
+function exportCsv() {
+  const params = toDeviceParams(applied)
+  void runWithin(total.value, EXPORT_MAX_ROWS, () => exportDevices(params))
+}
 
 /** 新建批量任务：只带上当前已应用筛选里的产品（站点 / 资产筛选不带过去，圈选范围在向导里选） */
 function openBatchCreate() {
@@ -311,6 +323,9 @@ onMounted(() => {
     <PageHeader title="设备" subtitle="接入平台的设备：查看在线状态与最后上报，新建、批量导入、启用与停用；密钥与退役在设备详情中管理。">
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <el-button v-if="canExport" data-test="device-export" :icon="Download" :loading="exporting" :disabled="exporting" @click="exportCsv">
+          {{ exporting ? '导出中…' : '导出 CSV' }}
+        </el-button>
         <el-button v-if="canBatch" data-test="batch-create" @click="openBatchCreate">新建批量任务</el-button>
         <el-button v-if="canWrite" data-test="device-import" :icon="Upload" :disabled="products.length === 0" @click="importVisible = true">批量导入</el-button>
         <el-button v-if="canWrite" type="primary" :icon="Plus" :disabled="products.length === 0" @click="openCreate">新建设备</el-button>

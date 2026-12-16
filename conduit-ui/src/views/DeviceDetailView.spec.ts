@@ -2,6 +2,7 @@
  * DeviceDetailView 组件测试：信息卡、「最新值 | 历史」标签与 ?tab= 同步（router.replace）、历史标签才挂载 HistoryPanel 并传入 ?props=、
  * 点击卡片跳到历史并只选中该测点、连接参数弹窗、编辑名称与启用状态、切换到另一台设备时清掉旧面包屑名称并重新加载，
  * 以及设备切换后旧设备的迟到响应（详情、最新值、保存编辑）被丢弃、新设备的最新值立即加载。
+ * V0.6-B：历史标签的「导出」按设备行权限 telemetry.history.read 显示（没有行权限时回退到身份）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -157,6 +158,18 @@ describe('DeviceDetailView', () => {
     expect(router.currentRoute.value.query).toEqual({ tab: 'history', props: 'Ua' })
     expect(wrapper.findComponent(HistoryPanel).props('initialProps')).toEqual(['Ua'])
     wrapper.unmount()
+  })
+
+  it('lets the history panel export only with telemetry.history.read on the device', async () => {
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ permissions: ['device.read', 'telemetry.history.read'] }))
+    const allowed = await mountAt('/devices/dk1?tab=history')
+    expect(allowed.wrapper.findComponent(HistoryPanel).props('canExport')).toBe(true)
+    allowed.wrapper.unmount()
+
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ permissions: ['device.read'] }))
+    const denied = await mountAt('/devices/dk1?tab=history')
+    expect(denied.wrapper.findComponent(HistoryPanel).props('canExport')).toBe(false)
+    denied.wrapper.unmount()
   })
 
   it('opens the control tab from the query and passes the device, online state and command permission', async () => {

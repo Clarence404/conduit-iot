@@ -1,4 +1,4 @@
-/** AlarmSeverityTag / AlarmStateTag / AckDialog 组件测试：级别与状态的中文与颜色类型、确认对话框提交与结果提示。 */
+/** AlarmSeverityTag / AlarmStateTag / AckDialog 组件测试：级别与状态的中文与颜色类型、手工关闭标签（V0.6-B）、确认对话框提交与结果提示。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
@@ -27,6 +27,22 @@ describe('alarm tags', () => {
       expect(w.text()).toBe(label)
       expect(w.classes()).toContain(`el-tag--${type}`)
     }
+  })
+
+  it('adds a 手工关闭 tag for manually closed alarms (V0.6-B)', () => {
+    const manual = mount(AlarmStateTag, { props: { state: 'CLOSED', closedByName: '管理员' }, global: { plugins: [ElementPlus] } })
+    expect(manual.find('[data-test="manual-tag"]').text()).toBe('手工关闭')
+    expect(manual.find('[data-test="state-tag"]').text()).toBe('已关闭')
+    const auto = mount(AlarmStateTag, { props: { state: 'CLOSED', closedByName: null }, global: { plugins: [ElementPlus] } })
+    expect(auto.find('[data-test="manual-tag"]').exists()).toBe(false)
+  })
+
+  it('drops the 手工关闭 tag once the alarm is reopened', () => {
+    // 重新打开后状态回到待确认、closedByName 清空（recoverReason 仍为 MANUAL 也不显示）
+    const reopened = mount(AlarmStateTag, { props: { state: 'UNACKED', closedByName: null }, global: { plugins: [ElementPlus] } })
+    expect(reopened.find('[data-test="manual-tag"]').exists()).toBe(false)
+    const stale = mount(AlarmStateTag, { props: { state: 'UNACKED', closedByName: '管理员' }, global: { plugins: [ElementPlus] } })
+    expect(stale.find('[data-test="manual-tag"]').exists()).toBe(false)
   })
 })
 

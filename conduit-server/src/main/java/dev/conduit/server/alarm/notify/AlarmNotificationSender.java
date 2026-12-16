@@ -27,6 +27,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -50,6 +51,10 @@ import java.util.regex.Pattern;
  * 否则先吸收正在退避重试的行（内容已过时），写明期间开启 X 次、恢复 Y 次与告警当前状态（查告警表）后发送；
  * 发出后把报告过的 MERGED 行的 {@code sent_at} 记为该邮件的发出时刻，若期间又有新合并进来的行，再排一封合并邮件。
  * 因此最终状态一定会送达。
+ *
+ * <p><b>指派邮件</b>（V0.6-B）：{@code event = ASSIGNED} 的行（{@code rule_id} 为空）认领后单独处理，从不进入合并判断，
+ * 不被合并邮件吸收或计数，也不算作合并窗口的「上一封」（相关查询另外显式排除 {@code ASSIGNED}）；发送时复核被指派人，
+ * 只发给该用户。
  *
  * <p><b>失败</b>：按库中的尝试次数退避 1 分钟起翻倍、封顶 30 分钟，第 8 次失败后 FAILED；{@code last_error} 只记异常类型与去掉地址的说明。
  * 没有收件人记 SENT、{@code last_error = NO_RECIPIENTS}。WARN 每分钟最多一条；日志只记收件人个数，不记地址与正文。
@@ -196,6 +201,8 @@ public class AlarmNotificationSender implements SmartLifecycle {
             try {
                 if ("DIGEST".equals(n.getEvent())) {
                     digest(n, stats);
+                } else if ("ASSIGNED".equals(n.getEvent())) {
+                    assigned(n, stats);
                 } else {
                     single(n, stats);
                 }
@@ -243,6 +250,11 @@ public class AlarmNotificationSender implements SmartLifecycle {
             stats.failed++;
             return;
         }
+        record(n, outcome, stats);
+    }
+
+    /** 仍持有租约时记为已发出（无收件人时 {@code last_error = NO_RECIPIENTS}）；已失去租约只记 WARN。 */
+    private void record(AlarmNotificationEntity n, Outcome outcome, Stats stats) {
         Instant sentAt = clock.instant();
         int marked = system(() -> mapper.markSent(n.getId(), n.getNextAttemptAt(), odt(sentAt),
                 outcome == Outcome.NO_RECIPIENTS ? NO_RECIPIENTS : null));
@@ -251,6 +263,39 @@ public class AlarmNotificationSender implements SmartLifecycle {
             return;
         }
         stats.sent++;
+    }
+
+    /**
+     * 指派邮件行（V0.6-B spec 3.2）：不合并、不计算收件人，发送时复核被指派人（{@link AlarmRecipients#assignee}），
+     * 只发给该用户；不满足、或发送时告警已关闭（指派后、邮件发出前被关闭，提醒已无意义）记 SENT + {@code NO_RECIPIENTS}。
+     * 失败退避、租约令牌与单封开启 / 恢复邮件相同。
+     */
+    private void assigned(AlarmNotificationEntity n, Stats stats) {
+        FactsRow f = system(() -> mapper.facts(n.getAlarmId()));
+        if (f == null) {
+            return;
+        }
+        Outcome outcome;
+        if (f.getClosedAt() != null) {
+            log.debug("Alarm notification {} (ASSIGNED) skipped: alarm already closed", n.getId());
+            record(n, Outcome.NO_RECIPIENTS, stats);
+            return;
+        }
+        Optional<AlarmRecipients.Assignee> to = recipients.assignee(n.getTenantId(), n.getDeviceId(),
+                n.getRecipientUserId());
+        if (to.isEmpty()) {
+            log.debug("Alarm notification {} (ASSIGNED) recipient no longer eligible", n.getId());
+            outcome = Outcome.NO_RECIPIENTS;
+        } else {
+            Mail mail = AlarmMailContent.assigned(facts(f), to.get().name(), n.getAssignedByName(), n.getAssignNote(),
+                    publicUrl);
+            outcome = send(n, List.of(to.get().email()), mail);
+        }
+        if (outcome == Outcome.FAILED) {
+            stats.failed++;
+            return;
+        }
+        record(n, outcome, stats);
     }
 
     /**
@@ -343,6 +388,15 @@ public class AlarmNotificationSender implements SmartLifecycle {
             log.debug("Alarm notification {} has no recipients", n.getId());
             return Outcome.NO_RECIPIENTS;
         }
+        return send(n, to, mail);
+    }
+
+    /**
+     * 经通道发送给给定的收件人；失败时记一次失败（退避或 FAILED）。
+     *
+     * @return SENT 或 FAILED（已记失败）
+     */
+    private Outcome send(AlarmNotificationEntity n, List<String> to, Mail mail) {
         try {
             channel.send(to, mail.subject(), mail.body());
             log.debug("Alarm notification {} ({}) sent to {} recipient(s)", n.getId(), n.getEvent(), to.size());

@@ -1,5 +1,6 @@
 /**
- * DeviceAlarmsPanel 组件测试：只查询该设备的告警（含已关闭），可见时每 10 秒刷新，空状态说明，详情链接。
+ * DeviceAlarmsPanel 组件测试：只查询该设备的告警（含已关闭），可见时每 10 秒刷新，空状态说明，详情链接，
+ * 手工关闭标签只看「已关闭且有手工关闭人」（V0.6-B）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -47,6 +48,17 @@ describe('DeviceAlarmsPanel', () => {
     vi.mocked(listAlarms).mockResolvedValue(alarmPage([]))
     const { wrapper } = await mountPanel()
     expect(wrapper.text()).toContain('该设备还没有告警记录')
+  })
+
+  it('tags manually closed alarms and not reopened ones', async () => {
+    vi.mocked(listAlarms).mockResolvedValue(
+      alarmPage([
+        alarm({ id: 1, state: 'CLOSED', status: 'RECOVERED', recoverReason: '已恢复', closedByName: '管理员' }),
+        alarm({ id: 2, state: 'UNACKED', status: 'RECOVERED', recoverReason: 'MANUAL', closedByName: null }),
+      ]),
+    )
+    const { wrapper } = await mountPanel()
+    expect(wrapper.findAll('[data-test="manual-tag"]')).toHaveLength(1)
   })
 
   it('links to the alarm detail', async () => {

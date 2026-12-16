@@ -1,22 +1,33 @@
 /**
  * AlarmListView 组件测试（V0.5-B spec 7）：默认筛选「活跃与待确认」、勾选后批量确认调用 ackAlarms 并刷新、
  * 只读身份没有确认按钮与勾选列、行级 canAck 为 false 时不可勾选、空状态引导「去配置规则」、点击行进入详情、可见时每 10 秒刷新。
+ * V0.6-B：「指派给我」切换同步 query assignee=me 并带入请求、进入时读 query、指派人列、手工关闭标签、
+ * 勾选后出现批量确认 / 指派 / 关闭且结果提示「成功 N 条，跳过 M 条」与原因中文、只读身份没有批量处理。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import AlarmListView from './AlarmListView.vue'
-import { ackAlarms, listAlarms } from '@/api/alarms'
+import { ackAlarms, closeAlarms, listAlarms, tenantAlarmAssignees } from '@/api/alarms'
 import type { UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { alarm, alarmPage } from './alarmTestData'
 
-vi.mock('@/api/alarms', () => ({ listAlarms: vi.fn(), getAlarm: vi.fn(), ackAlarms: vi.fn() }))
+vi.mock('@/api/alarms', () => ({
+  listAlarms: vi.fn(),
+  getAlarm: vi.fn(),
+  ackAlarms: vi.fn(),
+  assignAlarms: vi.fn(),
+  closeAlarms: vi.fn(),
+  reopenAlarms: vi.fn(),
+  alarmCandidates: vi.fn(),
+  tenantAlarmAssignees: vi.fn(),
+}))
 
-async function mountView(user: Partial<UserView> = {}) {
+async function mountView(user: Partial<UserView> = {}, path = '/alarms') {
   const router = createTestRouter()
   router.addRoute({ path: '/alarm-rules', name: 'alarm-rules', component: { template: '<div />' } })
-  await router.push('/alarms')
+  await router.push(path)
   await router.isReady()
   const wrapper = mount(AlarmListView, {
     global: { plugins: [createTestPinia(user), router, ElementPlus] },
@@ -31,9 +42,11 @@ describe('AlarmListView', () => {
     vi.clearAllMocks()
     vi.mocked(listAlarms).mockResolvedValue(alarmPage([alarm({ id: 1 }), alarm({ id: 2, deviceKey: 'dk2' })]))
     vi.mocked(ackAlarms).mockResolvedValue({ acked: [1, 2], alreadyAcked: [], skipped: [] })
+    vi.mocked(tenantAlarmAssignees).mockResolvedValue([{ username: 'ops', displayName: '运维小王' }])
   })
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
     document.body.innerHTML = ''
   })
 
@@ -120,5 +133,85 @@ describe('AlarmListView', () => {
     const first = vi.mocked(listAlarms).mock.calls.length
     await vi.advanceTimersByTimeAsync(10_100)
     expect(vi.mocked(listAlarms).mock.calls.length).toBeGreaterThan(first)
+  })
+
+  it('switches to 指派给我 and syncs the query', async () => {
+    const { wrapper, router } = await mountView()
+    await wrapper.find('[data-test="assignee-quick"] input[value="me"]').trigger('change')
+    await settle()
+    expect(listAlarms).toHaveBeenLastCalledWith(expect.objectContaining({ assignee: 'me', page: 1 }))
+    expect(router.currentRoute.value.query.assignee).toBe('me')
+    await wrapper.find('[data-test="assignee-quick"] input[value=""]').trigger('change')
+    await settle()
+    expect(vi.mocked(listAlarms).mock.lastCall?.[0]).not.toHaveProperty('assignee')
+    expect(router.currentRoute.value.query.assignee).toBeUndefined()
+  })
+
+  it('reads assignee from the query when opened from the badge', async () => {
+    const { router } = await mountView({}, '/alarms?assignee=me')
+    expect(listAlarms).toHaveBeenCalledWith(expect.objectContaining({ assignee: 'me', page: 1 }))
+    await router.push('/alarms?assignee=none')
+    await settle()
+    expect(listAlarms).toHaveBeenLastCalledWith(expect.objectContaining({ assignee: 'none', page: 1 }))
+  })
+
+  it('shows the assignee column and the manual close tag', async () => {
+    vi.mocked(listAlarms).mockResolvedValue(
+      alarmPage([
+        alarm({ id: 1 }),
+        alarm({ id: 2, state: 'CLOSED', status: 'RECOVERED', recoverReason: 'MANUAL', assignee: { username: 'ops', displayName: '运维小王' } }),
+      ]),
+    )
+    const { wrapper } = await mountView()
+    const cells = wrapper.findAll('[data-test="assignee-cell"]').map((c) => c.text())
+    expect(cells).toEqual(['—', '运维小王'])
+    expect(wrapper.findAll('[data-test="manual-tag"]')).toHaveLength(1)
+  })
+
+  it('shows batch handling only after selection', async () => {
+    const { wrapper } = await mountView()
+    expect(wrapper.find('[data-test="batch-assign"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="batch-close"]').exists()).toBe(false)
+    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [alarm({ id: 1 })])
+    await settle()
+    expect(wrapper.find('[data-test="batch-ack"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="batch-assign"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="batch-close"]').exists()).toBe(true)
+  })
+
+  it('closes the selected rows and reports skipped reasons in Chinese', async () => {
+    const warning = vi.spyOn(ElMessage, 'success')
+    vi.mocked(closeAlarms).mockResolvedValue({ changed: [1], unchanged: [], skipped: [{ id: 2, reason: 'NOT_FOUND' }] })
+    const { wrapper } = await mountView()
+    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [alarm({ id: 1 }), alarm({ id: 2 })])
+    await settle()
+    await wrapper.find('[data-test="batch-close"]').trigger('click')
+    await settle()
+    const textarea = document.body.querySelector('.handle-dialog textarea') as HTMLTextAreaElement
+    textarea.value = '误报'
+    textarea.dispatchEvent(new Event('input'))
+    await settle()
+    ;(document.body.querySelector('[data-test="handle-submit"]') as HTMLElement).click()
+    await settle()
+    expect(closeAlarms).toHaveBeenCalledWith([1, 2], '误报')
+    expect(warning).toHaveBeenCalledWith('成功 1 条，跳过 1 条（不存在或无权 1 条）')
+  })
+
+  it('opens batch assign with tenant-level candidates', async () => {
+    const { wrapper } = await mountView()
+    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [alarm({ id: 1 }), alarm({ id: 2 })])
+    await settle()
+    await wrapper.find('[data-test="batch-assign"]').trigger('click')
+    await settle()
+    expect(document.body.querySelector('.assign-dialog')).not.toBeNull()
+    expect(tenantAlarmAssignees).toHaveBeenCalled()
+  })
+
+  it('lets acked but open alarms be selected for assign and close', async () => {
+    vi.mocked(listAlarms).mockResolvedValue(alarmPage([alarm({ id: 1, ackedAt: '2026-12-11T02:00:00Z' }), alarm({ id: 2, state: 'CLOSED' })]))
+    const { wrapper } = await mountView()
+    const boxes = wrapper.findAll('tbody .el-checkbox')
+    expect(boxes[0].classes()).not.toContain('is-disabled')
+    expect(boxes[1].classes()).toContain('is-disabled')
   })
 })

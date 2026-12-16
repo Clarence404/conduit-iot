@@ -2,13 +2,26 @@
 /**
  * 告警详情（V0.5-B spec 7，路由 /alarms/:id）：头部（规则名、级别、状态、确认按钮）、基本信息（设备、产品、站点、开启 / 恢复 / 确认）、
  * 时间线（按时间升序：开启、恢复、确认、关闭、系统备注）与通知记录（来自发件箱）。邮件通道未配置时在通知记录上方提示：通知已记录但不会发送。
- * 确认按钮只在调用者有行级 canAck 且告警尚未确认时显示。范围外 / 不存在返回 404 时显示空状态。每 10 秒刷新（页面隐藏即暂停）。
+ * 确认按钮只在调用者有行级 canAck 且告警尚未确认时显示。范围外 / 不存在返回 404 时显示空状态。每 10 秒刷新（页面隐藏即暂停，对话框打开时跳过）。
+ * V0.6-B（spec 3.7）：头部「指派」（未关闭时，单条候选人、含「取消指派」）、「关闭」（未关闭时，备注必填，说明条件仍满足时需先恢复才会再告警）、
+ * 「重新打开」（仅已关闭时，备注必填）；基本信息增加指派人与关闭人，恢复原因 MANUAL 显示「手工关闭」；时间线四种新事件带中文与图标，
+ * 评论按纯文本显示；时间线下方评论框。只读身份或行级 canAck 为假时隐藏全部处理操作与评论框。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getAlarm, type AlarmDetail } from '@/api/alarms'
 import { problemMessage } from '@/api/errors'
 import { ElMessage } from 'element-plus'
-import { EVENT_LABELS, NOTIFY_EVENT_LABELS, NOTIFY_STATUS_META, RULE_TYPE_LABELS, eventText } from '@/utils/alarm'
+import {
+  EVENT_ICONS,
+  EVENT_LABELS,
+  EVENT_TYPES,
+  NOTIFY_EVENT_LABELS,
+  NOTIFY_STATUS_META,
+  RULE_TYPE_LABELS,
+  eventText,
+  recoverReasonText,
+  userLabel,
+} from '@/utils/alarm'
 import { formatDateTime } from '@/utils/format'
 import { createRequestSeq } from '@/utils/requestSeq'
 import { useBreadcrumb } from '@/composables/useBreadcrumb'
@@ -18,6 +31,9 @@ import PageHeader from '@/components/PageHeader.vue'
 import AlarmSeverityTag from '@/components/alarm/AlarmSeverityTag.vue'
 import AlarmStateTag from '@/components/alarm/AlarmStateTag.vue'
 import AckDialog from '@/components/alarm/AckDialog.vue'
+import AlarmAssignDialog from '@/components/alarm/AlarmAssignDialog.vue'
+import AlarmHandleDialog from '@/components/alarm/AlarmHandleDialog.vue'
+import AlarmCommentBox from '@/components/alarm/AlarmCommentBox.vue'
 
 const props = defineProps<{ id: string }>()
 const { setName } = useBreadcrumb()
@@ -27,11 +43,23 @@ const detail = ref<AlarmDetail | null>(null)
 const loaded = ref(false)
 const notFound = ref(false)
 const ackVisible = ref(false)
+const assignVisible = ref(false)
+const handleVisible = ref(false)
+const handleMode = ref<'close' | 'reopen'>('close')
 const seq = createRequestSeq()
 
 /** 时间线按时间升序（接口顺序不作依赖） */
 const events = computed(() => [...(detail.value?.events ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)))
-const canAck = computed(() => canAckAlarm.value && Boolean(detail.value?.alarm.canAck) && detail.value?.alarm.ackedAt === null)
+/** 能否处理这条告警（确认 / 指派 / 关闭 / 重新打开 / 评论）：身份有 alarm.ack 且行级 canAck */
+const canHandle = computed(() => canAckAlarm.value && Boolean(detail.value?.alarm.canAck))
+const closed = computed(() => detail.value?.alarm.state === 'CLOSED')
+const canAck = computed(() => canHandle.value && detail.value?.alarm.ackedAt === null)
+
+/** 打开关闭或重新打开对话框 */
+function openHandle(mode: 'close' | 'reopen') {
+  handleMode.value = mode
+  handleVisible.value = true
+}
 
 /** 加载详情；旧请求的迟到响应丢弃，404 显示空状态 */
 async function load() {
@@ -56,7 +84,7 @@ async function load() {
 }
 
 const poller = createVisiblePoller(async () => {
-  if (!ackVisible.value) await load()
+  if (!ackVisible.value && !assignVisible.value && !handleVisible.value) await load()
 }, 10_000)
 onMounted(() => poller.start())
 onBeforeUnmount(() => poller.dispose())
@@ -77,6 +105,11 @@ watch(() => props.id, () => void load())
           <span class="gap cd-muted">{{ RULE_TYPE_LABELS[detail.alarm.ruleType] ?? detail.alarm.ruleType }}<template v-if="detail.alarm.ruleId === null">（规则已删除）</template></span>
         </template>
         <template #actions>
+          <template v-if="canHandle">
+            <el-button v-if="!closed" data-test="assign" @click="assignVisible = true">指派</el-button>
+            <el-button v-if="!closed" data-test="close" @click="openHandle('close')">关闭</el-button>
+            <el-button v-if="closed" data-test="reopen" @click="openHandle('reopen')">重新打开</el-button>
+          </template>
           <el-button v-if="canAck" data-test="ack" type="primary" @click="ackVisible = true">确认告警</el-button>
         </template>
       </PageHeader>
@@ -95,12 +128,22 @@ watch(() => props.id, () => void load())
           <el-descriptions-item label="开启">{{ formatDateTime(detail.alarm.openedAt) }}</el-descriptions-item>
           <el-descriptions-item label="开启说明">{{ detail.alarm.openMessage ?? '—' }}</el-descriptions-item>
           <el-descriptions-item label="恢复">{{ detail.alarm.recoveredAt ? formatDateTime(detail.alarm.recoveredAt) : '尚未恢复' }}</el-descriptions-item>
-          <el-descriptions-item label="恢复原因">{{ detail.alarm.recoverReason ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="恢复原因">{{ recoverReasonText(detail.alarm.recoverReason) }}</el-descriptions-item>
           <el-descriptions-item label="确认">
             <template v-if="detail.alarm.ackedAt">{{ detail.alarm.ackedByName ?? '' }} {{ formatDateTime(detail.alarm.ackedAt) }}</template>
             <template v-else>未确认</template>
           </el-descriptions-item>
           <el-descriptions-item label="确认备注">{{ detail.alarm.ackNote || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="指派人">
+            <span data-test="assignee">{{ userLabel(detail.alarm.assignee) }}</span>
+            <span v-if="detail.alarm.assignee && detail.alarm.assignedAt" class="cd-muted"> {{ formatDateTime(detail.alarm.assignedAt) }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="关闭">
+            <template v-if="detail.alarm.closedAt">
+              {{ formatDateTime(detail.alarm.closedAt) }}<template v-if="detail.alarm.closedByName">（{{ detail.alarm.closedByName }} 手工关闭）</template>
+            </template>
+            <template v-else>未关闭</template>
+          </el-descriptions-item>
         </el-descriptions>
       </div>
 
@@ -113,14 +156,21 @@ watch(() => props.id, () => void load())
             data-test="event"
             :data-kind="e.kind"
             :timestamp="formatDateTime(e.at)"
+            :icon="EVENT_ICONS[e.kind]"
+            :type="EVENT_TYPES[e.kind]"
+            size="large"
             placement="top"
           >
             <strong>{{ EVENT_LABELS[e.kind] ?? e.kind }}</strong>
             <span v-if="e.actorName" class="cd-muted">（{{ e.actorName }}）</span>
-            <div>{{ eventText(e) }}</div>
-            <div v-if="e.note" class="cd-muted">备注：{{ e.note }}</div>
+            <div v-if="e.kind === 'COMMENT'" class="comment-text" data-test="comment-text">{{ e.note }}</div>
+            <template v-else>
+              <div v-if="eventText(e)">{{ eventText(e) }}</div>
+              <div v-if="e.note" class="cd-muted">备注：{{ e.note }}</div>
+            </template>
           </el-timeline-item>
         </el-timeline>
+        <AlarmCommentBox v-if="canHandle" :alarm-id="detail.alarm.id" @commented="load" />
       </div>
 
       <div class="cd-panel section">
@@ -159,6 +209,8 @@ watch(() => props.id, () => void load())
       </div>
 
       <AckDialog v-model="ackVisible" :ids="[detail.alarm.id]" @acked="load" />
+      <AlarmAssignDialog v-if="assignVisible" v-model="assignVisible" :ids="[detail.alarm.id]" @done="load" />
+      <AlarmHandleDialog v-model="handleVisible" :mode="handleMode" :ids="[detail.alarm.id]" @done="load" />
     </template>
   </div>
 </template>
@@ -170,6 +222,10 @@ watch(() => props.id, () => void load())
 .section-title {
   margin: 0 0 var(--cd-space-3);
   font-size: 15px;
+}
+.comment-text {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .gap {
   margin-left: var(--cd-space-2);

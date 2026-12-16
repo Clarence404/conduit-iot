@@ -1,4 +1,4 @@
-/** AlarmSeverityTag / AlarmStateTag / AckDialog 组件测试：级别与状态的中文与颜色类型、确认对话框提交与结果提示。 */
+/** AlarmSeverityTag / AlarmStateTag / AckDialog 组件测试：级别与状态的中文与颜色类型、手工关闭标签（V0.6-B）、确认对话框提交与结果提示。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
@@ -27,6 +27,14 @@ describe('alarm tags', () => {
       expect(w.text()).toBe(label)
       expect(w.classes()).toContain(`el-tag--${type}`)
     }
+  })
+
+  it('adds a 手工关闭 tag for manually closed alarms (V0.6-B)', () => {
+    const manual = mount(AlarmStateTag, { props: { state: 'CLOSED', recoverReason: 'MANUAL' }, global: { plugins: [ElementPlus] } })
+    expect(manual.find('[data-test="manual-tag"]').text()).toBe('手工关闭')
+    expect(manual.find('[data-test="state-tag"]').text()).toBe('已关闭')
+    const auto = mount(AlarmStateTag, { props: { state: 'CLOSED', recoverReason: '规则已删除' }, global: { plugins: [ElementPlus] } })
+    expect(auto.find('[data-test="manual-tag"]').exists()).toBe(false)
   })
 })
 

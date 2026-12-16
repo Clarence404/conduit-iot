@@ -35,8 +35,8 @@ onBeforeUnmount(() => poller.dispose())
         <el-table-column label="级别" width="80">
           <template #default="{ row }"><AlarmSeverityTag :severity="row.severity" /></template>
         </el-table-column>
-        <el-table-column label="状态" width="90">
-          <template #default="{ row }"><AlarmStateTag :state="row.state" /></template>
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }"><AlarmStateTag :state="row.state" :recover-reason="row.recoverReason" /></template>
         </el-table-column>
         <el-table-column label="规则" min-width="150">
           <template #default="{ row }">

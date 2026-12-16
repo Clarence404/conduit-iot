@@ -101,7 +101,7 @@ watch(() => props.id, () => void load())
       <PageHeader :title="detail.alarm.ruleName">
         <template #subtitle>
           <AlarmSeverityTag :severity="detail.alarm.severity" />
-          <AlarmStateTag class="gap" :state="detail.alarm.state" />
+          <AlarmStateTag class="gap" :state="detail.alarm.state" :closed-by-name="detail.alarm.closedByName" />
           <span class="gap cd-muted">{{ RULE_TYPE_LABELS[detail.alarm.ruleType] ?? detail.alarm.ruleType }}<template v-if="detail.alarm.ruleId === null">（规则已删除）</template></span>
         </template>
         <template #actions>

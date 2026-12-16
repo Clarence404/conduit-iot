@@ -1,4 +1,7 @@
-/** HistoryPanel 组件测试：默认查询、自动刷新、框选缩放重新查询并暂停刷新、重置缩放、乱序响应丢弃、空数据与聚合文案 */
+/**
+ * HistoryPanel 组件测试：默认查询、自动刷新、框选缩放重新查询并暂停刷新、重置缩放、乱序响应丢弃、空数据与聚合文案；
+ * V0.6-B「导出」按钮只在 canExport 时显示，打开的导出对话框默认带当前曲线的测点与时间范围。
+ */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
@@ -10,6 +13,7 @@ import { echarts } from '@/utils/echarts'
 import { applyTheme } from '@/composables/useTheme'
 import type { DataType, HistoryPoint, HistoryView, PointView, PropertyView, SeriesView } from '@/api/types'
 import { settle } from '@/test/viewTestUtils'
+import HistoryExportDialog from './device/HistoryExportDialog.vue'
 
 /** 代替 ECharts 实例的假对象：记录 setOption，保存事件处理器以便测试触发 datazoom */
 interface FakeChart {
@@ -88,9 +92,9 @@ function view(patch: Partial<HistoryView> = {}): HistoryView {
   return { deviceKey: 'dk1', from: NOW - HOUR, to: NOW, bucketMs: null, series: [ua()], ...patch }
 }
 
-async function mountPanel() {
+async function mountPanel(canExport = false) {
   const wrapper = mount(HistoryPanel, {
-    props: { deviceKey: 'dk1', productKey: 'pk1' },
+    props: { deviceKey: 'dk1', productKey: 'pk1', canExport },
     global: { plugins: [ElementPlus] },
     attachTo: document.body,
   })
@@ -403,6 +407,24 @@ describe('HistoryPanel', () => {
     await settle()
 
     expect(historyApi.query).toHaveBeenCalledWith('dk1', DEFAULT_IDS, NOW - HOUR, NOW)
+    wrapper.unmount()
+  })
+
+  it('hides the export button without the history-read permission', async () => {
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-test="history-export"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('opens the export dialog with the current properties and range', async () => {
+    const wrapper = await mountPanel(true)
+    await wrapper.find('[data-test="history-export"]').trigger('click')
+    await settle()
+    const dialog = wrapper.findComponent(HistoryExportDialog)
+    expect(dialog.props('modelValue')).toBe(true)
+    expect(dialog.props('deviceKey')).toBe('dk1')
+    expect(dialog.props('initialProperties')).toEqual(DEFAULT_IDS)
+    expect(dialog.props('initialRange')).toEqual({ from: NOW - HOUR, to: NOW })
     wrapper.unmount()
   })
 })

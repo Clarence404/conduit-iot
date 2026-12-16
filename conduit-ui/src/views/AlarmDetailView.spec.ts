@@ -123,6 +123,8 @@ describe('AlarmDetailView', () => {
     expect(wrapper.find('[data-test="comment-box"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('手工关闭')
     expect(wrapper.text()).toContain('管理员')
+    // 头部状态标签也带「手工关闭」
+    expect(wrapper.find('[data-test="manual-tag"]').exists()).toBe(true)
   })
 
   it('explains the close semantics in the close dialog', async () => {

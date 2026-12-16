@@ -7,10 +7,12 @@
  * V0.6-B（spec 3.5、3.7）：顶部「全部 / 指派给我」快捷切换与筛选区「指派给」（全部 / 我 / 未指派 / 指定用户，用户来自租户级候选人、
  * 约 300 毫秒去抖远程搜索），已应用的 assignee 同步到 query（徽标进入时带 assignee=me）；表格「指派人」列（未指派「—」），
  * 状态列在已关闭且有手工关闭人时加「手工关闭」标签；勾选后出现批量确认 / 指派 / 关闭，结果提示「成功 N 条，跳过 M 条」与原因中文。
+ * V0.6-B（spec 4.5）：工具栏「导出 CSV」（有 alarm.read 的身份可见）按已应用的筛选导出（不含未点查询的修改），
+ * 列表 total 超过 5 万行时直接提示、不发请求；导出中按钮显示「导出中…」并禁用（见 useExport）。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Refresh } from '@element-plus/icons-vue'
+import { Download, Refresh } from '@element-plus/icons-vue'
 import {
   listAlarms,
   tenantAlarmAssignees,
@@ -24,6 +26,8 @@ import {
 import { RULE_TYPE_LABELS, STATE_FILTER_OPTIONS, userLabel } from '@/utils/alarm'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { useTable } from '@/composables/useTable'
+import { useExport } from '@/composables/useExport'
+import { EXPORT_MAX_ROWS, exportAlarms } from '@/api/exports'
 import { usePermission } from '@/composables/usePermission'
 import { createVisiblePoller } from '@/composables/usePolling'
 import PageHeader from '@/components/PageHeader.vue'
@@ -40,7 +44,8 @@ const SEARCH_DEBOUNCE_MS = 300
 
 const route = useRoute()
 const router = useRouter()
-const { canAckAlarm, canManageRule } = usePermission()
+const { canAckAlarm, canManageRule, canReadAlarm } = usePermission()
+const { exporting, runWithin } = useExport()
 
 /** 筛选栏正在编辑的条件；点「查询」才生效 */
 const filters = reactive<{
@@ -225,6 +230,12 @@ function openDetail(row: AlarmView) {
   void router.push({ name: 'alarm-detail', params: { id: row.id } })
 }
 
+/** 导出 CSV：只用已应用的筛选；列表 total 超过上限时直接提示 */
+function exportCsv() {
+  const query: AlarmQuery = { ...applied }
+  void runWithin(total.value, EXPORT_MAX_ROWS, () => exportAlarms(query))
+}
+
 const canConfigureRules = computed(() => router.hasRoute('alarm-rules') && canManageRule.value)
 
 // 自动刷新：有勾选或确认对话框打开时跳过
@@ -252,6 +263,9 @@ defineExpose({ filters, search })
           <el-button data-test="batch-assign" @click="openAssign">批量指派（{{ selected.length }}）</el-button>
           <el-button data-test="batch-close" @click="openClose">批量关闭（{{ selected.length }}）</el-button>
         </template>
+        <el-button v-if="canReadAlarm" data-test="alarm-export" :icon="Download" :loading="exporting" :disabled="exporting" @click="exportCsv">
+          {{ exporting ? '导出中…' : '导出 CSV' }}
+        </el-button>
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
       </template>
     </PageHeader>

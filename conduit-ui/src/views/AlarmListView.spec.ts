@@ -3,6 +3,7 @@
  * 只读身份没有确认按钮与勾选列、行级 canAck 为 false 时不可勾选、空状态引导「去配置规则」、点击行进入详情、可见时每 10 秒刷新。
  * V0.6-B：「指派给我」切换同步 query assignee=me 并带入请求、进入时读 query、指派人列、手工关闭标签、
  * 勾选后出现批量确认 / 指派 / 关闭且结果提示「成功 N 条，跳过 M 条」与原因中文、只读身份没有批量处理。
+ * 「导出 CSV」：按已应用的筛选（含 assignee）导出，超过 5 万行直接提示不发请求，服务端 EXPORT_TOO_LARGE 提示行数与上限。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -12,6 +13,15 @@ import { ackAlarms, closeAlarms, listAlarms, tenantAlarmAssignees } from '@/api/
 import type { UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { alarm, alarmPage } from './alarmTestData'
+import { exportAlarms } from '@/api/exports'
+import { downloadBlob } from '@/utils/download'
+import { AxiosError, AxiosHeaders } from 'axios'
+
+vi.mock('@/api/exports', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/exports')>()),
+  exportAlarms: vi.fn(),
+}))
+vi.mock('@/utils/download', () => ({ downloadBlob: vi.fn() }))
 
 vi.mock('@/api/alarms', () => ({
   listAlarms: vi.fn(),
@@ -264,5 +274,43 @@ describe('AlarmListView', () => {
     const boxes = wrapper.findAll('tbody .el-checkbox')
     expect(boxes[0].classes()).not.toContain('is-disabled')
     expect(boxes[1].classes()).toContain('is-disabled')
+  })
+
+  describe('export CSV', () => {
+    const file = { blob: new Blob(['a']), filename: '告警-20261216093000.csv', partial: false }
+
+    it('exports with the applied filters only', async () => {
+      vi.mocked(exportAlarms).mockResolvedValue(file)
+      const { wrapper } = await mountView({}, '/alarms?assignee=me')
+      // 筛选栏改了级别但未点查询
+      ;(wrapper.vm as unknown as { filters: { severity: string } }).filters.severity = 'CRITICAL'
+      await wrapper.find('[data-test="alarm-export"]').trigger('click')
+      await settle()
+      expect(exportAlarms).toHaveBeenCalledWith({ state: 'OPEN_OR_UNACKED', assignee: 'me' })
+      expect(downloadBlob).toHaveBeenCalledWith(file.blob, '告警-20261216093000.csv')
+    })
+
+    it('rejects locally over 50,000 rows', async () => {
+      vi.mocked(listAlarms).mockResolvedValue({ ...alarmPage([alarm({ id: 1 })]), total: 60_000 })
+      const warn = vi.spyOn(ElMessage, 'warning')
+      const { wrapper } = await mountView()
+      await wrapper.find('[data-test="alarm-export"]').trigger('click')
+      await settle()
+      expect(exportAlarms).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith('超过导出上限（共 60,000 行，上限 50,000 行），请缩小范围')
+    })
+
+    it('shows the server row count when the export is too large', async () => {
+      const config = { headers: new AxiosHeaders() }
+      vi.mocked(exportAlarms).mockRejectedValue(new AxiosError('x', 'ERR', config, null, {
+        status: 400, statusText: '', headers: {}, config,
+        data: { code: 'EXPORT_TOO_LARGE', detail: 'd', total: 50_002, limit: 50_000 },
+      }))
+      const error = vi.spyOn(ElMessage, 'error')
+      const { wrapper } = await mountView()
+      await wrapper.find('[data-test="alarm-export"]').trigger('click')
+      await settle()
+      expect(error).toHaveBeenCalledWith('超过导出上限（共 50,002 行，上限 50,000 行），请缩小范围')
+    })
   })
 })

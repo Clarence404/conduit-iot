@@ -8,7 +8,7 @@
  * 信息卡右侧「更多 → 退役」（device.manage）打开 RetireDeviceDialog；已退役设备顶部常驻提示条，编辑、调整归属、下发、影子、凭据与固件写操作和「更多」全部隐藏。
  * 「子设备」（?tab=subdevices）由 SubDevicesPanel 列出绑定的子设备并绑定 / 解绑（device.manage）；非网关设备没有该标签，地址栏带该标签时回到「最新值」。
  * 最新值每 5 秒轮询，交给 LatestValuesPanel 以卡片或表格展示；点击卡片切到历史标签并只选中该测点（?tab=history&props=Ua）。
- * HistoryPanel 只在历史标签激活时挂载，从 ?props= 读取初始选中。CommandPanel（下发指令与指令记录）只在控制标签激活时挂载，
+ * HistoryPanel 只在历史标签激活时挂载，从 ?props= 读取初始选中；有设备行权限 telemetry.history.read 时其工具栏有「导出」（V0.6-B）。CommandPanel（下发指令与指令记录）只在控制标签激活时挂载，
  * 离开标签即卸载，其轮询随之停止；能否下发取设备行权限 device.command，没有行权限时回退到 usePermission().can('device.command')。设备名称写入面包屑与浏览器标题；
  * 物模型用于判断卡片是数值还是状态量，取不到时按值本身判断。
  * 路由从一台设备切到另一台时组件会被复用：deviceKey 变化时先清掉面包屑里的旧名称与页面状态再加载新设备，旧设备的迟到响应被丢弃。
@@ -28,6 +28,8 @@ import { createRequestSeq } from '@/utils/requestSeq'
 import { usePolling } from '@/composables/usePolling'
 import { useBreadcrumb } from '@/composables/useBreadcrumb'
 import { usePermission } from '@/composables/usePermission'
+import { useAuthStore } from '@/stores/auth'
+import { canRead } from '@/utils/permissions'
 import DeviceInfoCard from '@/components/DeviceInfoCard.vue'
 import ConnectionDialog from '@/components/ConnectionDialog.vue'
 import LatestValuesPanel from '@/components/LatestValuesPanel.vue'
@@ -48,6 +50,7 @@ const route = useRoute()
 const router = useRouter()
 const { setName } = useBreadcrumb()
 const { canWrite: legacyCanWrite, can, canReadAlarm } = usePermission()
+const auth = useAuthStore()
 /** 已退役：只能查看与删除，所有写操作隐藏 */
 const retired = computed(() => device.value?.status === 'RETIRED')
 const canManage = computed(() => device.value?.permissions ? device.value.permissions.includes('device.manage') : legacyCanWrite.value)
@@ -57,6 +60,10 @@ const canCommand = computed(() =>
 )
 const canRotate = computed(() =>
   !retired.value && (device.value?.permissions ? device.value.permissions.includes('device.secret.rotate') : can('device.secret.rotate')),
+)
+/** 能否导出历史（V0.6-B）：设备行权限 telemetry.history.read，没有行权限时按身份判断（退役设备也可导出历史） */
+const canExportHistory = computed(() =>
+  device.value?.permissions ? device.value.permissions.includes('telemetry.history.read') : canRead(auth.user, 'telemetry.history.read'),
 )
 const retireVisible = ref(false)
 
@@ -328,6 +335,7 @@ usePolling(loadLatest, 5000)
             :device-key="device.deviceKey"
             :product-key="device.productKey"
             :initial-props="historyProps"
+            :can-export="canExportHistory"
           />
         </el-tab-pane>
         <el-tab-pane label="控制" name="control">

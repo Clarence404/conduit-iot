@@ -3,6 +3,7 @@
  * 只在 enabled 为真（调用者有 alarm.read）时请求：立即一次，之后每 60 秒一次，页面隐藏时暂停、重新可见时立即补一次；
  * enabled 变为假时停止并把计数清零。请求失败保留上次的数字，下一轮再试。须在组件 setup 中调用，卸载时自动停止。
  * 两种情况立即刷新：本人指派 / 关闭 / 重新打开成功后调用 refreshMyAlarmCount()；身份（用户、租户、代入）变化时先清零再请求。
+ * 每次请求带递增序号，只采用最后发出的请求的结果：立即刷新时仍在途的旧请求晚到也不会覆盖新数字。
  */
 import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { myAlarmCount } from '@/api/alarms'
@@ -28,11 +29,14 @@ export function useMyAlarmCount(enabled: Readonly<Ref<boolean>>, identity?: Read
   let active = false
   /** 请求代次：身份变化或停止后，之前发出的请求结果丢弃 */
   let generation = 0
+  /** 请求序号：每次请求递增，只采用最后发出的请求的结果 */
+  let seq = 0
 
   const poller = createVisiblePoller(async () => {
     const gen = generation
+    const id = ++seq
     const n = await myAlarmCount()
-    if (active && gen === generation) count.value = n
+    if (active && gen === generation && id === seq) count.value = n
   }, MY_ALARM_COUNT_INTERVAL_MS)
 
   /** 立即请求一次并重新开始计时（页面隐藏时只登记启动状态，可见后再请求） */

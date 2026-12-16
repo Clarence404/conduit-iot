@@ -5,6 +5,8 @@
  * 「重置缩放」回到原范围；用请求序号丢弃过期响应（缩放、改范围、改测点、刷新、轮询都会使旧请求作废）。
  * 图表随主题切换：深色时用 ECharts 内置 dark 主题，主题变化时销毁并按新主题重建实例。
  * 初始选中的测点可由 initialProps 指定（来自 ?props=），不存在的标识被忽略，一个都不剩时用默认选中（前 4 个数值测点）。
+ * V0.6-B：canExport（调用方按 telemetry.history.read 判断）为真时工具栏有「导出」，打开 HistoryExportDialog，
+ * 默认带当前曲线的测点与时间范围（缩放范围优先，其次自定义范围，否则以此刻为终点的快捷范围）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -30,8 +32,9 @@ import {
 } from '@/utils/historyRange'
 import { buildChartOption, seriesLabel, zoomRangeFromEvent } from '@/utils/historyChart'
 import { initialSelection, MAX_SELECTED, propertyCandidates, type PropertyCandidate } from '@/utils/historyProperties'
+import HistoryExportDialog from '@/components/device/HistoryExportDialog.vue'
 
-const props = defineProps<{ deviceKey: string; productKey: string; initialProps?: string[] }>()
+const props = defineProps<{ deviceKey: string; productKey: string; initialProps?: string[]; canExport?: boolean }>()
 
 const REFRESH_MS = 30_000
 const group = `history-${props.deviceKey}`
@@ -247,6 +250,16 @@ function onCustomChange(value: unknown) {
   schedule()
 }
 
+const exportVisible = ref(false)
+// 打开导出对话框时的曲线范围，作为对话框的默认范围
+const exportRange = ref<TimeRange>(quickRange(DEFAULT_QUICK_RANGE, Date.now()))
+
+/** 打开导出对话框：默认取当前曲线的范围（没有时取默认快捷范围） */
+function openExport() {
+  exportRange.value = currentRange() ?? quickRange(DEFAULT_QUICK_RANGE, Date.now())
+  exportVisible.value = true
+}
+
 /** 主题切换：ECharts 不能修改已有实例的主题，销毁全部实例后按新主题重新渲染当前数据 */
 watch(isDark, () => {
   disposeCharts()
@@ -304,6 +317,7 @@ onBeforeUnmount(() => {
       </el-select>
       <el-button size="small" :disabled="!zoom" @click="resetZoom">重置缩放</el-button>
       <el-button size="small" @click="schedule">刷新</el-button>
+      <el-button v-if="canExport" size="small" data-test="history-export" @click="openExport">导出</el-button>
     </div>
     <div class="status">
       <span class="mode">{{ modeLabel }}</span>
@@ -332,6 +346,14 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </div>
+    <HistoryExportDialog
+      v-if="canExport"
+      v-model="exportVisible"
+      :device-key="deviceKey"
+      :candidates="candidates"
+      :initial-properties="selected"
+      :initial-range="exportRange"
+    />
   </div>
 </template>
 

@@ -1,6 +1,7 @@
 /**
  * DevicesView 组件测试：首屏第 1 页 10 条、筛选栏查询与重置、在线圆点与启用标签、操作列启用/禁用、
  * 翻页/空态/新建默认产品只用已应用的筛选条件、「刷新」保持当前页、首次加载失败显示「加载失败」并可重试。
+ * V0.6-B「导出 CSV」：按已应用的筛选导出并保存、超过 5 万行直接提示不发请求、导出中禁用、429 与在线状态缺失提示。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -13,6 +14,9 @@ import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
 import type { DeviceView, Role } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { exportDevices } from '@/api/exports'
+import { downloadBlob } from '@/utils/download'
+import { AxiosError, AxiosHeaders } from 'axios'
 
 const NOW = Date.UTC(2026, 9, 15, 8, 0, 0)
 
@@ -26,6 +30,11 @@ vi.mock('@/api/organization', () => ({
   assetApi: { list: vi.fn() },
 }))
 vi.mock('@/api/deviceImports', () => ({ deviceImportApi: { preview: vi.fn(), commit: vi.fn() } }))
+vi.mock('@/api/exports', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/exports')>()),
+  exportDevices: vi.fn(),
+}))
+vi.mock('@/utils/download', () => ({ downloadBlob: vi.fn(), downloadText: vi.fn(), downloadJson: vi.fn() }))
 vi.mock('@/api/products', () => ({
   productApi: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
 }))
@@ -589,5 +598,83 @@ describe('DevicesView', () => {
     expect(deviceApi.list).toHaveBeenLastCalledWith(expect.not.objectContaining({ siteCode: 's1' }))
     expect(router.currentRoute.value.query).toEqual({})
     wrapper.unmount()
+  })
+
+  describe('export CSV', () => {
+    const file = { blob: new Blob(['a']), filename: '设备-20261216093000.csv', partial: false }
+
+    it('exports with the applied filters, not unapplied edits', async () => {
+      vi.mocked(exportDevices).mockResolvedValue(file)
+      const { wrapper } = await mountView('/devices?online=true&siteCode=s1')
+      // 筛选栏改了关键字但未点查询
+      await wrapper.find('input[placeholder="名称或设备 Key"]').setValue('未应用')
+      await wrapper.find('[data-test="device-export"]').trigger('click')
+      await settle()
+      expect(exportDevices).toHaveBeenCalledWith({ online: true, siteCode: 's1' })
+      expect(downloadBlob).toHaveBeenCalledWith(file.blob, '设备-20261216093000.csv')
+      wrapper.unmount()
+    })
+
+    it('rejects locally when the list total is over the limit', async () => {
+      vi.mocked(deviceApi.list).mockResolvedValue({ items: [device()], total: 50_001, page: 1, size: 10 })
+      const warn = vi.spyOn(ElMessage, 'warning')
+      const { wrapper } = await mountView()
+      await wrapper.find('[data-test="device-export"]').trigger('click')
+      await settle()
+      expect(exportDevices).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith('超过导出上限（共 50,001 行，上限 50,000 行），请缩小范围')
+      wrapper.unmount()
+    })
+
+    it('shows the busy state and ignores double clicks', async () => {
+      let resolve: (f: typeof file) => void = () => {}
+      vi.mocked(exportDevices).mockImplementation(() => new Promise((r) => (resolve = r)))
+      const { wrapper } = await mountView()
+      const button = wrapper.find('[data-test="device-export"]')
+      await button.trigger('click')
+      await settle()
+      expect(button.text()).toBe('导出中…')
+      expect(button.attributes('disabled')).toBeDefined()
+      await button.trigger('click')
+      expect(exportDevices).toHaveBeenCalledTimes(1)
+      resolve(file)
+      await settle()
+      expect(button.text()).toBe('导出 CSV')
+      wrapper.unmount()
+    })
+
+    it('shows the busy hint on 429 and the partial-presence warning', async () => {
+      const config = { headers: new AxiosHeaders() }
+      vi.mocked(exportDevices).mockRejectedValueOnce(new AxiosError('x', 'ERR', config, null, {
+        status: 429, statusText: '', headers: {}, config, data: { code: 'EXPORT_BUSY', detail: 'busy' },
+      }))
+      const error = vi.spyOn(ElMessage, 'error')
+      const warn = vi.spyOn(ElMessage, 'warning')
+      const { wrapper } = await mountView()
+      await wrapper.find('[data-test="device-export"]').trigger('click')
+      await settle()
+      expect(error).toHaveBeenCalledWith('导出任务较多，请稍后重试')
+      expect(downloadBlob).not.toHaveBeenCalled()
+
+      vi.mocked(exportDevices).mockResolvedValueOnce({ ...file, partial: true })
+      await wrapper.find('[data-test="device-export"]').trigger('click')
+      await settle()
+      expect(downloadBlob).toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith('在线状态暂不可用，相关列为空')
+      wrapper.unmount()
+    })
+
+    it('hides the export button without device.read', async () => {
+      const router = createTestRouter()
+      await router.push('/devices')
+      await router.isReady()
+      const wrapper = mount(DevicesView, {
+        global: { plugins: [createTestPinia({ role: 'TENANT_VIEWER', authorizationEnforced: true, permissions: [] }), router, ElementPlus] },
+        attachTo: document.body,
+      })
+      await settle()
+      expect(wrapper.find('[data-test="device-export"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
   })
 })

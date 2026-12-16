@@ -1,6 +1,7 @@
 /**
  * useMyAlarmCount 测试（V0.6-B spec 3.7）：有权限且页面可见时立即请求并每 60 秒刷新；没有权限不请求；
- * 页面隐藏时暂停；权限失去后计数清零并停止；refreshMyAlarmCount 立即刷新；身份变化时清零并立即刷新。
+ * 页面隐藏时暂停；权限失去后计数清零并停止；refreshMyAlarmCount 立即刷新；身份变化时清零并立即刷新；
+ * 立即刷新时仍在途的旧请求晚到也不覆盖新结果。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref, type Ref } from 'vue'
@@ -117,5 +118,19 @@ describe('useMyAlarmCount', () => {
     resolve(1)
     await vi.advanceTimersByTimeAsync(0)
     expect(count()).toBe(1)
+  })
+
+  it('ignores a stale response that resolves after a newer refresh', async () => {
+    let resolveOld: (n: number) => void = () => {}
+    vi.mocked(myAlarmCount).mockImplementationOnce(() => new Promise<number>((r) => (resolveOld = r)))
+    const { count } = host(ref(true))
+    await vi.advanceTimersByTimeAsync(0)
+    vi.mocked(myAlarmCount).mockResolvedValueOnce(5)
+    refreshMyAlarmCount()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(count()).toBe(5)
+    resolveOld(9)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(count()).toBe(5)
   })
 })

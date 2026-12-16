@@ -88,6 +88,10 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.equals(LATEST_BATCH)) return "telemetry.latest.read";
         // 范围设备统计（V0.6-A）：不放在 /devices/ 下，避免与 Key 为 stats 的设备冲突
         if(path.equals("/api/v1/device-stats")) return "device.read";
+        // CSV 导出（V0.6-B）：集合读入口（缺权限 403、只读模式放行）。设备导出不放在 /devices/ 下，避免与 Key 为 export 的设备冲突；
+        // 告警导出 /alarms/export 不是数字 id，不落入告警详情的 404 规则
+        if(path.equals("/api/v1/device-exports")) return "device.read";
+        if(path.equals("/api/v1/alarms/export")) return "alarm.read";
         if(path.startsWith("/api/v1/devices/")) {
             // 按路径段判定子资源：/api/v1/devices/{key}/{sub}...，key 是第 5 段，子资源名只认第 6 段。
             // 不能用 endsWith：自定义设备 Key 可以恰好等于路由词（如 latest），否则对设备本身的 PUT/DELETE 会被当成读子资源放行。

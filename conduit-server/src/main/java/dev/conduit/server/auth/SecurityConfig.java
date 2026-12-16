@@ -30,7 +30,9 @@ import java.io.IOException;
  *       /api/v1/devices/{key}/credential-rotations/**（V0.4-B）同为 POST，同样只有租户管理员可调用，只读用户只能查看轮换记录；
  *       /api/v1/devices/{key}/ota-upgrades/**（V0.4-C）同理。告警规则 /api/v1/alarm-rules/**、告警 /api/v1/alarms/**（V0.5-B）同理：租户管理员可增删改 / 确认，只读用户只能 GET；
  *       V0.6-B 的指派 / 关闭 / 重新打开 / 评论同理，单条告警候选人 GET /api/v1/alarms/{id}/assignees 也只给租户管理员
- *       （enforce 下交给权限网关），租户级候选人与我的待处理计数只读用户可读。</li>
+ *       （enforce 下交给权限网关），租户级候选人与我的待处理计数只读用户可读。
+ *       CSV 导出 GET /api/v1/device-exports、/api/v1/alarms/export（V0.6-B）是普通 GET，沿用这条：租户管理员与只读用户都可导出
+ *       （/alarms/export 不匹配单条告警候选人的 {@code /alarms/*}{@code /assignees} 规则）。</li>
  *   <li>GET /api/v1/ota/download/**（V0.4-C 固件下载）公开：设备没有 JWT，由下载接口凭升级通知里的一次性令牌鉴权，
  *       令牌无效、升级已结束或过期一律 404；权限网关同样放行该路径。</li>
  * </ul>

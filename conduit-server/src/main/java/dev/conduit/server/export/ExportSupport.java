@@ -1,0 +1,153 @@
+package dev.conduit.server.export;
+
+import dev.conduit.server.web.ApiException;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+
+/**
+ * 三种 CSV 导出共用的规则（V0.6-B spec 4.1）：时区参数解析、文件名与响应头、时间列格式、行数上限错误，
+ * 以及「开始写出之后出错只能中断连接」的写出流程（同 OTA 下载）。
+ */
+public final class ExportSupport {
+
+    private static final Logger log = LoggerFactory.getLogger(ExportSupport.class);
+
+    /** 缺省时区（参数 {@code tz} 缺省或空白时）。 */
+    public static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Shanghai");
+
+    private static final DateTimeFormatter FILE_STAMP = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+
+    private ExportSupport() {
+    }
+
+    /**
+     * 解析 IANA 时区名（也接受 {@code UTC}、{@code +08:00} 等 {@link ZoneId#of} 认识的写法）。
+     *
+     * @param tz 请求参数，null 或空白取 {@link #DEFAULT_ZONE}
+     * @throws ApiException 400 {@code INVALID_TIMEZONE}：不是合法时区
+     */
+    public static ZoneId zone(String tz) {
+        if (tz == null || tz.isBlank()) {
+            return DEFAULT_ZONE;
+        }
+        try {
+            return ZoneId.of(tz.strip());
+        } catch (DateTimeException e) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "时区不合法: " + tz, "INVALID_TIMEZONE");
+        }
+    }
+
+    /** 同 {@link #attachment(HttpServletResponse, String, Instant, ZoneId)}，文件名时刻按 {@link #DEFAULT_ZONE}。 */
+    public static void attachment(HttpServletResponse response, String baseName, Instant now) {
+        attachment(response, baseName, now, DEFAULT_ZONE);
+    }
+
+    /**
+     * 设置 CSV 下载的响应头：{@code text/csv; charset=UTF-8}、{@code Cache-Control: no-store}、
+     * {@code Content-Disposition: attachment; filename*=UTF-8''<百分号编码>}，文件名形如 {@code 设备-20261216093000.csv}。
+     * 必须在全部校验通过、开始写出之前调用：响应预设了 text/csv 后，异常处理器无法再写 problem+json。
+     *
+     * @param baseName 文件名主体（如 {@code 设备}、{@code 历史-<deviceKey>}），后接 {@code -yyyyMMddHHmmss.csv}
+     * @param now      文件名中的时刻
+     * @param zone     文件名时刻所用时区（与导出内容的时区一致）
+     */
+    public static void attachment(HttpServletResponse response, String baseName, Instant now, ZoneId zone) {
+        String fileName = baseName + "-" + FILE_STAMP.format(now.atZone(zone)) + ".csv";
+        // URLEncoder 按表单编码把空格写成 +，filename* 需要 RFC 5987 的 %20
+        String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+        response.setContentType("text/csv");
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encoded);
+    }
+
+    /**
+     * 时间列：转到给定时区、截到毫秒的 ISO-8601（带偏移，如 {@code 2026-12-16T09:30:00+08:00}）。null 返回 null（空单元格）。
+     */
+    public static String time(OffsetDateTime t, ZoneId zone) {
+        return t == null ? null : DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(
+                t.atZoneSameInstant(zone).toOffsetDateTime().truncatedTo(ChronoUnit.MILLIS));
+    }
+
+    /** 同 {@link #time(OffsetDateTime, ZoneId)}，输入为毫秒时间戳。 */
+    public static String time(long epochMillis, ZoneId zone) {
+        return time(OffsetDateTime.ofInstant(Instant.ofEpochMilli(epochMillis), zone), zone);
+    }
+
+    /**
+     * 行数超过上限：400 {@code EXPORT_TOO_LARGE}，带 {@code total} 与 {@code limit}。须在写出任何字节之前抛出。
+     */
+    public static ApiException tooLarge(long total, int limit) {
+        return new ApiException(HttpStatus.BAD_REQUEST,
+                "导出行数 " + total + " 超过上限 " + limit + "，请缩小筛选范围", "EXPORT_TOO_LARGE")
+                .with("total", total).with("limit", limit);
+    }
+
+    /** 写出 CSV 正文（BOM 已写），返回数据行数（不含表头）。 */
+    @FunctionalInterface
+    public interface Body {
+        long write(CsvWriter csv) throws IOException;
+    }
+
+    /**
+     * 写出流程：以 UTF-8、64 KiB 缓冲包装响应输出流，写 BOM 与正文后刷出，记一行 INFO（类型、行数、耗时、操作人，不记内容）。
+     * 调用前须已完成全部校验并设好响应头（{@link #attachment}）。
+     * <ul>
+     *   <li>客户端中途断开（{@link IOException}）：记 INFO 后正常返回。</li>
+     *   <li>其他错误（查询失败、Redis 失败等）：响应可能已提交，不能再改状态码或追加错误 JSON，记 ERROR 并抛
+     *   {@link ExportAbortedException}（不被任何异常处理器转换），由容器中断连接，客户端得到不完整的响应。</li>
+     * </ul>
+     *
+     * @param type    导出类型（日志用：device / alarm / history）
+     * @param user    操作人用户名（日志用）
+     * @param started 开始时刻（{@link System#nanoTime()}），含计数与校验的耗时
+     */
+    public static void write(HttpServletResponse response, String type, String user, long started, Body body) {
+        long rows = 0;
+        try {
+            BufferedWriter writer = new BufferedWriter(
+                    new OutputStreamWriter(response.getOutputStream(), StandardCharsets.UTF_8), 64 * 1024);
+            CsvWriter csv = new CsvWriter(writer);
+            csv.writeBom();
+            rows = body.write(csv);
+            csv.flush();
+        } catch (IOException e) {
+            log.info("Export aborted by client: type={} user={} millis={}", type, user, millis(started));
+            log.debug("Export client abort: {}", e.toString());
+            return;
+        } catch (RuntimeException e) {
+            log.error("Export aborted mid-stream: type={} user={} millis={} cause={}", type, user, millis(started),
+                    e.toString());
+            throw new ExportAbortedException(type, e);
+        }
+        log.info("Export: type={} rows={} millis={} user={}", type, rows, millis(started), user);
+    }
+
+    private static long millis(long started) {
+        return (System.nanoTime() - started) / 1_000_000;
+    }
+
+    /**
+     * 开始写出后无法完成导出。不被任何异常处理器转换：抛到容器后，响应已提交，容器立即断开连接（不在 CSV 后追加错误 JSON）。
+     */
+    static class ExportAbortedException extends RuntimeException {
+        ExportAbortedException(String type, Throwable cause) {
+            super("Export aborted: " + type, cause);
+        }
+    }
+}

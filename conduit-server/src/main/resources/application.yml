@@ -149,6 +149,12 @@ conduit:
     merge-window: 10m
     reconcile-interval: 60s
     retention: 90d
+  # CSV 导出（V0.6-B spec 4.1）：任一项非正时启动失败。
+  export:
+    # 每实例同时进行的导出数（满了 429 EXPORT_BUSY）；设备 / 告警、单设备历史的行数上限（超过 400 EXPORT_TOO_LARGE，不截断）
+    max-concurrent: 4
+    max-rows: 50000
+    max-history-rows: 200000
   # 批量任务（V0.4-A3 spec 5）：任务存 PostgreSQL，各实例以租约认领执行；任一项非法（非正数、心跳不小于租约）时启动失败。
   batch:
     # 单个任务的目标设备上限、每租户进行中（含暂停）任务上限

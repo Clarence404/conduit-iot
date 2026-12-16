@@ -113,6 +113,58 @@ public class AlarmService {
      */
     public PageView<AlarmView> list(AuthPrincipal actor, String state, String severity, String type, String productKey, String deviceKey,
                                     Long from, Long to, OrganizationScope scope, String assignee, int page, int size) {
+        LambdaQueryWrapper<AlarmEntity> q = query(actor, state, severity, type, productKey, deviceKey, from, to, scope,
+                assignee);
+        if (q == null) {
+            return new PageView<>(List.of(), 0, page, size);
+        }
+        ordered(q);
+        Page<AlarmEntity> result = BatchAccess.withPermission(READ, () -> alarms.selectPage(new Page<>(page, size), q));
+        return new PageView<>(views(result.getRecords(), actor.role()), result.getTotal(), page, size);
+    }
+
+    /**
+     * 导出用（V0.6-B spec 4.3）：与 {@link #list} 同一筛选的告警条数。参数含义与校验同 {@link #list}。
+     */
+    public long count(AuthPrincipal actor, String state, String severity, String type, String productKey, String deviceKey,
+                      Long from, Long to, OrganizationScope scope, String assignee) {
+        LambdaQueryWrapper<AlarmEntity> q = query(actor, state, severity, type, productKey, deviceKey, from, to, scope,
+                assignee);
+        // 计数不带 ORDER BY（PostgreSQL 不允许聚合与未分组列的排序并存）
+        return q == null ? 0 : BatchAccess.withPermission(READ, () -> alarms.selectCount(q));
+    }
+
+    /**
+     * 导出用（V0.6-B spec 4.3）：与 {@link #list} 同一筛选与顺序（开启时刻倒序、id 倒序）的一页视图，不另做计数查询。
+     * 参数含义与校验同 {@link #list}；page 从 1 开始。
+     */
+    public List<AlarmView> chunk(AuthPrincipal actor, String state, String severity, String type, String productKey,
+                                 String deviceKey, Long from, Long to, OrganizationScope scope, String assignee,
+                                 int page, int size) {
+        LambdaQueryWrapper<AlarmEntity> q = query(actor, state, severity, type, productKey, deviceKey, from, to, scope,
+                assignee);
+        if (q == null) {
+            return List.of();
+        }
+        ordered(q);
+        Page<AlarmEntity> result = BatchAccess.withPermission(READ,
+                () -> alarms.selectPage(new Page<>(page, size, false), q));
+        return views(result.getRecords(), actor.role());
+    }
+
+    /** 列表顺序：开启时刻倒序，同一时刻 id 倒序。 */
+    private static void ordered(LambdaQueryWrapper<AlarmEntity> q) {
+        q.orderByDesc(AlarmEntity::getOpenedAt).orderByDesc(AlarmEntity::getId);
+    }
+
+    /**
+     * 列表、计数与导出共用的筛选条件（不含排序）。产品、设备或指派用户名不存在时结果必为空，返回 null。
+     *
+     * @throws ApiException 400：状态、级别、类型取值非法
+     */
+    private LambdaQueryWrapper<AlarmEntity> query(AuthPrincipal actor, String state, String severity, String type,
+                                                  String productKey, String deviceKey, Long from, Long to,
+                                                  OrganizationScope scope, String assignee) {
         StateFilter stateFilter = parse(StateFilter.class, state, "状态");
         Severity severityFilter = parse(Severity.class, severity, "级别");
         RuleType typeFilter = parse(RuleType.class, type, "规则类型");
@@ -120,8 +172,7 @@ public class AlarmService {
                 .eq(severityFilter != null, AlarmEntity::getSeverity, severityFilter == null ? null : severityFilter.name())
                 .eq(typeFilter != null, AlarmEntity::getRuleType, typeFilter == null ? null : typeFilter.name())
                 .ge(from != null, AlarmEntity::getOpenedAt, from == null ? null : time(from))
-                .lt(to != null, AlarmEntity::getOpenedAt, to == null ? null : time(to))
-                .orderByDesc(AlarmEntity::getOpenedAt).orderByDesc(AlarmEntity::getId);
+                .lt(to != null, AlarmEntity::getOpenedAt, to == null ? null : time(to));
         switch (stateFilter == null ? StateFilter.OPEN_OR_UNACKED : stateFilter) {
             case OPEN_OR_UNACKED -> q.isNull(AlarmEntity::getClosedAt);
             case ACTIVE -> q.eq(AlarmEntity::getStatus, "ACTIVE");
@@ -132,14 +183,14 @@ public class AlarmService {
         if (productKey != null && !productKey.isBlank()) {
             Product p = products.selectOne(new LambdaQueryWrapper<Product>().eq(Product::getProductKey, productKey));
             if (p == null) {
-                return new PageView<>(List.of(), 0, page, size);
+                return null;
             }
             q.eq(AlarmEntity::getProductId, p.getId());
         }
         if (deviceKey != null && !deviceKey.isBlank()) {
             Device d = devices.selectOne(new LambdaQueryWrapper<Device>().eq(Device::getDeviceKey, deviceKey));
             if (d == null) {
-                return new PageView<>(List.of(), 0, page, size);
+                return null;
             }
             q.eq(AlarmEntity::getDeviceId, d.getId());
         }
@@ -152,7 +203,7 @@ public class AlarmService {
                     AppUser u = users.selectOne(new LambdaQueryWrapper<AppUser>()
                             .eq(AppUser::getTenantId, TenantContext.require()).eq(AppUser::getUsername, assignee));
                     if (u == null) {
-                        return new PageView<>(List.of(), 0, page, size);
+                        return null;
                     }
                     q.eq(AlarmEntity::getAssigneeUserId, u.getId());
                 }
@@ -169,8 +220,7 @@ public class AlarmService {
             q.inSql(AlarmEntity::getDeviceId, "select azd.id from device azd where azd.tenant_id = "
                     + auth.scope().tenant() + (predicate == null ? "" : " and (" + predicate + ")"));
         }
-        Page<AlarmEntity> result = BatchAccess.withPermission(READ, () -> alarms.selectPage(new Page<>(page, size), q));
-        return new PageView<>(views(result.getRecords(), actor.role()), result.getTotal(), page, size);
+        return q;
     }
 
     /**

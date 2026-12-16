@@ -49,7 +49,7 @@ public class HistoryService {
      * @param state    是否按状态测点处理（聚合时取桶内最后值）
      * @param exists   InfluxDB 中是否已有该列
      */
-    record Resolved(String identifier, PropertySpec spec, DataType dataType, boolean state, boolean exists) {
+    public record Resolved(String identifier, PropertySpec spec, DataType dataType, boolean state, boolean exists) {
     }
 
     private final InfluxClient client;
@@ -75,10 +75,7 @@ public class HistoryService {
     public HistoryView query(long tenantId, DeviceView device, Map<String, PropertySpec> model,
                              HistoryRequest request) {
         long start = System.nanoTime();
-        Map<String, ColumnType> columns = influx(() -> schema.lookup(request.properties()));
-        List<Resolved> resolved = request.properties().stream()
-                .map(id -> resolve(id, model.get(id), columns.get(id)))
-                .toList();
+        List<Resolved> resolved = resolveAll(request.properties(), model);
         List<Resolved> present = resolved.stream().filter(Resolved::exists).toList();
         Scope scope = new Scope(tenantId, device.productKey(), device.deviceKey(), request.from(), request.to());
 
@@ -104,6 +101,19 @@ public class HistoryService {
                         byId.getOrDefault(r.identifier(), List.of())))
                 .toList();
         return new HistoryView(device.deviceKey(), request.from(), request.to(), bucketMs, series);
+    }
+
+    /**
+     * 按请求顺序解析各测点（查一次 {@link InfluxSchema}，规则见 {@link #resolve}）。历史导出（V0.6-B）与曲线查询共用，
+     * 文本测点的处理因此一致。
+     *
+     * @param ids   已校验的测点标识
+     * @param model 产品物模型（按标识索引，可为空）
+     * @throws ApiException 400 文本测点；503 / 500 / {@code HISTORY_SCAN_LIMIT} 同 {@link #execute}
+     */
+    public List<Resolved> resolveAll(List<String> ids, Map<String, PropertySpec> model) {
+        Map<String, ColumnType> columns = influx(() -> schema.lookup(ids));
+        return ids.stream().map(id -> resolve(id, model.get(id), columns.get(id))).toList();
     }
 
     /**
@@ -221,6 +231,16 @@ public class HistoryService {
             return null;
         }
         return spec.enumLabels().entrySet().stream().map(e -> new EnumItem(e.getKey(), e.getValue())).toList();
+    }
+
+    /**
+     * 执行一条由 {@link HistoryQueryBuilder} 生成的查询，InfluxDB 错误按 {@link #influx} 映射（历史导出 V0.6-B 复用，
+     * 错误码与曲线查询一致）。
+     *
+     * @throws ApiException 400 {@code HISTORY_SCAN_LIMIT}、503 时序库不可用、500 其他查询错误
+     */
+    public List<Map<String, Object>> execute(SqlQuery query) {
+        return run(query);
     }
 
     /** 执行一条查询；DEBUG 记录 SQL 文本、参数（租户/设备 Key、时间范围，无密钥）、返回行数与耗时。 */

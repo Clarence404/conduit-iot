@@ -65,6 +65,55 @@ public final class HistoryQueryBuilder {
     }
 
     /**
+     * 原始导出的行数 SQL（V0.6-B spec 4.4）：范围内所请求列至少一个非空的时刻数，结果一行，别名 n。
+     * 同一设备的行按（序列, time）唯一，时刻数即行数。
+     *
+     * @param scope   查询范围
+     * @param columns 已确认存在的列，至少一个
+     */
+    public static SqlQuery rawRowCount(Scope scope, List<String> columns) {
+        requireColumns(columns);
+        return new SqlQuery("SELECT COUNT(*) AS " + quote("n") + WHERE + " AND " + anyNotNull(columns), params(scope));
+    }
+
+    /**
+     * 原始导出的一段 SQL（V0.6-B spec 4.4）：按时间升序、只取所请求列至少一个非空的行，最多 limit 行；after 非 null 时只取
+     * time 晚于它的行（游标为上一段最后一行的时刻）。写入精度为毫秒，同一设备每个毫秒至多一行，毫秒游标不会漏行或重复。
+     *
+     * @param scope   查询范围
+     * @param columns 已确认存在的列，至少一个；结果别名 v_i
+     * @param after   游标（毫秒，不含），首段为 null
+     * @param limit   本段最多行数，须为正数（以整数字面量写入 SQL）
+     */
+    public static SqlQuery rawSegment(Scope scope, List<String> columns, Long after, int limit) {
+        requireColumns(columns);
+        if (limit <= 0) {
+            throw new IllegalArgumentException("Limit must be positive: " + limit);
+        }
+        StringJoiner select = new StringJoiner(", ", "SELECT time, ", "");
+        for (int i = 0; i < columns.size(); i++) {
+            select.add(quote(columns.get(i)) + " AS " + quote(valueAlias(i)));
+        }
+        Map<String, Object> params = params(scope);
+        String cursor = "";
+        if (after != null) {
+            cursor = " AND time > $after";
+            params.put("after", InfluxTime.iso(after));
+        }
+        return new SqlQuery(select + WHERE + cursor + " AND " + anyNotNull(columns) + " ORDER BY time LIMIT " + limit,
+                params);
+    }
+
+    /** {@code ("a" IS NOT NULL OR "b" IS NOT NULL …)}。 */
+    private static String anyNotNull(List<String> columns) {
+        StringJoiner any = new StringJoiner(" OR ", "(", ")");
+        for (String column : columns) {
+            any.add(quote(column) + " IS NOT NULL");
+        }
+        return any.toString();
+    }
+
+    /**
      * 聚合 SQL：按 date_bin（原点 1970-01-01）分桶，桶起点列为 t。数值列输出 avg_i/min_i/max_i，
      * 状态列输出 last_i（selector_last 取桶内时间最大的值）。首桶可能早于 from。
      *

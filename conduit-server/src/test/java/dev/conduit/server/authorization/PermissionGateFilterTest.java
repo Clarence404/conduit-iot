@@ -300,6 +300,7 @@ class PermissionGateFilterTest {
     @Test void exportsMapToReadPermissions() {
         assertThat(PermissionGateFilter.permission("/api/v1/device-exports",true)).isEqualTo("device.read");
         assertThat(PermissionGateFilter.permission("/api/v1/alarms/export",true)).isEqualTo("alarm.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/telemetry/history/export",true)).isEqualTo("telemetry.history.read");
         assertThat(PermissionGateFilter.permission("/api/v1/devices/export",true)).isEqualTo("device.read");
         assertThat(PermissionGateFilter.permission("/api/v1/devices/export",false)).isEqualTo("device.manage");
     }
@@ -311,7 +312,7 @@ class PermissionGateFilterTest {
         when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(),true));
         var chain=mock(FilterChain.class);
         var filter=new PermissionGateFilter(service,new ObjectMapper());
-        for(String path:List.of("/api/v1/alarms/export","/api/v1/device-exports")) {
+        for(String path:List.of("/api/v1/alarms/export","/api/v1/device-exports","/api/v1/telemetry/history/export")) {
             var response=new MockHttpServletResponse();
             filter.doFilter(new MockHttpServletRequest("GET",path),response,chain);
             assertThat(response.getStatus()).as(path).isEqualTo(403);

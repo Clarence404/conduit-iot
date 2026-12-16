@@ -92,6 +92,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         // 告警导出 /alarms/export 不是数字 id，不落入告警详情的 404 规则
         if(path.equals("/api/v1/device-exports")) return "device.read";
         if(path.equals("/api/v1/alarms/export")) return "alarm.read";
+        // 单设备历史导出：不放在 /devices/ 下（history 子资源规则只认 6 段路径），设备在该权限上下文中按 Key 查询，范围外 404
+        if(path.equals("/api/v1/telemetry/history/export")) return "telemetry.history.read";
         if(path.startsWith("/api/v1/devices/")) {
             // 按路径段判定子资源：/api/v1/devices/{key}/{sub}...，key 是第 5 段，子资源名只认第 6 段。
             // 不能用 endsWith：自定义设备 Key 可以恰好等于路由词（如 latest），否则对设备本身的 PUT/DELETE 会被当成读子资源放行。

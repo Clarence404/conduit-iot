@@ -91,4 +91,31 @@ class HistoryQueryBuilderTest {
         assertThatThrownBy(() -> HistoryQueryBuilder.aggregate(SCOPE, List.of(new AggColumn("Ua", false)), 0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+    /** 原始导出计数（V0.6-B spec 4.4）：只数所请求列至少一个非空的时刻。 */
+    @Test
+    void rawRowCountSql() {
+        SqlQuery q = HistoryQueryBuilder.rawRowCount(SCOPE, List.of("Ua", "on"));
+
+        assertThat(q.sql()).isEqualTo("SELECT COUNT(*) AS \"n\"" + WHERE
+                + " AND (\"Ua\" IS NOT NULL OR \"on\" IS NOT NULL)");
+        assertThat(q.params()).isEqualTo(PARAMS);
+    }
+
+    /** 原始导出分段：首段无游标；后续段 time > $after（毫秒精度写入，同一设备每个毫秒至多一行），LIMIT 为整数字面量。 */
+    @Test
+    void rawSegmentSql() {
+        SqlQuery first = HistoryQueryBuilder.rawSegment(SCOPE, List.of("Ua"), null, 50_000);
+        assertThat(first.sql()).isEqualTo("SELECT time, \"Ua\" AS \"v_0\"" + WHERE
+                + " AND (\"Ua\" IS NOT NULL) ORDER BY time LIMIT 50000");
+        assertThat(first.params()).isEqualTo(PARAMS);
+
+        SqlQuery next = HistoryQueryBuilder.rawSegment(SCOPE, List.of("Ua", "on"), 1760400001234L, 3);
+        assertThat(next.sql()).isEqualTo("SELECT time, \"Ua\" AS \"v_0\", \"on\" AS \"v_1\"" + WHERE
+                + " AND time > $after AND (\"Ua\" IS NOT NULL OR \"on\" IS NOT NULL) ORDER BY time LIMIT 3");
+        assertThat(next.params()).containsEntry("after", "2025-10-14T00:00:01.234Z").hasSize(6);
+        assertThatThrownBy(() -> HistoryQueryBuilder.rawSegment(SCOPE, List.of("Ua"), null, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> HistoryQueryBuilder.rawRowCount(SCOPE, List.of("bad name")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

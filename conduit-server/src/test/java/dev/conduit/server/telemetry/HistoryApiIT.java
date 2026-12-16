@@ -253,4 +253,25 @@ class HistoryApiIT extends IntegrationTestBase {
                     });
         }
     }
+    /**
+     * shadow 授权模式（V0.6-B spec 4.4）：历史导出是 GET，走 SecurityConfig 的通用读规则，租户只读用户照常导出；
+     * 其他租户的设备 404。
+     */
+    @Test
+    void exportIsAllowedForViewersInShadowMode() throws Exception {
+        TestDevice d = createDevice(defaultTenantId(), "ENABLED");
+        TestDevice foreign = createDevice(createTenant("other-"), "ENABLED");
+        String viewer = bearer(login(createUser(defaultTenantId(), dev.conduit.server.auth.Roles.TENANT_VIEWER, false),
+                TEST_PASSWORD));
+        String range = "&properties=Ua&from=" + (now - 3_600_000) + "&to=" + now;
+
+        mvc.perform(get("/api/v1/telemetry/history/export?deviceKey=" + d.deviceKey() + range)
+                        .header(HttpHeaders.AUTHORIZATION, viewer))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Content-Type", "text/csv;charset=UTF-8"));
+        mvc.perform(get("/api/v1/telemetry/history/export?deviceKey=" + foreign.deviceKey() + range)
+                        .header(HttpHeaders.AUTHORIZATION, viewer))
+                .andExpect(status().isNotFound());
+    }
 }

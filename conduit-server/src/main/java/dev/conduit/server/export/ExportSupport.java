@@ -118,6 +118,15 @@ public final class ExportSupport {
      * @param started 开始时刻（{@link System#nanoTime()}），含计数与校验的耗时
      */
     public static void write(HttpServletResponse response, String type, String user, long started, Body body) {
+        write(response, type, "", user, started, body);
+    }
+
+    /**
+     * 同 {@link #write(HttpServletResponse, String, String, long, Body)}，INFO 另带一段说明（如历史导出的
+     * {@code  deviceKey=… bucket=…}，以空格开头），不得含导出内容。
+     */
+    public static void write(HttpServletResponse response, String type, String detail, String user, long started,
+                             Body body) {
         long rows = 0;
         try {
             BufferedWriter writer = new BufferedWriter(
@@ -127,14 +136,14 @@ public final class ExportSupport {
             rows = body.write(csv);
             csv.flush();
         } catch (IOException e) {
-            log.info("Export aborted by client: type={} user={} millis={}", type, user, millis(started));
+            log.info("Export aborted by client: type={}{} user={} millis={}", type, detail, user, millis(started));
             log.debug("Export client abort: {}", e.toString());
             return;
         } catch (RuntimeException e) {
-            log.error("Export aborted mid-stream: type={} user={} millis={}", type, user, millis(started), e);
+            log.error("Export aborted mid-stream: type={}{} user={} millis={}", type, detail, user, millis(started), e);
             throw new ExportAbortedException(type);
         }
-        log.info("Export: type={} rows={} millis={} user={}", type, rows, millis(started), user);
+        log.info("Export: type={}{} rows={} millis={} user={}", type, detail, rows, millis(started), user);
     }
 
     private static long millis(long started) {

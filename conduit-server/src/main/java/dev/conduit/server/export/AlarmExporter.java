@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.function.IntConsumer;
 
 /**
- * 告警 CSV 导出（V0.6-B spec 4.3）：与告警列表同一筛选（{@link AlarmService#count} / {@link AlarmService#chunk}），
+ * 告警 CSV 导出（V0.6-B spec 4.3）：与告警列表同一筛选（{@link AlarmService#count} / {@link AlarmService#page}），
  * 先计数，超过 {@code conduit.export.max-rows} 整次拒绝；再按列表顺序键集分页（每页 1,000 条）、逐页写出。
  * 评论数每页一次 GROUP BY；指派人写显示名，没有显示名写用户名。级别、状态、规则类型写中文，恢复原因 MANUAL 写「手工关闭」。
  */

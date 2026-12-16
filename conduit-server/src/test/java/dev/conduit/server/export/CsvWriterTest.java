@@ -27,12 +27,24 @@ class CsvWriterTest {
         byte[] out = bytes.toByteArray();
         assertThat(Arrays.copyOf(out, 3)).containsExactly(0xEF, 0xBB, 0xBF);
         String text = new String(out, 3, out.length - 3, StandardCharsets.UTF_8);
-        assertThat(text).isEqualTo("设备,'=1+1,'-5\r\n\"a,b\",\"说\"\"明\"\"\",\"第一行\n第二行\",,\r\n");
+        assertThat(text).isEqualTo("设备,'=1+1,-5\r\n\"a,b\",\"说\"\"明\"\"\",\"第一行\n第二行\",,\r\n");
+    }
+
+    /** 整格是一个数时不加前缀（Excel 仍按数值读入）；以公式字符开头但不是单个数的照常加。 */
+    @Test
+    void plainNumbersAreNotPrefixed() {
+        for (String n : new String[]{"-5", "+5", "-0.25", "-.5", "+1.5e3", "-2E-7", "12", ".5"}) {
+            assertThat(CsvWriter.escape(n)).as(n).isEqualTo(n);
+        }
+        for (String f : new String[]{"-2+3", "-1+cmd|' /C calc'!A0", "+1-", "-", "+", "-1.", "-1e", "-1,5", "--1",
+                "-1 ", "-0x1F", "@1"}) {
+            assertThat(CsvWriter.escape(f)).as(f).startsWith(f.contains(",") || f.contains("\"") ? "\"'" : "'");
+        }
     }
 
     @Test
     void escapeCoversEveryFormulaStart() {
-        assertThat(CsvWriter.escape("+1")).isEqualTo("'+1");
+        assertThat(CsvWriter.escape("+A1")).isEqualTo("'+A1");
         assertThat(CsvWriter.escape("@SUM(A1)")).isEqualTo("'@SUM(A1)");
         assertThat(CsvWriter.escape("\tx")).isEqualTo("'\tx");
         // 回车开头：先加单引号，再因含回车整体加引号

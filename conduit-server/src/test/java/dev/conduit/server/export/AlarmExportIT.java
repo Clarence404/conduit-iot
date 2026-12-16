@@ -32,6 +32,9 @@ class AlarmExportIT extends IntegrationTestBase {
     @Autowired
     ExportGate gate;
 
+    @Autowired
+    AlarmExporter exporter;
+
     private long tenant;
     private String admin;
     private String viewer;
@@ -118,7 +121,7 @@ class AlarmExportIT extends IntegrationTestBase {
         // 缺省状态（活跃与待确认）= 2 行，按开启时刻倒序
         assertThat(lines).hasSize(3);
         assertThat(lines.get(1)).isEqualTo(String.join(",", String.valueOf(active), "紧急", "活跃", "油温过高", "阈值持续",
-                "test product", device.deviceKey(), "test device", "默认站点", "2026-12-16T09:30:00+08:00", "'-5",
+                "test product", device.deviceKey(), "test device", "默认站点", "2026-12-16T09:30:00+08:00", "-5",
                 "'=油温 92.3 ℃ > 90 ℃", "", "", "", "", "", "", "", "", "值班员甲", "2"));
         String[] second = lines.get(2).split(",", -1);
         assertThat(second[0]).isEqualTo(String.valueOf(unacked));
@@ -175,6 +178,35 @@ class AlarmExportIT extends IntegrationTestBase {
         }
         // 释放后可以再导出
         assertThat(export(admin, "").getStatus()).isEqualTo(200);
+    }
+
+    /**
+     * 键集分页：每页 1 条，第一页写出后把已写出的活跃告警关闭（移出缺省筛选）、并新开一条更新的告警。
+     * 按 offset 翻页时第二页会跳过待确认告警；按游标翻页两条都在、且不含新开的那条。
+     */
+    @Test
+    void rowsChangedBetweenPagesAreNotSkipped() throws Exception {
+        exporter.chunkSize = 1;
+        exporter.afterPage = page -> {
+            if (page == 1) {
+                jdbc.update("update alarm set status = 'RECOVERED', recovered_at = now(), acked_at = now(), "
+                        + "acked_by_name = 'x', closed_at = now() where id = ?", active);
+                jdbc.update("""
+                        insert into alarm (tenant_id, rule_id, rule_name, rule_type, severity, product_id, device_id,
+                                           status, opened_at, recovered_at)
+                        select tenant_id, rule_id, rule_name, rule_type, 'MINOR', product_id, device_id, 'RECOVERED',
+                               '2026-12-16T02:00:00Z', '2026-12-16T02:01:00Z' from alarm where id = ?
+                        """, unacked);
+            }
+        };
+        try {
+            List<String> lines = lines(export(admin, ""));
+            assertThat(lines.subList(1, lines.size()).stream().map(l -> l.split(",")[0]).toList())
+                    .containsExactly(String.valueOf(active), String.valueOf(unacked));
+        } finally {
+            exporter.chunkSize = AlarmExporter.CHUNK;
+            exporter.afterPage = null;
+        }
     }
 
     @Test

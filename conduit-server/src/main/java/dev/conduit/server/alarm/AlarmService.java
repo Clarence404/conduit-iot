@@ -113,42 +113,102 @@ public class AlarmService {
      */
     public PageView<AlarmView> list(AuthPrincipal actor, String state, String severity, String type, String productKey, String deviceKey,
                                     Long from, Long to, OrganizationScope scope, String assignee, int page, int size) {
-        LambdaQueryWrapper<AlarmEntity> q = query(actor, state, severity, type, productKey, deviceKey, from, to, scope,
-                assignee);
-        if (q == null) {
+        AlarmQuery query = prepare(actor, state, severity, type, productKey, deviceKey, from, to, scope, assignee);
+        if (query.empty()) {
             return new PageView<>(List.of(), 0, page, size);
         }
+        LambdaQueryWrapper<AlarmEntity> q = wrapper(query);
         ordered(q);
         Page<AlarmEntity> result = BatchAccess.withPermission(READ, () -> alarms.selectPage(new Page<>(page, size), q));
         return new PageView<>(views(result.getRecords(), actor.role()), result.getTotal(), page, size);
     }
 
     /**
-     * 导出用（V0.6-B spec 4.3）：与 {@link #list} 同一筛选的告警条数。参数含义与校验同 {@link #list}。
+     * 解析后的告警筛选（V0.6-B 导出复用）：状态、级别、类型已校验，产品、设备、指派用户名已查成 id，只查一次；
+     * 之后每次 {@link #wrapper} 构造查询条件都不再访问数据库。
+     *
+     * @param empty 产品、设备或指派用户名不存在：结果必为空
      */
-    public long count(AuthPrincipal actor, String state, String severity, String type, String productKey, String deviceKey,
-                      Long from, Long to, OrganizationScope scope, String assignee) {
-        LambdaQueryWrapper<AlarmEntity> q = query(actor, state, severity, type, productKey, deviceKey, from, to, scope,
-                assignee);
-        // 计数不带 ORDER BY（PostgreSQL 不允许聚合与未分组列的排序并存）
-        return q == null ? 0 : BatchAccess.withPermission(READ, () -> alarms.selectCount(q));
+    public record AlarmQuery(StateFilter state, Severity severity, RuleType type, Long from, Long to, Long productId,
+                             Long deviceId, boolean unassigned, Long assigneeUserId, OrganizationScope scope,
+                             boolean empty) {
     }
 
     /**
-     * 导出用（V0.6-B spec 4.3）：与 {@link #list} 同一筛选与顺序（开启时刻倒序、id 倒序）的一页视图，不另做计数查询。
-     * 参数含义与校验同 {@link #list}；page 从 1 开始。
+     * 导出用的游标（V0.6-B spec 4.3）：上一页最后一条的开启时刻与 id。按列表顺序（开启时刻倒序、id 倒序）取下一页时
+     * 用 {@code opened_at < t or (opened_at = t and id < id)}，翻页期间被确认、关闭或新开的告警不会让后面的行被跳过。
      */
-    public List<AlarmView> chunk(AuthPrincipal actor, String state, String severity, String type, String productKey,
-                                 String deviceKey, Long from, Long to, OrganizationScope scope, String assignee,
-                                 int page, int size) {
-        LambdaQueryWrapper<AlarmEntity> q = query(actor, state, severity, type, productKey, deviceKey, from, to, scope,
-                assignee);
-        if (q == null) {
+    public record Cursor(OffsetDateTime openedAt, long id) {
+    }
+
+    /**
+     * 校验并解析筛选参数（含义同 {@link #list}）。产品、设备、指派用户名不存在时返回 {@code empty = true}。
+     *
+     * @throws ApiException 400：状态、级别、类型取值非法
+     */
+    public AlarmQuery prepare(AuthPrincipal actor, String state, String severity, String type, String productKey,
+                              String deviceKey, Long from, Long to, OrganizationScope scope, String assignee) {
+        StateFilter stateFilter = parse(StateFilter.class, state, "状态");
+        Severity severityFilter = parse(Severity.class, severity, "级别");
+        RuleType typeFilter = parse(RuleType.class, type, "规则类型");
+        StateFilter st = stateFilter == null ? StateFilter.OPEN_OR_UNACKED : stateFilter;
+        Long productId = null;
+        Long deviceId = null;
+        boolean unassigned = false;
+        Long assigneeUserId = null;
+        boolean empty = false;
+        if (productKey != null && !productKey.isBlank()) {
+            Product p = products.selectOne(new LambdaQueryWrapper<Product>().eq(Product::getProductKey, productKey));
+            empty = p == null;
+            productId = p == null ? null : p.getId();
+        }
+        if (!empty && deviceKey != null && !deviceKey.isBlank()) {
+            Device d = devices.selectOne(new LambdaQueryWrapper<Device>().eq(Device::getDeviceKey, deviceKey));
+            empty = d == null;
+            deviceId = d == null ? null : d.getId();
+        }
+        if (!empty && assignee != null && !assignee.isBlank()) {
+            switch (assignee) {
+                case "me" -> assigneeUserId = actor.userId();
+                case "none" -> unassigned = true;
+                default -> {
+                    // app_user 不受租户拦截器过滤：显式按当前租户查，他租户的同名用户不命中
+                    AppUser u = users.selectOne(new LambdaQueryWrapper<AppUser>()
+                            .eq(AppUser::getTenantId, TenantContext.require()).eq(AppUser::getUsername, assignee));
+                    empty = u == null;
+                    assigneeUserId = u == null ? null : u.getId();
+                }
+            }
+        }
+        return new AlarmQuery(st, severityFilter, typeFilter, from, to, productId, deviceId, unassigned, assigneeUserId,
+                scope, empty);
+    }
+
+    /**
+     * 导出用（V0.6-B spec 4.3）：与 {@link #list} 同一筛选的告警条数。
+     */
+    public long count(AlarmQuery query) {
+        // 计数不带 ORDER BY（PostgreSQL 不允许聚合与未分组列的排序并存）
+        return query.empty() ? 0 : BatchAccess.withPermission(READ, () -> alarms.selectCount(wrapper(query)));
+    }
+
+    /**
+     * 导出用（V0.6-B spec 4.3）：按列表顺序（开启时刻倒序、id 倒序）取游标之后的至多 {@code size} 条视图（键集分页，不计数）。
+     *
+     * @param after 上一页最后一条；null 取第一页
+     */
+    public List<AlarmView> page(AuthPrincipal actor, AlarmQuery query, Cursor after, int size) {
+        if (query.empty()) {
             return List.of();
+        }
+        LambdaQueryWrapper<AlarmEntity> q = wrapper(query);
+        if (after != null) {
+            q.and(w -> w.lt(AlarmEntity::getOpenedAt, after.openedAt())
+                    .or(x -> x.eq(AlarmEntity::getOpenedAt, after.openedAt()).lt(AlarmEntity::getId, after.id())));
         }
         ordered(q);
         Page<AlarmEntity> result = BatchAccess.withPermission(READ,
-                () -> alarms.selectPage(new Page<>(page, size, false), q));
+                () -> alarms.selectPage(new Page<>(1, size, false), q));
         return views(result.getRecords(), actor.role());
     }
 
@@ -158,60 +218,29 @@ public class AlarmService {
     }
 
     /**
-     * 列表、计数与导出共用的筛选条件（不含排序）。产品、设备或指派用户名不存在时结果必为空，返回 null。
-     *
-     * @throws ApiException 400：状态、级别、类型取值非法
+     * 由解析后的筛选构造查询条件（不含排序，不访问数据库）；调用者的 alarm.read 设备范围取自当前授权上下文。
+     * 调用方须先判断 {@code empty}。
      */
-    private LambdaQueryWrapper<AlarmEntity> query(AuthPrincipal actor, String state, String severity, String type,
-                                                  String productKey, String deviceKey, Long from, Long to,
-                                                  OrganizationScope scope, String assignee) {
-        StateFilter stateFilter = parse(StateFilter.class, state, "状态");
-        Severity severityFilter = parse(Severity.class, severity, "级别");
-        RuleType typeFilter = parse(RuleType.class, type, "规则类型");
+    private LambdaQueryWrapper<AlarmEntity> wrapper(AlarmQuery f) {
         LambdaQueryWrapper<AlarmEntity> q = new LambdaQueryWrapper<AlarmEntity>()
-                .eq(severityFilter != null, AlarmEntity::getSeverity, severityFilter == null ? null : severityFilter.name())
-                .eq(typeFilter != null, AlarmEntity::getRuleType, typeFilter == null ? null : typeFilter.name())
-                .ge(from != null, AlarmEntity::getOpenedAt, from == null ? null : time(from))
-                .lt(to != null, AlarmEntity::getOpenedAt, to == null ? null : time(to));
-        switch (stateFilter == null ? StateFilter.OPEN_OR_UNACKED : stateFilter) {
+                .eq(f.severity() != null, AlarmEntity::getSeverity, f.severity() == null ? null : f.severity().name())
+                .eq(f.type() != null, AlarmEntity::getRuleType, f.type() == null ? null : f.type().name())
+                .ge(f.from() != null, AlarmEntity::getOpenedAt, f.from() == null ? null : time(f.from()))
+                .lt(f.to() != null, AlarmEntity::getOpenedAt, f.to() == null ? null : time(f.to()))
+                .eq(f.productId() != null, AlarmEntity::getProductId, f.productId())
+                .eq(f.deviceId() != null, AlarmEntity::getDeviceId, f.deviceId())
+                .eq(f.assigneeUserId() != null, AlarmEntity::getAssigneeUserId, f.assigneeUserId())
+                .isNull(f.unassigned(), AlarmEntity::getAssigneeUserId);
+        switch (f.state()) {
             case OPEN_OR_UNACKED -> q.isNull(AlarmEntity::getClosedAt);
             case ACTIVE -> q.eq(AlarmEntity::getStatus, "ACTIVE");
             case UNACKED -> q.eq(AlarmEntity::getStatus, "RECOVERED").isNull(AlarmEntity::getAckedAt);
             case CLOSED -> q.isNotNull(AlarmEntity::getClosedAt);
             case ALL -> { }
         }
-        if (productKey != null && !productKey.isBlank()) {
-            Product p = products.selectOne(new LambdaQueryWrapper<Product>().eq(Product::getProductKey, productKey));
-            if (p == null) {
-                return null;
-            }
-            q.eq(AlarmEntity::getProductId, p.getId());
-        }
-        if (deviceKey != null && !deviceKey.isBlank()) {
-            Device d = devices.selectOne(new LambdaQueryWrapper<Device>().eq(Device::getDeviceKey, deviceKey));
-            if (d == null) {
-                return null;
-            }
-            q.eq(AlarmEntity::getDeviceId, d.getId());
-        }
-        if (assignee != null && !assignee.isBlank()) {
-            switch (assignee) {
-                case "me" -> q.eq(AlarmEntity::getAssigneeUserId, actor.userId());
-                case "none" -> q.isNull(AlarmEntity::getAssigneeUserId);
-                default -> {
-                    // app_user 不受租户拦截器过滤：显式按当前租户查，他租户的同名用户不命中
-                    AppUser u = users.selectOne(new LambdaQueryWrapper<AppUser>()
-                            .eq(AppUser::getTenantId, TenantContext.require()).eq(AppUser::getUsername, assignee));
-                    if (u == null) {
-                        return null;
-                    }
-                    q.eq(AlarmEntity::getAssigneeUserId, u.getId());
-                }
-            }
-        }
-        if (scope != null) {
+        if (f.scope() != null) {
             // 子查询只含数据库读到的数字 id 与可信的租户 id（见 OrganizationScope.deviceIdSubquery），拼接安全
-            q.inSql(AlarmEntity::getDeviceId, scope.deviceIdSubquery(TenantContext.require()));
+            q.inSql(AlarmEntity::getDeviceId, f.scope().deviceIdSubquery(TenantContext.require()));
         }
         AuthorizationContext.State auth = AuthorizationContext.current();
         if (auth != null && !auth.scope().tenantPermission(READ)) {

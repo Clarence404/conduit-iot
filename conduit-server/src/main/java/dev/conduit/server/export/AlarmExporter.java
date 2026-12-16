@@ -14,10 +14,11 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntConsumer;
 
 /**
  * 告警 CSV 导出（V0.6-B spec 4.3）：与告警列表同一筛选（{@link AlarmService#count} / {@link AlarmService#chunk}），
- * 先计数，超过 {@code conduit.export.max-rows} 整次拒绝；再按列表顺序每 1,000 条一页查询、逐页写出。
+ * 先计数，超过 {@code conduit.export.max-rows} 整次拒绝；再按列表顺序键集分页（每页 1,000 条）、逐页写出。
  * 评论数每页一次 GROUP BY；指派人写显示名，没有显示名写用户名。级别、状态、规则类型写中文，恢复原因 MANUAL 写「手工关闭」。
  */
 @Component
@@ -52,26 +53,35 @@ public class AlarmExporter {
         this.clock = clock;
     }
 
+    /** 每页条数；测试可调小以覆盖多页（同包可见）。 */
+    volatile int chunkSize = CHUNK;
+    /** 测试钩子：每写完一页后以页序号（从 1 开始）回调，用来在两页之间改数据；生产为 null。 */
+    volatile IntConsumer afterPage;
+
     /**
-     * 导出调用者可见、符合筛选的告警。
+     * 导出调用者可见、符合筛选的告警。筛选只解析一次（产品、设备、指派人各查一次库）；先计数判断上限，再按列表顺序键集分页
+     * （游标 = 上一页最后一条的开启时刻与 id），翻页期间被确认、关闭或新开的告警不会让后面的行被跳过。某页不满即结束，
+     * 另以 {@code max-rows} 为安全上限（计数之后新开的告警可能使行数略多于计数，但不超过上限）。
      *
      * @throws dev.conduit.server.web.ApiException 400 筛选参数非法、400 {@code EXPORT_TOO_LARGE}（都在写出之前）
      */
     public void export(AuthPrincipal actor, Filter f, ZoneId zone, HttpServletResponse response) {
         long started = System.nanoTime();
-        long total = alarms.count(actor, f.state(), f.severity(), f.type(), f.productKey(), f.deviceKey(), f.from(),
-                f.to(), f.scope(), f.assignee());
-        if (total > properties.maxRows()) {
-            throw ExportSupport.tooLarge(total, properties.maxRows());
+        AlarmService.AlarmQuery query = alarms.prepare(actor, f.state(), f.severity(), f.type(), f.productKey(),
+                f.deviceKey(), f.from(), f.to(), f.scope(), f.assignee());
+        int limit = properties.maxRows();
+        long total = alarms.count(query);
+        if (total > limit) {
+            throw ExportSupport.tooLarge(total, limit);
         }
         ExportSupport.attachment(response, "告警", clock.instant(), zone);
         ExportSupport.write(response, "alarm", actor.username(), started, csv -> {
             csv.row(HEADER);
             long rows = 0;
-            // 页数按计数确定，期间新增的告警最多使末页少一些或多一些，不会无限翻页
-            for (int page = 1; rows < total; page++) {
-                List<AlarmView> chunk = alarms.chunk(actor, f.state(), f.severity(), f.type(), f.productKey(),
-                        f.deviceKey(), f.from(), f.to(), f.scope(), f.assignee(), page, CHUNK);
+            AlarmService.Cursor after = null;
+            int size = chunkSize;
+            for (int page = 1; rows < limit; page++) {
+                List<AlarmView> chunk = alarms.page(actor, query, after, (int) Math.min(size, limit - rows));
                 if (chunk.isEmpty()) {
                     break;
                 }
@@ -80,7 +90,13 @@ public class AlarmExporter {
                     csv.row(row(a, comments.getOrDefault(a.id(), 0L), zone));
                     rows++;
                 }
-                if (chunk.size() < CHUNK) {
+                AlarmView last = chunk.getLast();
+                after = new AlarmService.Cursor(last.openedAt(), last.id());
+                IntConsumer hook = afterPage;
+                if (hook != null) {
+                    hook.accept(page);
+                }
+                if (chunk.size() < size) {
                     break;
                 }
             }

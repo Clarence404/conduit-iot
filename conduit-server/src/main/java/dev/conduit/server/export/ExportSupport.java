@@ -109,8 +109,8 @@ public final class ExportSupport {
      * 调用前须已完成全部校验并设好响应头（{@link #attachment}）。
      * <ul>
      *   <li>客户端中途断开（{@link IOException}）：记 INFO 后正常返回。</li>
-     *   <li>其他错误（查询失败、Redis 失败等）：响应可能已提交，不能再改状态码或追加错误 JSON，记 ERROR 并抛
-     *   {@link ExportAbortedException}（不被任何异常处理器转换），由容器中断连接，客户端得到不完整的响应。</li>
+     *   <li>其他错误（查询失败、Redis 失败等）：响应可能已提交，不能再改状态码或追加错误 JSON，记 ERROR（含堆栈）并抛
+     *   不带 cause 的 {@link ExportAbortedException}（没有异常处理器匹配），由容器中断连接，客户端得到不完整的响应。</li>
      * </ul>
      *
      * @param type    导出类型（日志用：device / alarm / history）
@@ -131,9 +131,8 @@ public final class ExportSupport {
             log.debug("Export client abort: {}", e.toString());
             return;
         } catch (RuntimeException e) {
-            log.error("Export aborted mid-stream: type={} user={} millis={} cause={}", type, user, millis(started),
-                    e.toString());
-            throw new ExportAbortedException(type, e);
+            log.error("Export aborted mid-stream: type={} user={} millis={}", type, user, millis(started), e);
+            throw new ExportAbortedException(type);
         }
         log.info("Export: type={} rows={} millis={} user={}", type, rows, millis(started), user);
     }
@@ -143,11 +142,13 @@ public final class ExportSupport {
     }
 
     /**
-     * 开始写出后无法完成导出。不被任何异常处理器转换：抛到容器后，响应已提交，容器立即断开连接（不在 CSV 后追加错误 JSON）。
+     * 开始写出后无法完成导出。<b>故意不带 cause</b>：Spring MVC 的 {@code @ExceptionHandler} 会沿 cause 链匹配，若带着
+     * {@code ApiException} 等原始异常，全局处理器会在 CSV 之后追加 problem+json。原始异常已在抛出前以 ERROR（含堆栈）记录。
+     * 没有处理器匹配本类型，抛到容器后响应已提交，容器立即断开连接；尚未提交（缓冲未刷出）时容器丢弃缓冲并返回 500。
      */
     static class ExportAbortedException extends RuntimeException {
-        ExportAbortedException(String type, Throwable cause) {
-            super("Export aborted: " + type, cause);
+        ExportAbortedException(String type) {
+            super("Export aborted: " + type);
         }
     }
 }

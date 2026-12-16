@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.OffsetDateTime;
@@ -59,4 +60,44 @@ public interface AlarmMapper extends BaseMapper<AlarmEntity> {
             """)
     int acknowledge(@Param("id") long id, @Param("at") OffsetDateTime at, @Param("by") String by,
                     @Param("note") String note);
+
+    /**
+     * 锁定并读取一条告警（V0.6-B 指派、关闭、重新打开、评论）：调用方按 id 升序逐条调用，并发的批量操作不互相死锁；
+     * 锁住后按最新状态判断，读到的不是事务开始前的旧值。不存在或不在当前租户返回 null。
+     */
+    @Select("select * from alarm where id = #{id} for update")
+    AlarmEntity selectForUpdate(@Param("id") long id);
+
+    /**
+     * 手工关闭（V0.6-B spec 3.4）：活跃的记为已恢复（{@code recovered_at = at}、{@code recover_reason = MANUAL}），未确认的写确认
+     * （确认人、备注），写关闭时刻与关闭人。SET 中的列引用取更新前的值，因此一条语句即可按原状态分别处理。只改未关闭的行。
+     *
+     * @return 影响行数：0 = 已关闭（或不存在 / 不在当前租户）
+     */
+    @Update("""
+            update alarm
+               set recovered_at = case when status = 'ACTIVE' then #{at} else recovered_at end,
+                   recover_reason = case when status = 'ACTIVE' then 'MANUAL' else recover_reason end,
+                   status = 'RECOVERED',
+                   acked_by_name = case when acked_at is null then #{by} else acked_by_name end,
+                   ack_note = case when acked_at is null then #{note} else ack_note end,
+                   acked_at = coalesce(acked_at, #{at}),
+                   closed_at = #{at}, closed_by_name = #{by}
+             where id = #{id} and closed_at is null
+            """)
+    int closeManually(@Param("id") long id, @Param("at") OffsetDateTime at, @Param("by") String by,
+                      @Param("note") String note);
+
+    /**
+     * 重新打开（V0.6-B spec 3.4）：清确认字段与关闭时刻、关闭人，状态保持 RECOVERED（视图状态因此为待确认）；指派保留。
+     * 只改已关闭的行。
+     *
+     * @return 影响行数：0 = 未关闭（或不存在 / 不在当前租户）
+     */
+    @Update("""
+            update alarm
+               set acked_at = null, acked_by_name = null, ack_note = null, closed_at = null, closed_by_name = null
+             where id = #{id} and closed_at is not null
+            """)
+    int reopen(@Param("id") long id);
 }

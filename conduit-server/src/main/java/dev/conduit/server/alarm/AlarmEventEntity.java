@@ -7,7 +7,10 @@ import lombok.Data;
 
 import java.time.OffsetDateTime;
 
-/** 告警时间线的一行（表 alarm_event）：OPENED / RECOVERED / ACKNOWLEDGED / CLOSED / NOTE；系统事件 {@code actorName} 为空。 */
+/**
+ * 告警时间线的一行（表 alarm_event）：OPENED / RECOVERED / ACKNOWLEDGED / CLOSED / NOTE，V0.6-B 增加 ASSIGNED / UNASSIGNED /
+ * COMMENT / REOPENED；系统事件 {@code actorName} 为空。{@code note} ≤ 1000 字符（评论正文）。
+ */
 @Data
 @TableName("alarm_event")
 public class AlarmEventEntity {

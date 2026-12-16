@@ -2,6 +2,26 @@
 
 部署方式见 [`README.md`](README.md)。按时间倒序排列；从旧版本连跳多个版本时由旧到新逐节检查。没有列出的版本只需在应用主机换上新包后 `docker compose up -d --build`，EMQX 主机不动。
 
+## 升级到告警工作台与 CSV 导出（V0.6-B，2026-12-16）
+
+只改 server 与 web，transport 与 EMQX 不变；Flyway V28（只含表结构：告警指派、关闭人、新事件类型、发件箱 `ASSIGNED` 行的三列）随 server 启动执行。设计见 `docs/superpowers/specs/2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md` 第 9 节。
+
+升级顺序 server → web，应用主机换上新包后 `cd deploy/split/app && docker compose up -d --build` 即可，EMQX 主机不动。
+
+- **全部 server 升级完成之前不要指派告警**：旧 server 的发件箱发送器不认识 `ASSIGNED` 行，会把它当「开启」邮件发给该告警的全部收件人，并参与合并。
+- **web 镜像必须与 server 一起升级**：三个导出路径（`/api/v1/device-exports`、`/api/v1/alarms/export`、`/api/v1/telemetry/history/export`）的 `proxy_read_timeout 300s` 与 `proxy_buffering off` 在 web 镜像的 nginx 模板里；旧 web 按默认 60 秒超时，大导出会被截断。
+- 新配置 `conduit.export.*`（`max-concurrent` 4、`max-rows` 50000、`max-history-rows` 200000）有缺省值，`.env` 无需改动。
+
+**回滚到 V0.6-B 之前的 server**：
+
+1. 停掉 server（`docker compose stop conduit-server`，之后不会再产生指派行），把待发的指派邮件行标为已发送，否则旧版发送器会把它们当开启邮件群发：
+   ```bash
+   echo "update alarm_notification set status = 'SENT', last_error = 'ROLLBACK', sent_at = now() where event = 'ASSIGNED' and status = 'PENDING';" \
+     | docker exec -i conduit-postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'
+   ```
+2. 再回滚 server 与 web（旧包 `docker compose up -d --build`）。
+3. 新列与新事件留在库中不再使用；旧版告警详情对未知事件类型照常显示原文，手工关闭的告警按「已关闭」显示。
+
 ## 升级到网关与子设备（V0.4-D，2026-12-14）
 
 应用主机换上新包后**先升级 server，再升级 transport**（`docker compose up -d --build conduit-server`，再 `docker compose up -d --build`）。EMQX 主机不需要改动。

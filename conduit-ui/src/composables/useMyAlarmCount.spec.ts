@@ -1,22 +1,22 @@
 /**
  * useMyAlarmCount 测试（V0.6-B spec 3.7）：有权限且页面可见时立即请求并每 60 秒刷新；没有权限不请求；
- * 页面隐藏时暂停；权限失去后计数清零并停止。
+ * 页面隐藏时暂停；权限失去后计数清零并停止；refreshMyAlarmCount 立即刷新；身份变化时清零并立即刷新。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref, type Ref } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
-import { useMyAlarmCount } from './useMyAlarmCount'
+import { refreshMyAlarmCount, useMyAlarmCount } from './useMyAlarmCount'
 import { myAlarmCount } from '@/api/alarms'
 
 vi.mock('@/api/alarms', () => ({ myAlarmCount: vi.fn() }))
 
 const mounted: VueWrapper[] = []
 
-function host(enabled: Ref<boolean>) {
+function host(enabled: Ref<boolean>, identity: Ref<string> = ref('admin|default|')) {
   let count: Ref<number> = ref(-1)
   const C = defineComponent({
     setup() {
-      count = useMyAlarmCount(enabled).count
+      count = useMyAlarmCount(enabled, identity).count
       return () => h('div')
     },
   })
@@ -84,5 +84,38 @@ describe('useMyAlarmCount', () => {
     await vi.advanceTimersByTimeAsync(120_000)
     expect(count()).toBe(0)
     expect(myAlarmCount).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes immediately on demand without waiting for the next tick', async () => {
+    const { count } = host(ref(true))
+    await vi.advanceTimersByTimeAsync(0)
+    vi.mocked(myAlarmCount).mockResolvedValue(5)
+    refreshMyAlarmCount()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(myAlarmCount).toHaveBeenCalledTimes(2)
+    expect(count()).toBe(5)
+  })
+
+  it('ignores refresh requests without the permission', async () => {
+    host(ref(false))
+    refreshMyAlarmCount()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(myAlarmCount).not.toHaveBeenCalled()
+  })
+
+  it('clears and refreshes when the identity changes', async () => {
+    const identity = ref('admin|default|')
+    let resolve: (n: number) => void = () => {}
+    const { count } = host(ref(true), identity)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(count()).toBe(3)
+    vi.mocked(myAlarmCount).mockImplementation(() => new Promise<number>((r) => (resolve = r)))
+    identity.value = 'ops|default|'
+    await vi.advanceTimersByTimeAsync(0)
+    expect(count()).toBe(0)
+    expect(myAlarmCount).toHaveBeenCalledTimes(2)
+    resolve(1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(count()).toBe(1)
   })
 })

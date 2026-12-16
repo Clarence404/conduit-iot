@@ -277,6 +277,16 @@ describe('AppLayout', () => {
     wrapper.unmount()
   })
 
+  it('refreshes the badge when the identity changes', async () => {
+    const { wrapper } = await mountAt('/home')
+    const calls = vi.mocked(myAlarmCount).mock.calls.length
+    const auth = useAuthStore()
+    auth.user = { ...auth.user!, impersonatedBy: 'sysadmin' }
+    await settle()
+    expect(vi.mocked(myAlarmCount).mock.calls.length).toBe(calls + 1)
+    wrapper.unmount()
+  })
+
   it('hides the badge at zero', async () => {
     const { wrapper } = await mountAt('/home')
     expect(myAlarmCount).toHaveBeenCalled()

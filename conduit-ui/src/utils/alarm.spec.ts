@@ -73,7 +73,7 @@ describe('utils/alarm', () => {
   })
 
   it('maps alarm error codes to Chinese and falls back to the server message', () => {
-    expect(alarmErrorMessage(problem(400, 'ASSIGNEE_NOT_FOUND'))).toBe('被指派人不存在或不属于本租户')
+    expect(alarmErrorMessage(problem(400, 'ASSIGNEE_NOT_FOUND'))).toBe('被指派人不存在、已停用或不属于本租户')
     expect(alarmErrorMessage(problem(409, 'TOO_MANY_COMMENTS'))).toBe('该告警的评论已达 500 条上限')
     expect(alarmErrorMessage(problem(400, 'TOO_MANY_IDS'))).toBe('一次最多处理 100 条告警')
     expect(alarmErrorMessage(problem(400, 'INVALID_REQUEST', '备注不能为空'))).toBe('备注不能为空')

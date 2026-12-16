@@ -135,7 +135,7 @@ export function codePointLength(text: string): number {
 
 /** 告警处理错误码的中文提示；其他错误用接口返回的说明 */
 const ERROR_MESSAGES: Record<string, string> = {
-  ASSIGNEE_NOT_FOUND: '被指派人不存在或不属于本租户',
+  ASSIGNEE_NOT_FOUND: '被指派人不存在、已停用或不属于本租户',
   TOO_MANY_COMMENTS: '该告警的评论已达 500 条上限',
   TOO_MANY_IDS: '一次最多处理 100 条告警',
 }

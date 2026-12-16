@@ -9,8 +9,10 @@ import { AxiosError } from 'axios'
 import AlarmHandleDialog from './AlarmHandleDialog.vue'
 import { closeAlarms, reopenAlarms } from '@/api/alarms'
 import { settle } from '@/test/viewTestUtils'
+import { refreshMyAlarmCount } from '@/composables/useMyAlarmCount'
 
 vi.mock('@/api/alarms', () => ({ closeAlarms: vi.fn(), reopenAlarms: vi.fn() }))
+vi.mock('@/composables/useMyAlarmCount', () => ({ refreshMyAlarmCount: vi.fn() }))
 
 function mountDialog(mode: 'close' | 'reopen', ids = [1]) {
   return mount(AlarmHandleDialog, {
@@ -62,6 +64,7 @@ describe('AlarmHandleDialog', () => {
     submitButton().click()
     await settle()
     expect(closeAlarms).toHaveBeenCalledWith([1, 2], '误报')
+    expect(refreshMyAlarmCount).toHaveBeenCalledTimes(1)
     expect(success).toHaveBeenCalledWith('成功 1 条，跳过 1 条（已关闭 1 条）')
     expect(w.emitted('done')).toHaveLength(1)
   })
@@ -75,6 +78,7 @@ describe('AlarmHandleDialog', () => {
     await settle()
     expect(reopenAlarms).toHaveBeenCalledWith([1], '需要复查')
     expect(w.emitted('done')).toHaveLength(1)
+    expect(refreshMyAlarmCount).toHaveBeenCalledTimes(1)
   })
 
   it('shows TOO_MANY_IDS in Chinese', async () => {
@@ -90,6 +94,7 @@ describe('AlarmHandleDialog', () => {
     submitButton().click()
     await settle()
     expect(error).toHaveBeenCalledWith('一次最多处理 100 条告警')
+    expect(refreshMyAlarmCount).not.toHaveBeenCalled()
     expect(w.emitted('done')).toBeUndefined()
   })
 })

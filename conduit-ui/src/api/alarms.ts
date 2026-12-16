@@ -141,10 +141,11 @@ export function ackAlarms(ids: number[], note: string): Promise<AckResult> {
   return http.post<AckResult>(`${base}/ack`, { ids, note }).then((r) => r.data)
 }
 
-/** 批量指派（1～100 条）；assignee 为 null 即取消指派，备注可选（≤ 256 码点，不传则不带该字段） */
+/** 批量指派（1～100 条）；assignee 为 null 即取消指派。备注可选（≤ 256 码点），未传或去首尾空白后为空时请求体不带 note 字段 */
 export function assignAlarms(ids: number[], assignee: string | null, note?: string): Promise<HandleResult> {
   const body: { ids: number[]; assignee: string | null; note?: string } = { ids, assignee }
-  if (note !== undefined) body.note = note
+  const trimmed = note?.trim()
+  if (trimmed) body.note = trimmed
   return http.post<HandleResult>(`${base}/assign`, body).then((r) => r.data)
 }
 

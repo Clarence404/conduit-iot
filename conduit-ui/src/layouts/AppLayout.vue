@@ -7,7 +7,7 @@
  * 顶栏下方：平台管理员代入租户时的提示条。页面渲染在 router-view；需要先改密码时弹出不可关闭的强制改密码对话框。
  * 会话身份变化（如代入的租户被停用、续期后退回平台管理员）时，按 router/access 的规则离开不匹配的页面。
  * V0.6-B：有 alarm.read 时「告警中心」旁显示「我的待处理」徽标（指派给我且未关闭，见 useMyAlarmCount，可见时每 60 秒刷新，
- * 为 0 不显示）；点徽标进入告警中心的「指派给我」（query assignee=me），点菜单其他位置照常进入告警中心。
+ * 为 0 不显示，身份变化与本人指派 / 关闭 / 重新打开后立即刷新）；点徽标进入告警中心的「指派给我」（query assignee=me），点菜单其他位置照常进入告警中心。
  */
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -41,8 +41,11 @@ const collapsed = computed(() => narrow.value || ui.sidebarCollapsed)
 const activeMenu = computed(() => route.meta.menu ?? '')
 /** 当前身份可见的菜单分组 */
 const menuGroups = computed(() => menuGroupsFor(permissionsOf(auth.user), canReadBatch(auth.user), canReadAlarm(auth.user), canRead(auth.user, 'asset.read'), canRead(auth.user, 'dashboard.read')))
-/** 我的待处理告警数：只在有 alarm.read 时请求 */
-const { count: mineCount } = useMyAlarmCount(computed(() => canReadAlarm(auth.user)))
+/** 我的待处理告警数：只在有 alarm.read 时请求；身份（用户、租户、代入）变化时立即重取 */
+const { count: mineCount } = useMyAlarmCount(
+  computed(() => canReadAlarm(auth.user)),
+  computed(() => `${auth.user?.username ?? ''}|${auth.user?.tenantCode ?? ''}|${auth.user?.impersonatedBy ?? ''}`),
+)
 
 /** 点徽标：进入告警中心并筛选「指派给我」 */
 function openMine() {

@@ -26,6 +26,9 @@ describe('api/alarms', () => {
     expect(http.post).toHaveBeenLastCalledWith('/api/v1/alarms/assign', { ids: [1, 2], assignee: 'ops', note: '请处理' })
     await assignAlarms([1], null)
     expect(http.post).toHaveBeenLastCalledWith('/api/v1/alarms/assign', { ids: [1], assignee: null })
+    // 空白备注不带 note 字段
+    await assignAlarms([1], 'ops', '  ')
+    expect(http.post).toHaveBeenLastCalledWith('/api/v1/alarms/assign', { ids: [1], assignee: 'ops' })
     await closeAlarms([3], '误报')
     expect(http.post).toHaveBeenLastCalledWith('/api/v1/alarms/close', { ids: [3], note: '误报' })
     await reopenAlarms([3], '复查')

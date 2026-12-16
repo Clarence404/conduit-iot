@@ -3,12 +3,13 @@
  * 关闭 / 重新打开告警对话框（V0.6-B spec 3.4、3.7，两种操作共用）：对 ids 指定的告警（1～100 条）填写必填备注
  * （去首尾空白后 1～256 码点）后提交 closeAlarms 或 reopenAlarms。
  * 关闭说明写明语义：不发通知、规则处理器状态不变，「条件仍满足时，需先恢复正常才会再次告警」；重新打开说明回到待确认、指派保留。
- * 成功后提示「成功 N 条，跳过 M 条」与原因中文，发出 done（父组件刷新）并关闭；失败提示中文错误、对话框保留以便重试。
+ * 成功后提示「成功 N 条，跳过 M 条」与原因中文，立即刷新「我的待处理」徽标，发出 done（父组件刷新）并关闭；失败提示中文错误、对话框保留以便重试。
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { closeAlarms, reopenAlarms, type HandleResult } from '@/api/alarms'
 import { alarmErrorMessage, allSkipped, codePointLength, handleSummary } from '@/utils/alarm'
+import { refreshMyAlarmCount } from '@/composables/useMyAlarmCount'
 
 const NOTE_MAX = 256
 
@@ -40,6 +41,7 @@ async function submit() {
     const r = props.mode === 'close' ? await closeAlarms(props.ids, text) : await reopenAlarms(props.ids, text)
     if (allSkipped(r)) ElMessage.warning(handleSummary(r))
     else ElMessage.success(handleSummary(r))
+    refreshMyAlarmCount()
     emit('done', r)
     emit('update:modelValue', false)
   } catch (e) {

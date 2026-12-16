@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import ElementPlus, { ElMessage } from 'element-plus'
+import ElementPlus, { ElMessage, ElSelect } from 'element-plus'
 import AlarmListView from './AlarmListView.vue'
 import { ackAlarms, closeAlarms, listAlarms, tenantAlarmAssignees } from '@/api/alarms'
 import type { UserView } from '@/api/types'
@@ -155,17 +155,68 @@ describe('AlarmListView', () => {
     expect(listAlarms).toHaveBeenLastCalledWith(expect.objectContaining({ assignee: 'none', page: 1 }))
   })
 
+  it('selects neither quick button for none or a username', async () => {
+    const { wrapper, router } = await mountView({}, '/alarms?assignee=none')
+    const checked = () => wrapper.findAll('[data-test="assignee-quick"] .el-radio-button.is-active').map((b) => b.text())
+    expect(checked()).toEqual([])
+    await router.push('/alarms?assignee=ops')
+    await settle()
+    expect(checked()).toEqual([])
+    await router.push('/alarms?assignee=me')
+    await settle()
+    expect(checked()).toEqual(['指派给我'])
+    await router.push('/alarms')
+    await settle()
+    expect(checked()).toEqual(['全部'])
+  })
+
+  it('applies only the assignee change from the quick toggle', async () => {
+    const { wrapper } = await mountView()
+    const vm = wrapper.vm as unknown as { filters: { state: string; deviceKey: string }; search: () => Promise<void> }
+    vm.filters.state = 'ALL'
+    await vm.search()
+    // 筛选栏里改了但没点「查询」的条件不随快捷切换生效
+    vm.filters.deviceKey = 'dk-unapplied'
+    vm.filters.state = 'CLOSED'
+    await wrapper.find('[data-test="assignee-quick"] input[value="me"]').trigger('change')
+    await settle()
+    const last = vi.mocked(listAlarms).mock.lastCall?.[0]
+    expect(last).toEqual(expect.objectContaining({ state: 'ALL', assignee: 'me', page: 1 }))
+    expect(last).not.toHaveProperty('deviceKey')
+  })
+
+  it('re-fetches all candidates when the assignee dropdown opens after a keyword search', async () => {
+    vi.useFakeTimers()
+    const { wrapper } = await mountView()
+    const select = wrapper.findAllComponents(ElSelect).find((c) => c.attributes('data-test') === 'assignee-filter')!
+    select.vm.$emit('visible-change', true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(tenantAlarmAssignees).toHaveBeenLastCalledWith(undefined)
+    ;(select.props('remoteMethod') as (q: string) => void)('运维')
+    await vi.advanceTimersByTimeAsync(350)
+    expect(tenantAlarmAssignees).toHaveBeenLastCalledWith('运维')
+    const before = vi.mocked(tenantAlarmAssignees).mock.calls.length
+    select.vm.$emit('visible-change', true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.mocked(tenantAlarmAssignees).mock.calls.length).toBe(before + 1)
+    expect(tenantAlarmAssignees).toHaveBeenLastCalledWith(undefined)
+  })
+
   it('shows the assignee column and the manual close tag', async () => {
     vi.mocked(listAlarms).mockResolvedValue(
       alarmPage([
         alarm({ id: 1 }),
-        alarm({ id: 2, state: 'CLOSED', status: 'RECOVERED', recoverReason: 'MANUAL', assignee: { username: 'ops', displayName: '运维小王' } }),
+        // 从待确认手工关闭：恢复原因来自规则，不是 MANUAL，但有关闭人
+        alarm({ id: 2, state: 'CLOSED', status: 'RECOVERED', recoverReason: '已恢复', closedByName: '管理员', assignee: { username: 'ops', displayName: '运维小王' } }),
+        // 手工关闭后又重新打开：recoverReason 仍为 MANUAL，但关闭人已清空
+        alarm({ id: 3, state: 'UNACKED', status: 'RECOVERED', recoverReason: 'MANUAL', closedByName: null }),
       ]),
     )
     const { wrapper } = await mountView()
     const cells = wrapper.findAll('[data-test="assignee-cell"]').map((c) => c.text())
-    expect(cells).toEqual(['—', '运维小王'])
-    expect(wrapper.findAll('[data-test="manual-tag"]')).toHaveLength(1)
+    expect(cells).toEqual(['—', '运维小王', '—'])
+    const tags = wrapper.findAll('tbody tr').map((r) => r.find('[data-test="manual-tag"]').exists())
+    expect(tags).toEqual([false, true, false])
   })
 
   it('shows batch handling only after selection', async () => {

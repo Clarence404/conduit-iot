@@ -9,12 +9,14 @@ import { AxiosError } from 'axios'
 import AlarmAssignDialog from './AlarmAssignDialog.vue'
 import { alarmCandidates, assignAlarms, tenantAlarmAssignees } from '@/api/alarms'
 import { settle } from '@/test/viewTestUtils'
+import { refreshMyAlarmCount } from '@/composables/useMyAlarmCount'
 
 vi.mock('@/api/alarms', () => ({
   alarmCandidates: vi.fn(),
   tenantAlarmAssignees: vi.fn(),
   assignAlarms: vi.fn(),
 }))
+vi.mock('@/composables/useMyAlarmCount', () => ({ refreshMyAlarmCount: vi.fn() }))
 
 const USERS = [
   { username: 'ops', displayName: '运维小王' },
@@ -97,6 +99,34 @@ describe('AlarmAssignDialog', () => {
     expect(tenantAlarmAssignees).toHaveBeenLastCalledWith('运维')
   })
 
+  it('re-fetches all candidates when the dropdown opens after a keyword search', async () => {
+    vi.useFakeTimers()
+    const w = mountDialog([1, 2])
+    await vi.advanceTimersByTimeAsync(0)
+    const select = w.findComponent(ElSelect)
+    ;(select.props('remoteMethod') as (q: string) => void)('运维')
+    await vi.advanceTimersByTimeAsync(350)
+    expect(tenantAlarmAssignees).toHaveBeenLastCalledWith('运维')
+    select.vm.$emit('visible-change', true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(tenantAlarmAssignees).toHaveBeenLastCalledWith(undefined)
+    expect(tenantAlarmAssignees).toHaveBeenCalledTimes(3)
+    // 没搜过关键字时展开不重复请求
+    select.vm.$emit('visible-change', true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(tenantAlarmAssignees).toHaveBeenCalledTimes(3)
+  })
+
+  it('refreshes the my-alarm badge after a successful assign', async () => {
+    const w = mountDialog([1])
+    await settle()
+    w.findComponent(ElSelect).vm.$emit('update:modelValue', 'ops')
+    await settle()
+    submit()
+    await settle()
+    expect(refreshMyAlarmCount).toHaveBeenCalledTimes(1)
+  })
+
   it('reports skipped reasons in Chinese', async () => {
     const warning = vi.spyOn(ElMessage, 'warning')
     vi.mocked(assignAlarms).mockResolvedValue({ changed: [], unchanged: [], skipped: [{ id: 2, reason: 'ASSIGNEE_NO_ACCESS' }] })
@@ -122,7 +152,8 @@ describe('AlarmAssignDialog', () => {
     await settle()
     submit()
     await settle()
-    expect(error).toHaveBeenCalledWith('被指派人不存在或不属于本租户')
+    expect(error).toHaveBeenCalledWith('被指派人不存在、已停用或不属于本租户')
+    expect(refreshMyAlarmCount).not.toHaveBeenCalled()
     expect(w.emitted('done')).toBeUndefined()
   })
 })

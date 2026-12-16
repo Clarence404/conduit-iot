@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /**
  * 告警状态标签：活跃（红）、待确认（已恢复未确认，橙）、已关闭（灰）。
- * V0.6-B：传入 recoverReason 且为 MANUAL 时，后面再加一个「手工关闭」标签（spec 3.5、3.7）。
+ * V0.6-B：已关闭且有手工关闭人（closedByName 非空）时，后面再加一个「手工关闭」标签（spec 3.5、3.7）。
+ * 不看 recoverReason：从待确认手工关闭的告警恢复原因不是 MANUAL；重新打开会清空 closedByName 而 recoverReason 仍为 MANUAL。
  */
 import { computed } from 'vue'
 import type { AlarmState } from '@/api/alarms'
 
-const props = defineProps<{ state: AlarmState; recoverReason?: string | null }>()
+const props = defineProps<{ state: AlarmState; closedByName?: string | null }>()
 
 const META: Record<AlarmState, { label: string; type: 'danger' | 'warning' | 'info' }> = {
   ACTIVE: { label: '活跃', type: 'danger' },
@@ -14,7 +15,7 @@ const META: Record<AlarmState, { label: string; type: 'danger' | 'warning' | 'in
   CLOSED: { label: '已关闭', type: 'info' },
 }
 const meta = computed(() => META[props.state] ?? { label: props.state, type: 'info' as const })
-const manual = computed(() => props.recoverReason === 'MANUAL')
+const manual = computed(() => props.state === 'CLOSED' && props.closedByName != null)
 </script>
 
 <template>

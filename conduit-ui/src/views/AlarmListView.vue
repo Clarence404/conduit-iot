@@ -6,7 +6,7 @@
  * 写操作只对有 alarm.ack 的身份显示（只读身份隐藏勾选列与按钮），行级 canAck 为 false 或已关闭的行不可勾选。
  * V0.6-B（spec 3.5、3.7）：顶部「全部 / 指派给我」快捷切换与筛选区「指派给」（全部 / 我 / 未指派 / 指定用户，用户来自租户级候选人、
  * 约 300 毫秒去抖远程搜索），已应用的 assignee 同步到 query（徽标进入时带 assignee=me）；表格「指派人」列（未指派「—」），
- * 状态列在手工关闭时加「手工关闭」标签；勾选后出现批量确认 / 指派 / 关闭，结果提示「成功 N 条，跳过 M 条」与原因中文。
+ * 状态列在已关闭且有手工关闭人时加「手工关闭」标签；勾选后出现批量确认 / 指派 / 关闭，结果提示「成功 N 条，跳过 M 条」与原因中文。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -55,8 +55,16 @@ const filters = reactive<{
 }>({ state: 'OPEN_OR_UNACKED', severity: '', type: '', productKey: '', deviceKey: '', range: null, assignee: queryAssignee() })
 /** 已应用的条件：翻页、刷新沿用它 */
 let applied: AlarmQuery = filters.assignee ? { state: 'OPEN_OR_UNACKED', assignee: filters.assignee } : { state: 'OPEN_OR_UNACKED' }
-/** 顶部快捷切换的当前值：只有已应用 assignee=me 时为「指派给我」 */
-const quick = ref<'' | 'me'>(applied.assignee === 'me' ? 'me' : '')
+/** 快捷切换中「两个都不选」的取值（未指派或指定用户时） */
+const QUICK_OTHER = '__other__'
+/** 顶部快捷切换的当前值：未筛选为「全部」，me 为「指派给我」，none 或用户名两个都不选 */
+const quick = ref<string>(quickValue(applied.assignee))
+
+/** 已应用的 assignee 对应的快捷切换取值 */
+function quickValue(assignee: string | undefined): string {
+  if (!assignee) return ''
+  return assignee === 'me' ? 'me' : QUICK_OTHER
+}
 
 /** 路由 query 中的 assignee（不是字符串时视为未筛选） */
 function queryAssignee(): string {
@@ -82,10 +90,13 @@ const assigneeOptions = ref<UserRef[]>([])
 const assigneeLoading = ref(false)
 let assigneeTimer: ReturnType<typeof setTimeout> | null = null
 let assigneeSeq = 0
+/** 当前候选列表对应的关键字（空为不带关键字） */
+let assigneeKeyword: string | undefined
 
 /** 取租户级候选人；只采用最后一次请求的结果，失败保留原列表 */
 async function loadAssigneeOptions(keyword?: string) {
   const token = ++assigneeSeq
+  assigneeKeyword = keyword
   assigneeLoading.value = true
   try {
     const list = await tenantAlarmAssignees(keyword)
@@ -106,9 +117,9 @@ function searchAssignees(query: string) {
   }, SEARCH_DEBOUNCE_MS)
 }
 
-/** 下拉展开时取一次候选人（避免进页面就请求） */
+/** 下拉展开时取候选人（不在进页面时请求）：还没取过，或上次是按关键字搜索的结果（展开时输入框已清空）时，取不带关键字的全部 */
 function onAssigneeVisible(open: boolean) {
-  if (open && assigneeOptions.value.length === 0) void loadAssigneeOptions()
+  if (open && (assigneeOptions.value.length === 0 || assigneeKeyword)) void loadAssigneeOptions()
 }
 
 /** 把筛选栏条件应用到列表并回到第 1 页 */
@@ -123,10 +134,25 @@ function search(): Promise<void> {
     applied.to = filters.range[1].getTime()
   }
   if (filters.assignee) applied.assignee = filters.assignee
-  quick.value = applied.assignee === 'me' ? 'me' : ''
+  return reload()
+}
+
+/** 按已应用的条件回到第 1 页查询，并同步快捷切换与 query */
+function reload(): Promise<void> {
+  quick.value = quickValue(applied.assignee)
   syncQuery()
   page.value = 1
   return load()
+}
+
+/** 只改已应用条件中的指派条件（筛选栏里未点「查询」的其他修改不生效）并重新查询 */
+function applyAssignee(assignee: string): Promise<void> {
+  filters.assignee = assignee
+  const next: AlarmQuery = { ...applied }
+  if (assignee) next.assignee = assignee
+  else delete next.assignee
+  applied = next
+  return reload()
 }
 
 /** 把已应用的 assignee 同步到 query（只改 assignee，保留其他参数） */
@@ -140,10 +166,9 @@ function syncQuery() {
   void router.replace({ query })
 }
 
-/** 顶部快捷切换「全部 / 指派给我」：只改指派条件，其余筛选不变 */
+/** 顶部快捷切换「全部 / 指派给我」：只改指派条件，其余沿用上次已应用的筛选 */
 function onQuickChange(value: string | number | boolean | undefined) {
-  filters.assignee = value === 'me' ? 'me' : ''
-  void search()
+  void applyAssignee(value === 'me' ? 'me' : '')
 }
 
 // 从徽标或浏览器前进后退改变 query 时，按新的 assignee 重新查询
@@ -152,8 +177,7 @@ watch(
   () => {
     const next = queryAssignee()
     if (next === (applied.assignee ?? '')) return
-    filters.assignee = next
-    void search()
+    void applyAssignee(next)
   },
 )
 
@@ -292,7 +316,7 @@ defineExpose({ filters, search })
             <template #default="{ row }"><AlarmSeverityTag :severity="row.severity" /></template>
           </el-table-column>
           <el-table-column label="状态" width="110">
-            <template #default="{ row }"><AlarmStateTag :state="row.state" :recover-reason="row.recoverReason" /></template>
+            <template #default="{ row }"><AlarmStateTag :state="row.state" :closed-by-name="row.closedByName" /></template>
           </el-table-column>
           <el-table-column label="规则" min-width="150">
             <template #default="{ row }">

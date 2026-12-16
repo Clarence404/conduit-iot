@@ -100,4 +100,15 @@ public interface AlarmMapper extends BaseMapper<AlarmEntity> {
              where id = #{id} and closed_at is not null
             """)
     int reopen(@Param("id") long id);
+
+    /**
+     * 指派或取消指派（V0.6-B spec 3.2）：写指派人与指派时刻（取消时两者都为 null）。只改未关闭的行。
+     *
+     * @return 影响行数：0 = 已关闭（或不存在 / 不在当前租户）
+     */
+    @Update("""
+            update alarm set assignee_user_id = #{userId}, assigned_at = #{at}
+             where id = #{id} and closed_at is null
+            """)
+    int assign(@Param("id") long id, @Param("userId") Long userId, @Param("at") OffsetDateTime at);
 }

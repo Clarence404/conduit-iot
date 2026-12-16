@@ -80,6 +80,21 @@ public class AuthorizationService {
         }
         return scope.permissionsAt(projectId,siteId).contains(permission);
     }
+    /**
+     * 后台解析某个租户用户的授权快照（V0.6-B 告警候选人：判断用户「在哪些位置」持有权限，{@link #userAllowedAt} 只能问单个位置）。
+     * 须在该用户所属租户的上下文中调用；账号不存在、停用、不属于当前租户，或租户停用时返回 null。绑定解析与 {@link #resolve}
+     * 完全相同（含「兼容旧账号」规则，read-only 下快照不可写）。只在 enforce / read-only 模式下有意义，shadow 模式由调用方自行处理。
+     */
+    public AuthorizedScope userScope(long userId) {
+        long tenant=TenantContext.require();
+        AppUser u=users.selectById(userId);
+        if(u==null || !AppUser.ACTIVE.equals(u.getStatus()) || !Objects.equals(u.getTenantId(),tenant)) return null;
+        try {
+            return resolve(new AuthPrincipal(u.getId(),tenant,u.getUsername(),u.getRole()));
+        } catch(ApiException e) {
+            return null;
+        }
+    }
     private static AuthorizedScope.Grant grant(String role,String scope,Long project,Long site) {
         return new AuthorizedScope.Grant(role,scope,project,site,PermissionCatalog.ROLES.get(role).permissions());
     }

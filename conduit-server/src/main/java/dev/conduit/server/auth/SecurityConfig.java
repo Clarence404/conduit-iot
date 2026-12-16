@@ -28,7 +28,9 @@ import java.io.IOException;
  *       沿用这条：shadow 授权模式下租户管理员可预览、创建与控制，只读用户只能查看（含预览在内的 POST 一律 403）。
  *       设备批量导入 /api/v1/device-imports、设备退役 /api/v1/devices/{key}/retire 与在线轮换的发起 / 取消
  *       /api/v1/devices/{key}/credential-rotations/**（V0.4-B）同为 POST，同样只有租户管理员可调用，只读用户只能查看轮换记录；
- *       /api/v1/devices/{key}/ota-upgrades/**（V0.4-C）同理。告警规则 /api/v1/alarm-rules/**、告警 /api/v1/alarms/**（V0.5-B）同理：租户管理员可增删改 / 确认，只读用户只能 GET。</li>
+ *       /api/v1/devices/{key}/ota-upgrades/**（V0.4-C）同理。告警规则 /api/v1/alarm-rules/**、告警 /api/v1/alarms/**（V0.5-B）同理：租户管理员可增删改 / 确认，只读用户只能 GET；
+ *       V0.6-B 的指派 / 关闭 / 重新打开 / 评论同理，单条告警候选人 GET /api/v1/alarms/{id}/assignees 也只给租户管理员
+ *       （enforce 下交给权限网关），租户级候选人与我的待处理计数只读用户可读。</li>
  *   <li>GET /api/v1/ota/download/**（V0.4-C 固件下载）公开：设备没有 JWT，由下载接口凭升级通知里的一次性令牌鉴权，
  *       令牌无效、升级已结束或过期一律 404；权限网关同样放行该路径。</li>
  * </ul>
@@ -64,6 +66,11 @@ public class SecurityConfig {
                                         .anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN))))
                         // 多设备最新值（V0.6-A）是 POST 但只读：放在「非 GET 只许管理员」之前，只读成员也可调用
                         .requestMatchers(HttpMethod.POST, "/api/v1/telemetry/latest/batch").hasAnyRole(Roles.TENANT_ADMIN, Roles.TENANT_VIEWER)
+                        // 单条告警的候选被指派人（V0.6-B）是 GET 但属于处理告警：与写接口同一规则（shadow 下只给租户管理员）
+                        .requestMatchers(HttpMethod.GET, "/api/v1/alarms/*/assignees").access((authentication, context) ->
+                                new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()
+                                        ? authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN) || a.getAuthority().equals("ROLE_"+Roles.TENANT_VIEWER))
+                                        : authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN))))
                         .requestMatchers(HttpMethod.GET, "/api/v1/**").hasAnyRole(Roles.TENANT_ADMIN, Roles.TENANT_VIEWER)
                         .requestMatchers("/api/v1/**").access((authentication, context) ->
                                 new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()

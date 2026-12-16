@@ -6,10 +6,13 @@ import dev.conduit.server.alarm.AlarmDtos.AckRequest;
 import dev.conduit.server.alarm.AlarmDtos.AckResult;
 import dev.conduit.server.alarm.AlarmDtos.AlarmDetail;
 import dev.conduit.server.alarm.AlarmDtos.AlarmView;
+import dev.conduit.server.alarm.AlarmDtos.AssignRequest;
+import dev.conduit.server.alarm.AlarmDtos.CountView;
 import dev.conduit.server.alarm.AlarmDtos.CommentRequest;
 import dev.conduit.server.alarm.AlarmDtos.EventView;
 import dev.conduit.server.alarm.AlarmDtos.HandleRequest;
 import dev.conduit.server.alarm.AlarmDtos.HandleResult;
+import dev.conduit.server.alarm.AlarmDtos.UserRef;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.batch.BatchRequestReader;
 import dev.conduit.server.organization.OrganizationScopeResolver;
@@ -29,12 +32,17 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 /**
  * 告警 REST 接口（/api/v1/alarms，V0.5-B spec 4、7、8）。权限由 PermissionGateFilter 映射：GET 为 alarm.read，
  * POST 为 alarm.ack；设备范围在 {@link AlarmService} 中判断，enforce 下详情范围外 404、确认中范围外的列入 skipped。
  * shadow 授权模式按旧路径矩阵：租户管理员可确认，只读用户只能 GET。
  * <p>V0.6-B：评论、手工关闭、重新打开（{@link AlarmWorkflowService}）与确认同为 alarm.ack；评论是单条告警的子资源，
  * enforce 下范围外 404，关闭与重新打开是集合入口，范围外逐条跳过。请求体一律严格读取。
+ * <p>V0.6-B 指派：{@code POST /assign} 与确认同为集合入口（alarm.ack）；单条告警候选人 {@code GET /{id}/assignees} 权限码
+ * alarm.ack 且网关按写请求处理（只读模式拒绝，范围外 404）；租户级候选人 {@code GET /assignees} 与我的待处理计数
+ * {@code GET /mine/count} 为 alarm.read。
  */
 @RestController
 @Validated
@@ -43,13 +51,15 @@ public class AlarmController {
 
     private final AlarmService service;
     private final AlarmWorkflowService workflow;
+    private final AlarmAssigneeService assignees;
     private final OrganizationScopeResolver scopes;
     private final ObjectMapper json;
 
-    public AlarmController(AlarmService service, AlarmWorkflowService workflow, OrganizationScopeResolver scopes,
-                           ObjectMapper json) {
+    public AlarmController(AlarmService service, AlarmWorkflowService workflow, AlarmAssigneeService assignees,
+                           OrganizationScopeResolver scopes, ObjectMapper json) {
         this.service = service;
         this.workflow = workflow;
+        this.assignees = assignees;
         this.scopes = scopes;
         this.json = json;
     }
@@ -111,6 +121,36 @@ public class AlarmController {
     @PostMapping("/reopen")
     public HandleResult reopen(@AuthenticationPrincipal AuthPrincipal actor, @RequestBody JsonNode body) {
         return workflow.reopen(actor, read(body, HandleRequest.class));
+    }
+
+    /** 批量指派（V0.6-B，≤ 100 条）：{@code assignee} 为本租户用户名，null 取消指派；备注可选。 */
+    @PostMapping("/assign")
+    public HandleResult assign(@AuthenticationPrincipal AuthPrincipal actor, @RequestBody JsonNode body) {
+        return workflow.assign(actor, read(body, AssignRequest.class));
+    }
+
+    /** 单条告警的候选被指派人（V0.6-B）：对告警设备有 alarm.read 的本租户启用用户，最多 50 个；告警范围外 404。 */
+    @GetMapping("/{id}/assignees")
+    public List<UserRef> assigneesForAlarm(@AuthenticationPrincipal AuthPrincipal actor, @PathVariable long id,
+                                           @RequestParam(required = false) String keyword) {
+        return assignees.forAlarm(actor, id, keyword);
+    }
+
+    /** 租户级候选人（V0.6-B，告警中心「指派给」筛选）：只列与调用者共享 alarm.read 位置的用户，最多 50 个。 */
+    @GetMapping("/assignees")
+    public List<UserRef> assigneesForTenant(@AuthenticationPrincipal AuthPrincipal actor,
+                                            @RequestParam(required = false) String keyword) {
+        return assignees.forTenant(actor, keyword);
+    }
+
+    /**
+     * 我的待处理（V0.6-B）：指派给调用者且未关闭的告警数。与列表 {@code state=OPEN_OR_UNACKED&assignee=me} 同一查询
+     * （取 size 1 的分页总数），两者不会不一致。
+     */
+    @GetMapping("/mine/count")
+    public CountView mineCount(@AuthenticationPrincipal AuthPrincipal actor) {
+        return new CountView(service.list(actor, "OPEN_OR_UNACKED", null, null, null, null, null, null, null, "me", 1, 1)
+                .total());
     }
 
     /** 严格读取请求体（未声明的字段 400 UNKNOWN_FIELD）；请求体为 JSON null 时 400 INVALID_REQUEST。 */

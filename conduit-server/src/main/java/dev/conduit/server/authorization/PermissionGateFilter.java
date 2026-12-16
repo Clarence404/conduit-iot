@@ -18,6 +18,11 @@ public class PermissionGateFilter extends OncePerRequestFilter {
     static final String LATEST_BATCH="/api/v1/telemetry/latest/batch";
     /** 用 POST 承载查询条件、但不写数据的入口：按读请求处理（只读授权模式照常放行，网关按 .read 权限判断）。 */
     static final Set<String> READ_ONLY_POSTS=Set.of(LATEST_BATCH);
+    /**
+     * 单条告警的候选被指派人（V0.6-B spec 3.2、3.6）：虽是 GET，按写请求处理——权限码 alarm.ack、只读授权模式拒绝（403）；
+     * 缺 alarm.ack 时仍按告警详情路径 404，告警设备范围在服务内按 alarm.ack 判断（范围外 404）。
+     */
+    static final String ALARM_ASSIGNEES="/api/v1/alarms/\\d+/assignees";
     private final AuthorizationService authorization;
     private final ObjectMapper json;
     public PermissionGateFilter(AuthorizationService authorization,ObjectMapper json) { this.authorization=authorization;this.json=json; }
@@ -31,7 +36,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                 || path.startsWith("/api/v1/platform/") || path.equals("/api/v1/invitations/accept")
                 // 固件下载只凭升级令牌鉴权（OtaDownloadController），即使请求恰好带着有效 JWT 也不按用户权限判断
                 || path.startsWith("/api/v1/ota/download/")) { chain.doFilter(request,response);return; }
-        boolean read="GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())
+        boolean writeGet=path.matches(ALARM_ASSIGNEES);
+        boolean read=("GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())) && !writeGet
                 || ("POST".equals(request.getMethod()) && READ_ONLY_POSTS.contains(path));
         try {
             var scope=authorization.resolve(actor);
@@ -54,6 +60,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                             // 仪表盘（V0.6-A）：单个仪表盘（含复制）越权统一 404；列表与创建是集合入口，403
                             || path.matches("/api/v1/dashboards/\\d+(?:/.*)?")
                             || (path.equals("/api/v1/alarm-rules") && "POST".equals(request.getMethod()));
+                    // 按写处理的 GET 在只读模式下被拒是全局模式所致、与资源存在性无关：403（持有权限时）
+                    if(writeGet && scope.any(permission) && !scope.writable()) resource=false;
                     throw resource ? ApiException.notFound("资源不存在") : AuthorizationService.forbidden();
                 }
                 AuthorizationContext.set(scope,permission);
@@ -114,7 +122,9 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.equals("/api/v1/batch-jobs") || path.startsWith("/api/v1/batch-jobs/")) return read ? "batch.read" : "batch.manage";
         // 告警规则：查看 alarm.read，创建 / 修改 / 启停 / 删除 rule.manage（规则范围在服务内显式判断）
         if(path.equals("/api/v1/alarm-rules") || path.startsWith("/api/v1/alarm-rules/")) return read ? "alarm.read" : "rule.manage";
-        // 告警：查看 alarm.read，批量确认 alarm.ack（设备范围在服务内判断）
+        // 告警：查看 alarm.read，批量确认 / 指派 / 关闭 / 重新打开、评论 alarm.ack（设备范围在服务内判断）；
+        // 单条告警的候选人 GET 按写处理（见 ALARM_ASSIGNEES），得 alarm.ack；租户级候选人 /alarms/assignees 与
+        // 我的待处理 /alarms/mine/count 是集合读，得 alarm.read
         if(path.equals("/api/v1/alarms") || path.startsWith("/api/v1/alarms/")) return read ? "alarm.read" : "alarm.ack";
         // 仪表盘（V0.6-A）：查看 dashboard.read，创建 / 修改 / 删除 / 复制 dashboard.manage（仪表盘范围在服务内显式判断）
         if(path.equals("/api/v1/dashboards") || path.startsWith("/api/v1/dashboards/")) return read ? "dashboard.read" : "dashboard.manage";

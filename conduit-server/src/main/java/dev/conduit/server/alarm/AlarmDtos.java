@@ -98,4 +98,15 @@ public final class AlarmDtos {
      */
     public record Skipped(long id, String reason) {
     }
+
+    /**
+     * 批量指派请求（V0.6-B spec 3.2，经严格读取）：{@code ids} 1～100 个；{@code assignee} 为本租户用户名，null 或空白即取消指派；
+     * {@code note} 可选，去首尾空白后 ≤ 256 个字符。
+     */
+    public record AssignRequest(List<Long> ids, String assignee, String note) {
+    }
+
+    /** 计数结果（V0.6-B 我的待处理：指派给我且未关闭的告警数）。 */
+    public record CountView(long count) {
+    }
 }

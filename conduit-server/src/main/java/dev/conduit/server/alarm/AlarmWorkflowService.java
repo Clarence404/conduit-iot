@@ -1,15 +1,19 @@
 package dev.conduit.server.alarm;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import dev.conduit.server.alarm.AlarmDtos.AssignRequest;
 import dev.conduit.server.alarm.AlarmDtos.CommentRequest;
 import dev.conduit.server.alarm.AlarmDtos.EventView;
 import dev.conduit.server.alarm.AlarmDtos.HandleRequest;
 import dev.conduit.server.alarm.AlarmDtos.HandleResult;
 import dev.conduit.server.alarm.AlarmDtos.Skipped;
+import dev.conduit.server.auth.AppUser;
+import dev.conduit.server.auth.AppUserMapper;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.batch.BatchAccess;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.web.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,7 +33,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 告警处理（V0.6-B spec 3.3、3.4）：评论、手工关闭、重新打开。与 {@link AlarmService#ack} 同一套规则：
+ * 告警处理（V0.6-B spec 3.2～3.4）：指派、评论、手工关闭、重新打开。与 {@link AlarmService#ack} 同一套规则：
  * 权限一律是告警设备上的 {@code alarm.ack}（设备按该权限范围读取，范围外与不存在不区分）；批量操作整个请求一个事务，
  * 按 id 升序逐行加锁（{@code select … for update}）后按锁住的最新状态判断，两个请求以不同顺序处理同一批告警时不互相死锁。
  *
@@ -37,6 +41,9 @@ import java.util.stream.Collectors;
  * <b>不写发件箱、不改处理器状态</b>——规则条件仍满足时处理器认为告警「开着」，要等条件先不满足（此时库中没有活跃告警，
  * {@link AlarmWriter#recover} 只写键行）再满足才会再开，与清理任务恢复的语义相同。
  * <p><b>重新打开</b>：只对已关闭的告警，清确认与关闭字段，状态保持 RECOVERED（视图为待确认），指派保留；不恢复为活跃。
+ * <p><b>指派</b>：被指派人须同租户、启用且对告警设备有 {@code alarm.read}（{@link AlarmAssigneeService#canReceive}），
+ * 否则逐条 ASSIGNEE_NO_ACCESS；改变时写 ASSIGNED / UNASSIGNED 事件，被指派人不是操作人、已填邮箱且开着告警邮件时
+ * 每条写一行发件箱 {@code event = ASSIGNED}（{@code rule_id} 为空，发送由发件箱发送器负责）。
  * <p><b>评论</b>：1～1000 个字符，每条告警最多 500 条，已关闭的也可评论。
  * <p>每次操作一行 INFO（条数或告警 id、操作人），不记备注与正文。
  */
@@ -55,14 +62,21 @@ public class AlarmWorkflowService {
     private final AlarmMapper alarms;
     private final AlarmEventMapper events;
     private final DeviceMapper devices;
+    private final AppUserMapper users;
+    private final AlarmNotificationMapper notifications;
+    private final AlarmAssigneeService assignees;
     private final TransactionTemplate tx;
     private final Clock clock;
 
-    public AlarmWorkflowService(AlarmMapper alarms, AlarmEventMapper events, DeviceMapper devices,
+    public AlarmWorkflowService(AlarmMapper alarms, AlarmEventMapper events, DeviceMapper devices, AppUserMapper users,
+                                AlarmNotificationMapper notifications, AlarmAssigneeService assignees,
                                 TransactionTemplate tx, Clock clock) {
         this.alarms = alarms;
         this.events = events;
         this.devices = devices;
+        this.users = users;
+        this.notifications = notifications;
+        this.assignees = assignees;
         this.tx = tx;
         this.clock = clock;
     }
@@ -118,7 +132,7 @@ public class AlarmWorkflowService {
         String note = validate(r, "关闭");
         HandleResult result = tx.execute(status -> {
             OffsetDateTime now = OffsetDateTime.now(clock);
-            return each(r.ids(), (a, changed, skipped) -> {
+            return each(r.ids(), (a, device, changed, unchanged, skipped) -> {
                 if (a.getClosedAt() != null) {
                     skipped.add(new Skipped(a.getId(), "CLOSED"));
                     return;
@@ -149,7 +163,7 @@ public class AlarmWorkflowService {
         String note = validate(r, "重新打开");
         HandleResult result = tx.execute(status -> {
             OffsetDateTime now = OffsetDateTime.now(clock);
-            return each(r.ids(), (a, changed, skipped) -> {
+            return each(r.ids(), (a, device, changed, unchanged, skipped) -> {
                 if (a.getClosedAt() == null) {
                     skipped.add(new Skipped(a.getId(), "NOT_CLOSED"));
                     return;
@@ -164,10 +178,100 @@ public class AlarmWorkflowService {
         return result;
     }
 
-    /** 对一条已锁定、在范围内的告警执行的处理。 */
+    /**
+     * 批量指派或取消指派（{@code assignee} 为 null / 空白）。被指派人先整体校验：不存在、停用或不属于本租户 400
+     * {@code ASSIGNEE_NOT_FOUND}（整次拒绝）。之后逐条：不存在或范围外 → NOT_FOUND；已关闭 → CLOSED；指派人未变 → unchanged；
+     * 被指派人看不到该设备的告警 → ASSIGNEE_NO_ACCESS；其余写指派人与时刻、ASSIGNED（{@code value} = 被指派人用户名、
+     * {@code note} = 备注）或 UNASSIGNED（{@code value} = 原指派人用户名）事件，按需写指派邮件的发件箱行。整个请求一个事务。
+     *
+     * @throws ApiException 400 {@code INVALID_REQUEST}（空列表、含空 id、备注超过 256 个字符）、400 {@code TOO_MANY_IDS}、
+     *                      400 {@code ASSIGNEE_NOT_FOUND}
+     */
+    public HandleResult assign(AuthPrincipal actor, AssignRequest r) {
+        if (r == null || r.ids() == null || r.ids().isEmpty() || r.ids().stream().anyMatch(Objects::isNull)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "请至少选择一条告警", "INVALID_REQUEST");
+        }
+        if (r.ids().size() > AlarmService.MAX_ACK_IDS) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "一次最多指派 " + AlarmService.MAX_ACK_IDS + " 条告警",
+                    "TOO_MANY_IDS");
+        }
+        String note = r.note() == null || r.note().isBlank() ? null : r.note().strip();
+        if (note != null && note.codePointCount(0, note.length()) > AlarmService.MAX_NOTE) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "备注不能超过 " + AlarmService.MAX_NOTE + " 个字符",
+                    "INVALID_REQUEST");
+        }
+        AppUser target = null;
+        if (r.assignee() != null && !r.assignee().isBlank()) {
+            // app_user 不受租户拦截器过滤：显式按当前租户查，他租户的同名用户视为不存在
+            target = users.selectOne(new LambdaQueryWrapper<AppUser>()
+                    .eq(AppUser::getTenantId, TenantContext.require()).eq(AppUser::getUsername, r.assignee().strip()));
+            if (target == null || !AppUser.ACTIVE.equals(target.getStatus())) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "指派的用户不存在或已停用", "ASSIGNEE_NOT_FOUND");
+            }
+        }
+        AppUser assignee = target;
+        boolean mail = assignee != null && assignee.getId() != actor.userId() && assignee.getEmail() != null
+                && !assignee.getEmail().isBlank() && !Boolean.FALSE.equals(assignee.getAlarmEmailEnabled());
+        HandleResult result = tx.execute(status -> {
+            OffsetDateTime now = OffsetDateTime.now(clock);
+            return each(r.ids(), (a, device, changed, unchanged, skipped) -> {
+                if (a.getClosedAt() != null) {
+                    skipped.add(new Skipped(a.getId(), "CLOSED"));
+                    return;
+                }
+                Long current = a.getAssigneeUserId();
+                if (Objects.equals(current, assignee == null ? null : assignee.getId())) {
+                    unchanged.add(a.getId());
+                    return;
+                }
+                if (assignee != null && !assignees.canReceive(assignee.getId(), device)) {
+                    skipped.add(new Skipped(a.getId(), "ASSIGNEE_NO_ACCESS"));
+                    return;
+                }
+                if (assignee == null) {
+                    expectOne(alarms.assign(a.getId(), null, null), a.getId());
+                    AppUser previous = users.selectOne(new LambdaQueryWrapper<AppUser>()
+                            .eq(AppUser::getTenantId, a.getTenantId()).eq(AppUser::getId, current));
+                    event(a, "UNASSIGNED", now, previous == null ? null : previous.getUsername(), null,
+                            actor.username(), note);
+                } else {
+                    expectOne(alarms.assign(a.getId(), assignee.getId(), now), a.getId());
+                    event(a, "ASSIGNED", now, assignee.getUsername(), null, actor.username(), note);
+                    if (mail) {
+                        assignedNotification(a, assignee.getId(), actor.username(), note);
+                    }
+                }
+                changed.add(a.getId());
+            });
+        });
+        log.info("Alarms assigned: count={} unchanged={} skipped={} assignee={} user={}", result.changed().size(),
+                result.unchanged().size(), result.skipped().size(), assignee == null ? "-" : assignee.getUsername(),
+                actor.username());
+        return result;
+    }
+
+    /**
+     * 写一行指派邮件的发件箱：{@code rule_id} 为空（不参与按（规则，设备）的合并），收件人固定为被指派人；
+     * {@code next_attempt_at} 与 {@code created_at} 取列缺省值。
+     */
+    private void assignedNotification(AlarmEntity a, long recipientUserId, String by, String note) {
+        AlarmNotificationEntity n = new AlarmNotificationEntity();
+        n.setTenantId(a.getTenantId());
+        n.setAlarmId(a.getId());
+        n.setDeviceId(a.getDeviceId());
+        n.setEvent("ASSIGNED");
+        n.setStatus("PENDING");
+        n.setAttempts(0);
+        n.setRecipientUserId(recipientUserId);
+        n.setAssignedByName(by);
+        n.setAssignNote(note);
+        notifications.insert(n);
+    }
+
+    /** 对一条已锁定、在范围内的告警执行的处理；{@code device} 为告警设备（已按 alarm.ack 范围读到）。 */
     @FunctionalInterface
     private interface Handler {
-        void handle(AlarmEntity locked, List<Long> changed, List<Skipped> skipped);
+        void handle(AlarmEntity locked, Device device, List<Long> changed, List<Long> unchanged, List<Skipped> skipped);
     }
 
     /**
@@ -179,20 +283,21 @@ public class AlarmWorkflowService {
                 .collect(Collectors.toMap(AlarmEntity::getId, Function.identity()));
         List<Long> deviceIds = found.values().stream().map(AlarmEntity::getDeviceId).distinct().toList();
         // 设备按 alarm.ack 范围读取：范围外的设备读不到，其告警列入 NOT_FOUND
-        Set<Long> allowed = deviceIds.isEmpty() ? Set.of() : BatchAccess.withPermission(AlarmService.ACK,
-                () -> devices.selectBatchIds(deviceIds)).stream().map(Device::getId).collect(Collectors.toSet());
+        Map<Long, Device> allowed = deviceIds.isEmpty() ? Map.of() : BatchAccess.withPermission(AlarmService.ACK,
+                () -> devices.selectBatchIds(deviceIds)).stream().collect(Collectors.toMap(Device::getId, Function.identity()));
         List<Long> changed = new ArrayList<>();
+        List<Long> unchanged = new ArrayList<>();
         List<Skipped> skipped = new ArrayList<>();
         for (long id : ids) {
             AlarmEntity a = found.get(id);
-            AlarmEntity locked = a == null || !allowed.contains(a.getDeviceId()) ? null : alarms.selectForUpdate(id);
+            AlarmEntity locked = a == null || !allowed.containsKey(a.getDeviceId()) ? null : alarms.selectForUpdate(id);
             if (locked == null) {
                 skipped.add(new Skipped(id, "NOT_FOUND"));
             } else {
-                handler.handle(locked, changed, skipped);
+                handler.handle(locked, allowed.get(locked.getDeviceId()), changed, unchanged, skipped);
             }
         }
-        return new HandleResult(changed, List.of(), skipped);
+        return new HandleResult(changed, unchanged, skipped);
     }
 
     /**
@@ -229,7 +334,14 @@ public class AlarmWorkflowService {
     /** 写一条时间线事件并返回（id 已回填）。 */
     private AlarmEventEntity event(AlarmEntity a, String kind, OffsetDateTime at, String message, String actor,
                                    String note) {
+        return event(a, kind, at, null, message, actor, note);
+    }
+
+    /** 写一条带取值（指派事件的用户名）的时间线事件并返回。 */
+    private AlarmEventEntity event(AlarmEntity a, String kind, OffsetDateTime at, String value, String message,
+                                   String actor, String note) {
         AlarmEventEntity e = new AlarmEventEntity();
+        e.setValue(value);
         e.setTenantId(a.getTenantId());
         e.setAlarmId(a.getId());
         e.setKind(kind);

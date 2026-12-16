@@ -267,7 +267,8 @@ public class AlarmNotificationSender implements SmartLifecycle {
 
     /**
      * 指派邮件行（V0.6-B spec 3.2）：不合并、不计算收件人，发送时复核被指派人（{@link AlarmRecipients#assignee}），
-     * 只发给该用户；不满足记 SENT + {@code NO_RECIPIENTS}。失败退避、租约令牌与单封开启 / 恢复邮件相同。
+     * 只发给该用户；不满足、或发送时告警已关闭（指派后、邮件发出前被关闭，提醒已无意义）记 SENT + {@code NO_RECIPIENTS}。
+     * 失败退避、租约令牌与单封开启 / 恢复邮件相同。
      */
     private void assigned(AlarmNotificationEntity n, Stats stats) {
         FactsRow f = system(() -> mapper.facts(n.getAlarmId()));
@@ -275,6 +276,11 @@ public class AlarmNotificationSender implements SmartLifecycle {
             return;
         }
         Outcome outcome;
+        if (f.getClosedAt() != null) {
+            log.debug("Alarm notification {} (ASSIGNED) skipped: alarm already closed", n.getId());
+            record(n, Outcome.NO_RECIPIENTS, stats);
+            return;
+        }
         Optional<AlarmRecipients.Assignee> to = recipients.assignee(n.getTenantId(), n.getDeviceId(),
                 n.getRecipientUserId());
         if (to.isEmpty()) {

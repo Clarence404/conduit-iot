@@ -215,6 +215,18 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 - **回滚**（只能在旧单流尚未删除时）：停三台 transport → 等全部上行流的入库积压为 0（`check.py` 第 7 项显示「入库已排空：是」；有「lag 未知」的流不算排空，按提示比较 last-delivered-id 与 last-generated-id）→ 回滚三台 server → 回滚 transport → 在 Redis 主库删除 `conduit:bus:layout*`（布局与切换 / 封口记录）。之后再次升级前必须清空 V21 的规则运行时表（`rule_runtime_member`、`rule_stream_lease`、`rule_stream_checkpoint`、`rule_slot_state`、`rule_runtime_probe_effect`）与残留的新流，否则运行时会从过期存档续读、可能报一次 `gap`。完整说明见 `deploy/standalone/UPGRADING.md`「升级到按设备分区」与 spec 第 9 节。
 - 观测：redis-exporter 改为按模式检查 `conduit:stream:up:*`（另单独检查旧单流与死信流），Grafana「Redis 总线」面板按全部流求和并可按流展开。
 
+**告警工作台与 CSV 导出（V0.6-B）**
+- 只改 server 与 web（Flyway V28 只含表结构）。逐台 `docker compose up -d --build --no-deps conduit-server`，三台都健康后再逐台 `docker compose up -d --build --no-deps conduit-web`。
+- **三台 server 都升级完成之前不要指派告警**：旧 server 的发件箱发送器不认识 `ASSIGNED` 行，认领到它时会当作「开启」邮件发给该告警的全部收件人（并参与合并）。只有多个 server 滚动升级时存在这个窗口，本包正是这种情况。
+- **web 必须随 server 一起升级**：三个导出路径（`/api/v1/device-exports`、`/api/v1/alarms/export`、`/api/v1/telemetry/history/export`）的 `proxy_read_timeout 300s` 与 `proxy_buffering off` 在 web 镜像的 nginx 模板里，旧 web 按默认 60 秒超时。本包的 HAProxy 也对这三个路径放宽到 300 秒（`backend api` / `backend web` 的服务端超时与 `frontend web` 的客户端超时，`haproxy.cfg.tpl` 中 `set-timeout` 三行），改了模板要重建 haproxy 容器（`docker compose up -d --force-recreate --no-deps haproxy`，逐台进行，先做非 VIP 所在的两台）。
+- **导出的单条 SQL 仍受 JDBC `socketTimeout=60` 约束**：导出的计数查询与每一段明细查询各自不能超过 60 秒，超过即报错（写出开始前返回错误，写出途中中断连接）；300 秒只放宽整次导出等首字节与写出的时长。范围过大时缩小筛选范围。
+- 回滚到 V0.6-B 之前的 server：先停掉三台 server（之后不会再产生指派行），在 **Patroni 主库**（`patronictl list` 中 Leader 所在节点）把待发的指派邮件行标为已发送，否则旧版发送器会把它们当开启邮件群发；再逐台回滚 server 与 web：
+  ```bash
+  echo "update alarm_notification set status = 'SENT', last_error = 'ROLLBACK', sent_at = now() where event = 'ASSIGNED' and status = 'PENDING';" \
+    | docker exec -i conduit-dist-postgres sh -c 'psql -h /var/run/postgresql -p "$PG_PORT" -U "$POSTGRES_USER" "$POSTGRES_DB"'
+  ```
+  完整说明见 `deploy/standalone/UPGRADING.md`「升级到告警工作台与 CSV 导出」与 spec 第 9 节。
+
 **EMQX**
 - 开源版的内存持久会话**不跨节点复制**。失效节点上的 transport 会话及其排队消息丢失：带 `id` 的设备收不到回执会重发，不丢；不带 `id` 的设备丢这一小段。
 - 节点整机宕机时 EMQX 不发出下线事件：那台上**没有重连**的设备在 Redis 中一直显示在线，直到它们重连或有新数据。后果是对这类设备下发指令报 NOT_SENT 或超时，不会误执行。

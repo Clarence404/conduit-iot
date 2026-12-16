@@ -217,7 +217,8 @@ for n in 1 2 3; do
   for s in "bind 0.0.0.0:1883" "bind 0.0.0.0:8090" "bind 0.0.0.0:8091" "balance leastconn" \
            "server emqx1 192.0.2.11:21883" "server emqx2 192.0.2.12:21883" "server emqx3 192.0.2.13:21883" \
            "server api1 192.0.2.11:28091" "server api3 192.0.2.13:28091" "server web2 192.0.2.12:28090" \
-           "option httpchk GET /actuator/health/liveness" "inter 2s fall 2 rise 2" "bind 127.0.0.1:28404"; do
+           "option httpchk GET /actuator/health/liveness" "inter 2s fall 2 rise 2" "bind 127.0.0.1:28404" \
+           "set-timeout server 300s if" "set-timeout client 300s if"; do
     has "node$n haproxy" "$TMP/haproxy.$n" "$s"
   done
 

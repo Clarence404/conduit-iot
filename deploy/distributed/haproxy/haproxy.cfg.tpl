@@ -65,6 +65,9 @@ backend api
     mode http
     balance roundrobin
     timeout server 60s
+    # CSV 导出（V0.6-B）：server 同步流式写出，计数与首批查询可能超过 60 秒；只对三个导出路径放宽到 300 秒，
+    # 与 web 镜像 nginx 导出路径的 proxy_read_timeout 一致。浏览器经 backend web → nginx → 本 backend，两跳都要放宽
+    http-request set-timeout server 300s if { path_reg ^/api/v1/(device-exports|alarms/export|telemetry/history/export)$ }
     # 只查应用自身存活的 liveness 组（不含 Redis 与数据库）：Redis / PostgreSQL 切换的几秒内
     # 三个 server 的完整健康检查会同时变 DOWN，若据此摘除，鉴权回调会全部失败、正在重连的设备被拒
     option httpchk GET /actuator/health/liveness
@@ -83,12 +86,16 @@ frontend web
     timeout client 60s
     timeout http-keep-alive 10s
     timeout http-request 30s
+    # CSV 导出（V0.6-B）：浏览器侧空闲上限对三个导出路径放宽到 300 秒，与 backend web / backend api 的服务端超时一致
+    http-request set-timeout client 300s if { path_reg ^/api/v1/(device-exports|alarms/export|telemetry/history/export)$ }
     default_backend web
 
 backend web
     mode http
     balance roundrobin
     timeout server 60s
+    # CSV 导出（V0.6-B）：nginx 等 server 首字节最长 300 秒，这一跳同样放宽（见 backend api）
+    http-request set-timeout server 300s if { path_reg ^/api/v1/(device-exports|alarms/export|telemetry/history/export)$ }
     option httpchk GET /
     http-check expect status 200
     default-server inter 2s fall 2 rise 2

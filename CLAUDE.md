@@ -599,7 +599,7 @@
 
 *指派邮件*
 - 被指派人不是操作人、邮箱非空且开着告警邮件时，每条改变的告警写一行发件箱 `event = ASSIGNED`、`rule_id` 为空、`recipient_user_id` 为被指派人。发送器对 ASSIGNED 行**不合并、不计算收件人**，合并相关查询（上一封 SENT、更早的 PENDING、DIGEST 汇总与吸收、已报告标记）都显式排除它；退避、8 次上限与租约令牌同单封邮件。
-- 发送时复核（`AlarmRecipients.assignee`）：租户启用、账号启用且同租户、邮箱非空、告警邮件开启、仍对设备有 `alarm.read`，任一不满足记 SENT + `NO_RECIPIENTS`。主题「[告警指派] <规则名> · <设备名>」（去控制字符），正文同开启邮件加当前状态、被指派人、指派人与备注。
+- 发送时复核：告警未关闭（指派后、发出前被关闭的不再提醒），以及（`AlarmRecipients.assignee`）租户启用、账号启用且同租户、邮箱非空、告警邮件开启、仍对设备有 `alarm.read`，任一不满足记 SENT + `NO_RECIPIENTS`。主题「[告警指派] <规则名> · <设备名>」（去控制字符），正文同开启邮件加当前状态、被指派人、指派人与备注。
 
 *界面*
 - 告警中心：「全部 / 指派给我」切换与「指派给」筛选（与 query `assignee` 同步）、「指派人」列、`state = CLOSED` 且 `closedByName` 非空时状态列加「手工关闭」标签（设备详情「告警」标签同）；勾选后出现批量确认 / 指派 / 关闭，结果提示「成功 N 条，跳过 M 条（原因）」。单条用单条候选人，多条用租户级候选人。
@@ -1053,7 +1053,7 @@
 - 先计数，超上限 400 `EXPORT_TOO_LARGE`（带 `total`、`limit`），不截断。每个 server 同时最多 `max-concurrent` 个导出（信号量），满了 429 `EXPORT_BUSY`；每个导出占一个 Tomcat 线程。
 - 全部错误在写出第一个字节之前返回；写出途中出错记 ERROR 并中断连接，不在 CSV 后追加 JSON（同 OTA 下载）。每次导出一行 INFO（类型、行数、耗时、操作人），不记内容。
 - 权限与范围同对应列表 / 查询，三个路径都在网关显式登记为集合读入口（缺权限 403），只读模式允许。
-- web 镜像 nginx 为三个路径单设 `proxy_read_timeout 300s`、`proxy_buffering off`。
+- 三个路径的网关超时在三种部署形态都是 300 秒：web 镜像 nginx 单设 `proxy_read_timeout 300s`、`proxy_buffering off`；分布式部署的 HAProxy 另对同样三个路径 `http-request set-timeout server 300s`（`backend web` / `backend api`）与 `set-timeout client 300s`（`frontend web`）。分布式部署的 JDBC `socketTimeout=60` 仍是单条 SQL 的上限，导出的计数与每段查询各自不能超过 60 秒。
 - 配置 `conduit.export.*`：`max-concurrent` 4、`max-rows` 50000、`max-history-rows` 200000；非正启动失败。
 
 *三个接口*
@@ -1292,7 +1292,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-15 V0.5-B 终审修复：离线设备改规则后定时器回调按新版本、新 N 判断（原为丢弃，离线设备从此不再告警）；上线事件或离线后的数据（两个时钟都晚于下线 10 秒）距下线满 N 即恢复、不看内存「开着」（换主重放上线先于定时器时告警会永远开着）；处理器先后只在同一时钟内比较（属性比属性、上下线比上下线），引擎 `outOfOrder` 只留作指标；定时器不为停用 / 退役设备与停用租户开告警（设备映射带状态）；`alarm_effect_key` 随租户级联删除并加 `created_at` 索引（直接改 V22）；没有规则的产品不查设备映射、映射缓存过期抖动 ±20 %；邮件主题去控制字符；批量确认按 id 升序锁行；改规则只有判定参数（判定指纹）变化才重置计时与当日累计；状态格式升为 2、能读格式 1（spec 第 3、6、11、13 节）。
 - 2026-12-15：V0.4-D 与 V0.5-B 合并（`git merge main`，不变基）。Flyway V22 / V23（告警）在 V24 / V25（网关）之前；e2e 告警场景保留场景 17，网关场景改为场景 18，共 18 个；离线处理器按接入来源 `via` 判断上下线（状态格式 3），网关级联 / 解绑下线只对经该网关在线的子设备开离线计时；阈值与按日累计对经网关的属性与直连同样判定；演示规则（V23）不涉及「三相电表（华东）」，`demo-gw-02` 的间歇离线不产生演示告警，演示种子不改（`docs/test-reports/2026-12-14-v0.4d-gateway-subdevices.md`「与 V0.5-B 合并」）。
 - 2026-12-16 V0.6-A：资产工作台与仪表盘，拓扑不变。组织树一次返回（≤ 2000 节点，计数只查 PostgreSQL）；设备列表 / 统计 / 告警按项目 / 站点 / 资产编码筛选，后代在 Java 展开；批量调整归属全有或全无、不做网关校验；多设备最新值按读请求处理、查不到一律 `missing`、模型外属性返回原值；enforce 下范围判断统一经 `ScopeAccess`；仪表盘布局存 jsonb、保存只校验结构（严格读取、可选 null 删除）、可见性 = 范围上持有 `dashboard.read`、取数按查看者权限（看板可见 ≠ 数据可见）；`PUT` 范围必填；网格自写不引入第三方库；新权限点 `dashboard.read` / `dashboard.manage`；Flyway V26 表结构、V27 演示看板（只取启用设备、不移动设备）；server 与 web 一起升级，e2e 不改（`2026-12-15-conduit-v0.6a-assets-dashboards-design.md`、`docs/test-reports/2026-12-15-v0.6a-assets-dashboards.md`）。
-- 2026-12-16 V0.6-B：告警工作台与 CSV 导出，拓扑不变。指派 / 评论 / 手工关闭 / 重新打开不新增权限点、统一要求 `alarm.ack`；指派邮件为发件箱 `ASSIGNED` 行（`rule_id` 为空），不参与合并、只发被指派人、发送时复核；手工关闭不改规则处理器状态、不发通知，重新打开回到待确认；单条候选人在只读模式 403（唯一例外）；报表计划拆到 V0.6-C。导出同步流式、超上限（5 万 / 历史 20 万）整次 400 不截断、每实例并发 4、告警导出按（开启时刻，id）键集分页、纯数字单元格不加公式前缀、nginx 导出路径 300 秒；Flyway V28 只含表结构；server 与 web 一起升级，全部 server 升级完成前不要指派，回滚前把 PENDING 的 ASSIGNED 行标 SENT（`2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md`、`docs/test-reports/2026-12-16-v0.6b-alarm-workbench-export.md`）。
+- 2026-12-16 V0.6-B：告警工作台与 CSV 导出，拓扑不变。指派 / 评论 / 手工关闭 / 重新打开不新增权限点、统一要求 `alarm.ack`；指派邮件为发件箱 `ASSIGNED` 行（`rule_id` 为空），不参与合并、只发被指派人、发送时复核；手工关闭不改规则处理器状态、不发通知，重新打开回到待确认；单条候选人在只读模式 403（唯一例外）；报表计划拆到 V0.6-C。导出同步流式、超上限（5 万 / 历史 20 万）整次 400 不截断、每实例并发 4、告警导出按（开启时刻，id）键集分页、纯数字单元格不加公式前缀、导出路径网关超时 300 秒（nginx，分布式部署另有 HAProxy `set-timeout`）；Flyway V28 只含表结构；server 与 web 一起升级，全部 server 升级完成前不要指派，回滚前把 PENDING 的 ASSIGNED 行标 SENT（`2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md`、`docs/test-reports/2026-12-16-v0.6b-alarm-workbench-export.md`）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

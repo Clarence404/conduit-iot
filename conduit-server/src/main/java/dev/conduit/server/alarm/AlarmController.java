@@ -144,13 +144,13 @@ public class AlarmController {
     }
 
     /**
-     * 我的待处理（V0.6-B）：指派给调用者且未关闭的告警数。与列表 {@code state=OPEN_OR_UNACKED&assignee=me} 同一查询
-     * （取 size 1 的分页总数），两者不会不一致。
+     * 我的待处理（V0.6-B）：指派给调用者且未关闭的告警数。与列表 {@code state=OPEN_OR_UNACKED&assignee=me} 同一筛选
+     * （同一 {@link AlarmService#prepare} 与查询条件），两者不会不一致；只计数，不组装视图（每个在线用户每 60 秒一次）。
      */
     @GetMapping("/mine/count")
     public CountView mineCount(@AuthenticationPrincipal AuthPrincipal actor) {
-        return new CountView(service.list(actor, "OPEN_OR_UNACKED", null, null, null, null, null, null, null, "me", 1, 1)
-                .total());
+        return new CountView(service.count(
+                service.prepare(actor, "OPEN_OR_UNACKED", null, null, null, null, null, null, null, "me")));
     }
 
     /** 严格读取请求体（未声明的字段 400 UNKNOWN_FIELD）；请求体为 JSON null 时 400 INVALID_REQUEST。 */

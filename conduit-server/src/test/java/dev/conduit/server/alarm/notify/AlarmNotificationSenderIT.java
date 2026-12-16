@@ -571,6 +571,24 @@ class AlarmNotificationSenderIT extends IntegrationTestBase {
     }
 
     @Test
+    void assignedRowForClosedAlarmNotMailed() {
+        AlarmNotificationSender s = sender(channel);
+        open();
+        drain(s);
+        Object[] u = assignee();
+        long id = assignedRow((Long) u[0], "请今天到现场");
+        // 指派后、邮件发出前告警被手工关闭：提醒已无意义，不发
+        jdbc.update("""
+                update alarm set status = 'RECOVERED', recovered_at = now(), acked_at = now(), closed_at = now(),
+                                 closed_by_name = '李主管' where id = ?
+                """, latestAlarm());
+        drain(s);
+        assertThat(row(id)).containsEntry("status", "SENT").containsEntry("last_error", "NO_RECIPIENTS");
+        assertThat(assignedMails(channel)).isEmpty();
+        assertThat(channel.sent).noneMatch(m -> m.to().contains((String) u[1]));
+    }
+
+    @Test
     void smtpChannelDeliversViaMailpit() throws Exception {
         try (GenericContainer<?> mailpit = new GenericContainer<>(DockerImageName.parse("axllent/mailpit:v1.27.4"))
                 .withExposedPorts(1025, 8025)) {

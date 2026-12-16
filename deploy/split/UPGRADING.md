@@ -14,7 +14,7 @@
 
 **回滚到 V0.6-B 之前的 server**：
 
-1. 停掉 server（`docker compose stop conduit-server`，之后不会再产生指派行），把待发的指派邮件行标为已发送，否则旧版发送器会把它们当开启邮件群发：
+1. 在**应用主机**（PostgreSQL 在这台）的 `deploy/split/app` 下停掉 server（`docker compose stop conduit-server`，之后不会再产生指派行），再在同一台执行下面的 `docker exec conduit-postgres` 命令，把待发的指派邮件行标为已发送，否则旧版发送器会把它们当开启邮件群发：
    ```bash
    echo "update alarm_notification set status = 'SENT', last_error = 'ROLLBACK', sent_at = now() where event = 'ASSIGNED' and status = 'PENDING';" \
      | docker exec -i conduit-postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'

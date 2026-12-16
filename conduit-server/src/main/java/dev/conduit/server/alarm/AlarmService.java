@@ -14,10 +14,12 @@ import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.batch.BatchAccess;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.organization.OrganizationScope;
 import dev.conduit.server.organization.Site;
 import dev.conduit.server.organization.SiteMapper;
 import dev.conduit.server.product.Product;
 import dev.conduit.server.product.ProductMapper;
+import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.web.ApiException;
 import dev.conduit.server.web.PageView;
 import org.slf4j.Logger;
@@ -100,9 +102,11 @@ public class AlarmService {
      * @param deviceKey  可选；设备不存在或不在调用者范围内返回空页
      * @param from      可选，开启时刻下限（毫秒，含）
      * @param to        可选，开启时刻上限（毫秒，不含）
+     * @param scope     可选（V0.6-A），由 {@code OrganizationScopeResolver} 按 alarm.read 解析的项目 / 站点 / 资产范围；
+     *                  按告警设备的<b>当前</b>归属过滤，与调用者的设备范围子查询并列；null 不按组织筛选
      */
     public PageView<AlarmView> list(AuthPrincipal actor, String state, String severity, String type, String productKey, String deviceKey,
-                                    Long from, Long to, int page, int size) {
+                                    Long from, Long to, OrganizationScope scope, int page, int size) {
         StateFilter stateFilter = parse(StateFilter.class, state, "状态");
         Severity severityFilter = parse(Severity.class, severity, "级别");
         RuleType typeFilter = parse(RuleType.class, type, "规则类型");
@@ -132,6 +136,10 @@ public class AlarmService {
                 return new PageView<>(List.of(), 0, page, size);
             }
             q.eq(AlarmEntity::getDeviceId, d.getId());
+        }
+        if (scope != null) {
+            // 子查询只含数据库读到的数字 id 与可信的租户 id（见 OrganizationScope.deviceIdSubquery），拼接安全
+            q.inSql(AlarmEntity::getDeviceId, scope.deviceIdSubquery(TenantContext.require()));
         }
         AuthorizationContext.State auth = AuthorizationContext.current();
         if (auth != null && !auth.scope().tenantPermission(READ)) {

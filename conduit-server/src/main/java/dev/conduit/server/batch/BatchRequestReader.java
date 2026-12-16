@@ -6,9 +6,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.web.ApiException;
 import org.springframework.http.HttpStatus;
 
+import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
 import java.util.Arrays;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -18,6 +20,7 @@ import java.util.stream.Collectors;
  * <p>为什么：全局 ObjectMapper 忽略未知字段，圈选写成 {@code {"project":1}} 或 {@code {"target":…}} 拼错时都会落到
  * 「都不选 = 本租户该产品全部设备」，变成对至多 1 万台设备的全租户下发。类级 {@code @JsonIgnoreProperties(ignoreUnknown = false)}
  * 覆盖不了全局设置，所以在这里按 record 组件名做白名单检查后再转换。
+ * <p>元素为 record 的 {@code List} 组件逐个元素检查（元素不是对象时 400 {@code INVALID_REQUEST}）。
  * <p>{@code payload} 等 {@link JsonNode} 类型的字段不在此检查（由 A1 / A2 校验器按物模型校验）。
  */
 public final class BatchRequestReader {
@@ -63,9 +66,29 @@ public final class BatchRequestReader {
         }
         for (RecordComponent c : components) {
             JsonNode value = node.get(c.getName());
-            if (c.getType().isRecord() && value != null && !value.isNull()) {
+            if (value == null || value.isNull()) {
+                continue;
+            }
+            if (c.getType().isRecord()) {
                 check(value, c.getType(), path + c.getName() + ".");
+            } else if (List.class.isAssignableFrom(c.getType()) && value.isArray()) {
+                // List<某 record>：逐个元素检查（V0.6-A 多设备最新值的 items）
+                Class<?> element = listElement(c);
+                if (element != null && element.isRecord()) {
+                    for (int i = 0; i < value.size(); i++) {
+                        check(value.get(i), element, path + c.getName() + "[" + i + "].");
+                    }
+                }
             }
         }
+    }
+
+    /** List 组件的元素类型；不是带具体类型参数的 List 时为 null。 */
+    private static Class<?> listElement(RecordComponent c) {
+        if (c.getGenericType() instanceof ParameterizedType pt && pt.getActualTypeArguments().length == 1
+                && pt.getActualTypeArguments()[0] instanceof Class<?> element) {
+            return element;
+        }
+        return null;
     }
 }

@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 
 /**
  * 设备接口的请求与响应对象集合。
@@ -40,13 +41,18 @@ public final class DeviceDtos {
      * @param onlineVia 在线来源：{@code direct}（设备自己连 MQTT）或 {@code gateway:{网关 deviceKey}}（经网关）；离线或没有在线记录为 null；经网关但网关不在调用者授权范围内时只返回 {@code gateway}（不含 Key，与 gatewayKey 为 null 一致）（V0.4-D）
      * @param hasGateway 是否绑定了网关（V0.4-D 终审）：<b>不按授权范围过滤</b>，使界面能区分「直连」与「经网关但网关不在调用者范围内」
      *                   （后者 gatewayKey / gatewayName 为 null、hasGateway 为 true）；只透露有无绑定，不透露网关身份
+     * @param siteCode 所属站点编码（V0.6-A）；站点不在调用者当前权限的可见范围内时为 null
+     * @param siteName 所属站点名称（V0.6-A），同 siteCode
+     * @param assetCode 所挂资产编码（V0.6-A）；直接挂在站点上的设备为 null
+     * @param assetName 所挂资产名称（V0.6-A），同 assetCode
      */
     public record DeviceView(String deviceKey, String name, String productKey, String status,
                              boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
                              OffsetDateTime secretUpdatedAt, ActiveRotationView activeRotation,
                              String firmwareVersion, OffsetDateTime firmwareChangedAt,
                              ActiveUpgradeView activeUpgrade,
-                             String gatewayKey, String gatewayName, String onlineVia, boolean hasGateway) {
+                             String gatewayKey, String gatewayName, String onlineVia, boolean hasGateway,
+                             String siteCode, String siteName, String assetCode, String assetName) {
 
         /** 不带 hasGateway 的构造：按 gatewayKey 是否为空推断（调用方没有范围外网关的情况）。 */
         public DeviceView(String deviceKey, String name, String productKey, String status,
@@ -56,7 +62,7 @@ public final class DeviceDtos {
                           ActiveUpgradeView activeUpgrade, String gatewayKey, String gatewayName, String onlineVia) {
             this(deviceKey, name, productKey, status, online, lastReportAt, createdAt, permissions, secretUpdatedAt,
                     activeRotation, firmwareVersion, firmwareChangedAt, activeUpgrade, gatewayKey, gatewayName, onlineVia,
-                    gatewayKey != null);
+                    gatewayKey != null, null, null, null, null);
         }
 
         /** 不带在线来源的构造（网关信息之后加入 onlineVia 前的形态）。 */
@@ -116,5 +122,25 @@ public final class DeviceDtos {
 
     /** 设备组织归属视图。 */
     public record DeviceAssignmentView(String deviceKey, String siteCode, String assetCode) {
+    }
+
+    /**
+     * 批量调整设备归属（V0.6-A）。经 {@code BatchRequestReader} 严格读取（未知字段 400 UNKNOWN_FIELD）；
+     * 取值校验在服务内进行（错误码 INVALID_REQUEST / TOO_MANY_DEVICES），不用 Bean Validation。
+     *
+     * @param deviceKeys 设备 Key，去重后 1～200 个
+     * @param siteCode   目标站点，必填
+     * @param assetCode  目标资产（须属于目标站点）；空 = 挂在站点、不挂资产
+     */
+    public record BatchAssignRequest(List<String> deviceKeys, String siteCode, String assetCode) {
+    }
+
+    /**
+     * 批量调整归属的结果。
+     *
+     * @param changed   实际移动的设备数
+     * @param unchanged 已在目标位置、未改动的设备数
+     */
+    public record BatchAssignResult(int changed, int unchanged) {
     }
 }

@@ -49,7 +49,7 @@ class DeviceServiceTest {
                 mock(KeyGenerator.class), mock(SecretHasher.class), identityCache, latest, presence, Clock.systemUTC(),
                 mock(SiteMapper.class), mock(OrganizationService.class),
                 mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class), mock(ActiveRotations.class), mock(dev.conduit.server.ota.ActiveUpgrades.class), mock(org.springframework.context.ApplicationEventPublisher.class), tx(),
-                mock(dev.conduit.server.alarm.DeviceScopeCache.class));
+                mock(dev.conduit.server.alarm.DeviceScopeCache.class), mock(dev.conduit.server.organization.AssetMapper.class));
 
         Device d = new Device();
         d.setId(7L);
@@ -80,7 +80,7 @@ class DeviceServiceTest {
                 keys, hasher, identityCache, mock(LatestValueStore.class), mock(PresenceStore.class),
                 Clock.systemUTC(), mock(SiteMapper.class), mock(OrganizationService.class),
                 mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class), mock(ActiveRotations.class), mock(dev.conduit.server.ota.ActiveUpgrades.class), mock(org.springframework.context.ApplicationEventPublisher.class), tx(),
-                mock(dev.conduit.server.alarm.DeviceScopeCache.class));
+                mock(dev.conduit.server.alarm.DeviceScopeCache.class), mock(dev.conduit.server.organization.AssetMapper.class));
         Device d = new Device();
         d.setId(7L);
         d.setDeviceKey("dk1");
@@ -107,7 +107,7 @@ class DeviceServiceTest {
                 mock(LatestValueStore.class), presence, Clock.systemUTC(), mock(SiteMapper.class),
                 mock(OrganizationService.class), mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class),
                 mock(ActiveRotations.class), mock(dev.conduit.server.ota.ActiveUpgrades.class), mock(org.springframework.context.ApplicationEventPublisher.class), tx(),
-                mock(dev.conduit.server.alarm.DeviceScopeCache.class));
+                mock(dev.conduit.server.alarm.DeviceScopeCache.class), mock(dev.conduit.server.organization.AssetMapper.class));
         Device d = new Device();
         d.setId(1L);
         d.setDeviceKey("dk1");
@@ -131,7 +131,7 @@ class DeviceServiceTest {
                 latest, mock(PresenceStore.class), Clock.systemUTC(), mock(SiteMapper.class),
                 mock(OrganizationService.class), mock(DeviceKeyPolicy.class), mock(DeviceKeyTombstoneMapper.class),
                 mock(ActiveRotations.class), mock(dev.conduit.server.ota.ActiveUpgrades.class), mock(org.springframework.context.ApplicationEventPublisher.class), tx(),
-                mock(dev.conduit.server.alarm.DeviceScopeCache.class));
+                mock(dev.conduit.server.alarm.DeviceScopeCache.class), mock(dev.conduit.server.organization.AssetMapper.class));
         Device d = new Device();
         d.setId(1L);
         d.setDeviceKey("dk1");

@@ -2,6 +2,8 @@
 /**
  * 设备列表页：筛选栏（主行：关键字、产品、在线状态、启用状态；「更多筛选」：最后上报、创建时间；回车即查询）+ 服务端分页（useTable，默认每页 10 条）；在线状态用圆点，启用状态用标签，
  * 「接入方式」列（V0.4-D）：直连 / 经网关 <网关名，链接到网关详情> / 网关（所属产品是网关产品），筛选栏有同名下拉（access）。
+ * 「站点 / 资产」列（V0.6-A）：「站点名 / 资产名」，不挂资产只显示站点；筛选栏「站点 / 资产」用共享树形选择 OrgTreeSelect（只可选站点或资产），
+ * 选站点含其全部资产的设备，选资产含后代资产的设备，同步到 query 的 siteCode / assetCode（至多一个）。
  * 最后上报显示相对时间，「固件版本」列显示设备最近上报的固件版本（V0.4-C，未上报为「—」）。支持新建设备、批量导入（V0.4-B，DeviceImportDialog）、启用/禁用、删除（只读身份看不到这些操作），行内可跳到设备详情与所属产品。
  * 「重置密钥」已移到设备详情的「凭据」标签。已退役设备显示灰色「已退役」标签、不显示启用/禁用（退役不可逆），仍可删除；状态筛选含「已退役」。
  * 创建设备的响应里有密钥明文，通过 SecretDialog 只展示一次。首次加载显示骨架屏，没有设备时引导新建，加载失败时改为「加载失败，点击重试」。
@@ -20,7 +22,7 @@ import { siteApi } from '@/api/organization'
 import { useAuthStore } from '@/stores/auth'
 import { canManageBatch } from '@/utils/permissions'
 import { problemMessage } from '@/api/errors'
-import type { DeviceStatus, DeviceView, ProductView, SiteView } from '@/api/types'
+import type { DeviceStatus, DeviceView, OrgRef, ProductView, SiteView } from '@/api/types'
 import { accessKind, HIDDEN_GATEWAY_TEXT } from '@/utils/gateway'
 import { PAGE_SIZES } from '@/utils/pagination'
 import {
@@ -45,6 +47,7 @@ import OnlineDot from '@/components/OnlineDot.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
 import SecretDialog from '@/components/SecretDialog.vue'
 import DeviceImportDialog from '@/components/DeviceImportDialog.vue'
+import OrgTreeSelect from '@/components/org/OrgTreeSelect.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -53,7 +56,7 @@ const auth = useAuthStore()
 const canWrite = computed(() => can('device.manage'))
 const canBatch = computed(() => canManageBatch(auth.user))
 
-/** 新建批量任务：带上当前已应用筛选里的产品（设备列表没有项目 / 站点筛选，范围在向导里选） */
+/** 新建批量任务：只带上当前已应用筛选里的产品（站点 / 资产筛选不带过去，圈选范围在向导里选） */
 function openBatchCreate() {
   void router.push({ name: 'batch-job-create', query: applied.productKey ? { productKey: applied.productKey } : {} })
 }
@@ -90,6 +93,27 @@ watch(
     moreOpen.value = true
   },
 )
+
+/** 「站点 / 资产」树形选择的绑定值：与 filters 的 siteCode / assetCode 互转（只设其一，清空两者都清） */
+const scopeRef = computed<OrgRef | null>({
+  get: (): OrgRef | null => {
+    if (filters.assetCode) return { type: 'ASSET', code: filters.assetCode }
+    if (filters.siteCode) return { type: 'SITE', code: filters.siteCode }
+    return null
+  },
+  set: (ref: OrgRef | null) => {
+    filters.siteCode = ref?.type === 'SITE' && ref.code ? ref.code : ''
+    filters.assetCode = ref?.type === 'ASSET' && ref.code ? ref.code : ''
+  },
+})
+
+/** 「站点 / 资产」列的文字：站点名 / 资产名；不挂资产只显示站点；没有站点信息显示「—」 */
+function orgText(row: DeviceView): string {
+  const site = row.siteName ?? row.siteCode
+  if (!site) return '—'
+  const asset = row.assetName ?? row.assetCode
+  return asset ? `${site} / ${asset}` : site
+}
 
 /** 创建时间日期选择器的绑定值：与 filters 的毫秒区间互转（结束日含当天，所以 createdTo 取次日 0 点） */
 const createdRange = computed<[Date, Date] | null>({
@@ -303,6 +327,9 @@ onMounted(() => {
             <el-option v-for="p in products" :key="p.productKey" :label="p.name" :value="p.productKey" />
           </el-select>
         </el-form-item>
+        <el-form-item label="站点 / 资产">
+          <OrgTreeSelect v-model="scopeRef" :levels="['SITE', 'ASSET']" placeholder="全部" class="scope-select" />
+        </el-form-item>
         <el-form-item label="在线状态">
           <el-select v-model="filters.online" class="short-select" data-test="filter-online">
             <el-option label="全部" value="" />
@@ -360,6 +387,9 @@ onMounted(() => {
                 {{ productNames.get(row.productKey) ?? row.productKey }}
               </router-link>
             </template>
+          </el-table-column>
+          <el-table-column label="站点 / 资产" min-width="180">
+            <template #default="{ row }"><span data-test="org-cell">{{ orgText(row) }}</span></template>
           </el-table-column>
           <el-table-column label="在线" width="90">
             <template #default="{ row }"><OnlineDot :online="row.online" /></template>
@@ -470,6 +500,9 @@ onMounted(() => {
 <style scoped>
 .product-select {
   width: 180px;
+}
+.scope-select {
+  width: 220px;
 }
 .short-select {
   width: 110px;

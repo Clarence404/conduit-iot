@@ -37,6 +37,8 @@ describe('parseDeviceQuery', () => {
       status: 'DISABLED',
       reported: 'STALE',
       access: '',
+      siteCode: '',
+      assetCode: '',
       createdFrom: 1000,
       createdTo: 2000,
     })
@@ -148,5 +150,21 @@ describe('access filter (V0.4-D)', () => {
     expect(toDeviceQuery({ ...emptyDeviceFilters(), access: 'GATEWAY' })).toEqual({ access: 'GATEWAY' })
     expect(toDeviceParams({ ...emptyDeviceFilters(), access: 'DIRECT' })).toEqual({ access: 'DIRECT' })
     expect(hasAnyFilter({ ...emptyDeviceFilters(), access: 'GATEWAY' })).toBe(true)
+  })
+})
+
+describe('site / asset scope (V0.6-A)', () => {
+  it('reads, writes and sends siteCode or assetCode, at most one', () => {
+    expect(parseDeviceQuery({ siteCode: 's1' })).toEqual({ ...emptyDeviceFilters(), siteCode: 's1' })
+    expect(parseDeviceQuery({ assetCode: 'a1' })).toEqual({ ...emptyDeviceFilters(), assetCode: 'a1' })
+    // 两者同时出现时都忽略（服务端会 400 INVALID_FILTER）
+    expect(parseDeviceQuery({ siteCode: 's1', assetCode: 'a1' })).toEqual(emptyDeviceFilters())
+    expect(isCanonicalQuery({ siteCode: 's1', assetCode: 'a1' })).toBe(false)
+    const f = { ...emptyDeviceFilters(), assetCode: 'a1' }
+    expect(toDeviceQuery(f)).toEqual({ assetCode: 'a1' })
+    expect(toDeviceParams(f)).toEqual({ assetCode: 'a1' })
+    expect(toDeviceParams({ ...emptyDeviceFilters(), siteCode: 's1' })).toEqual({ siteCode: 's1' })
+    expect(hasAnyFilter({ ...emptyDeviceFilters(), siteCode: 's1' })).toBe(true)
+    expect(hiddenFilterCount({ ...emptyDeviceFilters(), siteCode: 's1' })).toBe(0)
   })
 })

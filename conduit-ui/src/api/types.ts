@@ -196,6 +196,12 @@ export interface DeviceView {
   onlineVia?: string | null
   /** 是否绑定了网关，不按授权范围过滤：为 true 而 gatewayKey 为空表示网关不在调用者范围内（V0.4-D） */
   hasGateway?: boolean
+  /** 所属站点编码与名称（V0.6-A，列表按页批量取回：站点、资产各一次批量查询） */
+  siteCode?: string | null
+  siteName?: string | null
+  /** 所属资产编码与名称，不挂资产为 null（V0.6-A） */
+  assetCode?: string | null
+  assetName?: string | null
 }
 
 /* ---------- OTA 固件升级（V0.4-C，与服务端 OtaDtos 一致） ---------- */
@@ -662,6 +668,111 @@ export interface ProjectView { permissions?: string[] | null; code: string; name
 export interface SiteView { permissions?: string[] | null; code: string; name: string; projectCode: string; timezone: string; status: OrganizationStatus; systemDefault: boolean; createdAt: string }
 export interface AssetView { permissions?: string[] | null; code: string; name: string; siteCode: string; parentCode: string | null; type: string | null; status: OrganizationStatus; createdAt: string }
 export interface DeviceAssignmentView { deviceKey: string; siteCode: string; assetCode: string | null }
+
+/* ---------- 组织树与范围（V0.6-A spec 3.1、3.5，与服务端 OrganizationTreeDtos 一致） ---------- */
+
+/** 组织树节点类型 */
+export type OrgNodeType = 'PROJECT' | 'SITE' | 'ASSET'
+
+/**
+ * 组织树节点。占位项目（只因其下站点可见才出现）accessible 为 false，只有编码与名称：
+ * status、isDefault 缺省，deviceCount / directDeviceCount 为 null；界面上不可选、只能展开。
+ */
+export interface OrgTreeNode {
+  type: OrgNodeType
+  code: string
+  name: string
+  /** 调用者能否按本节点筛选；只有占位项目为 false */
+  accessible: boolean
+  /** 资产类型，只有资产才有 */
+  assetType?: string | null
+  status?: string | null
+  /** 是否默认项目 / 默认站点；资产与占位项目为 null */
+  isDefault?: boolean | null
+  /** 含全部后代的设备数（只算调用者有 device.read 的设备，含停用与退役）；占位项目为 null */
+  deviceCount: number | null
+  /** 直接挂在本节点的设备数（站点 = 不挂资产的设备，项目恒为 0）；占位项目为 null */
+  directDeviceCount: number | null
+  children: OrgTreeNode[]
+}
+
+/** 整棵组织树；nodeCount 为全部节点数（含占位项目） */
+export interface OrgTreeView {
+  nodes: OrgTreeNode[]
+  nodeCount: number
+}
+
+/** 组织对象引用：全租户 {type:'TENANT'}（无 code），其余按编码引用 */
+export interface OrgRef {
+  type: 'TENANT' | OrgNodeType
+  code?: string
+}
+
+/** 批量调整归属的请求（spec 3.4）：assetCode 为空 = 挂在站点、不挂资产 */
+export interface AssignBatchRequest {
+  deviceKeys: string[]
+  siteCode: string
+  assetCode?: string | null
+}
+
+/** 批量调整归属的结果：已在目标位置的计为未变化 */
+export interface AssignBatchResult {
+  changed: number
+  unchanged: number
+}
+
+/** 批量调整归属 400 ASSIGNMENT_INVALID 的逐台错误 */
+export interface AssignmentError {
+  deviceKey: string
+  code: 'DEVICE_NOT_FOUND' | 'DEVICE_RETIRED' | string
+}
+
+/** 范围设备统计（spec 4.2）；Redis 不可用时 online / offline 为 null（显示「—」） */
+export interface DeviceStatsView {
+  total: number
+  enabled: number
+  disabled: number
+  retired: number
+  online: number | null
+  offline: number | null
+}
+
+/* ---------- 多设备最新值（V0.6-A spec 4.1，与服务端 LatestBatchDtos 一致） ---------- */
+
+/** 批量最新值请求的一项：一台设备与 1～16 个属性标识 */
+export interface LatestBatchItem {
+  deviceKey: string
+  properties: string[]
+}
+
+/**
+ * 一个属性的最新值：value / ts 为 null = 未上报（不补 0）。物模型外的属性返回 Redis 原值，
+ * name 为标识本身，unit / decimals / type / enumLabel 为 null。
+ */
+export interface LatestBatchValue {
+  identifier: string
+  name: string
+  value: number | string | boolean | null
+  ts: number | null
+  unit: string | null
+  decimals: number | null
+  type: 'DOUBLE' | 'INT' | 'BOOL' | 'TEXT' | 'ENUM' | null
+  enumLabel: string | null
+}
+
+/** 一台设备的最新值；online 没有在线状态记录为 false */
+export interface LatestBatchDevice {
+  deviceKey: string
+  deviceName: string
+  online: boolean
+  values: LatestBatchValue[]
+}
+
+/** 批量最新值响应：missing 为查不到的设备（不存在、其他租户、无权一律在此，不区分） */
+export interface LatestBatchView {
+  items: LatestBatchDevice[]
+  missing: string[]
+}
 
 /* ---------- 设备影子（V0.4-A2，与服务端 ShadowDtos 一致） ---------- */
 

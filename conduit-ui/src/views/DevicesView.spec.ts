@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage } from 'element-plus'
 import DevicesView from './DevicesView.vue'
+import OrgTreeSelect from '@/components/org/OrgTreeSelect.vue'
+import { organizationApi } from '@/api/organization'
+import { invalidateOrgTree } from '@/utils/orgScope'
 import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
 import type { DeviceView, Role } from '@/api/types'
@@ -15,6 +18,12 @@ const NOW = Date.UTC(2026, 9, 15, 8, 0, 0)
 
 vi.mock('@/api/devices', () => ({
   deviceApi: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), resetSecret: vi.fn(), remove: vi.fn(), latest: vi.fn() },
+}))
+vi.mock('@/api/organization', () => ({
+  organizationApi: { tree: vi.fn() },
+  projectApi: { list: vi.fn() },
+  siteApi: { list: vi.fn() },
+  assetApi: { list: vi.fn() },
 }))
 vi.mock('@/api/deviceImports', () => ({ deviceImportApi: { preview: vi.fn(), commit: vi.fn() } }))
 vi.mock('@/api/products', () => ({
@@ -70,6 +79,8 @@ describe('DevicesView', () => {
       size: 100,
     })
     vi.mocked(deviceApi.list).mockResolvedValue({ items: [device()], total: 1, page: 1, size: 10 })
+    invalidateOrgTree()
+    vi.mocked(organizationApi.tree).mockResolvedValue({ nodes: [], nodeCount: 0 })
   })
 
   afterEach(() => {
@@ -530,6 +541,53 @@ describe('DevicesView', () => {
 
     expect(deviceApi.list).toHaveBeenCalledWith(expect.objectContaining({ access: 'GATEWAY' }))
     expect(router.currentRoute.value.query).toEqual({ access: 'GATEWAY' })
+    wrapper.unmount()
+  })
+
+  it('showsSiteSlashAssetColumn', async () => {
+    vi.mocked(deviceApi.list).mockResolvedValue({
+      items: [
+        device({ siteCode: 's1', siteName: '西北光伏东区', assetCode: 'a1', assetName: '设备区' }),
+        device({ deviceKey: 'dk2', siteCode: 's2', siteName: '默认站点', assetCode: null, assetName: null }),
+      ],
+      total: 2,
+      page: 1,
+      size: 10,
+    })
+    const { wrapper } = await mountView()
+    const cells = wrapper.findAll('[data-test="org-cell"]').map((c) => c.text())
+    expect(cells).toEqual(['西北光伏东区 / 设备区', '默认站点'])
+    wrapper.unmount()
+  })
+
+  it('scopeFilterSyncedToQuery', async () => {
+    const { wrapper, router } = await mountView('/devices?siteCode=s1')
+    expect(deviceApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ siteCode: 's1', page: 1, size: 10 }))
+    const select = wrapper.findComponent(OrgTreeSelect)
+    expect(select.props('levels')).toEqual(['SITE', 'ASSET'])
+    expect(select.props('modelValue')).toEqual({ type: 'SITE', code: 's1' })
+
+    select.vm.$emit('update:modelValue', { type: 'ASSET', code: 'a1' })
+    await wrapper.find('.filter-bar').trigger('submit')
+    await settle()
+    expect(router.currentRoute.value.query).toEqual({ assetCode: 'a1' })
+    const last = vi.mocked(deviceApi.list).mock.calls.at(-1)![0]
+    expect(last).toEqual(expect.objectContaining({ assetCode: 'a1' }))
+    expect(last).not.toHaveProperty('siteCode')
+
+    // 清空后不带范围参数
+    select.vm.$emit('update:modelValue', null)
+    await wrapper.find('.filter-bar').trigger('submit')
+    await settle()
+    expect(router.currentRoute.value.query).toEqual({})
+    wrapper.unmount()
+  })
+
+  it('ignores both scope codes when the query has a site and an asset', async () => {
+    const { wrapper, router } = await mountView('/devices?siteCode=s1&assetCode=a1')
+    await settle()
+    expect(deviceApi.list).toHaveBeenLastCalledWith(expect.not.objectContaining({ siteCode: 's1' }))
+    expect(router.currentRoute.value.query).toEqual({})
     wrapper.unmount()
   })
 })

@@ -110,6 +110,44 @@ class OrganizationApiIT extends IntegrationTestBase {
                 .andExpect(status().isConflict());
     }
 
+    /** V0.6-A：被仪表盘引用为范围的项目 / 站点不能删除（409 SCOPE_IN_USE，带引用数），解除引用后可删。 */
+    @Test
+    void dashboardScopeBlocksProjectAndSiteDelete() throws Exception {
+        String project = unique("p");
+        String site = unique("s");
+        String other = unique("p");
+        postJson("/api/v1/projects", "{\"code\":\"%s\",\"name\":\"看板项目\",\"status\":\"ACTIVE\"}".formatted(project))
+                .andExpect(status().isCreated());
+        postJson("/api/v1/projects", "{\"code\":\"%s\",\"name\":\"空项目\",\"status\":\"ACTIVE\"}".formatted(other))
+                .andExpect(status().isCreated());
+        postJson("/api/v1/sites", """
+                {"code":"%s","name":"看板站点","projectCode":"%s","timezone":"Asia/Shanghai","status":"ACTIVE"}
+                """.formatted(site, project)).andExpect(status().isCreated());
+        long tenantId = defaultTenantId();
+        String insert = "insert into dashboard (tenant_id, scope_project_id, scope_site_id, name, layout, created_by_name, "
+                + "updated_by_name) values (?, ?, ?, ?, '{}'::jsonb, 'seed', 'seed') returning id";
+        long otherId = jdbc.queryForObject("select id from project where tenant_id = ? and code = ?", Long.class, tenantId, other);
+        long siteId = jdbc.queryForObject("select id from site where tenant_id = ? and code = ?", Long.class, tenantId, site);
+        long onProject1 = jdbc.queryForObject(insert, Long.class, tenantId, otherId, null, unique("引用一"));
+        long onProject2 = jdbc.queryForObject(insert, Long.class, tenantId, otherId, null, unique("引用二"));
+        long onSite = jdbc.queryForObject(insert, Long.class, tenantId, null, siteId, unique("引用三"));
+
+        mvc.perform(delete("/api/v1/projects/{code}", other).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"))
+                .andExpect(jsonPath("$.detail").value("有 2 个仪表盘以此为范围，请先修改或删除"));
+        mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"))
+                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘以此为范围，请先修改或删除"));
+
+        jdbc.update("delete from dashboard where id in (?, ?, ?)", onProject1, onProject2, onSite);
+        mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isNoContent());
+        mvc.perform(delete("/api/v1/projects/{code}", other).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isNoContent());
+    }
+
     private org.springframework.test.web.servlet.ResultActions postJson(String path, String json) throws Exception {
         return mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, auth)
                 .contentType(MediaType.APPLICATION_JSON).content(json));

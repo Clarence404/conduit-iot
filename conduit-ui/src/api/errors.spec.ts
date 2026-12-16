@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AxiosError, type AxiosResponse } from 'axios'
-import { problemCode, problemErrors, problemMessage } from './errors'
+import { assignmentErrors, problemBody, problemCode, problemErrors, problemMessage, problemPath, versionConflict } from './errors'
 
 function axiosError(response?: Partial<AxiosResponse>) {
   const error = new AxiosError('boom')
@@ -56,5 +56,28 @@ describe('problemCode', () => {
     expect(problemCode(axiosError({ status: 400, data: { detail: 'x' } }))).toBeNull()
     expect(problemCode(axiosError())).toBeNull()
     expect(problemCode(new Error('x'))).toBeNull()
+  })
+})
+
+describe('ProblemDetail extra properties', () => {
+  it('reads assignment errors only for ASSIGNMENT_INVALID', () => {
+    const err = axiosError({
+      status: 400,
+      data: { code: 'ASSIGNMENT_INVALID', errors: [{ deviceKey: 'inv-1', code: 'DEVICE_RETIRED' }, { deviceKey: 'x', code: 'DEVICE_NOT_FOUND' }] },
+    })
+    expect(assignmentErrors(err)).toEqual([
+      { deviceKey: 'inv-1', code: 'DEVICE_RETIRED' },
+      { deviceKey: 'x', code: 'DEVICE_NOT_FOUND' },
+    ])
+    expect(assignmentErrors(axiosError({ status: 400, data: { code: 'OTHER', errors: [{ deviceKey: 'a' }] } }))).toEqual([])
+  })
+
+  it('reads version conflicts and paths', () => {
+    const conflict = axiosError({ status: 409, data: { code: 'DASHBOARD_VERSION_CONFLICT', version: 4, updatedByName: '张三' } })
+    expect(versionConflict(conflict)).toEqual({ version: 4, updatedByName: '张三' })
+    expect(versionConflict(axiosError({ status: 409, data: { code: 'DASHBOARD_NAME_EXISTS' } }))).toBeNull()
+    expect(problemPath(axiosError({ status: 400, data: { code: 'INVALID_LAYOUT', path: 'widgets[3].config' } }))).toBe('widgets[3].config')
+    expect(problemPath(axiosError())).toBeNull()
+    expect(problemBody(new Error('x'))).toBeNull()
   })
 })

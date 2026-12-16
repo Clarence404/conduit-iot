@@ -25,14 +25,38 @@ declare module 'vue-router' {
      * 不设表示所有登录用户（首页、404）。规则见 router/access.ts。
      */
     scope?: 'tenant' | 'platform'
-    /** 额外要求：manageUsers 只有租户管理员（含代入的平台管理员）可以进入；batchRead 需要批量任务查看权限；alarmRead 需要告警查看权限（alarm.read） */
-    requires?: 'manageUsers' | 'batchRead' | 'alarmRead'
+    /**
+     * 额外要求：manageUsers 只有租户管理员（含代入的平台管理员）可以进入；batchRead 需要批量任务查看权限；alarmRead 需要告警查看权限（alarm.read）；
+     * assetRead 需要资产查看权限（asset.read，V0.6-A 资产工作台）；dashboardRead 需要仪表盘查看权限（dashboard.read）
+     */
+    requires?: 'manageUsers' | 'batchRead' | 'alarmRead' | 'assetRead' | 'dashboardRead'
   }
 }
 
 /** 各路由的元信息，键为路由名称 */
 export const ROUTE_META = {
   home: { title: '首页', menu: '/home', breadcrumb: [{ label: '概览' }, { label: '首页' }] },
+  dashboards: {
+    title: '仪表盘',
+    menu: '/dashboards',
+    scope: 'tenant',
+    requires: 'dashboardRead',
+    breadcrumb: [{ label: '概览' }, { label: '仪表盘' }],
+  },
+  'dashboard-view': {
+    title: '仪表盘',
+    menu: '/dashboards',
+    scope: 'tenant',
+    requires: 'dashboardRead',
+    breadcrumb: [{ label: '概览' }, { label: '仪表盘', to: { name: 'dashboards' } }],
+  },
+  'dashboard-screen': {
+    title: '大屏',
+    menu: '/dashboards',
+    scope: 'tenant',
+    requires: 'dashboardRead',
+    breadcrumb: [{ label: '概览' }, { label: '仪表盘', to: { name: 'dashboards' } }, { label: '大屏' }],
+  },
   login: { public: true, title: '登录' },
   'accept-invitation': { public: true, title: '接受邀请' },
   products: {
@@ -52,6 +76,13 @@ export const ROUTE_META = {
     menu: '/devices',
     scope: 'tenant',
     breadcrumb: [{ label: '设备接入' }, { label: '设备' }],
+  },
+  assets: {
+    title: '资产',
+    menu: '/assets',
+    scope: 'tenant',
+    requires: 'assetRead',
+    breadcrumb: [{ label: '组织管理' }, { label: '资产' }],
   },
   organization: {
     title: '组织',

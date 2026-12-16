@@ -144,6 +144,37 @@ public class LatestValueStore {
     }
 
     /**
+     * 批量读取多台设备的全部测点最新值（V0.6-A 多设备最新值）：一次 pipeline，每台设备一条 HGETALL。
+     * 结果按入参顺序包含每台设备（重复的 Key 只出现一次），值为按测点标识排序的 Map、不含 __last；没有数据的设备为空 Map。
+     * 入参为空直接返回空 Map（不访问 Redis）。Redis 不可用时抛出 {@link org.springframework.dao.DataAccessException}，由调用方处理。
+     */
+    public Map<String, Map<String, LatestValue>> getMany(List<String> deviceKeys) {
+        if (deviceKeys.isEmpty()) {
+            return Map.of();
+        }
+        List<Object> results = redis.executePipelined((RedisCallback<Object>) connection -> {
+            for (String dk : deviceKeys) {
+                connection.hashCommands().hGetAll(utf8(key(dk)));
+            }
+            return null;
+        });
+        Map<String, Map<String, LatestValue>> many = new LinkedHashMap<>();
+        for (int i = 0; i < deviceKeys.size(); i++) {
+            Map<String, LatestValue> values = new TreeMap<>();
+            if (results.get(i) instanceof Map<?, ?> hash) {
+                hash.forEach((field, json) -> {
+                    String name = (String) field;
+                    if (!LAST_FIELD.equals(name)) {
+                        values.put(name, parse((String) json));
+                    }
+                });
+            }
+            many.put(deviceKeys.get(i), values);
+        }
+        return many;
+    }
+
+    /**
      * 批量读取设备最近上报时间（pipeline 一次往返）。返回的 Map 只包含有记录的设备；入参为空直接返回空 Map。
      */
     public Map<String, Long> lastReportTimes(List<String> deviceKeys) {

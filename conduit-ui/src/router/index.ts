@@ -1,5 +1,5 @@
 /**
- * 路由表与守卫。除 meta.public 的登录页外，所有页面都挂在 AppLayout 下并要求已登录；
+ * 路由表与守卫。除 meta.public 的登录页外，所有页面都要求已登录；仪表盘大屏（/dashboards/:id/screen）不带侧栏与顶栏，放在 AppLayout 之外，其余页面挂在 AppLayout 下；
  * 每个路由带 meta（页面名称、面包屑、菜单归属、访问范围，见 router/meta.ts）；身份与页面不匹配时按 router/access.ts 改去合适的页面；
  * 未匹配的地址在布局内显示 404 页。
  */
@@ -24,6 +24,13 @@ export const routes: RouteRecordRaw[] = [
     meta: ROUTE_META['accept-invitation'],
   },
   {
+    path: '/dashboards/:id/screen',
+    name: 'dashboard-screen',
+    component: () => import('@/views/DashboardScreenView.vue'),
+    props: true,
+    meta: ROUTE_META['dashboard-screen'],
+  },
+  {
     path: '/',
     component: () => import('@/layouts/AppLayout.vue'),
     redirect: '/home',
@@ -33,6 +40,19 @@ export const routes: RouteRecordRaw[] = [
         name: 'home',
         component: () => import('@/views/HomeEntry.vue'),
         meta: ROUTE_META.home,
+      },
+      {
+        path: 'dashboards',
+        name: 'dashboards',
+        component: () => import('@/views/DashboardListView.vue'),
+        meta: ROUTE_META.dashboards,
+      },
+      {
+        path: 'dashboards/:id',
+        name: 'dashboard-view',
+        component: () => import('@/views/DashboardView.vue'),
+        props: true,
+        meta: ROUTE_META['dashboard-view'],
       },
       {
         path: 'products',
@@ -46,6 +66,12 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/ProductDetailView.vue'),
         props: true,
         meta: ROUTE_META['product-detail'],
+      },
+      {
+        path: 'assets',
+        name: 'assets',
+        component: () => import('@/views/AssetWorkbenchView.vue'),
+        meta: ROUTE_META.assets,
       },
       {
         path: 'organization',

@@ -1,6 +1,6 @@
 # 项目与站点授权（B2）
 
-已交付五个预置角色、自定义角色、租户/项目/站点绑定、SQL 数据范围、用户页的「资源权限」与「角色管理」、组织页的项目「成员」委派。邀请、会话注册/吊销与持久化审计仍按 B3、B4 推进；`device.command` 已用于设备指令下发（V0.4-A1）；`batch.read` / `batch.manage` 用于批量任务（V0.4-A3）；权限目录中预留的审计与租户重放权限不代表对应租户接口已开放。
+已交付五个预置角色、自定义角色、租户/项目/站点绑定、SQL 数据范围、用户页的「资源权限」与「角色管理」、组织页的项目「成员」委派。邀请、会话注册/吊销与持久化审计仍按 B3、B4 推进；`device.command` 已用于设备指令下发（V0.4-A1）；`batch.read` / `batch.manage` 用于批量任务（V0.4-A3）；`dashboard.read` / `dashboard.manage` 用于仪表盘（V0.6-A）；权限目录中预留的审计与租户重放权限不代表对应租户接口已开放。
 
 ![项目与站点授权链路](images/authorization-flow.svg)
 
@@ -59,6 +59,18 @@ V0.4-C 不新增权限点（详见 spec `2026-12-04-conduit-v0.4c-ota-design.md`
 - 固件下载 `GET /api/v1/ota/download/{id}` 不走用户令牌与权限网关：设备凭一次性下载令牌（`Authorization: Bearer`）访问，经 `callAsSystem("ota-download")` 按升级 id 查出租户后校验令牌哈希，令牌无效、升级已结束或过期、设备停用或退役一律 404，不区分原因。
 - 批量升级（批量任务类型 `UPGRADE_FIRMWARE`）：创建与控制需要 `batch.manage`；圈选与执行身份要求每台设备的 `device.command`（与 `INVOKE_SERVICE`、`SET_DESIRED` 相同），enforce 下对某台设备已无 `device.command` 则该台跳过（`PERMISSION_REVOKED`）。
 - 内置角色：OPERATOR 有 `device.command`，可单台升级，但没有 `batch.manage`、也没有 `product.manage`，不能建批量升级任务、不能上传或删除固件包。界面按这些权限点隐藏（而不是禁用）「上传固件」「删除」「升级固件」「取消升级」与批量入口。
+
+## 资产工作台与仪表盘
+
+V0.6-A 新增两个权限点 `dashboard.read`（随只读集合给全部内置角色）与 `dashboard.manage`（TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN；OPERATOR 与 VIEWER 没有）；只写在代码的权限目录里，迁移不写授予行，自定义角色可勾选。其余接口复用已有权限码（详见 spec `2026-12-15-conduit-v0.6a-assets-dashboards-design.md` 第 2.4、5.5 节）。enforce 下的范围判断统一经 `authorization.ScopeAccess`（`allows` / `grants` / `withPermission`，批量任务的 `BatchAccess` 已改为委托它）与 SQL 范围拦截器。
+
+- 组织树 `GET /api/v1/organization/tree`：网关为 `asset.read`；项目、站点、资产分别按各自的 `project.read` / `site.read` / `asset.read` 过滤，设备计数只计调用者有 `device.read` 的设备。只绑定站点的用户看到所属项目的占位节点（只有编码与名称，不可选、无计数）。
+- 设备列表、设备统计 `GET /api/v1/device-stats` 与告警列表的范围参数（`projectCode` / `siteCode` / `assetCode`）按请求自身的权限码（`device.read` / `alarm.read`）查组织对象，看不到的编码与不存在一样返回 400 `ORGANIZATION_NOT_FOUND`。
+- 批量调整归属 `POST /api/v1/devices/assignment/batch`：网关显式登记为 `device.manage`（无权 403，不走资源 404 规则）；每台源设备与目标站点都须在 `device.manage` 范围内且站点、项目启用，任何一台不满足整体 400 `ASSIGNMENT_INVALID`（不存在与无权都记 `DEVICE_NOT_FOUND`，不区分），目标站点无权与不存在同为 404 `SITE_NOT_FOUND`。shadow 下按旧矩阵只许租户管理员。
+- 多设备最新值 `POST /api/v1/telemetry/latest/batch`：需要 `telemetry.latest.read`，虽是 POST 但**按读请求处理**（`read-only` 模式放行，shadow 下只读用户也可调用）。不存在、其他租户与无权的设备一律放进 `missing`，响应不区分。
+- 仪表盘 `/api/v1/dashboards`：GET 为 `dashboard.read`，其他为 `dashboard.manage`，`/dashboards/{id}` 加入资源 404 规则。仪表盘只有在调用者于其范围上持有 `dashboard.read` 时可见：全租户看板要租户级绑定，项目看板要该项目或租户级，站点看板要该站点、其项目或租户级——只绑定站点的用户看不到项目级与全租户看板。修改范围要求新旧两端都有 `dashboard.manage`；复制要求源可读、目标范围可管理。只有 `dashboard.manage` 没有 `dashboard.read` 的自定义角色：列表 403、详情 404，修改 / 删除 / 复制照常执行并返回视图。shadow 下租户管理员可管理、只读用户只能看。
+- **看得到看板 ≠ 看得到数据**：组件取数走最新值批量、设备统计、告警列表与历史接口，按查看者自己的设备权限执行；引用了查看者无权或已删除的设备时，该组件（或该序列、该柱、该行）显示「无权查看或已删除」，其余组件正常。同一张看板对不同的人可能显示不同内容。
+- 界面按 `dashboard.manage` 与行级 `permissions` 显示「新建」「编辑」「复制」「删除」，按 `device.manage` 显示工作台的「调整归属」，只读身份隐藏而不是禁用。
 ## 兼容迁移
 
 Flyway V8 只扩展表，不删除旧 `app_user.role` 或 JWT role。`authz_managed=false` 的用户继续按数据库当前旧角色获得兼容权限：最早创建且启用的未接管管理员为兼容 OWNER，其他管理员为 TENANT_ADMIN，旧 viewer 为租户级 VIEWER。新建账号同样适用，直到显式保存资源权限。

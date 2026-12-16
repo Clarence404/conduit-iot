@@ -12,6 +12,12 @@ import java.util.*;
 
 /** 路径到稳定权限的唯一映射；未知业务入口失败关闭。资源查询仍在SQL内加范围，直接URL越权404。 */
 public class PermissionGateFilter extends OncePerRequestFilter {
+    /** 批量调整设备归属入口（V0.6-A）。 */
+    static final String ASSIGNMENT_BATCH="/api/v1/devices/assignment/batch";
+    /** 多设备最新值入口（V0.6-A）。 */
+    static final String LATEST_BATCH="/api/v1/telemetry/latest/batch";
+    /** 用 POST 承载查询条件、但不写数据的入口：按读请求处理（只读授权模式照常放行，网关按 .read 权限判断）。 */
+    static final Set<String> READ_ONLY_POSTS=Set.of(LATEST_BATCH);
     private final AuthorizationService authorization;
     private final ObjectMapper json;
     public PermissionGateFilter(AuthorizationService authorization,ObjectMapper json) { this.authorization=authorization;this.json=json; }
@@ -25,7 +31,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                 || path.startsWith("/api/v1/platform/") || path.equals("/api/v1/invitations/accept")
                 // 固件下载只凭升级令牌鉴权（OtaDownloadController），即使请求恰好带着有效 JWT 也不按用户权限判断
                 || path.startsWith("/api/v1/ota/download/")) { chain.doFilter(request,response);return; }
-        boolean read="GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod());
+        boolean read="GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())
+                || ("POST".equals(request.getMethod()) && READ_ONLY_POSTS.contains(path));
         try {
             var scope=authorization.resolve(actor);
             String permission=permission(path,read);
@@ -37,12 +44,15 @@ public class PermissionGateFilter extends OncePerRequestFilter {
             if(authorization.enforcing()) {
                 if(!allowed) {
                     // 直接资源访问统一404；集合/动作入口403。
-                    boolean resource=path.matches("/api/v1/(devices|products|projects|sites|assets|customers)/[^/]+.*")
+                    // 批量调整归属是集合动作入口（不是 Key 为 assignment 的设备），缺权限 403
+                    boolean resource=(!path.equals(ASSIGNMENT_BATCH) && path.matches("/api/v1/(devices|products|projects|sites|assets|customers)/[^/]+.*"))
                             || path.matches("/api/v1/batch-jobs/\\d+(?:/.*)?")
                             // 告警规则：单条规则与创建入口越权统一 404（创建要求的范围不满足时同样不暴露）
                             || path.matches("/api/v1/alarm-rules/\\d+(?:/.*)?")
                             // 告警详情：设备范围外统一 404（批量确认 /alarms/ack 是集合入口，缺权限 403、范围外的逐条跳过）
                             || path.matches("/api/v1/alarms/\\d+(?:/.*)?")
+                            // 仪表盘（V0.6-A）：单个仪表盘（含复制）越权统一 404；列表与创建是集合入口，403
+                            || path.matches("/api/v1/dashboards/\\d+(?:/.*)?")
                             || (path.equals("/api/v1/alarm-rules") && "POST".equals(request.getMethod()));
                     throw resource ? ApiException.notFound("资源不存在") : AuthorizationService.forbidden();
                 }
@@ -62,6 +72,14 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.startsWith("/api/v1/invitations")) return "member.manage";
         if(path.matches("/api/v1/projects/[^/]+/members(?:/.*)?")) return "project.member.manage";
         if(path.startsWith("/api/v1/users")) return path.endsWith("/bindings") ? "role.manage" : read ? "member.read" : "member.manage";
+        // 批量调整设备归属（V0.6-A）：显式登记在设备子资源规则之前；源设备与目标站点的范围在服务内按 device.manage 查询
+        if(path.equals(ASSIGNMENT_BATCH)) return "device.manage";
+        // 组织树（V0.6-A）：asset.read 进入，项目 / 站点 / 资产节点另按各自的 read 权限过滤
+        if(path.equals("/api/v1/organization/tree")) return "asset.read";
+        // 多设备最新值（V0.6-A）：POST 但按读请求处理，设备按 telemetry.latest.read 范围查询，查不到的进 missing
+        if(path.equals(LATEST_BATCH)) return "telemetry.latest.read";
+        // 范围设备统计（V0.6-A）：不放在 /devices/ 下，避免与 Key 为 stats 的设备冲突
+        if(path.equals("/api/v1/device-stats")) return "device.read";
         if(path.startsWith("/api/v1/devices/")) {
             // 按路径段判定子资源：/api/v1/devices/{key}/{sub}...，key 是第 5 段，子资源名只认第 6 段。
             // 不能用 endsWith：自定义设备 Key 可以恰好等于路由词（如 latest），否则对设备本身的 PUT/DELETE 会被当成读子资源放行。
@@ -98,6 +116,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.equals("/api/v1/alarm-rules") || path.startsWith("/api/v1/alarm-rules/")) return read ? "alarm.read" : "rule.manage";
         // 告警：查看 alarm.read，批量确认 alarm.ack（设备范围在服务内判断）
         if(path.equals("/api/v1/alarms") || path.startsWith("/api/v1/alarms/")) return read ? "alarm.read" : "alarm.ack";
+        // 仪表盘（V0.6-A）：查看 dashboard.read，创建 / 修改 / 删除 / 复制 dashboard.manage（仪表盘范围在服务内显式判断）
+        if(path.equals("/api/v1/dashboards") || path.startsWith("/api/v1/dashboards/")) return read ? "dashboard.read" : "dashboard.manage";
         if(path.equals("/api/v1/overview")) return "device.read";
         if(path.equals("/api/v1/codecs")) return "product.read";
         return "__unregistered__";

@@ -20,6 +20,9 @@ export function createTestRouter(): Router {
     routes: [
       { path: '/login', name: 'login', component: Empty, meta: ROUTE_META.login },
       { path: '/home', name: 'home', component: Empty, meta: ROUTE_META.home },
+      { path: '/dashboards', name: 'dashboards', component: Empty, meta: ROUTE_META.dashboards },
+      { path: '/dashboards/:id', name: 'dashboard-view', component: Empty, props: true, meta: ROUTE_META['dashboard-view'] },
+      { path: '/dashboards/:id/screen', name: 'dashboard-screen', component: Empty, props: true, meta: ROUTE_META['dashboard-screen'] },
       { path: '/products', name: 'products', component: Empty, meta: ROUTE_META.products },
       {
         path: '/products/:productKey',
@@ -30,6 +33,7 @@ export function createTestRouter(): Router {
       },
       { path: '/devices', name: 'devices', component: Empty, meta: ROUTE_META.devices },
       { path: '/organization', name: 'organization', component: Empty, meta: ROUTE_META.organization },
+      { path: '/assets', name: 'assets', component: Empty, meta: ROUTE_META.assets },
       {
         path: '/devices/:deviceKey',
         name: 'device-detail',

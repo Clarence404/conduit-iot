@@ -58,4 +58,19 @@ describe('accessRedirect', () => {
     expect(accessRedirect({ meta: ROUTE_META.alarms }, user({ authorizationEnforced: true, permissions: ['alarm.read'] }))).toBeNull()
     expect(accessRedirect({ meta: ROUTE_META['alarm-detail'] }, viewer)).toBeNull()
   })
+
+  it('dashboardRouteRedirectsWithoutRead', () => {
+    const meta = { scope: 'tenant', requires: 'dashboardRead' } as const
+    expect(accessRedirect({ meta }, user({ authorizationEnforced: true, permissions: ['device.read'], tenantPermissions: [] }))).toEqual({ name: 'home' })
+    expect(accessRedirect({ meta }, user({ authorizationEnforced: true, permissions: ['dashboard.read'] }))).toBeNull()
+    expect(accessRedirect({ meta }, viewer)).toBeNull()
+    expect(accessRedirect({ meta }, platform)).toEqual({ name: 'tenants' })
+  })
+
+  it('assetsRouteRedirectsWithoutRead', () => {
+    const meta = { scope: 'tenant', requires: 'assetRead' } as const
+    expect(accessRedirect({ meta }, user({ authorizationEnforced: true, permissions: ['device.read'], tenantPermissions: [] }))).toEqual({ name: 'home' })
+    expect(accessRedirect({ meta }, user({ authorizationEnforced: true, permissions: [], tenantPermissions: ['asset.read'] }))).toBeNull()
+    expect(accessRedirect({ meta }, admin)).toBeNull()
+  })
 })

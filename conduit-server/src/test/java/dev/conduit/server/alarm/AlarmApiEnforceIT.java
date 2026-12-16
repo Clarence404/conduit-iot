@@ -30,6 +30,7 @@ class AlarmApiEnforceIT extends IntegrationTestBase {
     private String admin;
     private String pa;
     private String a1;
+    private String a2;
     private final long[] unacked = new long[3];
     private long ruleId;
 
@@ -43,7 +44,7 @@ class AlarmApiEnforceIT extends IntegrationTestBase {
         long paId = project(pa);
         long pbId = project(pb);
         a1 = unique("s");
-        String a2 = unique("s");
+        a2 = unique("s");
         long a1Id = site(paId, a1);
         long a2Id = site(paId, a2);
         long b1Id = site(pbId, unique("s"));
@@ -146,5 +147,21 @@ class AlarmApiEnforceIT extends IntegrationTestBase {
                 .andExpect(jsonPath("$.items[0].activeAlarmCount").value(1));
         mvc.perform(get("/api/v1/alarm-rules/{id}", ruleId).header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(jsonPath("$.activeAlarmCount").value(3));
+    }
+
+    /** V0.6-A 告警范围筛选（spec 4.3）按 alarm.read 解析组织对象：看不到的站点 400，看得到的只列授权设备的告警。 */
+    @Test
+    void scopeFilterLimitedToGrantedDevices() throws Exception {
+        String viewer = siteRole("VIEWER", a1);
+        list(viewer, "?state=ALL&siteCode=" + a2).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ORGANIZATION_NOT_FOUND"));
+        list(viewer, "?state=ALL&siteCode=" + a1).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[*].id", org.hamcrest.Matchers.hasItem(i(unacked[0]))));
+        // 项目筛选：同项目另一站点 A2 的告警不出现
+        list(viewer, "?state=ALL&projectCode=" + pa).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2));
+        // 租户所有者按项目看到 A1、A2 两台设备的 4 条
+        list(admin, "?state=ALL&projectCode=" + pa).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(4));
+        list(admin, "?state=ALL&siteCode=" + a2).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[*].id", org.hamcrest.Matchers.hasItem(i(unacked[1]))));
     }
 }

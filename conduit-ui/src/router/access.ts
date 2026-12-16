@@ -1,10 +1,10 @@
 /**
  * 路由访问规则（身份与页面是否匹配）：未代入的平台管理员进入租户页面时带到租户管理；其他身份进入平台页面时带到首页；
- * 不能管理用户的身份进入用户管理时带到首页。路由守卫与 AppLayout（会话身份变化时）共用。只做体验上的引导，权限以后端为准。
+ * 不能管理用户的身份进入用户管理时带到首页；缺少页面所需的查看权限（批量任务、告警、资产、仪表盘）时带到首页。路由守卫与 AppLayout（会话身份变化时）共用。只做体验上的引导，权限以后端为准。
  */
 import type { RouteLocationRaw, RouteMeta } from 'vue-router'
 import type { UserView } from '@/api/types'
-import { canReadAlarm, canReadBatch, permissionsOf } from '@/utils/permissions'
+import { canRead, canReadAlarm, canReadBatch, permissionsOf } from '@/utils/permissions'
 
 /**
  * 计算应当改去的地址。
@@ -27,6 +27,12 @@ export function accessRedirect(to: { meta: RouteMeta }, user: UserView | null): 
     return { name: 'home' }
   }
   if (to.meta.requires === 'alarmRead' && !canReadAlarm(user)) {
+    return { name: 'home' }
+  }
+  if (to.meta.requires === 'assetRead' && !canRead(user, 'asset.read')) {
+    return { name: 'home' }
+  }
+  if (to.meta.requires === 'dashboardRead' && !canRead(user, 'dashboard.read')) {
     return { name: 'home' }
   }
   return null

@@ -215,4 +215,84 @@ class PermissionGateFilterTest {
         filter.doFilter(read,new MockHttpServletResponse(),chain);
         verify(chain).doFilter(eq(read),any());
     }
+    /** V0.6-A：组织树按 asset.read 进入（节点另按 project / site / asset.read 过滤）。 */
+    @Test void treeMapsToAssetRead() {
+        assertThat(PermissionGateFilter.permission("/api/v1/organization/tree",true)).isEqualTo("asset.read");
+    }
+    /** V0.6-A：批量调整归属显式登记为 device.manage，不当作 Key 为 assignment 的设备子资源；无权时 403 而非资源 404。 */
+    @Test void assignmentBatchMapsToDeviceManage() throws Exception {
+        assertThat(PermissionGateFilter.permission("/api/v1/devices/assignment/batch",false)).isEqualTo("device.manage");
+        var actor=actor();
+        var service=mock(AuthorizationService.class);
+        when(service.enforcing()).thenReturn(true);
+        var viewer=new AuthorizedScope.Grant("VIEWER","TENANT",null,null,PermissionCatalog.ROLES.get("VIEWER").permissions());
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(viewer),true));
+        var chain=mock(FilterChain.class);
+        var response=new MockHttpServletResponse();
+        new PermissionGateFilter(service,new ObjectMapper())
+                .doFilter(new MockHttpServletRequest("POST","/api/v1/devices/assignment/batch"),response,chain);
+        assertThat(response.getStatus()).isEqualTo(403);
+        verifyNoInteractions(chain);
+    }
+    /** V0.6-A：多设备最新值是 POST，但按读请求处理：映射 telemetry.latest.read，只读授权模式（不可写）下照常放行。 */
+    @Test void latestBatchIsReadForReadOnlyMode() throws Exception {
+        assertThat(PermissionGateFilter.permission("/api/v1/telemetry/latest/batch",true)).isEqualTo("telemetry.latest.read");
+        var actor=actor();
+        var service=mock(AuthorizationService.class);
+        when(service.enforcing()).thenReturn(true);
+        // OPERATOR 持有 alarm.ack：只读模式下 /alarms/ack 被拒只能是因为不可写
+        var operator=new AuthorizedScope.Grant("OPERATOR","TENANT",null,null,PermissionCatalog.ROLES.get("OPERATOR").permissions());
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(operator),false));
+        var chain=mock(FilterChain.class);
+        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var batch=new MockHttpServletRequest("POST","/api/v1/telemetry/latest/batch");
+        filter.doFilter(batch,new MockHttpServletResponse(),chain);
+        verify(chain,times(1)).doFilter(eq(batch),any());
+        // 其他 POST 在只读模式下仍是写请求，拒绝
+        var write=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("POST","/api/v1/alarms/ack"),write,chain);
+        assertThat(write.getStatus()).isEqualTo(403);
+    }
+    /** V0.6-A：范围设备统计按 device.read 进入。 */
+    @Test void deviceStatsMapsToDeviceRead() {
+        assertThat(PermissionGateFilter.permission("/api/v1/device-stats",true)).isEqualTo("device.read");
+    }
+    /** V0.6-A：仪表盘 GET 为 dashboard.read，其余为 dashboard.manage；内置角色只读集合有 read，项目管理员及以上有 manage。 */
+    @Test void dashboardsReadAndManageMapping() {
+        assertThat(PermissionGateFilter.permission("/api/v1/dashboards",true)).isEqualTo("dashboard.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/dashboards/7",true)).isEqualTo("dashboard.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/dashboards",false)).isEqualTo("dashboard.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/dashboards/7",false)).isEqualTo("dashboard.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/dashboards/7/copy",false)).isEqualTo("dashboard.manage");
+        assertThat(PermissionCatalog.ALL).contains("dashboard.read","dashboard.manage");
+        for(String role:List.of("TENANT_OWNER","TENANT_ADMIN","PROJECT_ADMIN"))
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).contains("dashboard.read","dashboard.manage");
+        for(String role:List.of("OPERATOR","VIEWER")) {
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).contains("dashboard.read");
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).doesNotContain("dashboard.manage");
+        }
+    }
+    /** V0.6-A：enforce 下无 dashboard.manage 时，单个仪表盘（含复制）越权 404，集合入口（创建）403。 */
+    @Test void dashboardIdIsResource404() throws Exception {
+        var actor=actor();
+        var service=mock(AuthorizationService.class);
+        when(service.enforcing()).thenReturn(true);
+        var viewer=new AuthorizedScope.Grant("VIEWER","TENANT",null,null,PermissionCatalog.ROLES.get("VIEWER").permissions());
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(viewer),true));
+        var chain=mock(FilterChain.class);
+        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        for(String[] req:List.of(new String[]{"PUT","/api/v1/dashboards/5"},new String[]{"DELETE","/api/v1/dashboards/5"},
+                new String[]{"POST","/api/v1/dashboards/5/copy"})) {
+            var response=new MockHttpServletResponse();
+            filter.doFilter(new MockHttpServletRequest(req[0],req[1]),response,chain);
+            assertThat(response.getStatus()).as(req[0]+" "+req[1]).isEqualTo(404);
+        }
+        var create=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("POST","/api/v1/dashboards"),create,chain);
+        assertThat(create.getStatus()).isEqualTo(403);
+        verifyNoInteractions(chain);
+        var read=new MockHttpServletRequest("GET","/api/v1/dashboards/5");
+        filter.doFilter(read,new MockHttpServletResponse(),chain);
+        verify(chain).doFilter(eq(read),any());
+    }
 }

@@ -220,4 +220,23 @@ class LatestValueStoreIT extends IntegrationTestBase {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(store.get(good)).isEmpty();
     }
+
+    /** V0.6-A：多设备一次 pipeline 读全部测点，不含 __last；没有数据的设备在结果里是空 Map，空入参返回空 Map。 */
+    @Test
+    void getManyReadsAllInOnePipeline() {
+        String a = unique("dk");
+        String b = unique("dk");
+        String none = unique("dk");
+        store.update(a, 2000, Map.of("Ua", 220.0, "mode", "auto"));
+        store.update(b, 3000, Map.of("Ia", 5.0));
+
+        Map<String, Map<String, LatestValue>> many = store.getMany(List.of(a, b, none));
+
+        assertThat(many).containsOnlyKeys(a, b, none);
+        assertThat(many.get(a)).containsExactly(Map.entry("Ua", new LatestValue(220.0, 2000)),
+                Map.entry("mode", new LatestValue("auto", 2000)));
+        assertThat(many.get(b)).containsExactly(Map.entry("Ia", new LatestValue(5.0, 3000)));
+        assertThat(many.get(none)).isEmpty();
+        assertThat(store.getMany(List.of())).isEmpty();
+    }
 }

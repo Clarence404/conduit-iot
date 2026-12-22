@@ -30,7 +30,8 @@ import java.util.List;
  * 入队的锁定、插入与推进须在同一个事务里：{@link #lockDue} 以 {@code for update skip locked} 锁住到期的计划行，
  * 多个 server 实例同时扫描时各自拿不同的行；同一周期被先后处理时，由唯一索引 {@code uk_report_run_scheduled}
  * 与 {@code on conflict do nothing} 保证只有一条定时运行。到期判断用数据库 {@code now()}。
- * <p>运行的生成认领（{@link #claimGeneration}，spec 5.3）同样在这里：按<b>应用时钟</b>判断到期，认领语句单独提交。
+ * <p>运行的生成认领（{@link #claimGeneration}）与发送认领（{@link #claimSend}，spec 5.3）同样在这里：按<b>应用时钟</b>判断到期，
+ * 认领语句单独提交。
  */
 @Mapper
 public interface ReportScheduleSystemMapper {
@@ -176,4 +177,35 @@ public interface ReportScheduleSystemMapper {
             @Arg(column = "due", javaType = Instant.class)
     })
     List<Claim> claimGeneration(@Param("now") Instant now, @Param("leaseUntil") Instant leaseUntil, @Param("n") int n);
+
+    /**
+     * 发送认领（spec 5.3、5.4，只在有邮件通道时调用）：以 {@code for update skip locked} 取到期的 READY 运行（最多 n 条，
+     * 按下次尝试时刻、id），状态保持 READY，只把 {@code next_attempt_at} 推到 leaseUntil 作租约令牌。语句自动提交；
+     * 发送在之后、事务之外进行，进程在发送后、记结果前退出时租约到期重发（邮件至少一次）。
+     *
+     * @param now        应用时钟的当前时刻
+     * @param leaseUntil now + 发送租约（5 分钟）
+     * @param n          每轮最多条数
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("""
+            with c as (
+              select id, next_attempt_at as due from report_run
+               where state = 'READY' and next_attempt_at <= #{now}
+               order by next_attempt_at, id
+               limit #{n}
+               for update skip locked
+            )
+            update report_run r set next_attempt_at = #{leaseUntil}
+              from c where r.id = c.id
+            returning r.id, r.tenant_id, r.schedule_id, r.next_attempt_at, c.due
+            """)
+    @ConstructorArgs({
+            @Arg(column = "id", javaType = long.class),
+            @Arg(column = "tenant_id", javaType = long.class),
+            @Arg(column = "schedule_id", javaType = long.class),
+            @Arg(column = "next_attempt_at", javaType = Instant.class),
+            @Arg(column = "due", javaType = Instant.class)
+    })
+    List<Claim> claimSend(@Param("now") Instant now, @Param("leaseUntil") Instant leaseUntil, @Param("n") int n);
 }

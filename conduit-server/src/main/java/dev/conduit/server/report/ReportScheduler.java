@@ -31,7 +31,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * <ul>
  *   <li>距上次入队满 {@code schedule-poll}（30 秒）时执行 {@link #enqueueDue()}；</li>
  *   <li>启动后首轮及之后每 24 小时执行 {@link #purgeExpired()}；</li>
- *   <li>每轮在入队之后执行一次生成（{@link ReportGenerationWorker#runOnce()}，至多 5 条）；发送接在生成之后。</li>
+ *   <li>每轮在入队之后执行一次生成（{@link ReportGenerationWorker#runOnce()}，至多 5 条），接着执行一次发送
+ *   （{@link ReportSendWorker#runOnce()}，至多 5 条，没有邮件通道时不认领）：刚生成的与退避到期的 READY 行一起取回。</li>
  * </ul>
  *
  * <p><b>入队恰好一次</b>：整轮在 {@code TenantContext.callAsSystemQuietly("report-schedule", …)} 的一个事务内，
@@ -65,6 +66,7 @@ public class ReportScheduler implements SmartLifecycle {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final ReportGenerationWorker generation;
+    private final ReportSendWorker send;
 
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition signal = lock.newCondition();
@@ -82,9 +84,11 @@ public class ReportScheduler implements SmartLifecycle {
     private Instant lastError;
 
     public ReportScheduler(ReportScheduleSystemMapper mapper, ReportProperties props, ObjectMapper json,
-                           PlatformTransactionManager txManager, Clock clock, ReportGenerationWorker generation) {
+                           PlatformTransactionManager txManager, Clock clock, ReportGenerationWorker generation,
+                           ReportSendWorker send) {
         this.mapper = mapper;
         this.generation = generation;
+        this.send = send;
         this.props = props;
         this.json = json;
         this.tx = new TransactionTemplate(txManager);
@@ -179,7 +183,7 @@ public class ReportScheduler implements SmartLifecycle {
     }
 
     /**
-     * 一轮：到时间则入队、到时间则清理，然后生成一批（至多 5 条）。发送接在生成之后。
+     * 一轮：到时间则入队、到时间则清理，然后生成一批（至多 5 条），再发送一批（至多 5 条）。
      * 各步各自兜底：一步出错（如清理遇到锁超时）只记 WARN，不让其余步骤饿死；清理失败时下一轮再试。
      */
     void tick() {
@@ -194,6 +198,7 @@ public class ReportScheduler implements SmartLifecycle {
             }
         }
         step("generate", generation::runOnce);
+        step("send", send::runOnce);
     }
 
     /** 执行一步，运行时异常记 WARN（每分钟最多一条）；返回是否成功。Error 照常抛出，由循环外层处理。 */

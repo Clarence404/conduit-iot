@@ -175,6 +175,16 @@ public final class ExportSupport {
         return rows;
     }
 
+    /**
+     * 开始写出后无法完成时中断连接（V0.6-C 报表下载复用）：返回 {@link ExportAbortedException}，调用方先记日志再抛出。
+     * 响应已提交时容器断开连接，客户端得到不完整的响应（而不是 200 加截断的文件）；尚未提交时容器丢弃缓冲并返回 500。
+     *
+     * @param type 类型（异常消息用）
+     */
+    public static RuntimeException aborted(String type) {
+        return new ExportAbortedException(type);
+    }
+
     private static long millis(long started) {
         return (System.nanoTime() - started) / 1_000_000;
     }

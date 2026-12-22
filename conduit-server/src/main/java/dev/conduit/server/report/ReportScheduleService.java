@@ -10,12 +10,12 @@ import dev.conduit.server.auth.AppUserMapper;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.authorization.AuthorizationService;
-import dev.conduit.server.authorization.AuthorizedScope;
 import dev.conduit.server.authorization.ScopeAccess;
 import dev.conduit.server.dashboard.DashboardDtos.ScopeRequest;
 import dev.conduit.server.dashboard.DashboardDtos.ScopeView;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.notification.ReportMailChannel;
 import dev.conduit.server.organization.Project;
 import dev.conduit.server.organization.ProjectMapper;
 import dev.conduit.server.organization.Site;
@@ -44,7 +44,7 @@ import dev.conduit.server.web.ApiException;
 import dev.conduit.server.web.PageView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.env.Environment;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -133,13 +133,14 @@ public class ReportScheduleService {
     private final ReportScheduler scheduler;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
-    private final Environment env;
+    private final ObjectProvider<ReportMailChannel> channels;
 
     public ReportScheduleService(ReportScheduleMapper schedules, ReportRunMapper runs,
                                  ReportScheduleRecipientMapper recipients, ReportAccess access, ProjectMapper projects,
                                  SiteMapper sites, ProductMapper products, ProductPropertyMapper properties,
                                  DeviceMapper devices, AppUserMapper users, AuthorizationService authorization,
-                                 ReportScheduler scheduler, ObjectMapper json, TransactionTemplate tx, Environment env) {
+                                 ReportScheduler scheduler, ObjectMapper json, TransactionTemplate tx,
+                                 ObjectProvider<ReportMailChannel> channels) {
         this.schedules = schedules;
         this.runs = runs;
         this.recipients = recipients;
@@ -154,7 +155,7 @@ public class ReportScheduleService {
         this.scheduler = scheduler;
         this.json = json;
         this.tx = tx;
-        this.env = env;
+        this.channels = channels;
     }
 
     /** 字段校验后的计划内容（范围已规范化，时区已解析）。 */
@@ -203,7 +204,7 @@ public class ReportScheduleService {
 
     /**
      * 运行记录分页，按创建时刻倒序；只要 {@code report.read}。{@code channelConfigured} 为邮件通道是否已配置
-     * （当前按 {@code spring.mail.host} 判断）。
+     * （存在 {@link ReportMailChannel} Bean）。
      */
     public RunPage runs(long id, int page, int size) {
         ReportSchedule s = requireVisible(id);
@@ -243,19 +244,15 @@ public class ReportScheduleService {
                 .and(k != null, w -> w.like(AppUser::getUsername, k).or().like(AppUser::getDisplayName, k))
                 .orderByAsc(AppUser::getUsername)
                 .last("limit " + CANDIDATE_SCAN));
-        boolean enforcing = authorization.enforcing();
-        AuthorizationService.UserScopes scopes = enforcing ? authorization.userScopes() : null;
+        // 与发送时过滤同一判断（spec 7.2，ReportRecipients）：每个请求一个 UserScopes
+        AuthorizationService.UserScopes scopes = authorization.userScopes();
         List<RecipientCandidate> out = new ArrayList<>();
         for (AppUser u : candidates) {
             if (out.size() >= CANDIDATE_LIMIT) {
                 break;
             }
-            if (enforcing) {
-                // 与发送时过滤同一判断（spec 7.2）：快照为 null（账号或租户不可用）不收；全租户范围须租户级持有
-                AuthorizedScope us = scopes.scope(u);
-                if (us == null || !ScopeAccess.allows(us, t.dataPermission(), projectId, target.siteId())) {
-                    continue;
-                }
+            if (!scopes.allowedAtScope(u, t.dataPermission(), projectId, target.siteId())) {
+                continue;
             }
             out.add(new RecipientCandidate(u.getUsername(), u.getDisplayName(),
                     u.getEmail() != null && !u.getEmail().isBlank()));
@@ -797,10 +794,9 @@ public class ReportScheduleService {
         return s;
     }
 
-    /** 邮件通道是否已配置：配置了 {@code spring.mail.host}（与 SMTP 通道的注册条件一致）。 */
+    /** 邮件通道是否已配置：容器中存在 {@link ReportMailChannel} Bean（与发送认领的条件一致）。 */
     private boolean channelConfigured() {
-        String host = env.getProperty("spring.mail.host");
-        return host != null && !host.isBlank();
+        return channels.getIfAvailable() != null;
     }
 
     /** 一组计划的视图：范围、收件人、最近一次运行各一次查询。 */

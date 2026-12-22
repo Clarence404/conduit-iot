@@ -22,6 +22,8 @@ import java.io.IOException;
  * 运行不存在、其他租户或无权一律 404；没有内容（未生成、TOO_LARGE、SKIPPED 等）409 {@code REPORT_FILE_UNAVAILABLE}。
  * <p>响应头同 V0.6-B 导出（{@code text/csv; charset=UTF-8}、{@code Cache-Control: no-store}、RFC 5987 文件名
  * {@code <名称>-<周期标签>.csv}，名称取运行快照）；服务端解压后流式写出（内容含 BOM）。每次下载一行 INFO（运行 id、操作人）。
+ * <p>写出途中：客户端断开记 INFO 后正常返回；库中内容损坏（gzip 读失败）记 ERROR 并中断连接（同导出的中途失败，
+ * {@link ExportSupport#aborted}），不返回 200 加截断的文件。
  */
 @RestController
 public class ReportRunController {
@@ -58,9 +60,11 @@ public class ReportRunController {
         try {
             ReportContent.inflateTo(content, response.getOutputStream());
         } catch (ReportContent.CorruptContentException e) {
-            // 库中内容不是合法的 gzip（只可能是数据被直接改坏）：响应可能已部分写出，只能中断
-            log.warn("Report file content is corrupt: run={} user={} error={}", id, actor.username(), e.getMessage());
-            return;
+            // 库中内容不是合法的 gzip（只可能是数据被直接改坏）：响应可能已部分写出，不能返回 200 加截断的文件，
+            // 也不能追加错误 JSON——与导出的中途失败相同，抛出不带 cause 的中断异常，由容器断开连接
+            log.error("Report file content is corrupt, download aborted: run={} user={} error={}", id,
+                    actor.username(), e.getMessage());
+            throw ExportSupport.aborted("report");
         } catch (IOException e) {
             log.info("Report file download aborted: run={} user={}", id, actor.username());
             return;

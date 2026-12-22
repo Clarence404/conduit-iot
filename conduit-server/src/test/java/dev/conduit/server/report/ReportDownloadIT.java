@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -127,6 +128,32 @@ class ReportDownloadIT extends IntegrationTestBase {
 
         // 不存在的运行与其他租户的运行同样 404
         assertThat(download(withData, r + 1_000_000).getStatus()).isEqualTo(404);
+    }
+
+    /**
+     * 库中内容在中途损坏（截断的 gzip）：已写出部分字节后不返回 200 加截断的文件，而是与导出中途失败一样抛出中断异常、
+     * 由容器断开连接（MockMvc 中表现为请求抛出异常）。
+     */
+    @Test
+    void corruptContentMidStreamAbortsConnection() throws Exception {
+        long r = run("READY", null, "紧急", 0);
+        java.util.Random random = new java.util.Random(7);
+        StringBuilder big = new StringBuilder();
+        while (big.length() < 400_000) {
+            big.append(Long.toHexString(random.nextLong()));
+        }
+        ReportContent content = new ReportContent(1 << 24);
+        ExportSupport.writeTo(content.writer(), csv -> {
+            csv.row(List.of("告警ID", "级别"));
+            csv.row(List.of("1", big.toString()));
+            return 1;
+        });
+        byte[] gz = content.gzipped();
+        jdbc.update("update report_run set content = ? where id = ?",
+                java.util.Arrays.copyOf(gz, gz.length / 2), r);
+
+        assertThatThrownBy(() -> mvc.perform(get("/api/v1/report-runs/{id}/file", r)
+                .header(HttpHeaders.AUTHORIZATION, admin))).hasStackTraceContaining("Export aborted: report");
     }
 
     /** 没有内容：PENDING、TOO_LARGE、SKIPPED 都 409 REPORT_FILE_UNAVAILABLE。 */

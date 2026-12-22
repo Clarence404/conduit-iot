@@ -85,13 +85,14 @@ public interface ReportRunMapper extends BaseMapper<ReportRun> {
             """)
     List<ReportRun> selectLatestBySchedules(@Param("scheduleIds") Collection<Long> scheduleIds);
 
-    // ------------------------------------------------------------------ 生成结果写回（V0.6-C spec 5.3）
-    // 全部带租约令牌条件 next_attempt_at = #{token}（认领时写入的租约截止时刻）：返回 0 = 已失去租约（被他人重新认领、
-    // 已删除），调用方丢弃结果并记 WARN。时刻一律按应用时钟（同认领）。
+    // ------------------------------------------------------------------ 结果写回（V0.6-C spec 5.3、5.4）
+    // 全部带租约令牌条件 next_attempt_at = #{token}（认领时写入的租约截止时刻）与源状态条件（生成为 GENERATING，发送为 READY）：
+    // 返回 0 = 已失去租约（被他人重新认领、已删除）或已离开该状态，调用方丢弃结果并记 WARN。终态的 next_attempt_at 仍等于令牌，
+    // 源状态条件保证提交确认丢失后的重试（同一令牌）不会把终态改回去。时刻一律按应用时钟（同认领）。
 
     /**
      * 生成成功：写内容、行数、未压缩字节数、摘要，{@code state = READY}、{@code attempts = 0}（发送重新计次）、
-     * {@code next_attempt_at = now}（下一次发送认领即取到），清除原因与上次错误。
+     * {@code next_attempt_at = now}（下一次发送认领即取到），清除原因与上次错误。只改 GENERATING 的行。
      *
      * @return 1 = 已写回；0 = 已失去租约
      */
@@ -100,7 +101,7 @@ public interface ReportRunMapper extends BaseMapper<ReportRun> {
                set state = 'READY', reason = null, content = #{content}, row_count = #{rowCount},
                    size_bytes = #{sizeBytes}, summary = #{summary}, generated_at = #{now}, attempts = 0,
                    last_error = null, next_attempt_at = #{now}
-             where id = #{id} and next_attempt_at = #{token}
+             where id = #{id} and next_attempt_at = #{token} and state = 'GENERATING'
             """)
     int completeGeneration(@Param("id") long id, @Param("token") Instant token, @Param("content") byte[] content,
                            @Param("rowCount") long rowCount, @Param("sizeBytes") long sizeBytes,
@@ -108,40 +109,69 @@ public interface ReportRunMapper extends BaseMapper<ReportRun> {
 
     /**
      * 超限（spec 5.5）：不存内容，{@code state = READY}、{@code reason = TOO_LARGE}，摘要写明超限说明；发送阶段发一封没有附件的
-     * 通知后记 FAILED。{@code attempts = 0}，{@code next_attempt_at = now}。
+     * 通知后记 FAILED。{@code attempts = 0}，{@code next_attempt_at = now}。只改 GENERATING 的行。
      */
     @Update("""
             update report_run
                set state = 'READY', reason = 'TOO_LARGE', content = null, row_count = null, size_bytes = null,
                    summary = #{summary}, generated_at = #{now}, attempts = 0, last_error = null, next_attempt_at = #{now}
-             where id = #{id} and next_attempt_at = #{token}
+             where id = #{id} and next_attempt_at = #{token} and state = 'GENERATING'
             """)
     int markTooLarge(@Param("id") long id, @Param("token") Instant token, @Param("summary") String summary,
                      @Param("now") Instant now);
 
     /**
-     * 可重试失败：写失败次数、下次尝试时刻与上次错误，状态退回 {@code back}（生成退回 PENDING，发送保持 READY）。
+     * 可重试失败：写失败次数、下次尝试时刻与上次错误，状态由 {@code from} 改为 {@code back}（生成 GENERATING → PENDING，
+     * 发送 READY → READY）。原因列不变（超限通知行仍是 TOO_LARGE）。
      */
     @Update("""
             update report_run
                set state = #{back}, attempts = #{attempts}, next_attempt_at = #{nextAttemptAt},
                    last_error = #{lastError,jdbcType=VARCHAR}
-             where id = #{id} and next_attempt_at = #{token}
+             where id = #{id} and next_attempt_at = #{token} and state = #{from}
             """)
-    int retry(@Param("id") long id, @Param("token") Instant token, @Param("attempts") int attempts,
-              @Param("nextAttemptAt") Instant nextAttemptAt, @Param("lastError") String lastError,
-              @Param("back") RunState back);
+    int retry(@Param("id") long id, @Param("token") Instant token, @Param("from") RunState from,
+              @Param("attempts") int attempts, @Param("nextAttemptAt") Instant nextAttemptAt,
+              @Param("lastError") String lastError, @Param("back") RunState back);
 
-    /** 结束为终态（FAILED / SKIPPED / SENT 以外的终态写法），写原因与上次错误（可为 null）。 */
+    /**
+     * 由 {@code from} 结束为终态（FAILED / SKIPPED），写原因与上次错误（可为 null）；{@code attempts} 非空时一并写失败次数
+     * （重试耗尽的第 5 次失败）。
+     */
     @Update("""
             update report_run
-               set state = #{state}, reason = #{reason,jdbcType=VARCHAR}, last_error = #{lastError,jdbcType=VARCHAR}
-             where id = #{id} and next_attempt_at = #{token}
+               set state = #{state}, reason = #{reason,jdbcType=VARCHAR}, last_error = #{lastError,jdbcType=VARCHAR},
+                   attempts = coalesce(#{attempts,jdbcType=INTEGER}, attempts)
+             where id = #{id} and next_attempt_at = #{token} and state = #{from}
             """)
-    int finish(@Param("id") long id, @Param("token") Instant token, @Param("state") RunState state,
-               @Param("reason") RunReason reason, @Param("lastError") String lastError);
+    int finish(@Param("id") long id, @Param("token") Instant token, @Param("from") RunState from,
+               @Param("state") RunState state, @Param("reason") RunReason reason, @Param("lastError") String lastError,
+               @Param("attempts") Integer attempts);
 
-    /** 释放租约（本批用时超过租约一半时，其余未处理的行）：只把 {@code next_attempt_at} 改为 now，状态不变，立即可被重新认领。 */
-    @Update("update report_run set next_attempt_at = #{now} where id = #{id} and next_attempt_at = #{token}")
-    int release(@Param("id") long id, @Param("token") Instant token, @Param("now") Instant now);
+    /**
+     * 发送结束（spec 5.4、5.5，只改 READY 的行）：写终态、原因、收件人个数与发出时刻，清除上次错误。
+     * 正常为 SENT（原因为空或 NO_RECIPIENTS）；超限通知为 FAILED + TOO_LARGE。
+     *
+     * @param sentAt 发出时刻；没有发出任何邮件时为 null
+     */
+    @Update("""
+            update report_run
+               set state = #{state}, reason = #{reason,jdbcType=VARCHAR}, recipient_count = #{recipientCount},
+                   sent_at = #{sentAt,jdbcType=TIMESTAMP_WITH_TIMEZONE}, last_error = null
+             where id = #{id} and next_attempt_at = #{token} and state = 'READY'
+            """)
+    int completeSend(@Param("id") long id, @Param("token") Instant token, @Param("state") RunState state,
+                     @Param("reason") RunReason reason, @Param("recipientCount") int recipientCount,
+                     @Param("sentAt") Instant sentAt);
+
+    /**
+     * 释放租约（本批用时超过租约一半时，其余未处理的行）：只把 {@code next_attempt_at} 改为 now，状态不变（生成 GENERATING、
+     * 发送 READY），立即可被重新认领。
+     */
+    @Update("""
+            update report_run set next_attempt_at = #{now}
+             where id = #{id} and next_attempt_at = #{token} and state = #{from}
+            """)
+    int release(@Param("id") long id, @Param("token") Instant token, @Param("from") RunState from,
+                @Param("now") Instant now);
 }

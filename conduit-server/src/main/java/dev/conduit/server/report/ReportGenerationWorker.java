@@ -177,7 +177,8 @@ public class ReportGenerationWorker {
         Instant now = now(c);
         int released = 0;
         for (Claim claim : rest) {
-            released += TenantContext.callAs(claim.tenantId(), () -> runs.release(claim.id(), claim.token(), now));
+            released += TenantContext.callAs(claim.tenantId(),
+                    () -> runs.release(claim.id(), claim.token(), RunState.GENERATING, now));
         }
         log.debug("Report generation batch over half lease, released {} runs", released);
     }
@@ -315,7 +316,7 @@ public class ReportGenerationWorker {
             return;
         }
         Instant next = now(c).plus(ReportFailures.backoff(attempts));
-        if (runs.retry(claim.id(), claim.token(), attempts, next, error, RunState.PENDING) == 0) {
+        if (runs.retry(claim.id(), claim.token(), RunState.GENERATING, attempts, next, error, RunState.PENDING) == 0) {
             warn(c, "Report run {} lost its lease during generation, result discarded", claim.id());
             return;
         }
@@ -330,17 +331,13 @@ public class ReportGenerationWorker {
     }
 
     /**
-     * 同 {@link #end(Claim, Clock, RunState, RunReason, String, String)}；{@code attempts} 非空时在同一事务里先写失败次数
-     * （重试耗尽的第 5 次失败）。
+     * 同 {@link #end(Claim, Clock, RunState, RunReason, String, String)}；{@code attempts} 非空时同一语句写失败次数
+     * （重试耗尽的第 5 次失败）。写回只改仍为 GENERATING 的行（提交确认丢失后的重试不会改回终态）。
      */
     private void end(Claim claim, Clock c, RunState state, RunReason reason, String error, String disableReason,
                      Integer attempts) {
         Boolean done = tx.execute(st -> {
-            if (attempts != null
-                    && runs.retry(claim.id(), claim.token(), attempts, claim.token(), error, state) == 0) {
-                return false;
-            }
-            if (runs.finish(claim.id(), claim.token(), state, reason, error) == 0) {
+            if (runs.finish(claim.id(), claim.token(), RunState.GENERATING, state, reason, error, attempts) == 0) {
                 return false;
             }
             if (disableReason != null && schedules.autoDisable(claim.scheduleId(), disableReason) > 0) {

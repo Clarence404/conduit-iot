@@ -138,6 +138,19 @@ public class AuthorizationService {
             if(!enforcing()) return permission.endsWith(".read") || Roles.TENANT_ADMIN.equals(u.getRole());
             return scope(u).permissionsAt(projectId,siteId).contains(permission);
         }
+        /**
+         * 按任意范围判断（V0.6-C spec 7.2 报表收件人与候选人）：{@code projectId} 为 null 表示全租户（要求租户级持有），
+         * {@code siteId} 为 null 表示项目范围。账号或租户不可用为 false；shadow 下 {@code .read} 为 true、其他只给租户管理员
+         * （同 {@link #allowedAt}）；其余模式按 {@link ScopeAccess#allows(AuthorizedScope, String, Long, Long)}。
+         */
+        public boolean allowedAtScope(AppUser u,String permission,Long projectId,Long siteId) {
+            if(!usable(u)) return false;
+            if(!enforcing()) return permission.endsWith(".read") || Roles.TENANT_ADMIN.equals(u.getRole());
+            AuthorizedScope s=scope(u);
+            return s!=null && ScopeAccess.allows(s,permission,projectId,siteId);
+        }
+        /** 当前租户是否启用（创建时读一次）。 */
+        public boolean tenantActive() { return tenantActive; }
         private boolean usable(AppUser u) {
             return tenantActive && u!=null && AppUser.ACTIVE.equals(u.getStatus()) && Objects.equals(u.getTenantId(),tenant);
         }

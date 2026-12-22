@@ -1,0 +1,120 @@
+package dev.conduit.server.tenant.system;
+
+import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
+import dev.conduit.server.alarm.StringListArrayTypeHandler;
+import dev.conduit.server.command.JsonNodeTypeHandler;
+import dev.conduit.server.report.ReportDefinition;
+import dev.conduit.server.report.ReportDefinition.ScopeSnapshot;
+import dev.conduit.server.report.ReportRun;
+import dev.conduit.server.report.ReportRunMapper;
+import dev.conduit.server.report.ReportSchedule;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Result;
+import org.apache.ibatis.annotations.Results;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.Instant;
+import java.util.List;
+
+/**
+ * 系统模式下跨租户的报表计划入队与运行记录保留期清理（{@code ReportScheduler} 专用，须经
+ * {@code TenantContext.callAsSystemQuietly("report-schedule", …)} 调用，V0.6-C spec 5.2、5.6）。
+ * 入队的锁定、插入与推进须在同一个事务里：{@link #lockDue} 以 {@code for update skip locked} 锁住到期的计划行，
+ * 多个 server 实例同时扫描时各自拿不同的行；同一周期被先后处理时，由唯一索引 {@code uk_report_run_scheduled}
+ * 与 {@code on conflict do nothing} 保证只有一条定时运行。到期判断用数据库 {@code now()}。
+ */
+@Mapper
+public interface ReportScheduleSystemMapper {
+
+    /**
+     * 到期计划：计划行加租户状态与范围对象的编码、名称（join 得到）。
+     * 范围类型由 {@code scopeProjectId} / {@code scopeSiteId} 推出（都空 = 全租户）。
+     */
+    @Data
+    @EqualsAndHashCode(callSuper = true)
+    class DueSchedule extends ReportSchedule {
+        /** 计划所属租户是否为 ACTIVE。 */
+        private boolean tenantActive;
+        /** 范围项目 / 站点的编码；全租户为 null。 */
+        private String scopeCode;
+        /** 范围项目 / 站点的名称；全租户为 null。 */
+        private String scopeName;
+
+        /** 入队时的范围快照。 */
+        public ScopeSnapshot getScope() {
+            if (getScopeSiteId() != null) {
+                return new ScopeSnapshot(ReportDefinition.SCOPE_SITE, getScopeSiteId(), scopeCode, scopeName);
+            }
+            if (getScopeProjectId() != null) {
+                return new ScopeSnapshot(ReportDefinition.SCOPE_PROJECT, getScopeProjectId(), scopeCode, scopeName);
+            }
+            return ScopeSnapshot.tenant();
+        }
+    }
+
+    /** 数据库当前时刻（事务内为事务开始时刻，与 {@link #lockDue} 的到期判断一致）。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("select now()")
+    Instant dbNow();
+
+    /**
+     * 锁定到期的启用计划（{@code enabled and next_run_at <= now()}），按 next_run_at 升序最多 limit 条，
+     * {@code for update of s skip locked}：被其他实例锁住的行跳过、不等待。须在事务内调用，锁持有到事务结束。
+     *
+     * @param limit 每轮最多条数
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("""
+            select s.*, t.status = 'ACTIVE' as tenant_active,
+                   coalesce(st.code, p.code) as scope_code, coalesce(st.name, p.name) as scope_name
+              from report_schedule s
+              join tenant t on t.id = s.tenant_id
+              left join project p on p.tenant_id = s.tenant_id and p.id = s.scope_project_id
+              left join site st on st.tenant_id = s.tenant_id and st.id = s.scope_site_id
+             where s.enabled and s.next_run_at <= now()
+             order by s.next_run_at, s.id
+             limit #{limit}
+               for update of s skip locked
+            """)
+    @Results(id = "dueSchedule", value = {
+            @Result(column = "params", property = "params", typeHandler = JsonNodeTypeHandler.class),
+            @Result(column = "extra_emails", property = "extraEmails", typeHandler = StringListArrayTypeHandler.class)
+    })
+    List<DueSchedule> lockDue(@Param("limit") int limit);
+
+    /**
+     * 插入一条定时运行，与租户上下文的 {@link ReportRunMapper#insertScheduledRun} 同一条 SQL。
+     *
+     * @return 1 = 已插入；0 = 该周期已有定时运行
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Insert(ReportRunMapper.INSERT_SCHEDULED_RUN)
+    int insertScheduledRun(ReportRun run);
+
+    /** 把计划的下次运行时刻推到 nextRunAt（只改这一列）。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Update("update report_schedule set next_run_at = #{nextRunAt} where id = #{id}")
+    void advance(@Param("id") long id, @Param("nextRunAt") Instant nextRunAt);
+
+    /**
+     * 删除创建早于 cutoff 的运行记录（含内容），按创建时刻升序最多 limit 条；{@code skip locked} 让清扫不等待正在处理的行。
+     *
+     * @return 删除的行数
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Delete("""
+            delete from report_run
+             where id in (select id from report_run
+                           where created_at < #{cutoff}
+                           order by created_at
+                           limit #{limit}
+                           for update skip locked)
+            """)
+    int deleteRunsBefore(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
+}

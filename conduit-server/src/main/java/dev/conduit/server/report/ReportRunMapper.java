@@ -1,6 +1,7 @@
 package dev.conduit.server.report;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -10,6 +11,28 @@ import java.util.List;
 /** 报表运行记录的 MyBatis-Plus Mapper，受租户拦截器过滤（只见当前租户的运行）。 */
 @Mapper
 public interface ReportRunMapper extends BaseMapper<ReportRun> {
+
+    /**
+     * 定时运行的入队语句（V0.6-C spec 5.2），租户上下文（{@link #insertScheduledRun}）与系统模式
+     * （{@code ReportScheduleSystemMapper#insertScheduledRun}）共用同一条 SQL。参数为 {@link ReportRun}，
+     * 取 tenantId、scheduleId、periodStart、periodEnd、periodLabel、definition；其余列取缺省值（PENDING、立即到期）。
+     * 冲突（唯一索引 {@code uk_report_run_scheduled}：同一计划同一周期起点已有定时运行）时不插入。
+     */
+    String INSERT_SCHEDULED_RUN = """
+            insert into report_run (tenant_id, schedule_id, trigger, period_start, period_end, period_label, definition)
+            values (#{tenantId}, #{scheduleId}, 'SCHEDULED', #{periodStart}, #{periodEnd}, #{periodLabel},
+                    #{definition,typeHandler=dev.conduit.server.command.JsonNodeTypeHandler})
+            on conflict do nothing
+            """;
+
+    /**
+     * 在当前租户上下文中插入一条定时运行（修改 / 启用计划时补入已到期的运行，spec 4.2）。
+     *
+     * @param run 待插入的运行（tenantId 须为当前租户）
+     * @return 1 = 已插入；0 = 该周期已有定时运行
+     */
+    @Insert(INSERT_SCHEDULED_RUN)
+    int insertScheduledRun(ReportRun run);
 
     /**
      * 读运行的文件内容（gzip 的 CSV），是读取 {@code content} 列的唯一入口。

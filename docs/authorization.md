@@ -1,6 +1,6 @@
 # 项目与站点授权（B2）
 
-已交付五个预置角色、自定义角色、租户/项目/站点绑定、SQL 数据范围、用户页的「资源权限」与「角色管理」、组织页的项目「成员」委派。邀请、会话注册/吊销与持久化审计仍按 B3、B4 推进；`device.command` 已用于设备指令下发（V0.4-A1）；`batch.read` / `batch.manage` 用于批量任务（V0.4-A3）；`dashboard.read` / `dashboard.manage` 用于仪表盘（V0.6-A）；权限目录中预留的审计与租户重放权限不代表对应租户接口已开放。
+已交付五个预置角色、自定义角色、租户/项目/站点绑定、SQL 数据范围、用户页的「资源权限」与「角色管理」、组织页的项目「成员」委派。邀请、会话注册/吊销与持久化审计仍按 B3、B4 推进；`device.command` 已用于设备指令下发（V0.4-A1）；`batch.read` / `batch.manage` 用于批量任务（V0.4-A3）；`dashboard.read` / `dashboard.manage` 用于仪表盘（V0.6-A）；`report.read` / `report.manage` 用于报表计划（V0.6-C）；权限目录中预留的审计与租户重放权限不代表对应租户接口已开放。
 
 ![项目与站点授权链路](images/authorization-flow.svg)
 
@@ -83,6 +83,19 @@ V0.6-B 不新增权限点（详见 spec `2026-12-16-conduit-v0.6b-alarm-workbenc
 - 被指派人须同租户、账号启用，且对告警设备有 `alarm.read`（`AuthorizationService` 与告警收件人同一判断），否则该条跳过 `ASSIGNEE_NO_ACCESS`；指派邮件发送时再复核一次。用户之后失权不自动解除指派。
 - 导出：`GET /api/v1/device-exports` 为 `device.read`，`GET /api/v1/alarms/export` 为 `alarm.read`，`GET /api/v1/telemetry/history/export` 为 `telemetry.history.read`；三者都在网关显式登记为集合读入口（缺权限 403），范围由同一 SQL 拦截器施加，只读模式允许。只有 `device.read` 的角色导出历史得到 403，而 `/devices/{key}/history` 为 404：权限码相同，状态码按入口类型不同。
 - 界面按 `canAckAlarm` 与行级 `canAck` 显示指派 / 关闭 / 重新打开 / 评论，按 `device.read`、`alarm.read`、`telemetry.history.read` 显示导出入口，只读身份隐藏而不是禁用。
+
+## 报表计划
+
+V0.6-C 新增两个权限点 `report.read`（随只读集合给全部内置角色）与 `report.manage`（TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN；OPERATOR 与 VIEWER 没有）；只写在代码的权限目录里，迁移不写授予行，自定义角色可勾选（详见 spec `2026-12-16-conduit-v0.6c-report-schedules-design.md` 第 6～8 节）。
+
+- `/api/v1/report-schedules`：GET 为 `report.read`，其他为 `report.manage`；`/report-schedules/{id}` 与 `/report-runs/{id}` 加入资源 404 规则，列表与创建是集合入口（缺权限 403）。
+- 可见性同仪表盘：在计划范围上持有 `report.read` 即可见（全租户要租户级，项目要该项目或租户级，站点要该站点、其项目或租户级）。列表在 SQL 中按范围过滤，详情与写操作取出后复核，不满足 404。
+- 写（创建、修改、删除、启用、停用、立即运行）要求计划范围上的 `report.manage` **且**该类型的数据权限（告警汇总 `alarm.read`、设备状态 `device.read`、遥测 `telemetry.history.read`）；修改范围要求新旧两端都满足。创建时不满足为 404 `SCOPE_NOT_FOUND`。
+- 下载 `GET /api/v1/report-runs/{id}/file`：网关为 `report.read`，另要求计划范围上的同一数据权限（`report.read` 给了全部内置角色，只凭它下载会绕过数据权限）；不满足 404。运行记录列表只要 `report.read`，视图带 `canDownload`。
+- 收件人候选 `GET /report-schedules/recipients` 虽是 GET，网关按写请求处理（`report.manage`）；只读模式下持有权限时 403；shadow 下只给租户管理员。
+- 执行身份 = 负责人（创建、最后修改或启用者；代入时为该平台管理员）。每次生成前复核：负责人停用或不属于该租户 → 跳过并自动停用计划（`OWNER_DISABLED`）；enforce 下负责人在计划范围上已无 `report.manage` 或数据权限、shadow 下已不是租户管理员 → `OWNER_NO_ACCESS` 并自动停用；租户停用只跳过不停用。复核用 `ScopeAccess.holds`（不看只读模式），**只读授权模式下报表照常生成发送**；`holds` 不得用于请求路径的写判断。
+- 收件人在发送时按计划范围上的数据权限过滤（`UserScopes.allowedAtScope`，enforce 下全租户范围要求租户级持有），不需要 `report.read`、不看 `alarm_email_enabled`；另填邮箱不经权限判断。
+- shadow 下租户管理员可管理，只读用户可看列表、详情、运行记录并下载。界面按 `report.manage` 与行级 `permissions` 显示写按钮与开关，只读身份隐藏而不是禁用。
 
 ## 兼容迁移
 

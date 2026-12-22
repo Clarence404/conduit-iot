@@ -64,4 +64,11 @@ describe('menuGroupsFor', () => {
     )
     expect(layout(viewer).join('|')).not.toContain('/dashboards')
   })
+  it('puts 报表 right after 仪表盘 under 概览 only when report.read is held (V0.6-C)', () => {
+    const viewer = { isPlatformAdmin: false, isImpersonating: false, canWrite: false, canManageUsers: false }
+    const first = (...args: boolean[]) => menuGroupsFor(viewer, ...args).map((g) => `${g.title}:${g.items.map((i) => i.path).join(',')}`)[0]
+    expect(first(false, false, false, true, true)).toBe('概览:/home,/dashboards,/reports')
+    expect(first(false, false, false, false, true)).toBe('概览:/home,/reports')
+    expect(first(false, false, false, true, false)).toBe('概览:/home,/dashboards')
+  })
 })

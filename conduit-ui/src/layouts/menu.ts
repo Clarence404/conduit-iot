@@ -1,10 +1,10 @@
 /**
  * 侧栏菜单定义：按身份给出分组与菜单项（路径、名称、图标）。
  * 平台管理员：概览、系统管理（租户、数据重放）；租户管理员（含代入的平台管理员）：概览、组织管理、设备接入、系统管理（用户）；只读用户：概览、组织管理、设备接入。
- * 有资产查看权限（asset.read）的租户身份在「组织管理」最前另有「资产」工作台（V0.6-A）；有仪表盘查看权限（dashboard.read）的租户身份在「概览」的「首页」之后另有「仪表盘」（V0.6-A）。有批量任务查看权限的租户身份另有「设备控制 → 批量任务」，有告警查看权限的另有「告警 → 告警中心 / 规则管理」。
+ * 有资产查看权限（asset.read）的租户身份在「组织管理」最前另有「资产」工作台（V0.6-A）；有仪表盘查看权限（dashboard.read）的租户身份在「概览」的「首页」之后另有「仪表盘」（V0.6-A），有报表查看权限（report.read）的另有「报表」，紧随「仪表盘」（V0.6-C）。有批量任务查看权限的租户身份另有「设备控制 → 批量任务」，有告警查看权限的另有「告警 → 告警中心 / 规则管理」。
  */
 import type { Component } from 'vue'
-import { Bell, Box, DataBoard, Setting, Cpu, Grid, House, Operation, OfficeBuilding, RefreshRight, Share, User } from '@element-plus/icons-vue'
+import { Bell, Box, DataBoard, Document, Setting, Cpu, Grid, House, Operation, OfficeBuilding, RefreshRight, Share, User } from '@element-plus/icons-vue'
 import type { Permissions } from '@/utils/permissions'
 
 /** 菜单项；path 同时是 el-menu 的 index 与跳转地址 */
@@ -39,6 +39,7 @@ export function menuGroupsFor(
   canReadAlarm = false,
   canReadAsset = false,
   canReadDashboard = false,
+  canReadReport = false,
 ): MenuGroup[] {
   if (p.isPlatformAdmin) {
     return [
@@ -57,9 +58,10 @@ export function menuGroupsFor(
   if (canReadAsset) {
     orgItems.unshift({ path: '/assets', label: '资产', icon: Grid })
   }
-  const overview: MenuGroup = canReadDashboard
-    ? { title: OVERVIEW.title, items: [...OVERVIEW.items, { path: '/dashboards', label: '仪表盘', icon: DataBoard }] }
-    : OVERVIEW
+  const overviewItems: MenuItem[] = [...OVERVIEW.items]
+  if (canReadDashboard) overviewItems.push({ path: '/dashboards', label: '仪表盘', icon: DataBoard })
+  if (canReadReport) overviewItems.push({ path: '/reports', label: '报表', icon: Document })
+  const overview: MenuGroup = { title: OVERVIEW.title, items: overviewItems }
   const groups = [overview, { title: '组织管理', items: orgItems }, DEVICE_ACCESS]
   if (canReadBatch) {
     groups.push({ title: '设备控制', items: [{ path: '/batch-jobs', label: '批量任务', icon: Operation }] })

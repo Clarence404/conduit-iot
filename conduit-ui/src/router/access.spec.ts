@@ -73,4 +73,11 @@ describe('accessRedirect', () => {
     expect(accessRedirect({ meta }, user({ authorizationEnforced: true, permissions: [], tenantPermissions: ['asset.read'] }))).toBeNull()
     expect(accessRedirect({ meta }, admin)).toBeNull()
   })
+  it('reportRouteRedirectsWithoutRead (V0.6-C)', () => {
+    expect(accessRedirect({ meta: ROUTE_META.reports }, user({ authorizationEnforced: true, permissions: ['device.read'], tenantPermissions: [] }))).toEqual({ name: 'home' })
+    expect(accessRedirect({ meta: ROUTE_META['report-detail'] }, user({ authorizationEnforced: true, permissions: ['dashboard.read'], tenantPermissions: [] }))).toEqual({ name: 'home' })
+    expect(accessRedirect({ meta: ROUTE_META.reports }, user({ authorizationEnforced: true, permissions: ['report.read'] }))).toBeNull()
+    expect(accessRedirect({ meta: ROUTE_META['report-detail'] }, viewer)).toBeNull()
+    expect(accessRedirect({ meta: ROUTE_META.reports }, platform)).toEqual({ name: 'tenants' })
+  })
 })

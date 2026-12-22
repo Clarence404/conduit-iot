@@ -1,6 +1,6 @@
 /**
  * CSV 导出接口（V0.6-B spec 4）：设备 /api/v1/device-exports、告警 /api/v1/alarms/export、单设备历史 /api/v1/telemetry/history/export。
- * 一律经共用的 axios 实例以 responseType: 'blob' 下载：令牌在请求头、过期时自动刷新重试（不能用 window.open）。
+ * 一律经共用的 axios 实例以 responseType: 'blob' 下载（fetchFile，V0.6-C 报表运行文件也用它）：令牌在请求头、过期时自动刷新重试（不能用 window.open）。
  * 参数与对应列表接口相同（不分页），另带浏览器时区 tz；文件名取 Content-Disposition 的 filename*（UTF-8 百分号编码）。
  * 错误响应体也是 Blob：解析为 ProblemDetail 后写回 error.response.data 再抛出，调用方照常用 problemCode / problemMessage，
  * 或用 exportErrorMessage 得到按错误码的中文提示。
@@ -149,11 +149,20 @@ function cleanParams(query: object): Record<string, unknown> {
   )
 }
 
-/** 发出导出请求并整理结果 */
-async function download(url: string, params: Record<string, unknown>, fallbackName: string): Promise<ExportFile> {
+/** 发出导出请求并整理结果（带浏览器时区 tz） */
+function download(url: string, params: Record<string, unknown>, fallbackName: string): Promise<ExportFile> {
+  return fetchFile(url, { ...params, tz: browserTimeZone() }, fallbackName)
+}
+
+/**
+ * 经共用的 axios 实例以 Blob 下载一个文件（令牌在请求头、过期自动刷新），文件名取 Content-Disposition，取不到用 fallbackName；
+ * 错误响应体解析为 ProblemDetail 后抛出。导出与报表运行文件（V0.6-C）共用。
+ * @param params 查询参数，原样发送（不自动加 tz）
+ */
+export async function fetchFile(url: string, params: Record<string, unknown>, fallbackName: string): Promise<ExportFile> {
   let res: AxiosResponse<Blob>
   try {
-    res = await http.get<Blob>(url, { params: { ...params, tz: browserTimeZone() }, responseType: 'blob' })
+    res = await http.get<Blob>(url, { params, responseType: 'blob' })
   } catch (e) {
     return unwrapBlobError(e)
   }

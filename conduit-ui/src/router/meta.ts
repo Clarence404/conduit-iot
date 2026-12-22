@@ -27,9 +27,10 @@ declare module 'vue-router' {
     scope?: 'tenant' | 'platform'
     /**
      * 额外要求：manageUsers 只有租户管理员（含代入的平台管理员）可以进入；batchRead 需要批量任务查看权限；alarmRead 需要告警查看权限（alarm.read）；
-     * assetRead 需要资产查看权限（asset.read，V0.6-A 资产工作台）；dashboardRead 需要仪表盘查看权限（dashboard.read）
+     * assetRead 需要资产查看权限（asset.read，V0.6-A 资产工作台）；dashboardRead 需要仪表盘查看权限（dashboard.read）；
+     * reportRead 需要报表查看权限（report.read，V0.6-C 报表计划）
      */
-    requires?: 'manageUsers' | 'batchRead' | 'alarmRead' | 'assetRead' | 'dashboardRead'
+    requires?: 'manageUsers' | 'batchRead' | 'alarmRead' | 'assetRead' | 'dashboardRead' | 'reportRead'
   }
 }
 
@@ -56,6 +57,20 @@ export const ROUTE_META = {
     scope: 'tenant',
     requires: 'dashboardRead',
     breadcrumb: [{ label: '概览' }, { label: '仪表盘', to: { name: 'dashboards' } }, { label: '大屏' }],
+  },
+  reports: {
+    title: '报表',
+    menu: '/reports',
+    scope: 'tenant',
+    requires: 'reportRead',
+    breadcrumb: [{ label: '概览' }, { label: '报表' }],
+  },
+  'report-detail': {
+    title: '报表',
+    menu: '/reports',
+    scope: 'tenant',
+    requires: 'reportRead',
+    breadcrumb: [{ label: '概览' }, { label: '报表', to: { name: 'reports' } }],
   },
   login: { public: true, title: '登录' },
   'accept-invitation': { public: true, title: '接受邀请' },

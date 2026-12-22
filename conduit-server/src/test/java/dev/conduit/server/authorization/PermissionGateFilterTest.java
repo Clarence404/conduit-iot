@@ -357,4 +357,61 @@ class PermissionGateFilterTest {
         filter.doFilter(read,new MockHttpServletResponse(),chain);
         verify(chain).doFilter(eq(read),any());
     }
+    /** V0.6-C：报表计划 GET 为 report.read、其余 report.manage；内置角色只读集合有 read，项目管理员及以上有 manage。 */
+    @Test void reportSchedulesReadAndManageMapping() {
+        assertThat(PermissionGateFilter.permission("/api/v1/report-schedules",true)).isEqualTo("report.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/report-runs/9/file",true)).isEqualTo("report.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/report-schedules/7/runs",true)).isEqualTo("report.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/report-schedules",false)).isEqualTo("report.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/report-schedules/7/run",false)).isEqualTo("report.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/report-schedules/recipients",false)).isEqualTo("report.manage");
+        assertThat(PermissionCatalog.ALL).contains("report.read","report.manage");
+        for(String role:List.of("TENANT_OWNER","TENANT_ADMIN","PROJECT_ADMIN"))
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).contains("report.read","report.manage");
+        for(String role:List.of("OPERATOR","VIEWER")) {
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).contains("report.read");
+            assertThat(PermissionCatalog.ROLES.get(role).permissions()).as(role).doesNotContain("report.manage");
+        }
+    }
+    /**
+     * V0.6-C：enforce 下无 report.manage 时，单个计划越权 404，集合入口（创建）与收件人候选 403；
+     * 收件人候选按写处理：只读模式持有权限时 403，可写时以 report.manage 放行。
+     */
+    @Test void reportScheduleGate() throws Exception {
+        var actor=actor();
+        var service=mock(AuthorizationService.class);
+        when(service.enforcing()).thenReturn(true);
+        var viewer=new AuthorizedScope.Grant("VIEWER","TENANT",null,null,PermissionCatalog.ROLES.get("VIEWER").permissions());
+        var admin=new AuthorizedScope.Grant("TENANT_ADMIN","TENANT",null,null,PermissionCatalog.ROLES.get("TENANT_ADMIN").permissions());
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(viewer),true));
+        var chain=mock(FilterChain.class);
+        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        for(String[] req:List.of(new String[]{"PUT","/api/v1/report-schedules/5"},new String[]{"DELETE","/api/v1/report-schedules/5"},
+                new String[]{"POST","/api/v1/report-schedules/5/run"},new String[]{"POST","/api/v1/report-schedules/5/enable"})) {
+            var response=new MockHttpServletResponse();
+            filter.doFilter(new MockHttpServletRequest(req[0],req[1]),response,chain);
+            assertThat(response.getStatus()).as(req[0]+" "+req[1]).isEqualTo(404);
+        }
+        for(String[] req:List.of(new String[]{"POST","/api/v1/report-schedules"},new String[]{"GET","/api/v1/report-schedules/recipients"})) {
+            var response=new MockHttpServletResponse();
+            filter.doFilter(new MockHttpServletRequest(req[0],req[1]),response,chain);
+            assertThat(response.getStatus()).as(req[0]+" "+req[1]).isEqualTo(403);
+        }
+        verifyNoInteractions(chain);
+        var read=new MockHttpServletRequest("GET","/api/v1/report-schedules/5/runs");
+        filter.doFilter(read,new MockHttpServletResponse(),chain);
+        verify(chain).doFilter(eq(read),any());
+        // 只读模式：管理员的收件人候选 403
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(admin),false));
+        var readOnly=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("GET","/api/v1/report-schedules/recipients"),readOnly,chain);
+        assertThat(readOnly.getStatus()).isEqualTo(403);
+        // 可写：放行，权限码 report.manage
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(admin),true));
+        var ok=new MockHttpServletRequest("GET","/api/v1/report-schedules/recipients");
+        doAnswer(inv->{assertThat(AuthorizationContext.current().permission()).isEqualTo("report.manage");return null;})
+                .when(chain).doFilter(eq(ok),any());
+        filter.doFilter(ok,new MockHttpServletResponse(),chain);
+        verify(chain).doFilter(eq(ok),any());
+    }
 }

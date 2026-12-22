@@ -3,6 +3,27 @@
 部署方式见 [`README.md`](README.md)。常规升级：删除旧的 `artifacts/`，把新包解压到同一目录（`.env` 不在包内，会保留），`docker compose up -d --build`。
 **跨越下列任一版本时，按对应小节的顺序与额外步骤执行**；按时间倒序排列，从旧版本连跳多个版本时由旧到新逐节检查。
 
+## 升级到报表计划（V0.6-C，2026-12-22）
+
+只改 server 与 web，transport 与 EMQX 不变；Flyway V29（只含表结构：`report_schedule`、`report_schedule_recipient`、`report_run`）与 V30（演示租户的三条停用计划）随 server 启动执行。设计见 `docs/superpowers/specs/2026-12-16-conduit-v0.6c-report-schedules-design.md` 第 15 节。
+
+**server 与 web 一起升级**（新菜单「报表」依赖新接口），`docker compose up -d --build` 即可。
+
+- 不新增部署变量：报表邮件复用 `SMTP_HOST` / `SMTP_PORT` / `SMTP_FROM`（`spring.mail.*`），邮件里的详情链接复用 `CONDUIT_PUBLIC_URL`；nginx 不改（下载文件 ≤ 20 MiB，走普通 API 超时）。
+- **发送报表需要 SMTP**：没有配置 SMTP 时报表照常定时生成、停在「待发送」，文件可在详情页下载，详情页提示「邮件通道未配置」；之后再配置 SMTP 时，生成超过 48 小时的不再补发。
+- 新配置 `conduit.report.*` 都有缺省值，`.env` 无需改动。
+- 升级窗口内旧 server 不认识新表：不执行报表；用旧 server 删除被报表计划引用的项目 / 站点时撞外键，返回通用错误。
+
+**回滚到 V0.6-C 之前的 server**：
+
+1. 回滚 server 与 web（旧包 `docker compose up -d --build`）。三张表与数据留在库中不再使用，定时报表随之停止；不需要删数据。
+2. 自定义角色若勾选过 `report.read` / `report.manage`，这些权限行留在库中：旧版解析授权时不受影响，但在旧版界面编辑这类自定义角色会因权限码不在旧版词汇表中返回 400。要在旧版编辑它们，先删除这些行（重新升级后需重新勾选）：
+   ```bash
+   echo "delete from role_permission where permission_code in ('report.read', 'report.manage');" \
+     | docker exec -i conduit-postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'
+   ```
+3. 再次升级时 Flyway 不重跑 V29 / V30；停机期间错过的周期每个计划只补最近一个。
+
 ## 升级到告警工作台与 CSV 导出（V0.6-B，2026-12-16）
 
 只改 server 与 web，transport 与 EMQX 不变；Flyway V28（只含表结构：告警指派、关闭人、新事件类型、发件箱 `ASSIGNED` 行的三列）随 server 启动执行。设计见 `docs/superpowers/specs/2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md` 第 9 节。

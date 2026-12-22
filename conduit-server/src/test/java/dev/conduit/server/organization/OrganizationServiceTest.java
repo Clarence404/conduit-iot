@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import dev.conduit.server.authorization.AuthorizationMapper;
 import dev.conduit.server.dashboard.DashboardMapper;
+import dev.conduit.server.report.ReportScheduleMapper;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.web.ApiException;
@@ -33,6 +34,7 @@ class OrganizationServiceTest {
     private ProjectMapper projects;
     private SiteMapper sites;
     private DashboardMapper dashboards;
+    private ReportScheduleMapper reports;
     private OrganizationService service;
 
     @BeforeEach
@@ -44,8 +46,9 @@ class OrganizationServiceTest {
         projects = mock(ProjectMapper.class);
         sites = mock(SiteMapper.class);
         dashboards = mock(DashboardMapper.class);
+        reports = mock(ReportScheduleMapper.class);
         service = new OrganizationService(mock(CustomerMapper.class), projects, sites, mock(AssetMapper.class),
-                mock(DeviceMapper.class), dashboards, Clock.systemUTC());
+                mock(DeviceMapper.class), dashboards, reports, Clock.systemUTC());
         ReflectionTestUtils.setField(service, "authorizations", mock(AuthorizationMapper.class));
     }
 
@@ -64,7 +67,7 @@ class OrganizationServiceTest {
         assertThatThrownBy(() -> service.deleteProject("p-race")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
             assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
-            assertThat(e.getMessage()).isEqualTo("有 1 个仪表盘以此为范围，请先修改或删除");
+            assertThat(e.getMessage()).isEqualTo("有 1 个仪表盘或报表计划以此为范围，请先修改或删除");
         });
     }
 
@@ -81,7 +84,40 @@ class OrganizationServiceTest {
 
         assertThatThrownBy(() -> service.deleteSite("s-race")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
-            assertThat(e.getMessage()).isEqualTo("有 3 个仪表盘以此为范围，请先修改或删除");
+            assertThat(e.getMessage()).isEqualTo("有 3 个仪表盘或报表计划以此为范围，请先修改或删除");
+        });
+    }
+
+    @Test
+    void reportScheduleForeignKeyIsScopeInUse() {
+        Site s = new Site();
+        s.setId(22L);
+        s.setCode("s-report");
+        s.setIsDefault(false);
+        when(sites.selectOne(any())).thenReturn(s);
+        when(dashboards.countBySite(22L)).thenReturn(0L, 1L);
+        when(reports.countBySite(22L)).thenReturn(0L, 2L);
+        doThrow(new DataIntegrityViolationException("violates foreign key constraint \"fk_report_schedule_site\""))
+                .when(sites).deleteById((Serializable) 22L);
+
+        assertThatThrownBy(() -> service.deleteSite("s-report")).isInstanceOfSatisfying(ApiException.class, e -> {
+            assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
+            assertThat(e.getMessage()).isEqualTo("有 3 个仪表盘或报表计划以此为范围，请先修改或删除");
+        });
+    }
+
+    @Test
+    void projectReportReferencesBlockDelete() {
+        Project p = new Project();
+        p.setId(11L);
+        p.setCode("p-report");
+        p.setIsDefault(false);
+        when(projects.selectOne(any())).thenReturn(p);
+        when(reports.countByProject(11L)).thenReturn(2L);
+
+        assertThatThrownBy(() -> service.deleteProject("p-report")).isInstanceOfSatisfying(ApiException.class, e -> {
+            assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
+            assertThat(e.getMessage()).isEqualTo("有 2 个仪表盘或报表计划以此为范围，请先修改或删除");
         });
     }
 

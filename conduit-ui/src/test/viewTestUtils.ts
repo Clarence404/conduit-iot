@@ -23,6 +23,8 @@ export function createTestRouter(): Router {
       { path: '/dashboards', name: 'dashboards', component: Empty, meta: ROUTE_META.dashboards },
       { path: '/dashboards/:id', name: 'dashboard-view', component: Empty, props: true, meta: ROUTE_META['dashboard-view'] },
       { path: '/dashboards/:id/screen', name: 'dashboard-screen', component: Empty, props: true, meta: ROUTE_META['dashboard-screen'] },
+      { path: '/reports', name: 'reports', component: Empty, meta: ROUTE_META.reports },
+      { path: '/reports/:id', name: 'report-detail', component: Empty, props: true, meta: ROUTE_META['report-detail'] },
       { path: '/products', name: 'products', component: Empty, meta: ROUTE_META.products },
       {
         path: '/products/:productKey',

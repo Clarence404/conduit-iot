@@ -150,7 +150,7 @@ public class AlarmController {
     @GetMapping("/mine/count")
     public CountView mineCount(@AuthenticationPrincipal AuthPrincipal actor) {
         return new CountView(service.count(
-                service.prepare(actor, "OPEN_OR_UNACKED", null, null, null, null, null, null, null, "me")));
+                service.prepare(actor, "OPEN_OR_UNACKED", (String) null, null, null, null, null, null, null, "me")));
     }
 
     /** 严格读取请求体（未声明的字段 400 UNKNOWN_FIELD）；请求体为 JSON null 时 400 INVALID_REQUEST。 */

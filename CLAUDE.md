@@ -80,8 +80,8 @@
 
 **存储与前端**
 - Redis 还存在线状态（含接入来源 `via`）、设备身份缓存（只存密钥校验值，见「设备开通与凭据」）、总线布局 `conduit:bus:layout` 与网关 Key 集合 `conduit:gateway:keys`（V0.4-D）。
-- PostgreSQL 存租户、用户、组织、产品（含节点类型 `node_type`、物模型属性、可写标记与服务）、设备（含待生效密钥、固件版本与网关绑定 `gateway_device_id`）、设备指令、设备影子、密钥轮换记录、退役设备 Key 保留表、固件包（1 MiB 分块）与升级记录、批量任务与设备执行记录、邀请、会话，规则运行时的成员、流租约、流存档与槽状态（V0.5-A），以及告警规则、告警与时间线、告警效果键、通知发件箱（V0.5-B），仪表盘（布局 jsonb，V0.6-A），告警指派人与手工关闭人、处理事件（指派 / 评论 / 重新打开）与指派邮件行（V0.6-B）。
-- Vue 前端调用同一 server 的 REST 接口。邀请邮件经 `InvitationNotificationChannel`、告警邮件经 `AlarmNotificationChannel` 发往同一 SMTP，演示环境由 Mailpit 收取。
+- PostgreSQL 存租户、用户、组织、产品（含节点类型 `node_type`、物模型属性、可写标记与服务）、设备（含待生效密钥、固件版本与网关绑定 `gateway_device_id`）、设备指令、设备影子、密钥轮换记录、退役设备 Key 保留表、固件包（1 MiB 分块）与升级记录、批量任务与设备执行记录、邀请、会话，规则运行时的成员、流租约、流存档与槽状态（V0.5-A），以及告警规则、告警与时间线、告警效果键、通知发件箱（V0.5-B），仪表盘（布局 jsonb，V0.6-A），告警指派人与手工关闭人、处理事件（指派 / 评论 / 重新打开）与指派邮件行（V0.6-B），报表计划、收件人与运行记录（含 gzip 压缩的 CSV，V0.6-C）。
+- Vue 前端调用同一 server 的 REST 接口。邀请邮件经 `InvitationNotificationChannel`、告警邮件经 `AlarmNotificationChannel`、报表邮件（CSV 附件）经 `ReportMailChannel` 发往同一 SMTP，演示环境由 Mailpit 收取。
 
 ![Conduit 租户内组织模型与设备归属](docs/images/organization-model.svg)
 
@@ -89,9 +89,9 @@
 |---|---|
 | `conduit-common` | `MessageBus` 接口与 Redis Streams 实现（按设备分流写入、多流读取与按流确认）、槽哈希 `BusSlots`、总线布局 `BusLayout` / `BusLayoutHolder`、租约配额 `Shares`、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子 / 凭据 / OTA 四种条目，可带完整 topic `fullTopic`）与发送报告 `CommandDispatch`；设备 Key 规则 `DeviceKeyRules`（server 与 transport 共用）、网关报文死信 `recordRawDead` |
 | `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批、按布局分流写入总线，每 2 秒刷新布局并登记已切换；拆分网关批量报文 `up/sub/*`（每台子设备一条、整组写入后 PUBACK 与回执 `down/sub/ack`，坏报文进死信 `INVALID_GATEWAY_BATCH`）；消费下行流、经已连接的身份发布设备指令（条目带 `fullTopic` 时照它发布）、影子文档、加密的新密钥（`down/credential`）与升级通知（`down/ota`），识别轮换确认 `up/credential` 与固件版本 / 升级进度 `up/ota`；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
-| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；网关与子设备（节点类型、绑定接口与导入、流水线与规则运行时的绑定校验、在线来源 `via`、网关掉线级联、指令与影子经网关路由）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口）；规则与告警（规则接口与规则缓存、三个告警处理器、效果键恰好一次写库、告警查询与确认、清理任务、邮件发件箱发送与合并、收件人计算、用户告警邮箱）；资产工作台与仪表盘（组织树、设备与告警的范围筛选、批量调整归属、多设备最新值、范围设备统计、仪表盘增删改查与布局校验，范围判断经 `ScopeAccess`）；告警处理（指派与候选人、评论、手工关闭与重新打开、指派邮件，`AlarmWorkflowService`）与 CSV 导出（设备、告警、单设备历史，`export` 包） |
+| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；网关与子设备（节点类型、绑定接口与导入、流水线与规则运行时的绑定校验、在线来源 `via`、网关掉线级联、指令与影子经网关路由）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口）；规则与告警（规则接口与规则缓存、三个告警处理器、效果键恰好一次写库、告警查询与确认、清理任务、邮件发件箱发送与合并、收件人计算、用户告警邮箱）；资产工作台与仪表盘（组织树、设备与告警的范围筛选、批量调整归属、多设备最新值、范围设备统计、仪表盘增删改查与布局校验，范围判断经 `ScopeAccess`）；告警处理（指派与候选人、评论、手工关闭与重新打开、指派邮件，`AlarmWorkflowService`）与 CSV 导出（设备、告警、单设备历史，`export` 包）；报表计划（计划增删改查与启停、立即运行、定时入队、按负责人权限生成三类 CSV 报表、附件邮件发送与重试、运行文件下载，`report` 包） |
 | `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）、设备影子（按版本应用）、在线轮换密钥（解密、确认、新密钥重连、失败回退）与 OTA 升级（连上即上报版本、HTTP 下载校验、报进度、重连上报新版本）；间歇在线设备演示离线补发；演示网关（login、每 60 秒批量代报名下电表、处理经网关的指令与影子、间歇离线演示级联）；一台变压器温控器周期越限演示阈值告警 |
-| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则运行时」（布局、扩容、流与实例、设备自检）；「告警中心」「规则管理」、产品「规则」与设备「告警」标签、个人告警邮箱；产品节点类型、网关详情「子设备」标签、设备「接入方式」列与筛选；「资产」工作台、共享树形选择 `OrgTreeSelect`、设备「站点 / 资产」列与筛选，「仪表盘」列表 / 查看 / 编辑器 / 大屏（8 种组件，取数合并在 `useDashboardData`）；告警中心「指派给我」与批量指派 / 关闭、告警详情处理区与评论、菜单待处理徽标，设备列表 / 告警中心「导出 CSV」与历史「导出」弹框 |
+| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则运行时」（布局、扩容、流与实例、设备自检）；「告警中心」「规则管理」、产品「规则」与设备「告警」标签、个人告警邮箱；产品节点类型、网关详情「子设备」标签、设备「接入方式」列与筛选；「资产」工作台、共享树形选择 `OrgTreeSelect`、设备「站点 / 资产」列与筛选，「仪表盘」列表 / 查看 / 编辑器 / 大屏（8 种组件，取数合并在 `useDashboardData`）；告警中心「指派给我」与批量指派 / 关闭、告警详情处理区与评论、菜单待处理徽标，设备列表 / 告警中心「导出 CSV」与历史「导出」弹框；「报表」列表 / 编辑对话框 / 详情（运行记录、下载、立即运行） |
 | `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，2 个 server、3 个 transport，18 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、网关批量上报、规则流换主、S 翻倍、告警跨换主恰好一次、从旧单流升级）不丢数据、指令不重复执行、规则计数守恒、告警不重不漏 |
 | `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`distributed/` 三节点分布式部署、`demo/` 演示初始化脚本、`package.sh` 打包 |
 
@@ -109,7 +109,7 @@
 *跨租户访问*
 - 跨租户 Mapper 只能放在 `dev.conduit.server.tenant.system` 包，并标注 `@InterceptorIgnore`。
 - 调用必须经 `TenantContext.callAsSystem(purpose, …)`，每次进入记一行 INFO。
-- 唯一例外：周期性维护任务用 `callAsSystemQuietly`，进入只记 DEBUG，确有改动时由调用方记一行 INFO。目前只有八处使用：指令超时清扫（每 2 秒一轮，`command-sweep`）、影子重发清扫（每 10 秒一轮，`shadow-sweep`）、批量任务执行器的认领 / 续租 / 保留期清理（每 2 秒与每 10 秒，`batch-claim` / `batch-heartbeat` / `batch-retention`）、密钥轮换过期清扫（每 10 秒一轮，`credential-sweep`）、OTA 升级超时清扫（每 10 秒一轮，`ota-sweep`）、告警规则缓存的版本轮询与重载（每 5 秒，`alarm-rule-cache`）、告警发件箱认领与发送（每 2 秒，`alarm-notify`）、告警清理与保留期删除（每 60 秒，`alarm-reconcile`）；请求路径与一次性管理操作不得使用。单个批量任务的执行在该任务租户的上下文中进行，不进入系统模式。
+- 唯一例外：周期性维护任务用 `callAsSystemQuietly`，进入只记 DEBUG，确有改动时由调用方记一行 INFO。目前只有九处使用：指令超时清扫（每 2 秒一轮，`command-sweep`）、影子重发清扫（每 10 秒一轮，`shadow-sweep`）、批量任务执行器的认领 / 续租 / 保留期清理（每 2 秒与每 10 秒，`batch-claim` / `batch-heartbeat` / `batch-retention`）、密钥轮换过期清扫（每 10 秒一轮，`credential-sweep`）、OTA 升级超时清扫（每 10 秒一轮，`ota-sweep`）、告警规则缓存的版本轮询与重载（每 5 秒，`alarm-rule-cache`）、告警发件箱认领与发送（每 2 秒，`alarm-notify`）、告警清理与保留期删除（每 60 秒，`alarm-reconcile`）、报表计划的入队 / 运行认领（生成与发送）/ 保留期清理（每 30 秒 / 每 5 秒 / 每天，`report-schedule`）；请求路径与一次性管理操作不得使用。单个批量任务的执行、单条报表运行的生成与发送在各自租户的上下文中进行，不进入系统模式。
 - 鉴权时的待生效密钥提升走普通的 `callAsSystem("credential-promote")`（每次进入一行 INFO，每次轮换通常只一次）；批量导入预览的跨租户 Key 占用检查为 `callAsSystem("device-import-key-check")`；OTA 固件下载按升级 id 查升级与租户为 `callAsSystem("ota-download")`（属于请求路径，每次下载请求一行 INFO，不得用 quiet 变体）；网关掉线级联查子设备为 `callAsSystem("gateway-cascade")`（只在确有网关断开时，每批一行 INFO）；子设备经网关下发时身份缓存未命中回源为 `callAsSystem("downlink-route")`（每次一行 INFO）。两者都不用 quiet 变体（V0.4-D）。
 - 一个事务只服务一个租户；已绑定租户的事务不得切换租户或进入系统模式。
 
@@ -462,6 +462,7 @@
 - Flyway V23：演示租户三条告警规则（阈值持续、离线超时、按日累计）与演示用户邮箱（见「规则与告警」）；V22 只含表结构。
 - Flyway V25：华东电力运维的网关产品「配电房网关」、2 台网关与 16 台经网关的三相电表（另 4 台直连）（见「网关与子设备」）；演示产品数因此为 9、设备数 180；V24 只含表结构。
 - Flyway V27：4 个演示租户各一个「运行总览」看板，西北新能源另有站点范围的「光伏电站大屏」（见「仪表盘」）；V26 只含表结构，不移动任何设备。
+- Flyway V30：3 个演示租户各一条报表计划（华东「每日告警汇总」、西北「光伏逆变器周报」、华南「每日设备状态」），一律以停用、`NO_OWNER` 创建（见「报表计划」）；V29 只含表结构。
 
 **模拟器**
 
@@ -1016,7 +1017,7 @@
 *存储与上限*
 - 表 `dashboard`（V26）：受租户过滤，范围 `scope_project_id` / `scope_site_id` 至多一个（都空 = 全租户），名称租户内唯一，`layout` jsonb，`version` 乐观锁。
 - 每租户 50 个（`TOO_MANY_DASHBOARDS`）、每个 30 个组件（`TOO_MANY_WIDGETS`）、布局 ≤ 256 KiB（按 `jsonb::text` 字节，`LAYOUT_TOO_LARGE`）。
-- 删除被引用的项目 / 站点 409 `SCOPE_IN_USE`；组合外键不级联，只作兜底。
+- 删除被仪表盘或报表计划（V0.6-C）引用的项目 / 站点 409 `SCOPE_IN_USE`（「有 N 个仪表盘或报表计划以此为范围，请先修改或删除」）；组合外键不级联，只作兜底。
 
 *布局*（`LayoutValidator`，纯函数）
 - 只校验结构与格式，不校验设备、属性、组织对象是否存在或可见（取数时处理）；未知字段与类型 400 `INVALID_LAYOUT`（带 JSON 路径）。
@@ -1064,6 +1065,69 @@
 *界面*
 - 设备列表、告警中心「导出 CSV」按当前已应用的筛选导出，先用列表 `total` 预判上限；设备详情「历史」→「导出」弹框选粒度、测点与范围（默认当前曲线），聚合时显示预计行数（原始无法预估）。
 - 经 axios 实例以 Blob 下载（令牌在请求头，不用 `window.open`），错误 Blob 解析为 JSON 后按错误码中文提示；导出中按钮禁用；部分列时提示「在线状态暂不可用，相关列为空」。
+
+**报表计划**（V0.6-C，`2026-12-16-conduit-v0.6c-report-schedules-design.md`；包 `dev.conduit.server.report`）
+
+*存储*
+- Flyway V29 只含表结构：`report_schedule`、`report_schedule_recipient`、`report_run`，都带 `tenant_id`、受租户过滤、组合外键，不进 `TENANT_FREE_TABLES`；跨租户的入队、认领、清理 Mapper 在 `tenant.system.ReportScheduleSystemMapper`。
+- 计划：范围 `scope_project_id` / `scope_site_id` 至多一个（都空 = 全租户），名称租户内唯一，`version` 乐观锁，`next_run_at` 启用时非空，`disabled_reason` 为自动停用原因（人工停用为空），负责人 `owner_user_id`（用户删除时置空）/ `owner_impersonated` / `owner_name`。
+- 收件人行只引用 `app_user.id`（无租户组合键，同租户由应用保证），用户删除时级联删除。
+- 运行：入队时冻结定义快照 `definition`（名称、类型、参数、范围 `{type, id, code, name}`、时区、频率）；内容 gzip 存 `content`（`bytea`，实体不映射，只有下载与发送专门读取），`size_bytes` 为未压缩字节；摘要 ≤ 8 KiB。删除计划级联删除全部运行与文件。
+- 定时运行唯一键（计划，周期起点，周期终点）；同一计划最多一个 `PENDING` / `GENERATING` 的手动运行（部分唯一索引）。
+
+*计划与周期*
+- 三种类型：`ALARM_SUMMARY`（参数 `severities` 子集，空 = 全部）、`DEVICE_STATUS`（`{}`）、`TELEMETRY`（`{productKey, deviceKeys 1～20, properties 1～8}`，设备须属于该产品且在计划范围内，测点须在物模型中且非 TEXT）；类型创建后不可改。
+- 字段：名称 1～64 码点、不含控制字符与 U+2028 / U+2029；说明 ≤ 256；频率 `DAILY` / `WEEKLY`（`weekday` 1～7 必填）/ `MONTHLY`（固定每月 1 日）；`sendTime` `HH:mm`；时区经 `ReportZones.parse`，只收地区 ID 与 `UTC` / `Etc/UTC`（缺省 Asia/Shanghai，固定偏移、`GMT`、其他 `Etc/*` 400 `INVALID_TIMEZONE`；导出的 `ExportSupport.zone` 不变）；用户收件人 0～20、另填邮箱 0～10（≤ 254）。每租户 50 个计划。
+- 周期 = 触发时刻在计划时区中上一个完整周期，左闭右开、边界为本地 0 点：日报前一天，周报触发日所在周之前的周一～周日，月报上个自然月。标签：日 `2026-12-15`、周 `2026-12-07~2026-12-13`、月 `2026-11`。纯函数 `ReportCalendar`，夏令时跳过的触发时刻顺延、重复的取较早一次。
+- 修改与启用：同一事务锁计划行，旧 `next_run_at` 已到期则先按旧定义补入队，再按新值重算。停用置空 `next_run_at`、不补入队：**停用期间错过的周期，重新启用后不补**。`PUT` 省略 `enabled` 保持原值。
+- 立即运行：以现在为参照取最近一个完整周期，插入 `MANUAL` 运行，不占定时位；人工停用的计划也可运行；已有生成中的手动运行 409 `REPORT_RUN_IN_PROGRESS`（`READY` 不算）；没有负责人 409 `REPORT_OWNER_MISSING`；因负责人或范围失效自动停用（`OWNER_DISABLED` / `OWNER_NO_ACCESS` / `SCOPE_NOT_FOUND`）409 `REPORT_SCHEDULE_DISABLED`「计划已因负责人或范围失效停用，请编辑保存或重新启用」（负责人不变时必然再次跳过并 `version + 1`）；编辑保存把负责人改为保存者，这三种停用原因随之清除。插入后唤醒本实例的执行线程。
+
+*执行*（`ReportScheduler`，SmartLifecycle 守护线程 `report-scheduler`，不用 `@EnableScheduling`；一轮依次为入队、清理、生成、发送，各步异常互不影响）
+- 入队：每 `schedule-poll`（30 秒）经 `callAsSystemQuietly("report-schedule")` 一个事务，`for update skip locked` 锁到期计划（每次 ≤ 100），按数据库 `now()` 取 `lastTriggerAtOrBefore(now)` 的周期插入定时运行（`on conflict do nothing`），再推进 `next_run_at`。**错过的周期只补最近一个**。租户非 ACTIVE 只推进、不入队、不停用。规则无法解析（数据被直接改坏）自动停用 `INVALID_RULE`。有入队时一行 INFO。
+- 生成认领：每 `run-poll`（5 秒）`claimGeneration`（CTE + `skip locked` + `returning`，每轮 ≤ 5 条，租约 `lease` 10 分钟，`next_attempt_at` 兼作令牌，应用时钟）。之后的写回、退避、释放都带令牌与源状态条件，0 行即已失去租约、丢弃结果；本批用时超过租约一半即释放其余行（生成中的退回 `PENDING`）。租约过期仍为 `GENERATING` 的行（上次生成中途进程退出）重新认领时 `attempts + 1`；再计一次就到 5 次的在认领前直接 `FAILED(GENERATION_ERROR)`（`failCrashedGenerations`），一条会拉崩进程的运行不会无限重认领。
+- 每条在计划的租户上下文中：读计划 → 按快照编码重新解析范围（`ReportScopeResolver`）→ 负责人复核（`ReportRunIdentity`）→ 在负责人快照与类型的数据权限下生成（enforce；shadow 不设上下文），边写边 gzip、计未压缩字节。
+- 生成器：告警汇总与设备状态复用 V0.6-B 导出器的 `writeRows`（列、行与交互导出完全相同），摘要在写行同一遍累计（告警按级别、按当前状态与前 10 台设备；设备总数 / 启用 / 停用 / 退役 / 在线 / 离线，Redis 不可用时在线两列为空、摘要注明，`PresenceMode.READ_OR_SKIP`）；遥测为长表 `时间, 设备Key, 设备名` + `HistoryCells` 列头，每台设备一条 `HistoryQueryBuilder.aggregateFrom`（以周期起点为原点的 1 小时桶，原点经绑定参数传入），日报 1 小时桶、周 / 月报在 Java 中按本地日归并（加权平均、极值、状态取最后值），每桶每台设备一行、空桶为空单元格不写 0，查不到的设备跳过并写进摘要。
+- 超限：告警 / 设备超过 `conduit.export.max-rows`（5 万）、遥测超过 `max-history-rows`（20 万），或写出途中未压缩超过 `max-content-bytes`（20 MiB）→ 丢弃内容、`READY` + `TOO_LARGE`；发送阶段发一封无附件的说明邮件后记 `FAILED(TOO_LARGE)`。
+- 失败分类（`ReportFailures`）：异常链上第一个 `ApiException` 为 400 / 500 → 直接 `FAILED(QUERY_ERROR)`；快照或参数损坏（生成与发送阶段都是）→ 直接 `FAILED(GENERATION_ERROR)`；非致命 `Error`（如 `StackOverflowError`、`LinkageError`）→ 直接 `FAILED(GENERATION_ERROR)`，不重试；其余（503、IO、超时、未预期的运行时异常）退避 1 / 2 / 4 / 8 分钟，第 5 次 `FAILED`（生成 `GENERATION_ERROR`，发送 `SEND_ERROR`）。`last_error` 只记异常类型与去掉地址的说明，WARN 每分钟最多一条。
+- 发送：只在有 `ReportMailChannel` Bean 时 `claimSend`（每轮 ≤ 5 条，租约 5 分钟，状态保持 `READY`）；收件人在发送时计算；未压缩 ≤ `max-attachment-bytes`（10 MiB）作附件，更大只在正文提示下载；成功 `SENT`，无收件人 `SENT` + `NO_RECIPIENTS`（文件照常可下载）；重试耗尽的 `FAILED(SEND_ERROR)` 内容保留、可下载（有文件 = `generated_at` 非空且不是 `TOO_LARGE`，不看状态）。SMTP 部分收件人永久拒收时整次重试，其余收件人可能重复收到（至多 5 封，backlog）。**邮件至少一次**。`created_at` 超过 `send-max-age`（48 小时）仍未发的不再发送：有内容 `SKIPPED(MAIL_EXPIRED)`，超限通知 `FAILED(TOO_LARGE)`。
+- 没有 SMTP：照常入队与生成，运行停在 `READY`（待发送），文件可下载，详情页提示「邮件通道未配置」。
+- 保留：运行记录与内容保留 `retention`（90 天，按 `created_at`，不分状态），各实例启动后首轮、之后每 24 小时分批删除（每批 1,000 行），有删除时一行 INFO。
+- 配置 `conduit.report.*`：`schedule-poll` 30s、`run-poll` 5s、`lease` 10m、`retention` 90d、`max-content-bytes` 20MB、`max-attachment-bytes` 10MB、`send-max-age` 48h、`executor.enabled` true；非正或附件上限大于内容上限启动失败。每轮认领 5 条、发送租约 5 分钟、5 次上限与退避为代码常量。只供测试调小，不进部署包 `.env`。
+
+*负责人与收件人*
+- 负责人 = 创建人，修改与启用后改为该操作人；代入时为该平台管理员（`owner_impersonated`，只要仍是启用的平台管理员、租户仍启用）。
+- 每次生成前复核：负责人为空 / 停用 / 不属于该租户（代入时已不是平台管理员）→ `SKIPPED(OWNER_DISABLED)`，计划自动停用；enforce 下负责人在计划范围上已无 `report.manage` 或类型的数据权限（`alarm.read` / `device.read` / `telemetry.history.read`）、或看不到范围，shadow 下已不是租户管理员 → `SKIPPED(OWNER_NO_ACCESS)`，自动停用；范围对象已删除或改了编码 → `FAILED(SCOPE_NOT_FOUND)`，自动停用；租户非 ACTIVE → `SKIPPED(TENANT_DISABLED)`，不停用。自动停用与运行终态同一事务，只在负责人仍是复核时那位时生效（`owner_user_id is not distinct from` 复核值，0 行即跳过，不撤销他人刚做的启用），一行 INFO（计划 id、名称、类型、原因）。
+- 复核用 `ScopeAccess.holds`（直接遍历授权、不看只读模式）：**只读授权模式下报表照常生成发送**；`holds` 不得用于请求路径的写判断。
+- 收件人在发送时过滤（`ReportRecipients`，每轮每租户一个 `UserScopes`）：账号启用且属于该租户、租户启用、邮箱非空，且在计划范围上持有该类型的数据权限（`UserScopes.allowedAtScope`；enforce 下全租户范围要求租户级持有，shadow 下 `.read` 一律可读）；**不看 `alarm_email_enabled`**、不需要 `report.read`；另填邮箱追加在后；按小写去重保留首次写法。租户停用时没有任何收件人（含另填邮箱）。
+
+*权限与接口*
+- 新权限点 `report.read`（全部内置角色）、`report.manage`（TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN）；只写 `PermissionCatalog`。可见性同仪表盘（范围上持有 `report.read`）；写操作要求范围上的 `report.manage` **且**类型的数据权限，修改范围要求新旧两端都满足；下载要求计划当前范围上的 `report.read` **且**运行快照范围（`definition.scope`）上快照类型的数据权限（`ReportAccess.canDownloadRun`：计划范围改窄后，窄范围用户不能下载以前宽范围的文件；快照读不出范围或站点已删按全租户要求），运行列表的 `canDownload` 逐行同此。范围外或无权 404。网关把 `/api/v1/report-runs` 及其下路径按前缀登记为 `report.read`，资源 404 仍按数字 id。
+- `/api/v1/report-schedules`：`GET`（分页缺省 10，`keyword` 字面匹配、`type`、`enabled`；视图带 `lastRun`（每页一次 `distinct on`）与 `permissions {manage, download}`）、`POST`（201）、`GET|PUT|DELETE /{id}`（`PUT` 整体替换，`expectedVersion` 与 `scope` 必填、`description` 省略即清除；`DELETE` 204）、`POST /{id}/enable|disable`、`POST /{id}/run`（202，返回运行视图）、`GET /{id}/runs`（缺省 10 条，顶层 `channelConfigured`）、`GET /recipients?type&scopeType&scopeCode&keyword`（最多 50 个；网关按写请求处理，只读模式 403，shadow 只给租户管理员）。请求体顶层、`scope`、`params` 严格读取（`UNKNOWN_FIELD`）；范围请求形状同仪表盘 `{type, projectCode | siteCode}`。
+- 校验顺序：严格读取 → 字段 400（`INVALID_REQUEST` 带 `path`，含改类型、`INVALID_TIMEZONE`、`INVALID_EMAIL`、`TOO_MANY_RECIPIENTS`）→ 范围 404 `SCOPE_NOT_FOUND` → 参数 400 `INVALID_REPORT_PARAMS`（带 `path`）→ 收件人 400 `RECIPIENT_NOT_FOUND`（带 `username`）→ 版本 409 `REPORT_VERSION_CONFLICT`（带 `version`、`updatedByName`）→ 名称 409 `REPORT_NAME_EXISTS` → 数量 409 `TOO_MANY_SCHEDULES`（创建先锁租户行再计数）。
+- 下载 `GET /api/v1/report-runs/{id}/file`：响应头同导出，文件名 `<名称>-<周期标签>.csv`（`\ / : * ? " < > |` 与控制字符换成 `_`），服务端解压后流式写出；没有文件 409 `REPORT_FILE_UNAVAILABLE`；中途内容损坏记 ERROR 并中断连接。每次下载一行 INFO。
+- 计划增删改、启停、自动停用、立即运行、生成、发送各一行 INFO（id、名称、类型、操作人、行数、字节、收件人个数），不记内容、摘要、收件人地址与参数。
+
+*邮件*
+- `ReportMailChannel`，首个实现 `SmtpReportChannel`：只在配置了 `spring.mail.host` 时注册，复用 `spring.mail.*` 与 `conduit.notification.email.from`；多部分邮件，正文纯文本 UTF-8，附件 `text/csv; charset=UTF-8`（与下载内容相同，含 BOM）；每个收件人一封、一次提交，部分失败整次重试。
+- 主题 `[报表] <名称> · <周期标签>`（经 `MailText.oneLine` 去控制字符）；正文为名称、类型、范围、周期（计划时区起止与时区名）、生成时刻、行数与摘要，设备状态注明「生成时刻的快照」；`conduit.notification.public-url` 非空时附 `<url>/reports/<计划 id>`。中文附件名经 RFC 2231 编码（Mailpit 回读确认）。
+
+*界面*
+- 菜单「报表」（`/reports`，`requires: 'reportRead'`，「仪表盘」之后）；详情 `/reports/:id`，面包屑「概览 / 报表 / <名称>」。
+- 列表：关键字 / 类型 / 启用筛选同步 query；列含频率文案、下次运行、上次运行状态与原因、启用开关；停用原因以开关下方的行内文字显示（不用悬停提示）；只读身份开关换成只读标签。
+- 编辑对话框 `ReportScheduleDialog`：类型编辑时只读；范围用 `OrgTreeSelect`（全租户 / 项目 / 站点，全租户只给租户级 `report.manage`），选站点时预填站点时区；参数区按类型切换（遥测产品 → 设备远程搜索 → 非 TEXT 测点，上限 20 / 8；改范围后逐台按新范围复查已选设备，范围外的移除并提示）；另填邮箱前端正则与服务端一致；收件人候选标「未填邮箱，收不到」，另填邮箱旁注外发；修改不带 `enabled`；409 版本冲突提示并重新加载。
+- 详情：定义卡片与头部操作（编辑、启用 / 停用、立即运行、删除，确认框分别写明以你的权限生成、发给全部收件人、文件一并删除）；运行记录每页 10 条，状态中文（等待生成 / 生成中 / 待发送 / 已发送 / 失败 / 已跳过）、「下载」只按服务端 `canDownload` 显示（已含有文件与权限判断）；有未结束的运行且页面可见时每 5 秒刷新（`READY` 只在邮件通道已配置时算未结束，UI 侧规则）；`channelConfigured = false` 时提示「邮件通道未配置，报表只生成、不发送」。
+
+*部署*
+- Flyway V29 表结构、V30 演示；只改 server 与 web，server 与 web 一起升级；不新增部署变量（SMTP 复用 `spring.mail.*`，链接复用 `CONDUIT_PUBLIC_URL`），nginx 与 HAProxy 不改。没有 SMTP 时报表只生成不发送。
+- 滚动升级期间旧 server 不认识新表、不执行报表；旧 server 删除被报表引用的项目 / 站点时撞外键返回通用错误。回滚到 V29 之前：三张表与数据留在库中不再使用；自定义角色的 `report.*` 权限行留在库中，旧版编辑这类角色会 400，须先删这些行或重新升级。步骤见两个部署包的 `UPGRADING.md` 与 `deploy/distributed/README.md`。
+
+*演示*
+- V30（只在演示租户、按（租户，名称）存在即跳过）：华东电力运维「每日告警汇总」、西北新能源「光伏逆变器周报」（逆变器按 Key 前 20 台启用设备，测点 `pac`、`eday`；产品、测点或启用设备缺失时整条跳过）、华南水务「每日设备状态」；时区 Asia/Shanghai，收件人为该租户启用且有邮箱的用户（前 20）与另填 `<租户编码>-report@demo.conduit.local`。三条一律停用、`NO_OWNER`、`next_run_at` 为空，由「启用」确定负责人并在 Java 中算下次运行。步骤见 `deploy/demo/README.md`「报表计划演示」。
+
+*已知限制*（spec 第 15.2 节、`docs/backlog.md`）
+- 错过的周期只补最近一个、没有补跑指定周期；设备状态是生成时刻快照；InfluxDB 保留 30 天，31 天月份的月报第 1 天为空；半小时夏令时时区（如 Australia/Lord_Howe）日界可能落在小时桶中间。
+- 每实例单线程顺序生成；内容存 PostgreSQL（上限情形每租户约 18 GB），对象存储留到 V0.8；邮件至少一次，认领按应用时钟，多实例须时钟同步；附件超过 10 MiB 需登录下载。
+- 列表视图按行查站点所属项目（O(行数)）；并发删除范围或收件人时返回 500（同仪表盘）；遥测产品下拉只取前 100 个产品；编辑对话框缓存站点 / 产品数据。
 
 **前端框架**
 
@@ -1177,7 +1241,7 @@
 
 当前路线见 `docs/roadmap-saas.md`：V0.3 SaaS 基座与安全边界 → V0.4 设备生命周期与控制 → V0.5 规则引擎与告警 → V0.6 资产与仪表盘 → V0.7 开放平台 → V0.8 云原生与高可用 → V0.9 商业化 → V1.0 SaaS GA。
 
-V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）；V0.4-D 网关与子设备（绑定、批量上报、级联离线、经网关下行，2026-12-14 已实施，2026-12-15 与 V0.5-B 合并，全量 e2e、演示核对与回归压测已于 2026-12-15 执行）。V0.5 拆为 V0.5-A 按设备分区与规则运行时（2026-12-10 已实施，回归压测见其测试报告）与 V0.5-B 规则与告警（阈值持续、离线超时、按日累计三类规则，告警开启 / 恢复 / 确认与邮件通知，2026-12-14 已实施）。V0.6 拆为 V0.6-A 资产工作台与仪表盘（2026-12-16 已实施，演示验收接口项通过、界面观感项待人工）与 V0.6-B 告警工作台与 CSV 导出（指派、评论、手工关闭与重新打开、设备 / 告警 / 历史导出，2026-12-16 已实施，演示验收接口项通过、界面观感项待人工），下一步 V0.6-C 报表计划（按日 / 周 / 月报表、邮件附件，复用 V0.6-B 的 CSV 生成器）；计算字段、跨设备关联、可视化规则链、Webhook 等第二批事项见 `docs/roadmap-saas.md` V0.5。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog.md`。
+V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）；V0.4-D 网关与子设备（绑定、批量上报、级联离线、经网关下行，2026-12-14 已实施，2026-12-15 与 V0.5-B 合并，全量 e2e、演示核对与回归压测已于 2026-12-15 执行）。V0.5 拆为 V0.5-A 按设备分区与规则运行时（2026-12-10 已实施，回归压测见其测试报告）与 V0.5-B 规则与告警（阈值持续、离线超时、按日累计三类规则，告警开启 / 恢复 / 确认与邮件通知，2026-12-14 已实施）。V0.6 拆为 V0.6-A 资产工作台与仪表盘（2026-12-16 已实施，演示验收接口项通过、界面观感项待人工）与 V0.6-B 告警工作台与 CSV 导出（指派、评论、手工关闭与重新打开、设备 / 告警 / 历史导出，2026-12-16 已实施，演示验收接口项通过、界面观感项待人工），V0.6-C 报表计划（按日 / 周 / 月定时生成告警汇总、设备状态、遥测三类 CSV 报表，邮件附件发送，复用 V0.6-B 的 CSV 生成器，2026-12-22 已实施，演示验收接口项通过、界面观感项待人工）；计算字段、跨设备关联、可视化规则链、Webhook 等第二批事项见 `docs/roadmap-saas.md` V0.5。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog.md`。
 
 ### 1.4 SaaS 升级约束（规划）
 
@@ -1293,6 +1357,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-15：V0.4-D 与 V0.5-B 合并（`git merge main`，不变基）。Flyway V22 / V23（告警）在 V24 / V25（网关）之前；e2e 告警场景保留场景 17，网关场景改为场景 18，共 18 个；离线处理器按接入来源 `via` 判断上下线（状态格式 3），网关级联 / 解绑下线只对经该网关在线的子设备开离线计时；阈值与按日累计对经网关的属性与直连同样判定；演示规则（V23）不涉及「三相电表（华东）」，`demo-gw-02` 的间歇离线不产生演示告警，演示种子不改（`docs/test-reports/2026-12-14-v0.4d-gateway-subdevices.md`「与 V0.5-B 合并」）。
 - 2026-12-16 V0.6-A：资产工作台与仪表盘，拓扑不变。组织树一次返回（≤ 2000 节点，计数只查 PostgreSQL）；设备列表 / 统计 / 告警按项目 / 站点 / 资产编码筛选，后代在 Java 展开；批量调整归属全有或全无、不做网关校验；多设备最新值按读请求处理、查不到一律 `missing`、模型外属性返回原值；enforce 下范围判断统一经 `ScopeAccess`；仪表盘布局存 jsonb、保存只校验结构（严格读取、可选 null 删除）、可见性 = 范围上持有 `dashboard.read`、取数按查看者权限（看板可见 ≠ 数据可见）；`PUT` 范围必填；网格自写不引入第三方库；新权限点 `dashboard.read` / `dashboard.manage`；Flyway V26 表结构、V27 演示看板（只取启用设备、不移动设备）；server 与 web 一起升级，e2e 不改（`2026-12-15-conduit-v0.6a-assets-dashboards-design.md`、`docs/test-reports/2026-12-15-v0.6a-assets-dashboards.md`）。
 - 2026-12-16 V0.6-B：告警工作台与 CSV 导出，拓扑不变。指派 / 评论 / 手工关闭 / 重新打开不新增权限点、统一要求 `alarm.ack`；指派邮件为发件箱 `ASSIGNED` 行（`rule_id` 为空），不参与合并、只发被指派人、发送时复核；手工关闭不改规则处理器状态、不发通知，重新打开回到待确认；单条候选人在只读模式 403（唯一例外）；报表计划拆到 V0.6-C。导出同步流式、超上限（5 万 / 历史 20 万）整次 400 不截断、每实例并发 4、告警导出按（开启时刻，id）键集分页、纯数字单元格不加公式前缀、导出路径网关超时 300 秒（nginx，分布式部署另有 HAProxy `set-timeout`）；Flyway V28 只含表结构；server 与 web 一起升级，全部 server 升级完成前不要指派，回滚前把 PENDING 的 ASSIGNED 行标 SENT（`2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md`、`docs/test-reports/2026-12-16-v0.6b-alarm-workbench-export.md`）。
+- 2026-12-22 V0.6-C：报表计划，拓扑不变（server 内一个守护线程、PostgreSQL 三张表、SMTP 多一类邮件）。三类报表（告警汇总、设备状态、遥测）复用 V0.6-B 导出器的列与写行（导出器拆为「校验计数 + `writeRows`」，导出输出不变）；遥测以周期起点为原点查小时桶、周 / 月报在 Java 中按本地日加权归并（spike：InfluxDB 3.12 参数化原点可用）；定时运行以（计划，周期起点，周期终点）唯一保证恰好一次，错过的周期只补最近一个，修改 / 启用先补入已到期的运行，停用期间错过的周期重新启用后不补；生成与发送是两条独立的 `skip locked` 认领（租约 10 / 5 分钟，应用时钟），邮件至少一次，5 次后 FAILED，400 / 500 直接 `QUERY_ERROR`，非致命 Error 直接 `GENERATION_ERROR`；内容 gzip 存 `bytea`、未压缩 20 MiB / 附件 10 MiB 上限，无 SMTP 停在 READY、超过 48 小时不补发；负责人 = 创建 / 修改 / 启用者，失权自动停用计划（范围对象不在 `SCOPE_NOT_FOUND`、负责人看不到范围或缺权限 `OWNER_NO_ACCESS`），只读授权模式照常生成（`ScopeAccess.holds`）；收件人发送时按数据权限过滤、不看告警邮件开关；下载要求 `report.read` + 数据权限（同日最终审查修复：数据权限按运行快照范围判断，`FAILED(SEND_ERROR)` 可下载，自动停用按复核时负责人条件更新，自动停用的计划立即运行 409 `REPORT_SCHEDULE_DISABLED`，生成中断重新认领计次）；新权限点 `report.read` / `report.manage`；`callAsSystemQuietly` 使用者增至九处；`SCOPE_IN_USE` 同时数报表计划；Flyway V29 表结构、V30 演示（三条停用计划）；server 与 web 一起升级（`2026-12-16-conduit-v0.6c-report-schedules-design.md`、`docs/test-reports/2026-12-22-v0.6c-report-schedules.md`）。
 
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。

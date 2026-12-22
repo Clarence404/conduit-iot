@@ -118,4 +118,36 @@ class HistoryQueryBuilderTest {
         assertThatThrownBy(() -> HistoryQueryBuilder.rawRowCount(SCOPE, List.of("bad name")))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    /** V0.6-C：以周期起点为 date_bin 原点（参数 $origin），数值列另输出 count。 */
+    @Test
+    void aggregateFromUsesPeriodOrigin() {
+        long origin = java.time.Instant.parse("2026-12-14T16:00:00Z").toEpochMilli();
+
+        SqlQuery q = HistoryQueryBuilder.aggregateFrom(SCOPE,
+                List.of(new AggColumn("pac", false), new AggColumn("on", true)), 3600, origin);
+
+        assertThat(q.sql()).isEqualTo("SELECT date_bin(INTERVAL '3600 seconds', time, $origin) AS t,"
+                + " avg(\"pac\") AS \"avg_0\", min(\"pac\") AS \"min_0\", max(\"pac\") AS \"max_0\","
+                + " count(\"pac\") AS \"n_0\", selector_last(\"on\", time)['value'] AS \"last_1\""
+                + WHERE + " GROUP BY 1 ORDER BY 1");
+        assertThat(q.sql()).contains("date_bin(INTERVAL '3600 seconds', time, $origin)")
+                .contains("count(\"pac\") AS \"n_0\"");
+        assertThat(q.params().get("origin")).isEqualTo("2026-12-14T16:00:00.000Z");
+        assertThat(q.params()).containsAllEntriesOf(PARAMS).hasSize(6);
+    }
+
+    @Test
+    void aggregateFromRejectsBadInput() {
+        List<AggColumn> ok = List.of(new AggColumn("pac", false));
+        assertThatThrownBy(() -> HistoryQueryBuilder.aggregateFrom(SCOPE, ok, 3600, -1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> HistoryQueryBuilder.aggregateFrom(SCOPE, ok, 0, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> HistoryQueryBuilder.aggregateFrom(SCOPE, List.of(), 3600, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> HistoryQueryBuilder.aggregateFrom(SCOPE,
+                List.of(new AggColumn("pac; DROP", false)), 3600, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

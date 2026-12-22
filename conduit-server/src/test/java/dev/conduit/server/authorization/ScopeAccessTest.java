@@ -72,6 +72,30 @@ class ScopeAccessTest {
         assertThat(ScopeAccess.allows(readOnly, W, 10L, null)).isFalse();
     }
 
+    /** V0.6-C：holds 不看 writable（只读模式下报表负责人仍持有 report.manage），范围匹配同 allows。 */
+    @Test
+    void holdsIgnoresWritable() {
+        String manage = "report.manage";
+        AuthorizedScope readOnly = scope(false, tenant(manage));
+        assertThat(ScopeAccess.allows(readOnly, manage, null, null)).isFalse();
+        assertThat(ScopeAccess.holds(readOnly, manage, null, null)).isTrue();
+        assertThat(ScopeAccess.holds(readOnly, manage, 10L, 20L)).isTrue();
+
+        AuthorizedScope siteOnly = scope(false, site(10, 20, manage));
+        assertThat(ScopeAccess.holds(siteOnly, manage, null, null)).isFalse();
+        assertThat(ScopeAccess.holds(siteOnly, manage, 10L, null)).isFalse();
+        assertThat(ScopeAccess.holds(siteOnly, manage, 10L, 20L)).isTrue();
+        assertThat(ScopeAccess.holds(siteOnly, manage, 10L, 21L)).isFalse();
+        assertThat(ScopeAccess.holds(siteOnly, "alarm.read", 10L, 20L)).isFalse();
+
+        AuthorizedScope projectOnly = scope(true, project(10, manage));
+        assertThat(ScopeAccess.holds(projectOnly, manage, 10L, 20L)).isTrue();
+        assertThat(ScopeAccess.holds(projectOnly, manage, 11L, null)).isFalse();
+        assertThat(ScopeAccess.holds(projectOnly, manage, null, null)).isFalse();
+
+        assertThat(ScopeAccess.holds(null, manage, null, null)).isTrue();
+    }
+
     @Test
     void noContextAllowsEverything() {
         AuthorizationContext.clear();

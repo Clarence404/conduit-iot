@@ -8,14 +8,12 @@ import dev.conduit.server.telemetry.HistoryRequest;
 import dev.conduit.server.telemetry.HistoryService;
 import dev.conduit.server.telemetry.HistoryService.Resolved;
 import dev.conduit.server.telemetry.InfluxTime;
-import dev.conduit.server.thingmodel.DataType;
 import dev.conduit.server.thingmodel.PropertySpec;
 import dev.conduit.server.web.ApiException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZoneId;
@@ -107,19 +105,13 @@ public class HistoryExporter {
                        Duration bucket, ZoneId zone, String user, HttpServletResponse response) {
         long started = System.nanoTime();
         List<Resolved> props = history.resolveAll(request.properties(), model);
-        int[] index = new int[props.size()];
-        List<Resolved> present = new ArrayList<>();
-        for (int i = 0; i < props.size(); i++) {
-            index[i] = props.get(i).exists() ? present.size() : -1;
-            if (props.get(i).exists()) {
-                present.add(props.get(i));
-            }
-        }
+        int[] index = HistoryCells.presentIndex(props);
+        List<Resolved> present = props.stream().filter(Resolved::exists).toList();
         List<String> ids = present.stream().map(Resolved::identifier).toList();
         Scope scope = new Scope(tenantId, device.productKey(), device.deviceKey(), request.from(), request.to());
         int limit = properties.maxHistoryRows();
         String detail = " deviceKey=" + device.deviceKey() + " bucket=" + (bucket == null ? "raw" : label(bucket));
-        List<String> header = header(props, bucket != null);
+        List<String> header = HistoryCells.header(props, bucket != null);
 
         if (bucket != null) {
             long total = estimateBuckets(request.from(), request.to(), bucket);
@@ -140,7 +132,7 @@ public class HistoryExporter {
                 csv.row(header);
                 long rows = 0;
                 for (long ts = Math.floorDiv(request.from(), width) * width; ts < request.to(); ts += width) {
-                    csv.row(line(ts, zone, cells(props, index, true, byBucket.get(ts))));
+                    csv.row(line(ts, zone, HistoryCells.cells(props, index, true, byBucket.get(ts))));
                     rows++;
                 }
                 return rows;
@@ -169,7 +161,7 @@ public class HistoryExporter {
                 long last = 0;
                 for (Map<String, Object> row : segment) {
                     last = InfluxTime.epochMillis(row.get("time"));
-                    csv.row(line(last, zone, cells(props, index, false, row)));
+                    csv.row(line(last, zone, HistoryCells.cells(props, index, false, row)));
                     rows++;
                 }
                 // 段不满即到尾；另以上限为安全界（计数之后新写入的点可能使行数略多于计数，但不超过上限）
@@ -181,102 +173,6 @@ public class HistoryExporter {
             }
             return rows;
         });
-    }
-
-    /**
-     * 列头：{@code 时间}，然后每个测点 {@code <名称>[<标识>](<单位>)}（无单位省略括号；没有物模型时只写标识）。
-     * 聚合时数值测点（含类型未知的）拆为「 平均」「 最小」「 最大」三列；枚举另附「 名称」列（原始与聚合相同）；布尔一列。
-     *
-     * @param props     按请求顺序的测点
-     * @param aggregate 是否聚合
-     */
-    static List<String> header(List<Resolved> props, boolean aggregate) {
-        List<String> header = new ArrayList<>();
-        header.add("时间");
-        for (Resolved r : props) {
-            String title = title(r);
-            if (aggregate && !r.state()) {
-                header.add(title + " 平均");
-                header.add(title + " 最小");
-                header.add(title + " 最大");
-            } else {
-                header.add(title);
-                if (r.dataType() == DataType.ENUM) {
-                    header.add(title + " 名称");
-                }
-            }
-        }
-        return header;
-    }
-
-    /**
-     * 一行的测点单元格（不含时间列），列顺序同 {@link #header}。
-     *
-     * @param props     按请求顺序的测点
-     * @param index     每个测点在查询列中的位置（别名序号），列不存在为 -1（整列为空）
-     * @param aggregate 是否聚合
-     * @param row       查询结果行；null 表示该时刻 / 桶没有任何样本（全部为空）
-     */
-    static List<String> cells(List<Resolved> props, int[] index, boolean aggregate, Map<String, Object> row) {
-        List<String> cells = new ArrayList<>();
-        for (int i = 0; i < props.size(); i++) {
-            Resolved r = props.get(i);
-            int q = index[i];
-            boolean has = row != null && q >= 0;
-            if (aggregate && !r.state()) {
-                cells.add(has ? format(row.get(HistoryQueryBuilder.avgAlias(q))) : null);
-                cells.add(has ? format(row.get(HistoryQueryBuilder.minAlias(q))) : null);
-                cells.add(has ? format(row.get(HistoryQueryBuilder.maxAlias(q))) : null);
-                continue;
-            }
-            Object value = !has ? null
-                    : row.get(aggregate ? HistoryQueryBuilder.lastAlias(q) : HistoryQueryBuilder.valueAlias(q));
-            cells.add(format(value));
-            if (r.dataType() == DataType.ENUM) {
-                cells.add(enumName(r.spec(), value));
-            }
-        }
-        return cells;
-    }
-
-    /**
-     * 单元格取值：null 为空单元格（缺测不写 0）；布尔 true / false；浮点按存储值写出完整十进制（不舍入、不用科学计数法，
-     * 去掉末尾的 0，如 220.0 → 220、1.0E-5 → 0.00001），NaN / 无穷原样；整数原样。
-     */
-    static String format(Object value) {
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof Double || value instanceof Float) {
-            double d = ((Number) value).doubleValue();
-            if (Double.isNaN(d) || Double.isInfinite(d)) {
-                return String.valueOf(d);
-            }
-            return BigDecimal.valueOf(d).stripTrailingZeros().toPlainString();
-        }
-        return String.valueOf(value);
-    }
-
-    /** 枚举项名称；值缺失、不是整数或物模型里没有该项时为 null。 */
-    private static String enumName(PropertySpec spec, Object value) {
-        if (spec == null || spec.enumLabels() == null || !(value instanceof Number n)) {
-            return null;
-        }
-        double d = n.doubleValue();
-        if (d != Math.rint(d)) {
-            return null;
-        }
-        return spec.enumLabels().get(n.longValue());
-    }
-
-    /** 测点列标题。 */
-    private static String title(Resolved r) {
-        PropertySpec spec = r.spec();
-        if (spec == null || spec.name() == null || spec.name().isBlank()) {
-            return r.identifier();
-        }
-        String unit = spec.unit() == null || spec.unit().isBlank() ? "" : "(" + spec.unit() + ")";
-        return spec.name() + "[" + r.identifier() + "]" + unit;
     }
 
     /** 时间列 + 测点单元格。 */

@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
@@ -67,13 +68,27 @@ public final class ExportSupport {
      * @param zone     文件名时刻所用时区（与导出内容的时区一致）
      */
     public static void attachment(HttpServletResponse response, String baseName, Instant now, ZoneId zone) {
-        String fileName = baseName + "-" + FILE_STAMP.format(now.atZone(zone)) + ".csv";
-        // URLEncoder 按表单编码把空格写成 +，filename* 需要 RFC 5987 的 %20
-        String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+        attachment(response, baseName + "-" + FILE_STAMP.format(now.atZone(zone)) + ".csv");
+    }
+
+    /**
+     * 设置 CSV 下载的响应头（同上），文件名由调用方给出完整的名字（V0.6-C 报表文件 {@code <名称>-<周期标签>.csv}）。
+     * 调用时机同上：全部校验通过、开始写出之前。
+     *
+     * @param fileName 完整文件名（含 .csv），调用方已去掉不允许的字符
+     */
+    public static void attachment(HttpServletResponse response, String fileName) {
         response.setContentType("text/csv");
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encoded);
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, contentDisposition(fileName));
+    }
+
+    /** {@code Content-Disposition} 头：{@code attachment; filename*=UTF-8''<RFC 5987 百分号编码>}。 */
+    public static String contentDisposition(String fileName) {
+        // URLEncoder 按表单编码把空格写成 +，filename* 需要 RFC 5987 的 %20
+        String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+        return "attachment; filename*=UTF-8''" + encoded;
     }
 
     /**
@@ -131,10 +146,7 @@ public final class ExportSupport {
         try {
             BufferedWriter writer = new BufferedWriter(
                     new OutputStreamWriter(response.getOutputStream(), StandardCharsets.UTF_8), 64 * 1024);
-            CsvWriter csv = new CsvWriter(writer);
-            csv.writeBom();
-            rows = body.write(csv);
-            csv.flush();
+            rows = writeTo(writer, body);
         } catch (IOException e) {
             log.info("Export aborted by client: type={}{} user={} millis={}", type, detail, user, millis(started));
             log.debug("Export client abort: {}", e.toString());
@@ -144,6 +156,33 @@ public final class ExportSupport {
             throw new ExportAbortedException(type);
         }
         log.info("Export: type={}{} rows={} millis={} user={}", type, detail, rows, millis(started), user);
+    }
+
+    /**
+     * 与 HTTP 无关的写出（V0.6-C spec 3.4，HTTP 导出与报表生成共用）：在 {@code out} 上写 BOM、正文，再刷出。
+     * 不记日志、不处理异常，由调用方决定出错时的处理（HTTP 导出中断连接，报表按失败分类重试）。
+     *
+     * @param out  以 UTF-8 编码的 Writer（宜带缓冲）；本方法只刷出、不关闭
+     * @param body 写表头与各行
+     * @return {@code body} 返回的数据行数（不含表头）
+     * @throws IOException 写出失败（如客户端断开）
+     */
+    public static long writeTo(Writer out, Body body) throws IOException {
+        CsvWriter csv = new CsvWriter(out);
+        csv.writeBom();
+        long rows = body.write(csv);
+        csv.flush();
+        return rows;
+    }
+
+    /**
+     * 开始写出后无法完成时中断连接（V0.6-C 报表下载复用）：返回 {@link ExportAbortedException}，调用方先记日志再抛出。
+     * 响应已提交时容器断开连接，客户端得到不完整的响应（而不是 200 加截断的文件）；尚未提交时容器丢弃缓冲并返回 500。
+     *
+     * @param type 类型（异常消息用）
+     */
+    public static RuntimeException aborted(String type) {
+        return new ExportAbortedException(type);
     }
 
     private static long millis(long started) {

@@ -7,7 +7,7 @@ import java.util.StringJoiner;
 import java.util.regex.Pattern;
 
 /**
- * 生成历史查询的三种 SQL（计数、原始、聚合）及其参数（V0.2-B spec 3）。纯函数。
+ * 生成历史查询的 SQL（计数、原始、聚合；V0.6-B 原始导出分段，V0.6-C 指定原点的聚合）及其参数（V0.2-B spec 3）。纯函数。
  * 防注入：列名只接受匹配 {@link #IDENTIFIER} 的标识符并加双引号；租户、产品、设备与时间范围一律经 $参数 传入，
  * SQL 文本中不出现任何请求值。结果列使用按位置编号的别名（n_0、v_0、avg_0、last_1 …），与测点名无关。
  */
@@ -141,6 +141,47 @@ public final class HistoryQueryBuilder {
             }
         }
         return new SqlQuery(select + WHERE + " GROUP BY 1 ORDER BY 1", params(scope));
+    }
+
+    /**
+     * 以指定原点分桶的聚合 SQL（V0.6-C spec 3.3，报表按计划时区的本地时刻对齐）：
+     * {@code date_bin(INTERVAL '<bucketSeconds> seconds', time, $origin)}，桶起点 = 原点 + k × 桶宽，桶起点列为 t。
+     * 数值列输出 avg_i / min_i / max_i 与 count 列 n_i（供按本地日加权归并），状态列输出 last_i。
+     * 原点经参数 $origin 传入（值同 {@link InfluxTime#iso}，InfluxDB 3.12 实测可用，见实施计划「Spike 结果」）。
+     * 与 {@link #aggregate} 不同，原点通常取周期起点（本地 0 点），因此半小时时区与夏令时都能按本地时刻对齐。
+     *
+     * @param scope         查询范围
+     * @param columns       已确认存在的列，至少一个
+     * @param bucketSeconds 桶宽（秒），必须为正数
+     * @param originMillis  原点（毫秒），须非负
+     * @throws IllegalArgumentException 列为空、列名非法、桶宽非正或原点为负
+     */
+    public static SqlQuery aggregateFrom(Scope scope, List<AggColumn> columns, long bucketSeconds, long originMillis) {
+        if (columns == null || columns.isEmpty()) {
+            throw new IllegalArgumentException("At least one column is required");
+        }
+        if (bucketSeconds <= 0) {
+            throw new IllegalArgumentException("Bucket must be positive: " + bucketSeconds);
+        }
+        if (originMillis < 0) {
+            throw new IllegalArgumentException("Origin must not be negative: " + originMillis);
+        }
+        StringJoiner select = new StringJoiner(", ",
+                "SELECT date_bin(INTERVAL '" + bucketSeconds + " seconds', time, $origin) AS t, ", "");
+        for (int i = 0; i < columns.size(); i++) {
+            String column = quote(columns.get(i).identifier());
+            if (columns.get(i).state()) {
+                select.add("selector_last(" + column + ", time)['value'] AS " + quote(lastAlias(i)));
+            } else {
+                select.add("avg(" + column + ") AS " + quote(avgAlias(i)));
+                select.add("min(" + column + ") AS " + quote(minAlias(i)));
+                select.add("max(" + column + ") AS " + quote(maxAlias(i)));
+                select.add("count(" + column + ") AS " + quote(countAlias(i)));
+            }
+        }
+        Map<String, Object> params = params(scope);
+        params.put("origin", InfluxTime.iso(originMillis));
+        return new SqlQuery(select + WHERE + " GROUP BY 1 ORDER BY 1", params);
     }
 
     /**

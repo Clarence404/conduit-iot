@@ -2,9 +2,12 @@ package dev.conduit.server.export;
 
 import com.jayway.jsonpath.JsonPath;
 import dev.conduit.server.auth.Roles;
+import dev.conduit.server.device.DeviceExportRow;
+import dev.conduit.server.device.DeviceService.ExportIds;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.support.IntegrationTestBase;
 import dev.conduit.server.telemetry.LatestValueStore;
+import dev.conduit.server.tenant.TenantContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,7 +17,10 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
+import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -22,6 +28,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -42,6 +49,9 @@ class DeviceExportIT extends IntegrationTestBase {
 
     @Autowired
     LatestValueStore latest;
+
+    @Autowired
+    DeviceExporter exporter;
 
     private long tenant;
     private String admin;
@@ -193,5 +203,61 @@ class DeviceExportIT extends IntegrationTestBase {
 
         mvc.perform(get("/api/v1/device-exports").param("online", "true").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isServiceUnavailable());
+    }
+
+    /** 报表复用的写行层（V0.6-C spec 3.2、3.4）一次写出的结果。 */
+    private record Written(long rows, List<String> lines, List<String> keys, List<DeviceExporter.PresenceBatch> presence) {
+    }
+
+    private Written writeRows(DeviceExporter.PresenceMode mode) {
+        List<Long> ids = jdbc.queryForList("select id from device where tenant_id = ? order by id", Long.class, tenant);
+        StringWriter out = new StringWriter();
+        List<String> seenKeys = new ArrayList<>();
+        List<DeviceExporter.PresenceBatch> seenPresence = new ArrayList<>();
+        long rows = TenantContext.callAs(tenant, () -> {
+            try {
+                return exporter.writeRows(new ExportIds(ids.size(), ids), ZoneId.of("Asia/Shanghai"),
+                        new CsvWriter(out), mode, (DeviceExportRow d, DeviceExporter.PresenceBatch p) -> {
+                            seenKeys.add(d.getDeviceKey());
+                            seenPresence.add(p);
+                        });
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        return new Written(rows, List.of(out.toString().split("\r\n")), seenKeys, seenPresence);
+    }
+
+    /**
+     * READ_OR_SKIP：每 2 台一批，第一批读 Redis 成功、第二批起抛错 → 两批行数完整，第二批 listener 收到 null、
+     * 在线与最近上报两列为空；SKIP 不读 Redis、全部为 null。
+     */
+    @Test
+    void writeRowsReadOrSkipAfterRedisFailure() {
+        exporter.chunkSize = 2;
+        try {
+            doCallRealMethod().doThrow(new RedisConnectionFailureException("redis down")).when(presence).getAll(anyList());
+            Written w = writeRows(DeviceExporter.PresenceMode.READ_OR_SKIP);
+            assertThat(w.lines().getFirst()).isEqualTo(HEADER);
+            assertThat(w.rows()).isEqualTo(4).isEqualTo(w.keys().size()).isEqualTo(w.lines().size() - 1);
+            assertThat(w.keys()).containsExactly(key("gw"), key("a"), key("b"), key("c"));
+            assertThat(w.presence().get(0)).isNotNull();
+            assertThat(w.presence().get(1)).isNotNull();
+            assertThat(w.presence().get(2)).isNull();
+            assertThat(w.presence().get(3)).isNull();
+            assertThat(row(w.lines(), key("a")).split(",", -1)[5]).isEqualTo("在线");
+            assertThat(row(w.lines(), key("gw")).split(",", -1)[5]).isEqualTo("离线");
+            for (String label : List.of("b", "c")) {
+                String[] r = row(w.lines(), key(label)).split(",", -1);
+                assertThat(r[5]).as(label).isEmpty();
+                assertThat(r[12]).as(label).isEmpty();
+            }
+
+            Written skip = writeRows(DeviceExporter.PresenceMode.SKIP);
+            assertThat(skip.rows()).isEqualTo(4);
+            assertThat(skip.presence()).containsOnlyNulls();
+        } finally {
+            exporter.chunkSize = DeviceExporter.CHUNK;
+        }
     }
 }

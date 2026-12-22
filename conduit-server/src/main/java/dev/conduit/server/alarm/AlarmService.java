@@ -127,9 +127,10 @@ public class AlarmService {
      * 解析后的告警筛选（V0.6-B 导出复用）：状态、级别、类型已校验，产品、设备、指派用户名已查成 id，只查一次；
      * 之后每次 {@link #wrapper} 构造查询条件都不再访问数据库。
      *
+     * @param severities 级别集合（V0.6-C 由单个级别扩展，报表按集合筛选），空集合 = 全部级别；不可变
      * @param empty 产品、设备或指派用户名不存在：结果必为空
      */
-    public record AlarmQuery(StateFilter state, Severity severity, RuleType type, Long from, Long to, Long productId,
+    public record AlarmQuery(StateFilter state, Set<Severity> severities, RuleType type, Long from, Long to, Long productId,
                              Long deviceId, boolean unassigned, Long assigneeUserId, OrganizationScope scope,
                              boolean empty) {
     }
@@ -148,8 +149,24 @@ public class AlarmService {
      */
     public AlarmQuery prepare(AuthPrincipal actor, String state, String severity, String type, String productKey,
                               String deviceKey, Long from, Long to, OrganizationScope scope, String assignee) {
-        StateFilter stateFilter = parse(StateFilter.class, state, "状态");
         Severity severityFilter = parse(Severity.class, severity, "级别");
+        return prepare(actor, state, severityFilter == null ? Set.of() : Set.of(severityFilter), type, productKey,
+                deviceKey, from, to, scope, assignee);
+    }
+
+    /**
+     * 同 {@link #prepare(AuthPrincipal, String, String, String, String, String, Long, Long, OrganizationScope, String)}，
+     * 级别为集合（V0.6-C 报表的 {@code severities} 参数）。
+     *
+     * @param severities 级别集合，null 或空集合 = 全部级别
+     * @throws ApiException 400：状态、类型取值非法
+     */
+    public AlarmQuery prepare(AuthPrincipal actor, String state, Set<Severity> severities, String type,
+                              String productKey, String deviceKey, Long from, Long to, OrganizationScope scope,
+                              String assignee) {
+        StateFilter stateFilter = parse(StateFilter.class, state, "状态");
+        Set<Severity> severityFilter = severities == null || severities.isEmpty() ? Set.of()
+                : Set.copyOf(severities);
         RuleType typeFilter = parse(RuleType.class, type, "规则类型");
         StateFilter st = stateFilter == null ? StateFilter.OPEN_OR_UNACKED : stateFilter;
         Long productId = null;
@@ -223,7 +240,8 @@ public class AlarmService {
      */
     private LambdaQueryWrapper<AlarmEntity> wrapper(AlarmQuery f) {
         LambdaQueryWrapper<AlarmEntity> q = new LambdaQueryWrapper<AlarmEntity>()
-                .eq(f.severity() != null, AlarmEntity::getSeverity, f.severity() == null ? null : f.severity().name())
+                .in(!f.severities().isEmpty(), AlarmEntity::getSeverity,
+                        f.severities().stream().map(Severity::name).sorted().toList())
                 .eq(f.type() != null, AlarmEntity::getRuleType, f.type() == null ? null : f.type().name())
                 .ge(f.from() != null, AlarmEntity::getOpenedAt, f.from() == null ? null : time(f.from()))
                 .lt(f.to() != null, AlarmEntity::getOpenedAt, f.to() == null ? null : time(f.to()))

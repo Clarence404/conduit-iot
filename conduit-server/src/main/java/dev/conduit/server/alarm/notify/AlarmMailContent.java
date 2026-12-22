@@ -4,14 +4,13 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
+import static dev.conduit.server.notification.MailText.oneLine;
+
 /**
  * 告警邮件的主题与正文（V0.5-B spec 5.2、5.3）：级别、规则名、设备名与 Key、产品、站点、告警说明、时刻（站点时区）、
  * 告警详情链接（公开地址未配置时不带）。输入 {@link Facts} 只有展示字段，不含任何密钥、令牌。纯函数，无副作用。
  */
 public final class AlarmMailContent {
-
-    /** 主题中不允许的字符：控制字符与 Unicode 行 / 段分隔符。 */
-    private static final java.util.regex.Pattern CONTROL = java.util.regex.Pattern.compile("[\\p{Cc}\\u2028\\u2029]");
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -114,11 +113,6 @@ public final class AlarmMailContent {
      */
     private static String subject(Facts f, String what) {
         return oneLine("[" + severity(f.severity()) + "] " + what + "：" + f.ruleName() + " - " + nz(f.deviceName()));
-    }
-
-    /** 把控制字符（C0、DEL、C1）与 U+2028 / U+2029 换成空格。 */
-    static String oneLine(String s) {
-        return CONTROL.matcher(s).replaceAll(" ");
     }
 
     private static StringBuilder header(Facts f, String title) {

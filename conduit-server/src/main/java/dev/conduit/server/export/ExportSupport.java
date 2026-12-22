@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
@@ -131,10 +132,7 @@ public final class ExportSupport {
         try {
             BufferedWriter writer = new BufferedWriter(
                     new OutputStreamWriter(response.getOutputStream(), StandardCharsets.UTF_8), 64 * 1024);
-            CsvWriter csv = new CsvWriter(writer);
-            csv.writeBom();
-            rows = body.write(csv);
-            csv.flush();
+            rows = writeTo(writer, body);
         } catch (IOException e) {
             log.info("Export aborted by client: type={}{} user={} millis={}", type, detail, user, millis(started));
             log.debug("Export client abort: {}", e.toString());
@@ -144,6 +142,23 @@ public final class ExportSupport {
             throw new ExportAbortedException(type);
         }
         log.info("Export: type={}{} rows={} millis={} user={}", type, detail, rows, millis(started), user);
+    }
+
+    /**
+     * 与 HTTP 无关的写出（V0.6-C spec 3.4，HTTP 导出与报表生成共用）：在 {@code out} 上写 BOM、正文，再刷出。
+     * 不记日志、不处理异常，由调用方决定出错时的处理（HTTP 导出中断连接，报表按失败分类重试）。
+     *
+     * @param out  以 UTF-8 编码的 Writer（宜带缓冲）；本方法只刷出、不关闭
+     * @param body 写表头与各行
+     * @return {@code body} 返回的数据行数（不含表头）
+     * @throws IOException 写出失败（如客户端断开）
+     */
+    public static long writeTo(Writer out, Body body) throws IOException {
+        CsvWriter csv = new CsvWriter(out);
+        csv.writeBom();
+        long rows = body.write(csv);
+        csv.flush();
+        return rows;
     }
 
     private static long millis(long started) {

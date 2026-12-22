@@ -4,6 +4,7 @@ import dev.conduit.server.alarm.AlarmNotificationEntity;
 import dev.conduit.server.alarm.AlarmProperties;
 import dev.conduit.server.alarm.notify.AlarmMailContent.Facts;
 import dev.conduit.server.alarm.notify.AlarmMailContent.Mail;
+import dev.conduit.server.notification.MailText;
 import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.tenant.system.AlarmNotifyMapper;
 import dev.conduit.server.tenant.system.AlarmNotifyMapper.FactsRow;
@@ -32,7 +33,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 
 /**
  * 告警通知发件箱的发送器（V0.5-B spec 5.1、5.2）。server 内一个守护线程（SmartLifecycle，不用 {@code @EnableScheduling}），
@@ -79,8 +79,6 @@ public class AlarmNotificationSender implements SmartLifecycle {
     static final Duration WARN_INTERVAL = Duration.ofMinutes(1);
     static final String NO_RECIPIENTS = "NO_RECIPIENTS";
     static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Shanghai");
-    private static final Pattern ADDRESS = Pattern.compile("[^\\s<>\"',;:()\\[\\]]+@[^\\s<>\"',;:()\\[\\]]+");
-    private static final int ERROR_LEN = 200;
 
     /** 一封通知的投递结果。 */
     private enum Outcome { SENT, NO_RECIPIENTS, FAILED }
@@ -413,7 +411,7 @@ public class AlarmNotificationSender implements SmartLifecycle {
      */
     private void recordFailure(AlarmNotificationEntity n, RuntimeException e) {
         Instant now = clock.instant();
-        String error = describe(e);
+        String error = MailText.describe(e);
         Integer attempts = system(() -> mapper.markAttemptFailed(n.getId(), n.getNextAttemptAt(), odt(now),
                 MAX_ATTEMPTS, BACKOFF_BASE.toSeconds(), BACKOFF_MAX.toSeconds(), error));
         if (attempts == null) {
@@ -423,14 +421,6 @@ public class AlarmNotificationSender implements SmartLifecycle {
         }
         warn("Alarm notification {} ({}) failed, attempt {}/{}{}: {}", n.getId(), n.getEvent(), attempts,
                 MAX_ATTEMPTS, attempts >= MAX_ATTEMPTS ? ", giving up" : "", error);
-    }
-
-    /** 异常的简短说明：类型与消息，去掉邮件地址与控制字符，截断到 200 个字符（写库与日志都用它）。 */
-    static String describe(Throwable e) {
-        String msg = e.getMessage() == null ? "" : ": " + e.getMessage();
-        String s = ADDRESS.matcher(e.getClass().getSimpleName() + msg).replaceAll("<地址>")
-                .replaceAll("[\\p{Cntrl}]", " ");
-        return s.length() > ERROR_LEN ? s.substring(0, ERROR_LEN) : s;
     }
 
     /** 限频 WARN：每分钟最多一条，期间被压下的条数记在下一条里；其余降为 DEBUG。 */

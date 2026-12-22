@@ -1,7 +1,12 @@
 package dev.conduit.server.export;
 
 import com.jayway.jsonpath.JsonPath;
+import dev.conduit.server.alarm.AlarmDtos.AlarmView;
+import dev.conduit.server.alarm.AlarmService;
+import dev.conduit.server.alarm.Severity;
+import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.auth.Roles;
+import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.support.IntegrationTestBase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,9 +15,13 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.TestPropertySource;
 
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -35,8 +44,12 @@ class AlarmExportIT extends IntegrationTestBase {
     @Autowired
     AlarmExporter exporter;
 
+    @Autowired
+    AlarmService alarmService;
+
     private long tenant;
     private String admin;
+    private String adminName;
     private String viewer;
     private TestDevice device;
     private long active;
@@ -46,7 +59,7 @@ class AlarmExportIT extends IntegrationTestBase {
     @BeforeEach
     void setUp() throws Exception {
         tenant = createTenant("ae-");
-        String adminName = createUser(tenant, Roles.TENANT_ADMIN, false);
+        adminName = createUser(tenant, Roles.TENANT_ADMIN, false);
         admin = bearer(login(adminName, TEST_PASSWORD));
         viewer = bearer(login(createUser(tenant, Roles.TENANT_VIEWER, false), TEST_PASSWORD));
         device = createDevice(tenant, "ENABLED");
@@ -214,5 +227,48 @@ class AlarmExportIT extends IntegrationTestBase {
         MockHttpServletResponse r = export(admin, "?state=BOGUS");
         assertThat(r.getStatus()).isEqualTo(400);
         assertThat(r.getContentType()).contains("json");
+    }
+
+    /**
+     * 报表复用的写行层（V0.6-C spec 3.1、3.4）：级别集合 {CRITICAL, MAJOR} 不含 MINOR 行；listener 调用次数 = 返回行数 =
+     * CSV 数据行数；行内容与 HTTP 导出同一 {@link AlarmExporter#row}。
+     */
+    @Test
+    void writeRowsWithSeveritySet() throws Exception {
+        long userId = jdbc.queryForObject("select id from app_user where username = ?", Long.class, adminName);
+        AuthPrincipal actor = new AuthPrincipal(userId, tenant, adminName, Roles.TENANT_ADMIN);
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        StringWriter out = new StringWriter();
+        List<AlarmView> seen = new ArrayList<>();
+        long rows = TenantContext.callAs(tenant, () -> {
+            AlarmService.AlarmQuery query = alarmService.prepare(actor, "ALL", Set.of(Severity.CRITICAL, Severity.MAJOR),
+                    null, null, null, null, null, null, null);
+            try {
+                return exporter.writeRows(actor, query, zone, new CsvWriter(out), 10, seen::add);
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        List<String> lines = List.of(out.toString().split("\r\n"));
+        assertThat(lines.getFirst()).isEqualTo(HEADER);
+        assertThat(rows).isEqualTo(2).isEqualTo(seen.size()).isEqualTo(lines.size() - 1);
+        assertThat(lines.subList(1, lines.size()).stream().map(l -> l.split(",")[0]).toList())
+                .containsExactly(String.valueOf(active), String.valueOf(unacked));
+        assertThat(seen).extracting(AlarmView::severity).containsExactly("CRITICAL", "MAJOR");
+        assertThat(lines.get(1)).isEqualTo(String.join(",",
+                AlarmExporter.row(seen.getFirst(), 2, zone).stream().map(CsvWriter::escape).toList()));
+
+        // 空集合 = 全部级别；listener 可为 null
+        StringWriter all = new StringWriter();
+        long allRows = TenantContext.callAs(tenant, () -> {
+            AlarmService.AlarmQuery query = alarmService.prepare(actor, "ALL", Set.of(), null, null, null, null, null,
+                    null, null);
+            try {
+                return exporter.writeRows(actor, query, zone, new CsvWriter(all), 10, null);
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertThat(allRows).isEqualTo(3);
     }
 }

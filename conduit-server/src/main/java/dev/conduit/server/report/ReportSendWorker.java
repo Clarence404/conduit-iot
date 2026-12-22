@@ -43,7 +43,7 @@ import java.util.function.Consumer;
  *
  * <p><b>每条</b>在计划的租户上下文中（不进系统模式）：
  * <ol>
- *   <li>读运行与计划（已删除则无事可做）。</li>
+ *   <li>读运行与计划（已删除则无事可做）；定义快照读不出来直接 FAILED(GENERATION_ERROR)，不重试（同生成路径）。</li>
  *   <li>创建超过 {@code send-max-age}（48 小时）的不再发送：有内容 SKIPPED(MAIL_EXPIRED)（内容保留），超限通知 FAILED(TOO_LARGE)。</li>
  *   <li>收件人（{@link ReportRecipients}）：范围取定义快照，站点范围查站点所属项目；每轮每个租户一个
  *   {@link AuthorizationService.UserScopes}，同一轮内复用、不跨轮缓存（撤权下一轮生效）。</li>
@@ -175,7 +175,17 @@ public class ReportSendWorker {
             expire(claim, c, tooLarge);
             return;
         }
-        ReportDefinition def = ReportDefinition.fromJson(json, run.getDefinition());
+        ReportDefinition def;
+        try {
+            def = ReportDefinition.fromJson(json, run.getDefinition());
+        } catch (IllegalArgumentException e) {
+            // 定义快照读不出来（只在数据被直接改坏时出现）：与生成路径一致，直接 FAILED(GENERATION_ERROR)、不重试——
+            // 同样的快照重试只会得到同样的结果（最终审查修复）
+            String error = MailText.describe(new ReportGenerator.CorruptSnapshotException("definition", e));
+            warn(c, "Report run {} has a corrupt snapshot: {}", claim.id(), error);
+            finish(claim, c, RunState.FAILED, RunReason.GENERATION_ERROR, error, null);
+            return;
+        }
         Long[] scope = scopeIds(def.scope());
         AuthorizationService.UserScopes us = scopes.computeIfAbsent(claim.tenantId(), t -> authorization.userScopes());
         List<String> to = recipients.emails(schedule, def.type(), scope[0], scope[1], us);

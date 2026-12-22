@@ -88,10 +88,10 @@ V0.6-B 不新增权限点（详见 spec `2026-12-16-conduit-v0.6b-alarm-workbenc
 
 V0.6-C 新增两个权限点 `report.read`（随只读集合给全部内置角色）与 `report.manage`（TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN；OPERATOR 与 VIEWER 没有）；只写在代码的权限目录里，迁移不写授予行，自定义角色可勾选（详见 spec `2026-12-16-conduit-v0.6c-report-schedules-design.md` 第 6～8 节）。
 
-- `/api/v1/report-schedules`：GET 为 `report.read`，其他为 `report.manage`；`/report-schedules/{id}` 与 `/report-runs/{id}` 加入资源 404 规则，列表与创建是集合入口（缺权限 403）。
+- `/api/v1/report-schedules`：GET 为 `report.read`，其他为 `report.manage`；`/api/v1/report-runs` 与其下全部路径（含 `/report-runs/{id}/file`）按前缀登记为 `report.read`；`/report-schedules/{id}` 与 `/report-runs/{id}` 加入资源 404 规则（按数字 id），列表与创建是集合入口（缺权限 403）。
 - 可见性同仪表盘：在计划范围上持有 `report.read` 即可见（全租户要租户级，项目要该项目或租户级，站点要该站点、其项目或租户级）。列表在 SQL 中按范围过滤，详情与写操作取出后复核，不满足 404。
 - 写（创建、修改、删除、启用、停用、立即运行）要求计划范围上的 `report.manage` **且**该类型的数据权限（告警汇总 `alarm.read`、设备状态 `device.read`、遥测 `telemetry.history.read`）；修改范围要求新旧两端都满足。创建时不满足为 404 `SCOPE_NOT_FOUND`。
-- 下载 `GET /api/v1/report-runs/{id}/file`：网关为 `report.read`，另要求计划范围上的同一数据权限（`report.read` 给了全部内置角色，只凭它下载会绕过数据权限）；不满足 404。运行记录列表只要 `report.read`，视图带 `canDownload`。
+- 下载 `GET /api/v1/report-runs/{id}/file`：网关为 `report.read`；服务内要求计划**当前**范围上的 `report.read`，**且**在该运行**快照**范围（`report_run.definition.scope`）上持有快照类型的数据权限（`report.read` 给了全部内置角色，只凭它下载会绕过数据权限；按快照范围判断是因为计划范围可被改窄，窄范围用户不能借此下载以前宽范围生成的文件）；快照读不出范围或站点已删除时按全租户要求；不满足 404。运行记录列表只要 `report.read`，视图 `canDownload` 逐行按同一规则判断。有内容的运行（含发送重试耗尽的 `FAILED(SEND_ERROR)`）都可下载。
 - 收件人候选 `GET /report-schedules/recipients` 虽是 GET，网关按写请求处理（`report.manage`）；只读模式下持有权限时 403；shadow 下只给租户管理员。
 - 执行身份 = 负责人（创建、最后修改或启用者；代入时为该平台管理员）。每次生成前复核：负责人停用或不属于该租户 → 跳过并自动停用计划（`OWNER_DISABLED`）；enforce 下负责人在计划范围上已无 `report.manage` 或数据权限、shadow 下已不是租户管理员 → `OWNER_NO_ACCESS` 并自动停用；租户停用只跳过不停用。复核用 `ScopeAccess.holds`（不看只读模式），**只读授权模式下报表照常生成发送**；`holds` 不得用于请求路径的写判断。
 - 收件人在发送时按计划范围上的数据权限过滤（`UserScopes.allowedAtScope`，enforce 下全租户范围要求租户级持有），不需要 `report.read`、不看 `alarm_email_enabled`；另填邮箱不经权限判断。

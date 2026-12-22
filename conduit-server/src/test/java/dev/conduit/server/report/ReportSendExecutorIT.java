@@ -78,7 +78,7 @@ class ReportSendExecutorIT extends IntegrationTestBase {
         long tenant = createTenant("rsx-");
         String owner = createUser(tenant, Roles.TENANT_ADMIN, false);
         long ownerId = userId(owner);
-        jdbc.update("update app_user set email = ? where id = ?", owner + "@x.com", ownerId);
+        jdbc.update("update app_user set email = ? where id = ?", owner + "@example.com", ownerId);
         String name = unique("日报");
         long s = ReportTestSupport.schedule(jdbc, tenant, name, ReportType.ALARM_SUMMARY, "{}", null, null, ownerId,
                 false);

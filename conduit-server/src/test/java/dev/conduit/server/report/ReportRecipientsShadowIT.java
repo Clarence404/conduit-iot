@@ -34,13 +34,13 @@ class ReportRecipientsShadowIT extends IntegrationTestBase {
     void activeUsersWithEmailAllListed() {
         long tenant = createTenant("rrs-");
         long other = createTenant("rrs-");
-        String admin = user(tenant, Roles.TENANT_ADMIN, "admin@x.com");
-        String viewer = user(tenant, Roles.TENANT_VIEWER, "viewer@x.com");
+        String admin = user(tenant, Roles.TENANT_ADMIN, "admin@example.com");
+        String viewer = user(tenant, Roles.TENANT_VIEWER, "viewer@example.com");
         jdbc.update("update app_user set alarm_email_enabled = false where username = ?", viewer);
-        String disabled = user(tenant, Roles.TENANT_VIEWER, "disabled@x.com");
+        String disabled = user(tenant, Roles.TENANT_VIEWER, "disabled@example.com");
         jdbc.update("update app_user set status = 'DISABLED' where username = ?", disabled);
         String noEmail = user(tenant, Roles.TENANT_VIEWER, null);
-        String foreign = user(other, Roles.TENANT_ADMIN, "foreign@x.com");
+        String foreign = user(other, Roles.TENANT_ADMIN, "foreign@example.com");
         long site = jdbc.queryForObject("select id from site where tenant_id = ? and is_default", Long.class, tenant);
         long project = jdbc.queryForObject("select project_id from site where id = ?", Long.class, site);
         for (ReportType type : ReportType.values()) {
@@ -51,10 +51,10 @@ class ReportRecipientsShadowIT extends IntegrationTestBase {
             }
             assertThat(TenantContext.callAs(tenant, () -> recipients.emails(schedules.selectById(s), type, null, null,
                     authorization.userScopes()))).as("%s tenant", type)
-                    .containsExactlyInAnyOrder("admin@x.com", "viewer@x.com");
+                    .containsExactlyInAnyOrder("admin@example.com", "viewer@example.com");
             assertThat(TenantContext.callAs(tenant, () -> recipients.emails(schedules.selectById(s), type, project,
                     site, authorization.userScopes()))).as("%s site", type)
-                    .containsExactlyInAnyOrder("admin@x.com", "viewer@x.com");
+                    .containsExactlyInAnyOrder("admin@example.com", "viewer@example.com");
         }
     }
 }

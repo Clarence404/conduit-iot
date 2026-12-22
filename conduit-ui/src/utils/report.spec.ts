@@ -1,6 +1,6 @@
 /**
  * utils/report 测试（V0.6-C spec 4.1、9.3、11）：频率文案、运行状态与原因中文、计划停用原因中文、时区列表（去掉 Etc/* 与 GMT、补 UTC）、
- * 有文件的运行判断、错误码中文提示与版本冲突读取。
+ * 未结束运行判断、错误码中文提示与版本冲突读取。
  */
 import { describe, expect, it } from 'vitest'
 import { AxiosError, AxiosHeaders } from 'axios'
@@ -10,7 +10,6 @@ import {
   reportErrorMessage,
   reportTimeZones,
   reportVersionConflict,
-  runHasFile,
   runReasonText,
   runStateText,
   runUnfinished,
@@ -60,12 +59,7 @@ describe('utils/report', () => {
     expect(disabledReasonText(null)).toBe('')
   })
 
-  it('runHasFile and runUnfinished', () => {
-    expect(runHasFile({ state: 'READY', reason: null })).toBe(true)
-    expect(runHasFile({ state: 'SENT', reason: 'NO_RECIPIENTS' })).toBe(true)
-    expect(runHasFile({ state: 'SKIPPED', reason: 'MAIL_EXPIRED' })).toBe(true)
-    expect(runHasFile({ state: 'SKIPPED', reason: 'OWNER_DISABLED' })).toBe(false)
-    expect(runHasFile({ state: 'FAILED', reason: 'TOO_LARGE' })).toBe(false)
+  it('runUnfinished', () => {
     expect(runUnfinished({ state: 'PENDING' }, true)).toBe(true)
     expect(runUnfinished({ state: 'GENERATING' }, false)).toBe(true)
     expect(runUnfinished({ state: 'READY' }, true)).toBe(true)
@@ -84,6 +78,8 @@ describe('utils/report', () => {
     expect(reportErrorMessage(apiError(409, { code: 'TOO_MANY_SCHEDULES', detail: 'x' }))).toContain('50')
     expect(reportErrorMessage(apiError(409, { code: 'REPORT_RUN_IN_PROGRESS', detail: 'x' }))).toContain('正在生成')
     expect(reportErrorMessage(apiError(409, { code: 'REPORT_OWNER_MISSING', detail: 'x' }))).toContain('请先启用或编辑保存')
+    expect(reportErrorMessage(apiError(409, { code: 'REPORT_SCHEDULE_DISABLED', detail: 'x' })))
+      .toBe('计划已因负责人或范围失效停用，请编辑保存或重新启用')
     expect(reportErrorMessage(apiError(400, { code: 'INVALID_TIMEZONE', detail: 'x' }))).toContain('时区')
     expect(reportErrorMessage(apiError(409, { code: 'SCOPE_IN_USE', detail: '有 2 个仪表盘或报表计划以此为范围' }))).toBe('有 2 个仪表盘或报表计划以此为范围')
     expect(reportErrorMessage(apiError(400, { code: 'INVALID_REPORT_PARAMS', detail: '测点不存在', path: 'params.properties[0]' }))).toBe('测点不存在')

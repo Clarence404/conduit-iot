@@ -1,6 +1,6 @@
 /**
- * ReportDetailView 组件测试（V0.6-C spec 11）：定义卡片与面包屑名称；运行记录状态与原因中文、触发方式；「下载」只在 canDownload 且有文件
- * （READY / SENT / SKIPPED(MAIL_EXPIRED)）时显示并经 Blob 下载；有未结束的运行且页面可见时每 5 秒刷新、全部结束后停止、页面隐藏时不刷新；
+ * ReportDetailView 组件测试（V0.6-C spec 11）：定义卡片与面包屑名称；运行记录状态与原因中文、触发方式；「下载」只依据服务端
+ * canDownload 显示（含发送失败但有内容的 FAILED(SEND_ERROR)）并经 Blob 下载；有未结束的运行且页面可见时每 5 秒刷新、全部结束后停止、页面隐藏时不刷新；
  * 邮件通道未配置的提示；立即运行与删除的确认文案；只读身份隐藏写操作。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -113,18 +113,19 @@ describe('ReportDetailView', () => {
     }
   })
 
-  it('shows download only when canDownload and a file exists, and downloads as a blob', async () => {
+  it('shows download exactly when canDownload, and downloads as a blob', async () => {
     vi.mocked(listReportRuns).mockResolvedValue(page([
       run({ id: 1, state: 'SENT' }),
       run({ id: 2, state: 'READY' }),
       run({ id: 3, state: 'SKIPPED', reason: 'MAIL_EXPIRED' }),
       run({ id: 4, state: 'SENT', canDownload: false }),
-      run({ id: 5, state: 'FAILED', reason: 'TOO_LARGE', canDownload: true }),
-      run({ id: 6, state: 'SKIPPED', reason: 'OWNER_DISABLED', canDownload: true }),
+      run({ id: 5, state: 'FAILED', reason: 'TOO_LARGE', canDownload: false }),
+      // 发送重试耗尽但有内容：服务端给 canDownload，照常显示「下载」
+      run({ id: 6, state: 'FAILED', reason: 'SEND_ERROR', canDownload: true }),
     ]))
     const { wrapper } = await mountDetail()
     const rows = wrapper.findAll('[data-test="runs"] .el-table__body tr')
-    expect(rows.map((r) => r.find('[data-test="download"]').exists())).toEqual([true, true, true, false, false, false])
+    expect(rows.map((r) => r.find('[data-test="download"]').exists())).toEqual([true, true, true, false, false, true])
 
     const blob = new Blob(['a'])
     vi.mocked(downloadReportRun).mockResolvedValue({ blob, filename: '告警周报-2026-12-15.csv', partial: false })

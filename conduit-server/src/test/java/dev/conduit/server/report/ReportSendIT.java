@@ -120,7 +120,7 @@ class ReportSendIT extends IntegrationTestBase {
         tenant = createTenant("rs-");
         owner = createUser(tenant, Roles.TENANT_ADMIN, false);
         ownerId = userId(owner);
-        jdbc.update("update app_user set email = ? where id = ?", owner + "@x.com", ownerId);
+        jdbc.update("update app_user set email = ? where id = ?", owner + "@example.com", ownerId);
         token = bearer(login(owner, TEST_PASSWORD));
     }
 
@@ -214,7 +214,7 @@ class ReportSendIT extends IntegrationTestBase {
     @Test
     void generatedThenSent() throws Exception {
         String name = unique("日报");
-        long s = schedule(name, true, "array['extra@x.com', '" + owner.toUpperCase() + "@X.COM']");
+        long s = schedule(name, true, "array['extra@example.com', '" + owner.toUpperCase() + "@EXAMPLE.COM']");
         long r = generated(s, name);
 
         Map<String, Object> row = send(r);
@@ -225,7 +225,7 @@ class ReportSendIT extends IntegrationTestBase {
         assertThat(instant(row.get("sent_at"))).isEqualTo(clock.instant());
         List<FakeChannel.Sent> mails = channel.about(name);
         assertThat(mails).hasSize(1);
-        assertThat(mails.get(0).to()).containsExactly(owner + "@x.com", "extra@x.com");
+        assertThat(mails.get(0).to()).containsExactly(owner + "@example.com", "extra@example.com");
         assertThat(mails.get(0).subject()).isEqualTo("[报表] " + name + " · " + LABEL);
         assertThat(mails.get(0).attachmentName()).isEqualTo(ReportFiles.fileName(name, LABEL));
         assertThat(mails.get(0).attachment()).isEqualTo(inflated(r));
@@ -319,6 +319,30 @@ class ReportSendIT extends IntegrationTestBase {
         assertThat(row.get("state")).isEqualTo("FAILED");
         assertThat(row.get("reason")).isEqualTo("SEND_ERROR");
         assertThat(row.get("attempts")).isEqualTo(5);
+        assertThat(channel.about(name)).isEmpty();
+        // 发送重试耗尽的运行内容仍在：可下载（最终审查修复 Important 3）
+        assertThat(row.get("no_content")).isEqualTo(false);
+        mvc.perform(get("/api/v1/report-runs/{id}/file", r).header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/report-schedules/{id}/runs", s).header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(r))
+                .andExpect(jsonPath("$.items[0].canDownload").value(true));
+    }
+
+    /** 发送阶段定义快照读不出来（直接改库）：与生成路径一致，直接 FAILED(GENERATION_ERROR)、不重试、不发信（最终审查修复）。 */
+    @Test
+    void corruptDefinitionOnSendFailsImmediately() throws Exception {
+        String name = unique("日报");
+        long s = schedule(name, true, null);
+        long r = ready(s, name, LABEL, "a,b\r\n", null, "摘要", clock.instant());
+        jdbc.update("update report_run set definition = definition - 'type' where id = ?", r);
+
+        Map<String, Object> row = send(r);
+
+        assertThat(row.get("state")).isEqualTo("FAILED");
+        assertThat(row.get("reason")).isEqualTo("GENERATION_ERROR");
+        assertThat(row.get("attempts")).isEqualTo(0);
+        assertThat((String) row.get("last_error")).contains("CorruptSnapshotException");
         assertThat(channel.about(name)).isEmpty();
     }
 
@@ -447,7 +471,7 @@ class ReportSendIT extends IntegrationTestBase {
             mail.setHost(mailpit.getHost());
             mail.setPort(mailpit.getMappedPort(1025));
             sender.channel = new SmtpReportChannel(mail, "report@conduit.test");
-            String address = unique("rcpt") + "@x.com";
+            String address = unique("rcpt") + "@example.com";
             jdbc.update("update app_user set email = ? where id = ?", address, ownerId);
             long s = schedule("光伏逆变器周报", true, null);
             long r = ready(s, "光伏逆变器周报", "2026-12-07~2026-12-13", "时间,设备\r\n", null, "摘要",

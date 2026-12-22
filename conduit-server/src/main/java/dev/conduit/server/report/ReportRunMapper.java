@@ -165,11 +165,12 @@ public interface ReportRunMapper extends BaseMapper<ReportRun> {
                      @Param("sentAt") Instant sentAt);
 
     /**
-     * 释放租约（本批用时超过租约一半时，其余未处理的行）：只把 {@code next_attempt_at} 改为 now，状态不变（生成 GENERATING、
-     * 发送 READY），立即可被重新认领。
+     * 释放租约（本批用时超过租约一半时，其余未处理的行）：把 {@code next_attempt_at} 改为 now，立即可被重新认领；生成中的行退回
+     * PENDING（重新认领 GENERATING 会被当作崩溃计一次失败），发送的行保持 READY。
      */
     @Update("""
-            update report_run set next_attempt_at = #{now}
+            update report_run set next_attempt_at = #{now},
+                   state = case when state = 'GENERATING' then 'PENDING' else state end
              where id = #{id} and next_attempt_at = #{token} and state = #{from}
             """)
     int release(@Param("id") long id, @Param("token") Instant token, @Param("from") RunState from,

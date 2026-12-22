@@ -162,12 +162,31 @@ describe('ReportScheduleDialog', () => {
     vm.form.deviceKeys = Array.from({ length: 20 }, (_, i) => `d${i}`)
     vm.form.properties = Array.from({ length: 8 }, (_, i) => `p${i}`)
     vm.form.recipients = Array.from({ length: 20 }, (_, i) => `u${i}`)
-    vm.form.extraEmails = Array.from({ length: 10 }, (_, i) => `a${i}@x.cn`)
+    vm.form.extraEmails = Array.from({ length: 10 }, (_, i) => `a${i}@example.net`)
     await settle()
     expect(document.querySelector('[data-test="limit-devices"]')?.textContent).toContain('20')
     expect(document.querySelector('[data-test="limit-properties"]')?.textContent).toContain('8')
     expect(document.querySelector('[data-test="limit-recipients"]')?.textContent).toContain('20')
     expect(document.querySelector('[data-test="limit-emails"]')?.textContent).toContain('10')
+  })
+
+  it('drops selected devices outside the new scope when the scope changes and says so', async () => {
+    const { vm } = await mountDialog()
+    vm.form.type = 'TELEMETRY'
+    vm.form.productKey = 'pk1'
+    await settle()
+    vm.form.deviceKeys = ['d1', 'd2']
+    await settle()
+    // 新范围下只查得到 d1
+    vi.mocked(deviceApi.list).mockImplementation(async (q) => ({
+      items: q.keyword === 'd1' ? [{ deviceKey: 'd1', name: '一号' } as never] : [],
+      total: q.keyword === 'd1' ? 1 : 0, page: 1, size: 100,
+    }))
+    vm.form.scope = { type: 'SITE', code: 's1' }
+    await settle()
+    expect(deviceApi.list).toHaveBeenCalledWith(expect.objectContaining({ productKey: 'pk1', keyword: 'd2', siteCode: 's1' }))
+    expect(vm.form.deviceKeys).toEqual(['d1'])
+    expect(document.querySelector('[data-test="devices-pruned"]')?.textContent).toContain('已移除 1 台不在新范围内的设备')
   })
 
   it('prefills the site time zone when a site scope is chosen', async () => {
@@ -215,6 +234,11 @@ describe('ReportScheduleDialog', () => {
     expect(createReportSchedule).not.toHaveBeenCalled()
     expect(vm.formError).toContain('设备')
     Object.assign(vm.form, { type: 'DEVICE_STATUS', extraEmails: ['not-an-email'] })
+    await vm.save()
+    expect(createReportSchedule).not.toHaveBeenCalled()
+    expect(vm.formError).toContain('邮箱')
+    // 与服务端同一正则：含 , ; < > 的地址就地拒绝
+    Object.assign(vm.form, { extraEmails: ['a,b@example.com'] })
     await vm.save()
     expect(createReportSchedule).not.toHaveBeenCalled()
     expect(vm.formError).toContain('邮箱')

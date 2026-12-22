@@ -17,9 +17,10 @@ import java.io.IOException;
 
 /**
  * 报表运行文件下载 {@code GET /api/v1/report-runs/{id}/file}（V0.6-C spec 8、9.2）。
- * <p>权限：网关登记为 {@code report.read}（越权 404）；服务内另要求下载者在计划范围上持有 {@code report.read} <b>加</b>类型的
- * 数据权限（{@link ReportAccess#canDownload}）——文件是以负责人权限生成的，只凭 {@code report.read} 下载就绕过了数据权限。
- * 运行不存在、其他租户或无权一律 404；没有内容（未生成、TOO_LARGE、SKIPPED 等）409 {@code REPORT_FILE_UNAVAILABLE}。
+ * <p>权限：网关登记为 {@code report.read}（越权 404）；服务内另要求下载者在计划当前范围上持有 {@code report.read}，<b>且</b>在
+ * 运行快照的范围上持有快照类型的数据权限（{@link ReportAccess#canDownloadRun}）——文件是以负责人权限按快照范围生成的，
+ * 只凭 {@code report.read}、或只按计划当前（可能已改窄的）范围判断，都会绕过数据权限。
+ * 运行不存在、其他租户或无权一律 404；没有内容（未生成、TOO_LARGE 等）409 {@code REPORT_FILE_UNAVAILABLE}。
  * <p>响应头同 V0.6-B 导出（{@code text/csv; charset=UTF-8}、{@code Cache-Control: no-store}、RFC 5987 文件名
  * {@code <名称>-<周期标签>.csv}，名称取运行快照）；服务端解压后流式写出（内容含 BOM）。每次下载一行 INFO（运行 id、操作人）。
  * <p>写出途中：客户端断开记 INFO 后正常返回；库中内容损坏（gzip 读失败）记 ERROR 并中断连接（同导出的中途失败，
@@ -46,7 +47,7 @@ public class ReportRunController {
             throws IOException {
         ReportRun run = runs.selectById(id);
         ReportSchedule schedule = run == null ? null : schedules.selectById(run.getScheduleId());
-        if (schedule == null || !access.canDownload(schedule)) {
+        if (schedule == null || !access.canDownloadRun(schedule, run.getDefinition())) {
             throw ApiException.notFound("运行记录不存在");
         }
         byte[] content = runs.selectContent(id);

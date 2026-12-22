@@ -148,9 +148,29 @@ public interface ReportScheduleSystemMapper {
     }
 
     /**
+     * 崩溃循环兜底（最终审查修复）：租约已过期、仍为 GENERATING 的运行说明上一次生成中途进程退出（如 OOM）。重新认领前，
+     * 「再计一次就到上限」的（{@code attempts + 1 >= maxAttempts}）直接记 FAILED(GENERATION_ERROR)、计入这一次，不再认领——
+     * 否则一条会拉崩进程的运行每个租约周期都被重新认领一次。须在 {@link #claimGeneration} 之前调用，语句自动提交。
+     *
+     * @param now         应用时钟的当前时刻
+     * @param maxAttempts 失败次数上限（{@code ReportFailures.MAX_ATTEMPTS}）
+     * @return 记为失败的条数
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Update("""
+            update report_run
+               set state = 'FAILED', reason = 'GENERATION_ERROR', attempts = attempts + 1,
+                   last_error = '生成未完成即中断（进程退出或租约过期），次数已达上限'
+             where state = 'GENERATING' and next_attempt_at <= #{now} and attempts + 1 >= #{maxAttempts}
+            """)
+    int failCrashedGenerations(@Param("now") Instant now, @Param("maxAttempts") int maxAttempts);
+
+    /**
      * 生成认领（spec 5.3）：以 {@code for update skip locked} 取到期的 PENDING 与租约已过期的 GENERATING 运行（最多 n 条，
      * 按下次尝试时刻、id），同一条语句里置 {@code state = GENERATING}、{@code next_attempt_at = leaseUntil}（租约令牌）后返回。
      * 语句自动提交（不在事务内调用）；生成在之后进行，进程中途退出时租约到期由任一实例重新认领。
+     * 重新认领租约过期的 GENERATING 行时 {@code attempts + 1}（上一次生成没有写回任何结果，算一次失败；最终审查修复），
+     * 到上限的已由 {@link #failCrashedGenerations} 先行结束。本批超过半个租约而释放的行退回 PENDING，不计次数。
      *
      * @param now        应用时钟的当前时刻
      * @param leaseUntil now + 租约（10 分钟）
@@ -165,7 +185,10 @@ public interface ReportScheduleSystemMapper {
                limit #{n}
                for update skip locked
             )
-            update report_run r set state = 'GENERATING', next_attempt_at = #{leaseUntil}
+            update report_run r set state = 'GENERATING', next_attempt_at = #{leaseUntil},
+                   attempts = case when r.state = 'GENERATING' then r.attempts + 1 else r.attempts end,
+                   last_error = case when r.state = 'GENERATING' then '上次生成未完成即中断（进程退出或租约过期）'
+                                     else r.last_error end
               from c where r.id = c.id
             returning r.id, r.tenant_id, r.schedule_id, r.next_attempt_at, c.due
             """)

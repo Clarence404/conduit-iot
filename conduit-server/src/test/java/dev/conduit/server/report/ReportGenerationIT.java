@@ -33,7 +33,9 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static dev.conduit.server.report.ReportTestSupport.content;
 import static dev.conduit.server.report.ReportTestSupport.finished;
@@ -409,6 +411,63 @@ class ReportGenerationIT extends IntegrationTestBase {
         assertThat(scheduleRow(s).get("disabled_reason")).isEqualTo("OWNER_DISABLED");
     }
 
+    /**
+     * 复核与写回之间负责人换了人（他人启用 / 编辑保存）：运行照常 SKIPPED(OWNER_DISABLED)，但自动停用按复核时的负责人
+     * 条件更新，0 行即跳过，不撤销新负责人的启用（最终审查修复 Minor 1）。
+     */
+    @Test
+    void autoDisableSkippedWhenOwnerChanged() throws Exception {
+        long s = schedule(ReportType.DEVICE_STATUS, "{}");
+        long r = run(s, ReportType.DEVICE_STATUS, "{}", ScopeSnapshot.tenant());
+        jdbc.update("update app_user set status = 'DISABLED' where id = ?", ownerId);
+        long other = userId(createUser(tenant, Roles.TENANT_ADMIN, false));
+        worker.beforeGenerate = claim -> {
+            if (claim.id() == r) {
+                jdbc.update("update report_schedule set owner_user_id = ? where id = ?", other, s);
+            }
+        };
+
+        Map<String, Object> row = generate(r);
+
+        assertThat(row.get("state")).isEqualTo("SKIPPED");
+        assertThat(row.get("reason")).isEqualTo("OWNER_DISABLED");
+        assertThat(scheduleRow(s).get("enabled")).isEqualTo(true);
+        assertThat(scheduleRow(s).get("disabled_reason")).isNull();
+    }
+
+    /**
+     * 崩溃循环（最终审查修复 Minor 4）：租约过期的 GENERATING 被重新认领时 attempts + 1；再计一次就到上限的直接
+     * FAILED(GENERATION_ERROR)、计入这一次，不再认领（不进入生成）。
+     */
+    @Test
+    void crashedGenerationCountsAndStopsAtLimit() throws Exception {
+        long s = schedule(ReportType.DEVICE_STATUS, "{}");
+        Instant expired = Instant.parse("2000-01-01T00:00:00Z");
+        long r1 = run(s, ReportType.DEVICE_STATUS, "{}", ScopeSnapshot.tenant(), expired, 2, START);
+        long r2 = run(s, ReportType.DEVICE_STATUS, "{}", ScopeSnapshot.tenant(), expired,
+                ReportFailures.MAX_ATTEMPTS - 1, START.minus(Duration.ofDays(1)));
+        jdbc.update("update report_run set state = 'GENERATING' where id in (?, ?)", r1, r2);
+        Set<Long> processed = ConcurrentHashMap.newKeySet();
+        AtomicInteger attemptsSeen = new AtomicInteger(-1);
+        worker.beforeGenerate = claim -> {
+            processed.add(claim.id());
+            if (claim.id() == r1) {
+                attemptsSeen.set(jdbc.queryForObject("select attempts from report_run where id = ?", Integer.class, r1));
+            }
+        };
+
+        Map<String, Object> first = runUntil(worker, jdbc, r1, finished());
+        Map<String, Object> second = runRow(jdbc, r2);
+
+        assertThat(attemptsSeen.get()).isEqualTo(3);
+        assertThat(first.get("state")).isEqualTo("READY");
+        assertThat(second.get("state")).isEqualTo("FAILED");
+        assertThat(second.get("reason")).isEqualTo("GENERATION_ERROR");
+        assertThat(second.get("attempts")).isEqualTo(ReportFailures.MAX_ATTEMPTS);
+        assertThat((String) second.get("last_error")).contains("中断");
+        assertThat(processed).doesNotContain(r2);
+    }
+
     /** 租户已停用：SKIPPED(TENANT_DISABLED)，计划不停用。 */
     @Test
     void tenantDisabledSkipsButKeepsEnabled() throws Exception {
@@ -453,7 +512,7 @@ class ReportGenerationIT extends IntegrationTestBase {
         assertThat(scheduleRow(s).get("enabled")).isEqualTo(true);
     }
 
-    /** 本批用时超过租约一半（时钟在批中前进 6 分钟）：其余行释放（next_attempt_at = now、令牌条件）。 */
+    /** 本批用时超过租约一半（时钟在批中前进 6 分钟）：其余行释放（退回 PENDING、next_attempt_at = now、令牌条件，不计次数）。 */
     @Test
     void releaseAfterHalfLease() throws Exception {
         long s = schedule(ReportType.DEVICE_STATUS, "{}");
@@ -475,7 +534,8 @@ class ReportGenerationIT extends IntegrationTestBase {
         assertThat(runRow(jdbc, r1).get("state")).isEqualTo("READY");
         for (long r : new long[]{r2, r3}) {
             Map<String, Object> row = runRow(jdbc, r);
-            assertThat(row.get("state")).isEqualTo("GENERATING");
+            assertThat(row.get("state")).isEqualTo("PENDING");
+            assertThat(row.get("attempts")).isEqualTo(0);
             assertThat(instant(row.get("next_attempt_at"))).isEqualTo(clock.instant());
         }
         // 释放后立即可被重新认领

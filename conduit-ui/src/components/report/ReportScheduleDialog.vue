@@ -3,9 +3,9 @@
  * 报表计划新建 / 编辑对话框（V0.6-C spec 4.1、7.1、11）：名称、说明、类型（编辑时只读）、范围（共享 OrgTreeSelect，全租户 / 项目 / 站点，
  * 不可选资产；全租户只给租户级 report.manage）、频率 + 星期 + 时间 + 时区（可搜索的 IANA 列表，选站点时预填站点时区）。
  * 按类型切换参数区：告警汇总选级别（不选 = 全部）；设备状态无参数，说明「生成时刻的设备状态快照」；遥测选产品 → 设备（按产品与范围
- * 从设备列表接口远程搜索，最多 20 台）→ 测点（物模型中非 TEXT，最多 8 个）。收件人：用户多选（候选人接口，最多 20 个，未填邮箱的标注
+ * 从设备列表接口远程搜索，最多 20 台；改范围后按新范围复查已选设备，范围外的移除并提示）→ 测点（物模型中非 TEXT，最多 8 个）。收件人：用户多选（候选人接口，最多 20 个，未填邮箱的标注
  * 「未填邮箱，收不到」）+ 另填邮箱（标签输入，最多 10 个，旁注外发提示）。选满上限后禁用继续选择并提示。
- * 保存前就地校验；保存提示「保存后报表将以你的权限生成」；409 REPORT_VERSION_CONFLICT 提示谁改过并重新加载最新内容。
+ * 保存前就地校验（邮箱正则与服务端一致，另排除 , ; < >）；保存提示「保存后报表将以你的权限生成」；409 REPORT_VERSION_CONFLICT 提示谁改过并重新加载最新内容。
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -57,7 +57,7 @@ const auth = useAuthStore()
 const TYPE_OPTIONS = (Object.keys(REPORT_TYPE_LABELS) as ReportType[]).map((value) => ({ value, label: REPORT_TYPE_LABELS[value] }))
 const WEEKDAY_OPTIONS = [1, 2, 3, 4, 5, 6, 7].map((value) => ({ value, label: `周${WEEKDAY_LABELS[value]}` }))
 const TIME_ZONES = reportTimeZones()
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/
 /** 设备搜索每次取回的台数 */
 const DEVICE_PAGE = 20
 
@@ -192,7 +192,10 @@ watch(
   async (scope) => {
     if (filling) return
     void loadCandidates()
-    if (form.type === 'TELEMETRY') void searchDevices('')
+    if (form.type === 'TELEMETRY') {
+      void searchDevices('')
+      void pruneDevicesToScope()
+    }
     if (scope?.type !== 'SITE' || !scope.code) return
     try {
       const site = (await loadSites()).find((s) => s.code === scope.code)
@@ -269,6 +272,36 @@ async function searchDevices(keyword: string): Promise<void> {
   }
 }
 
+const pruneSeq = createRequestSeq()
+/** 范围变化后移除了不在新范围内的已选设备时的提示；空串不显示 */
+const devicesPrunedNotice = ref('')
+
+/**
+ * 范围变化后按新范围逐台复查已选设备（每台按 Key 查一次，已选最多 20 台），不在新范围内的移除并提示——否则保存得 400
+ * INVALID_REPORT_PARAMS。查询失败时保留原选择，由服务端校验。先发后到的旧响应丢弃。
+ */
+async function pruneDevicesToScope(): Promise<void> {
+  devicesPrunedNotice.value = ''
+  const keys = [...form.deviceKeys]
+  if (form.type !== 'TELEMETRY' || !form.productKey || keys.length === 0) return
+  const id = pruneSeq.next()
+  const productKey = form.productKey
+  const scope = scopeParams(form.scope)
+  try {
+    const found = await Promise.all(keys.map(async (k) => {
+      const res = await deviceApi.list({ productKey, keyword: k, ...scope, page: 1, size: 100 })
+      return res.items.some((d) => d.deviceKey === k)
+    }))
+    if (!pruneSeq.isLatest(id)) return
+    const removed = new Set(keys.filter((_, i) => !found[i]))
+    if (removed.size === 0) return
+    form.deviceKeys = form.deviceKeys.filter((k) => !removed.has(k))
+    devicesPrunedNotice.value = `已移除 ${removed.size} 台不在新范围内的设备`
+  } catch {
+    // 查询失败：保留原选择
+  }
+}
+
 /** 设备下拉选项：搜索结果 + 不在结果里的已选设备 */
 const deviceOptions = computed(() => {
   const keys = new Set(deviceResults.value.map((o) => o.value))
@@ -303,6 +336,7 @@ watch(
   () => {
     if (filling) return
     form.deviceKeys = []
+    devicesPrunedNotice.value = ''
     form.properties = []
     void loadProperties()
     void searchDevices('')
@@ -528,6 +562,7 @@ defineExpose({ form, propertyOptions, recipientOptions, formError, save })
             <div v-if="form.deviceKeys.length >= REPORT_LIMITS.devices" data-test="limit-devices" class="limit">
               最多选择 {{ REPORT_LIMITS.devices }} 台设备，已选满
             </div>
+            <div v-if="devicesPrunedNotice" data-test="devices-pruned" class="limit">{{ devicesPrunedNotice }}</div>
           </el-form-item>
           <el-form-item label="测点" required>
             <el-select

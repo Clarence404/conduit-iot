@@ -114,12 +114,6 @@ export function disabledReasonText(reason: string | null | undefined): string {
   return DISABLED_REASON_LABELS[reason] ?? reason
 }
 
-/** 运行是否有可下载的文件：待发送、已发送，或超过发送时限被跳过的（服务端 canDownload 已含同一判断，这里再兜一层） */
-export function runHasFile(r: { state: RunState; reason: RunReason | null }): boolean {
-  if (r.reason === 'TOO_LARGE') return false
-  return r.state === 'READY' || r.state === 'SENT' || (r.state === 'SKIPPED' && r.reason === 'MAIL_EXPIRED')
-}
-
 /**
  * 运行是否未结束（详情页据此每 5 秒刷新）：等待生成、生成中；待发送只在邮件通道已配置时算（未配置时会一直停在待发送）。
  */
@@ -156,6 +150,8 @@ export function reportErrorMessage(error: unknown): string {
       return '已有正在生成的手动运行，请稍后再试'
     case 'REPORT_OWNER_MISSING':
       return '计划还没有负责人，请先启用或编辑保存'
+    case 'REPORT_SCHEDULE_DISABLED':
+      return '计划已因负责人或范围失效停用，请编辑保存或重新启用'
     case 'INVALID_TIMEZONE':
       return '时区无效，请从列表中选择'
     case 'REPORT_NAME_EXISTS':

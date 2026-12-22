@@ -93,40 +93,40 @@ class ReportRecipientsIT extends IntegrationTestBase {
 
     @Test
     void excludesDisabledEmptyEmailSiteOnlyAndNoDataPermission() throws Exception {
-        String ok = tenantMember("VIEWER", "ok@x.com");
-        String disabled = tenantMember("VIEWER", "disabled@x.com");
+        String ok = tenantMember("VIEWER", "ok@example.com");
+        String disabled = tenantMember("VIEWER", "disabled@example.com");
         jdbc.update("update app_user set status = 'DISABLED' where username = ?", disabled);
         String noEmail = tenantMember("VIEWER", null);
         String blank = tenantMember("VIEWER", "   ");
-        String siteOnly = siteMember("VIEWER", "site@x.com");
-        String alarmOnly = tenantMember("CUSTOM_RCP_ALARM", "alarm@x.com");
+        String siteOnly = siteMember("VIEWER", "site@example.com");
+        String alarmOnly = tenantMember("CUSTOM_RCP_ALARM", "alarm@example.com");
         List<String> all = List.of(ok, disabled, noEmail, blank, siteOnly, alarmOnly);
 
         long deviceTenant = schedule(ReportType.DEVICE_STATUS, null, null, all, null);
-        assertThat(emails(deviceTenant, ReportType.DEVICE_STATUS, null, null)).containsExactly("ok@x.com");
+        assertThat(emails(deviceTenant, ReportType.DEVICE_STATUS, null, null)).containsExactly("ok@example.com");
 
         // 对照：告警汇总时只有告警权限的用户在列；站点范围时只绑站点的用户在列
         long alarmTenant = schedule(ReportType.ALARM_SUMMARY, null, null, all, null);
         assertThat(emails(alarmTenant, ReportType.ALARM_SUMMARY, null, null))
-                .containsExactlyInAnyOrder("ok@x.com", "alarm@x.com");
+                .containsExactlyInAnyOrder("ok@example.com", "alarm@example.com");
         long deviceSite = schedule(ReportType.DEVICE_STATUS, null, a1Id, all, null);
         assertThat(emails(deviceSite, ReportType.DEVICE_STATUS, paId, a1Id))
-                .containsExactlyInAnyOrder("ok@x.com", "site@x.com");
+                .containsExactlyInAnyOrder("ok@example.com", "site@example.com");
     }
 
     @Test
     void alarmEmailSwitchIgnoredAndCaseDedup() throws Exception {
-        String ops = tenantMember("VIEWER", "Ops@X.com");
+        String ops = tenantMember("VIEWER", "Ops@EXAMPLE.com");
         jdbc.update("update app_user set alarm_email_enabled = false where username = ?", ops);
         long s = schedule(ReportType.ALARM_SUMMARY, null, null, List.of(ops),
-                "array['ops@x.com', 'Other@y.com', 'other@Y.com']");
-        assertThat(emails(s, ReportType.ALARM_SUMMARY, null, null)).containsExactly("Ops@X.com", "Other@y.com");
+                "array['ops@example.com', 'Other@example.org', 'other@EXAMPLE.org']");
+        assertThat(emails(s, ReportType.ALARM_SUMMARY, null, null)).containsExactly("Ops@EXAMPLE.com", "Other@example.org");
     }
 
     @Test
     void disabledTenantHasNoRecipients() throws Exception {
-        String ok = tenantMember("VIEWER", "ok@x.com");
-        long s = schedule(ReportType.ALARM_SUMMARY, null, null, List.of(ok), "array['extra@x.com']");
+        String ok = tenantMember("VIEWER", "ok@example.com");
+        long s = schedule(ReportType.ALARM_SUMMARY, null, null, List.of(ok), "array['extra@example.com']");
         jdbc.update("update tenant set status = 'DISABLED' where id = ?", tenant);
         assertThat(emails(s, ReportType.ALARM_SUMMARY, null, null)).isEmpty();
     }
@@ -134,8 +134,8 @@ class ReportRecipientsIT extends IntegrationTestBase {
     /** 候选人接口与发送时同一判断（{@code UserScopes.allowedAtScope}）：只绑站点的用户不是全租户计划的候选人。 */
     @Test
     void candidatesUseSameRule() throws Exception {
-        String ok = tenantMember("VIEWER", "ok@x.com");
-        String siteOnly = siteMember("VIEWER", "site@x.com");
+        String ok = tenantMember("VIEWER", "ok@example.com");
+        String siteOnly = siteMember("VIEWER", "site@example.com");
         String body = mvc.perform(get("/api/v1/report-schedules/recipients?type=DEVICE_STATUS")
                         .header(HttpHeaders.AUTHORIZATION, admin)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();

@@ -58,7 +58,6 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -209,11 +208,12 @@ public class ReportScheduleService {
     public RunPage runs(long id, int page, int size) {
         ReportSchedule s = requireVisible(id);
         IPage<ReportRun> result = runs.selectPage(new Page<>(page, size), new LambdaQueryWrapper<ReportRun>()
-                .select(ReportRun.class, f -> !f.getColumn().equals("definition") && !f.getColumn().equals("summary"))
+                .select(ReportRun.class, f -> !f.getColumn().equals("summary"))
                 .eq(ReportRun::getScheduleId, id)
                 .orderByDesc(ReportRun::getCreatedAt).orderByDesc(ReportRun::getId));
-        boolean download = access.canDownload(s);
-        return new RunPage(result.getRecords().stream().map(r -> runView(r, download)).toList(), result.getTotal(),
+        // 逐行按运行快照的范围判断（计划范围改窄后，旧运行对窄范围用户不可下载）
+        return new RunPage(result.getRecords().stream()
+                .map(r -> runView(r, access.canDownloadRun(s, r.getDefinition()))).toList(), result.getTotal(),
                 page, size, channelConfigured());
     }
 
@@ -365,7 +365,10 @@ public class ReportScheduleService {
                 s.setId(id);
                 apply(s, f, target, params);
                 s.setEnabled(enabled);
-                s.setDisabledReason(enabled ? null : cur.getDisabledReason());
+                // 编辑保存后负责人改为保存者、范围已重新解析：因负责人或范围失效的自动停用原因随之作废（立即运行据此放行）
+                String reason = cur.getDisabledReason();
+                s.setDisabledReason(enabled || (reason != null && AUTO_DISABLED_BLOCKING_RUN.contains(reason)) ? null
+                        : reason);
                 s.setNextRunAt(enabled ? odt(ReportCalendar.nextTriggerAfter(f.rule(), now)) : null);
                 s.setOwnerUserId(actor.userId());
                 s.setOwnerImpersonated(actor.impersonating());
@@ -438,17 +441,27 @@ public class ReportScheduleService {
         return views(List.of(schedules.selectById(id))).get(0);
     }
 
+    /** 自动停用原因中，负责人不变时「立即运行」必然再次跳过的几种。 */
+    private static final Set<String> AUTO_DISABLED_BLOCKING_RUN = Set.of(ReportSchedule.DISABLED_OWNER_DISABLED,
+            ReportSchedule.DISABLED_OWNER_NO_ACCESS, ReportSchedule.DISABLED_SCOPE_NOT_FOUND);
+
     /**
      * 立即运行（spec 4.3，202）：以现在为参照取最近一个完整周期，插入手动运行（不占定时位），然后唤醒执行线程。
-     * 停用的计划也可立即运行。
+     * 人工停用的计划也可立即运行；因负责人或范围失效自动停用的不行（见下）。
      *
-     * @throws ApiException 409 {@code REPORT_OWNER_MISSING}（没有负责人）、409 {@code REPORT_RUN_IN_PROGRESS}
-     *                      （已有 PENDING / GENERATING 的手动运行）
+     * @throws ApiException 409 {@code REPORT_OWNER_MISSING}（没有负责人）、409 {@code REPORT_SCHEDULE_DISABLED}（已因负责人
+     *                      停用 / 失权或范围不存在被自动停用：负责人不变时结果必然再次跳过，最终审查修复）、409
+     *                      {@code REPORT_RUN_IN_PROGRESS}（已有 PENDING / GENERATING 的手动运行）
      */
     public RunView runNow(AuthPrincipal actor, long id) {
         ReportSchedule s = requireManageable(id);
         if (s.getOwnerUserId() == null) {
             throw new ApiException(HttpStatus.CONFLICT, "计划没有负责人，请先启用或编辑保存", "REPORT_OWNER_MISSING");
+        }
+        if (!Boolean.TRUE.equals(s.getEnabled()) && s.getDisabledReason() != null
+                && AUTO_DISABLED_BLOCKING_RUN.contains(s.getDisabledReason())) {
+            throw new ApiException(HttpStatus.CONFLICT, "计划已因负责人或范围失效停用，请编辑保存或重新启用",
+                    "REPORT_SCHEDULE_DISABLED");
         }
         Rule rule;
         try {
@@ -478,7 +491,8 @@ public class ReportScheduleService {
         scheduler.wake();
         log.info("Report run requested: run={} schedule={} name={} type={} operator={}", run.getId(), id, s.getName(),
                 s.getType(), actor.username());
-        return runView(runs.selectById(run.getId()), access.canDownload(s));
+        ReportRun created = runs.selectById(run.getId());
+        return runView(created, access.canDownloadRun(s, created.getDefinition()));
     }
 
     // ------------------------------------------------------------------ 校验
@@ -840,12 +854,12 @@ public class ReportScheduleService {
         }).toList();
     }
 
-    /** 有可下载文件的状态：已生成（READY / SENT，或过期未发的 SKIPPED）且不是超限。 */
-    private static final Set<RunState> FILE_STATES = EnumSet.of(RunState.READY, RunState.SENT, RunState.SKIPPED);
-
+    /**
+     * 有可下载文件：已生成（{@code generated_at} 非空）且不是超限，任何状态都算——含发送重试耗尽的
+     * {@code FAILED(SEND_ERROR)} 与过期未发的 {@code SKIPPED}（最终审查修复：内容仍在库中，用户收不到邮件时还能下载）。
+     */
     private static RunView runView(ReportRun r, boolean download) {
-        boolean hasFile = r.getGeneratedAt() != null && r.getReason() != RunReason.TOO_LARGE
-                && FILE_STATES.contains(r.getState());
+        boolean hasFile = r.getGeneratedAt() != null && r.getReason() != RunReason.TOO_LARGE;
         return new RunView(r.getId(), r.getTrigger(), r.getTriggeredByName(), r.getPeriodStart(), r.getPeriodEnd(),
                 r.getPeriodLabel(), r.getState(), r.getReason(), r.getAttempts() == null ? 0 : r.getAttempts(),
                 r.getLastError(), r.getRowCount(), r.getSizeBytes(), r.getRecipientCount(), r.getCreatedAt(),

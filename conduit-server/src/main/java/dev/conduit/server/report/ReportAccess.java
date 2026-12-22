@@ -1,6 +1,7 @@
 package dev.conduit.server.report;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.authorization.AuthorizationContext;
@@ -68,6 +69,50 @@ public class ReportAccess {
     /** 可下载运行文件：范围上的 {@code report.read} 且类型的数据权限。shadow 下为 true（只读用户也可下载）。 */
     public boolean canDownload(ReportSchedule s) {
         return allows(s, READ) && allows(s, s.getType().dataPermission());
+    }
+
+    /**
+     * 可下载某次运行的文件（最终审查修复）：计划<b>当前</b>范围上的 {@code report.read}，且在<b>运行快照</b>的范围
+     * （{@code report_run.definition.scope}）上持有快照类型的数据权限。原因：计划范围可被改窄，只按当前范围判断时，
+     * 窄范围用户能下载此前宽范围生成的文件，超出他自己导出能拿到的数据。
+     * <p>快照缺失或读不出范围、站点已不存在时按全租户要求（更严）；快照类型读不出时取计划当前类型。shadow 下为 true。
+     *
+     * @param s          计划行
+     * @param definition 运行的定义快照（可为 null）
+     */
+    public boolean canDownloadRun(ReportSchedule s, JsonNode definition) {
+        if (AuthorizationContext.current() == null) {
+            return true;
+        }
+        if (!allows(s, READ)) {
+            return false;
+        }
+        ReportType type = s.getType();
+        Long projectId = null;
+        Long siteId = null;
+        if (definition != null && definition.isObject()) {
+            try {
+                type = ReportType.valueOf(definition.path("type").asText());
+            } catch (IllegalArgumentException e) {
+                // 读不出类型：沿用计划当前类型
+            }
+            JsonNode sc = definition.path("scope");
+            String st = sc.path("type").asText("");
+            Long id = sc.hasNonNull("id") && sc.get("id").canConvertToLong() ? sc.get("id").asLong() : null;
+            if (ReportDefinition.SCOPE_SITE.equals(st) && id != null) {
+                Long project = projectOf(id);
+                if (project != null) {
+                    projectId = project;
+                    siteId = id;
+                }
+            } else if (ReportDefinition.SCOPE_PROJECT.equals(st) && id != null) {
+                projectId = id;
+            }
+        }
+        if (type == null) {
+            return false;
+        }
+        return ScopeAccess.allows(type.dataPermission(), projectId, siteId);
     }
 
     /**

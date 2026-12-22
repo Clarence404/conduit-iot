@@ -2,7 +2,7 @@
 /**
  * 报表计划详情（V0.6-C spec 11，/reports/:id）：定义卡片（类型、范围、频率、参数、收件人、负责人、下次运行、启用状态与自动停用原因）与
  * 头部操作（编辑、启用 / 停用、立即运行、删除，按 permissions.manage 显示，只读身份隐藏）；运行记录表格（每页 10 条）：周期、触发方式
- * （定时 / 手动 · 操作人）、状态与原因中文、行数、大小、收件人数、时刻与「下载」（canDownload 且有文件时显示，经 axios 以 Blob 下载，同 V0.6-B 导出）。
+ * （定时 / 手动 · 操作人）、状态与原因中文、行数、大小、收件人数、时刻与「下载」（只依据服务端 canDownload 显示，经 axios 以 Blob 下载，同 V0.6-B 导出）。
  * 有未结束的运行（等待生成、生成中；邮件通道已配置时还有待发送）且页面可见时每 5 秒刷新运行记录，全部结束后停止，页面隐藏时暂停；
  * 邮件通道未配置时表格上方提示「邮件通道未配置，报表只生成、不发送」。面包屑「概览 / 报表 / <名称>」，标题「<名称> · Conduit」。
  */
@@ -32,7 +32,6 @@ import {
   disabledReasonText,
   frequencyText,
   reportErrorMessage,
-  runHasFile,
   runReasonText,
   runStateText,
   runStateType,
@@ -150,9 +149,9 @@ function runTime(r: ReportRun): string {
   return formatDateTime(r.sentAt ?? r.generatedAt ?? r.createdAt)
 }
 
-/** 是否显示「下载」：服务端 canDownload 且确有文件 */
+/** 是否显示「下载」：只依据服务端 canDownload（已含「有文件」与按运行快照范围的权限判断） */
 function downloadable(r: ReportRun): boolean {
-  return r.canDownload && runHasFile(r)
+  return r.canDownload
 }
 
 /* ---------- 操作 ---------- */

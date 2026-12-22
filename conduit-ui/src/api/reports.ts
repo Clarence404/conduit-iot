@@ -1,10 +1,11 @@
 /**
  * 报表计划 REST 调用与类型（V0.6-C spec 9，与服务端 ReportDtos 一致）：计划的分页列表、详情、创建、整体修改、删除、启用、停用、
  * 立即运行，运行记录分页（顶层带 channelConfigured），收件人候选，运行文件下载。
- * 读需要 report.read；写与收件人候选需要 report.manage（候选人按写请求处理，只读模式 403）；下载另需类型的数据权限（运行视图 canDownload）。
+ * 读需要 report.read；写与收件人候选需要 report.manage（候选人按写请求处理，只读模式 403）；下载另需运行快照范围上类型的数据权限
+ * （运行视图 canDownload，已含「有文件」判断）。
  * 错误码：400 UNKNOWN_FIELD / INVALID_REQUEST（带 path）/ INVALID_TIMEZONE / INVALID_REPORT_PARAMS（带 path）/ INVALID_EMAIL /
  * TOO_MANY_RECIPIENTS / RECIPIENT_NOT_FOUND，404 SCOPE_NOT_FOUND，409 REPORT_VERSION_CONFLICT（带 version、updatedByName）/
- * REPORT_NAME_EXISTS / TOO_MANY_SCHEDULES / REPORT_RUN_IN_PROGRESS / REPORT_OWNER_MISSING / REPORT_FILE_UNAVAILABLE；
+ * REPORT_NAME_EXISTS / TOO_MANY_SCHEDULES / REPORT_RUN_IN_PROGRESS / REPORT_OWNER_MISSING / REPORT_SCHEDULE_DISABLED / REPORT_FILE_UNAVAILABLE；
  * 中文提示见 utils/report.reportErrorMessage。
  */
 import { http } from './client'

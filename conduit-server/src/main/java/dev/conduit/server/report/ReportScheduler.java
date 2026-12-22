@@ -229,8 +229,8 @@ public class ReportScheduler implements SmartLifecycle {
                 } catch (DateTimeException | IllegalArgumentException | NullPointerException e) {
                     // 计划写入时已校验；到这里说明数据被直接改坏。自动停用，避免每轮重复锁定与告警
                     mapper.autoDisable(s.getId(), ReportSchedule.DISABLED_INVALID_RULE);
-                    log.info("Report schedule {} auto-disabled: {} ({})", s.getId(),
-                            ReportSchedule.DISABLED_INVALID_RULE, e.getClass().getSimpleName());
+                    log.info("Report schedule auto-disabled: schedule={} name={} type={} reason={} ({})", s.getId(),
+                            s.getName(), s.getType(), ReportSchedule.DISABLED_INVALID_RULE, e.getClass().getSimpleName());
                     continue;
                 }
                 Instant next = ReportCalendar.nextTriggerAfter(rule, now);

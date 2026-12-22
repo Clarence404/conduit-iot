@@ -111,13 +111,17 @@ public interface ReportScheduleMapper extends BaseMapper<ReportSchedule> {
      * {@code ck_report_schedule_enabled}）、写停用原因、{@code version + 1}；负责人不变。已停用的计划（如对停用计划立即运行）
      * 同样写上原因，界面据此提示。
      *
-     * @return 1 = 已更新；0 = 计划已删除
+     * <p>只在负责人仍是复核时读到的那位时更新（{@code owner_user_id is not distinct from #{checkedOwnerId}}）：复核与写回之间
+     * 他人启用或编辑保存（负责人改为他）时 0 行、不撤销他的启用。
+     *
+     * @param checkedOwnerId 复核时的负责人 id（可为 null）
+     * @return 1 = 已更新；0 = 计划已删除或负责人已变
      */
     @Update("""
             update report_schedule
                set enabled = false, next_run_at = null, disabled_reason = #{reason}, version = version + 1,
                    updated_at = now()
-             where id = #{id}
+             where id = #{id} and owner_user_id is not distinct from #{checkedOwnerId}
             """)
-    int autoDisable(@Param("id") long id, @Param("reason") String reason);
+    int autoDisable(@Param("id") long id, @Param("reason") String reason, @Param("checkedOwnerId") Long checkedOwnerId);
 }

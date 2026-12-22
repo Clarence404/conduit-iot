@@ -36,7 +36,8 @@ import java.util.function.Consumer;
  * 报表运行的生成（V0.6-C spec 5.3～5.5、6.2），由 {@link ReportScheduler} 的线程每轮调用一次 {@link #runOnce()}。
  *
  * <p><b>认领</b>：{@code callAsSystemQuietly("report-schedule")} 内一条单独提交的语句，至多 5 条到期的 PENDING 与租约过期的
- * GENERATING，置 GENERATING 并把 {@code next_attempt_at} 推到 now + 租约（10 分钟）作令牌。认领与令牌一律按应用时钟。
+ * GENERATING，置 GENERATING 并把 {@code next_attempt_at} 推到 now + 租约（10 分钟）作令牌。租约过期的 GENERATING 是上次生成
+ * 中途中断（进程退出），重新认领计一次失败；再计一次就到上限的先行记 FAILED(GENERATION_ERROR)，不再认领。认领与令牌一律按应用时钟。
  * 之后的写回、退避、释放都带令牌条件，0 行即已失去租约（结果丢弃、记 WARN）。逐条处理前检查本批用时，超过租约一半即把其余行释放。
  *
  * <p><b>每条</b>在计划的租户上下文中（不进系统模式）：
@@ -120,6 +121,11 @@ public class ReportGenerationWorker {
         Clock c = clock;
         Instant started = now(c);
         Duration lease = props.lease();
+        int crashed = TenantContext.callAsSystemQuietly(ReportScheduler.PURPOSE,
+                () -> systemMapper.failCrashedGenerations(started, ReportFailures.MAX_ATTEMPTS));
+        if (crashed > 0) {
+            log.info("Report runs failed after repeated interrupted generations: count={}", crashed);
+        }
         List<Claim> claims = new ArrayList<>(TenantContext.callAsSystemQuietly(ReportScheduler.PURPOSE,
                 () -> systemMapper.claimGeneration(started, started.plus(lease), CLAIM_LIMIT)));
         // 按认领前的到期时刻处理（RETURNING 的行序不保证）
@@ -216,12 +222,13 @@ public class ReportGenerationWorker {
                 scope = scopes.resolve(def.scope(), type.dataPermission());
             } catch (ScopeGoneException e) {
                 end(claim, c, RunState.FAILED, RunReason.SCOPE_NOT_FOUND, null,
-                        ReportSchedule.DISABLED_SCOPE_NOT_FOUND);
+                        new Disable(ReportSchedule.DISABLED_SCOPE_NOT_FOUND, schedule));
                 return;
             }
             who = identity.check(schedule, type, scope.projectId(), scope.siteId());
             if (!who.allowed()) {
-                String disable = who.denied() == RunReason.TENANT_DISABLED ? null : who.denied().name();
+                Disable disable = who.denied() == RunReason.TENANT_DISABLED ? null
+                        : new Disable(who.denied().name(), schedule);
                 end(claim, c, RunState.SKIPPED, who.denied(), null, disable);
                 return;
             }
@@ -326,24 +333,44 @@ public class ReportGenerationWorker {
     }
 
     /**
-     * 结束为终态；{@code disableReason} 非空时同一事务自动停用计划（只在写回成功时）。
+     * 自动停用请求：原因与复核时读到的计划（负责人、名称、类型）。
+     *
+     * @param reason       停用原因
+     * @param checkedOwner 复核时的负责人 id；写回时只在负责人仍是它时停用（最终审查修复：复核与写回之间他人启用、负责人换人
+     *                     时不撤销别人的启用）
+     * @param name         计划名称（日志）
+     * @param type         报表类型（日志）
      */
-    private void end(Claim claim, Clock c, RunState state, RunReason reason, String error, String disableReason) {
-        end(claim, c, state, reason, error, disableReason, null);
+    private record Disable(String reason, Long checkedOwner, String name, ReportType type) {
+        Disable(String reason, ReportSchedule s) {
+            this(reason, s.getOwnerUserId(), s.getName(), s.getType());
+        }
+    }
+
+    /**
+     * 结束为终态；{@code disable} 非空时同一事务自动停用计划（只在写回成功、且负责人仍是复核时那位时）。
+     */
+    private void end(Claim claim, Clock c, RunState state, RunReason reason, String error, Disable disable) {
+        end(claim, c, state, reason, error, disable, null);
     }
 
     /**
      * 同 {@link #end(Claim, Clock, RunState, RunReason, String, String)}；{@code attempts} 非空时同一语句写失败次数
      * （重试耗尽的第 5 次失败）。写回只改仍为 GENERATING 的行（提交确认丢失后的重试不会改回终态）。
      */
-    private void end(Claim claim, Clock c, RunState state, RunReason reason, String error, String disableReason,
+    private void end(Claim claim, Clock c, RunState state, RunReason reason, String error, Disable disable,
                      Integer attempts) {
         Boolean done = tx.execute(st -> {
             if (runs.finish(claim.id(), claim.token(), RunState.GENERATING, state, reason, error, attempts) == 0) {
                 return false;
             }
-            if (disableReason != null && schedules.autoDisable(claim.scheduleId(), disableReason) > 0) {
-                log.info("Report schedule {} auto-disabled: {}", claim.scheduleId(), disableReason);
+            if (disable != null) {
+                if (schedules.autoDisable(claim.scheduleId(), disable.reason(), disable.checkedOwner()) > 0) {
+                    log.info("Report schedule auto-disabled: schedule={} name={} type={} reason={}",
+                            claim.scheduleId(), disable.name(), disable.type(), disable.reason());
+                } else {
+                    log.debug("Report schedule {} not auto-disabled: deleted or owner changed", claim.scheduleId());
+                }
             }
             return true;
         });

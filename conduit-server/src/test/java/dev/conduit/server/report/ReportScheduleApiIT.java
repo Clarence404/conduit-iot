@@ -187,7 +187,7 @@ class ReportScheduleApiIT extends IntegrationTestBase {
         expectError(create(admin, body("日报", b -> {
             ArrayNode r = b.putArray("extraEmails");
             for (int i = 0; i < 11; i++) {
-                r.add("a" + i + "@x.com");
+                r.add("a" + i + "@example.com");
             }
         })), 400, "INVALID_EMAIL");
         expectError(create(admin, body("日报", b -> b.putArray("extraEmails").add("not-an-email"))), 400, "INVALID_EMAIL");
@@ -251,10 +251,10 @@ class ReportScheduleApiIT extends IntegrationTestBase {
     @Test
     void recipientsAndEmailsSaved() throws Exception {
         String viewer = createUser(tenant, Roles.TENANT_VIEWER, false);
-        jdbc.update("update app_user set display_name = '值班员', email = 'Ops@X.com' where username = ?", viewer);
+        jdbc.update("update app_user set display_name = '值班员', email = 'Ops@EXAMPLE.com' where username = ?", viewer);
         JsonNode v = tree(create(admin, body("日报", b -> {
             b.putArray("recipients").add(viewer).add(viewer);
-            b.putArray("extraEmails").add("Boss@Y.com").add("boss@y.com");
+            b.putArray("extraEmails").add("Boss@EXAMPLE.org").add("boss@example.org");
         })).andExpect(status().isCreated()));
         assertThat(v.path("recipients")).hasSize(1);
         assertThat(v.path("recipients").get(0).path("username").asText()).isEqualTo(viewer);
@@ -428,6 +428,32 @@ class ReportScheduleApiIT extends IntegrationTestBase {
         long id = insertDisabled(tenant, "无负责人", ReportSchedule.DISABLED_NO_OWNER, null);
         expectError(action(admin, id, "run"), 409, "REPORT_OWNER_MISSING");
         assertThat(runCount(id)).isZero();
+    }
+
+    /**
+     * 因负责人或范围失效被自动停用的计划：立即运行 409 REPORT_SCHEDULE_DISABLED、不入队、不改版本（负责人不变时结果必然再次跳过）；
+     * 编辑保存（负责人改为保存者，仍停用）后停用原因作废，立即运行 202（最终审查修复 Minor 2）。
+     */
+    @Test
+    void runNowOnAutoDisabledSchedule409() throws Exception {
+        for (String reason : List.of(ReportSchedule.DISABLED_OWNER_DISABLED, ReportSchedule.DISABLED_OWNER_NO_ACCESS,
+                ReportSchedule.DISABLED_SCOPE_NOT_FOUND)) {
+            String name = "自动停用 " + reason;
+            long id = insertDisabled(tenant, name, reason, userId(adminName));
+            int version = jdbc.queryForObject("select version from report_schedule where id = ?", Integer.class, id);
+            expectError(action(admin, id, "run"), 409, "REPORT_SCHEDULE_DISABLED");
+            assertThat(runCount(id)).isZero();
+            assertThat(jdbc.queryForObject("select version from report_schedule where id = ?", Integer.class, id))
+                    .isEqualTo(version);
+
+            update(admin, id, body(name, b -> {
+                b.put("type", "DEVICE_STATUS");
+                b.put("enabled", false);
+                b.put("expectedVersion", version);
+            })).andExpect(status().isOk()).andExpect(jsonPath("$.disabledReason").value(nullValue()));
+            action(admin, id, "run").andExpect(status().isAccepted());
+            assertThat(runCount(id)).isEqualTo(1);
+        }
     }
 
     @Test

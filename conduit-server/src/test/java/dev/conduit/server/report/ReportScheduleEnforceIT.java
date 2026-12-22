@@ -235,7 +235,7 @@ class ReportScheduleEnforceIT extends IntegrationTestBase {
     @Test
     void recipientCandidatesFilteredByDataPermission() throws Exception {
         String tenantViewer = memberName("[{\"roleKey\":\"VIEWER\",\"scopeType\":\"TENANT\"}]");
-        jdbc.update("update app_user set email = 'v@x.com' where username = ?", tenantViewer);
+        jdbc.update("update app_user set email = 'v@example.com' where username = ?", tenantViewer);
         String siteViewer = memberName(siteBindings("VIEWER", pa, a1));
         customRole("CUSTOM_RPT_NOTELE", "TENANT", "[\"report.read\",\"device.read\"]");
         String noTelemetry = memberName("[{\"roleKey\":\"CUSTOM_RPT_NOTELE\",\"scopeType\":\"TENANT\"}]");

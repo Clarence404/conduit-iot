@@ -147,7 +147,7 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         // 计划范围与类型的数据权限在服务内显式判断
         if(path.equals("/api/v1/report-schedules") || path.startsWith("/api/v1/report-schedules/")) return read ? "report.read" : "report.manage";
         // 报表运行文件下载（V0.6-C）：report.read；计划范围与类型的数据权限在服务内判断
-        if(path.matches("/api/v1/report-runs/\\d+(?:/.*)?")) return read ? "report.read" : "report.manage";
+        if(path.equals("/api/v1/report-runs") || path.startsWith("/api/v1/report-runs/")) return read ? "report.read" : "report.manage";
         if(path.equals("/api/v1/overview")) return "device.read";
         if(path.equals("/api/v1/codecs")) return "product.read";
         return "__unregistered__";

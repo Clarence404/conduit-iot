@@ -100,6 +100,14 @@ class ReportSchemaIT extends IntegrationTestBase {
         long schedule = daily(tenant);
         insertRun(tenant, schedule, "SCHEDULED", "SENT");
         assertViolates("uk_report_run_scheduled", () -> insertRun(tenant, schedule, "SCHEDULED", "PENDING"));
+        // 同一起点、不同终点（改频率后的周报）是另一个周期，允许
+        jdbc.update("""
+                insert into report_run (tenant_id, schedule_id, trigger, period_start, period_end, period_label,
+                    definition)
+                values (?, ?, 'SCHEDULED', ?, ?, '2026-12-14~2026-12-20', '{}')
+                """, tenant, schedule, PERIOD, PERIOD.plusDays(7));
+        assertThat(jdbc.queryForObject("select count(*) from report_run where schedule_id = ? and trigger = 'SCHEDULED'",
+                Long.class, schedule)).isEqualTo(2);
         insertRun(tenant, schedule, "MANUAL", "SENT");
         insertRun(tenant, schedule, "MANUAL", "SENT");
     }

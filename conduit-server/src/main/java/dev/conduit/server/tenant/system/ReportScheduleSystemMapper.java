@@ -97,6 +97,19 @@ public interface ReportScheduleSystemMapper {
     @Insert(ReportRunMapper.INSERT_SCHEDULED_RUN)
     int insertScheduledRun(ReportRun run);
 
+    /**
+     * 自动停用计划（入队时规则无法解析，{@code disabled_reason = INVALID_RULE}）：{@code enabled = false}、
+     * {@code next_run_at = null}（显式 SET，满足 {@code ck_report_schedule_enabled}）、写原因、{@code version + 1}。
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Update("""
+            update report_schedule
+               set enabled = false, next_run_at = null, disabled_reason = #{reason}, version = version + 1,
+                   updated_at = now()
+             where id = #{id}
+            """)
+    void autoDisable(@Param("id") long id, @Param("reason") String reason);
+
     /** 把计划的下次运行时刻推到 nextRunAt（只改这一列）。 */
     @InterceptorIgnore(tenantLine = "true")
     @Update("update report_schedule set next_run_at = #{nextRunAt} where id = #{id}")

@@ -76,8 +76,9 @@ public class ReportScheduler implements SmartLifecycle {
     /** 上次入队、上次清理的时刻；只由后台线程读写。 */
     private Instant lastEnqueue;
     private Instant lastPurge;
-    /** 上次记 WARN 的时刻；只在持有本对象监视器时读写。 */
+    /** 上次记 WARN、ERROR 的时刻；只在持有本对象监视器时读写。 */
     private Instant lastWarn;
+    private Instant lastError;
 
     public ReportScheduler(ReportScheduleSystemMapper mapper, ReportProperties props, ObjectMapper json,
                            PlatformTransactionManager txManager, Clock clock) {
@@ -149,7 +150,7 @@ public class ReportScheduler implements SmartLifecycle {
             } catch (RuntimeException e) {
                 warn("Report scheduler round failed: {}", e.toString());
             } catch (Throwable t) {
-                log.error("Report scheduler round failed unexpectedly, will retry next run", t);
+                error("Report scheduler round failed unexpectedly, will retry next run", t);
             }
             if (!await(props.runPoll())) {
                 return;
@@ -203,8 +204,10 @@ public class ReportScheduler implements SmartLifecycle {
                 try {
                     rule = ReportCalendar.rule(s);
                 } catch (DateTimeException | IllegalArgumentException | NullPointerException e) {
-                    // 计划写入时已校验；到这里说明数据被直接改坏，跳过（下轮仍会锁到它并再记 WARN）
-                    warn("Report schedule {} has an invalid rule: {}", s.getId(), e.toString());
+                    // 计划写入时已校验；到这里说明数据被直接改坏。自动停用，避免每轮重复锁定与告警
+                    mapper.autoDisable(s.getId(), ReportSchedule.DISABLED_INVALID_RULE);
+                    log.info("Report schedule {} auto-disabled: {} ({})", s.getId(),
+                            ReportSchedule.DISABLED_INVALID_RULE, e.getClass().getSimpleName());
                     continue;
                 }
                 Instant next = ReportCalendar.nextTriggerAfter(rule, now);
@@ -264,6 +267,17 @@ public class ReportScheduler implements SmartLifecycle {
             log.warn(format, args);
         } else if (log.isDebugEnabled()) {
             log.debug(format, args);
+        }
+    }
+
+    /** 循环里的意外错误：ERROR（带堆栈）每分钟最多一条，其余降为 DEBUG，避免持续故障时每 5 秒刷一条堆栈。 */
+    private synchronized void error(String message, Throwable t) {
+        Instant now = clock.instant();
+        if (lastError == null || !now.isBefore(lastError.plus(WARN_INTERVAL))) {
+            lastError = now;
+            log.error(message, t);
+        } else if (log.isDebugEnabled()) {
+            log.debug("{}: {}", message, t.toString());
         }
     }
 

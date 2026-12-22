@@ -38,6 +38,13 @@ class ReportDefinitionTest {
     }
 
     @Test
+    void missingTimezoneRejected() throws Exception {
+        assertThatThrownBy(() -> ReportDefinition.fromJson(json, json.readTree(
+                "{\"name\":\"x\",\"type\":\"DEVICE_STATUS\",\"scope\":{\"type\":\"TENANT\"},\"frequency\":\"DAILY\"}")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("timezone");
+    }
+
+    @Test
     void missingTypeRejected() throws Exception {
         assertThatThrownBy(() -> ReportDefinition.fromJson(json,
                 json.readTree("{\"name\":\"x\",\"scope\":{\"type\":\"TENANT\"},\"frequency\":\"DAILY\"}")))

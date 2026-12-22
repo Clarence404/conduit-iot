@@ -77,7 +77,7 @@ public record ReportDefinition(String name, ReportType type, JsonNode params, Sc
     /**
      * 从 {@code report_run.definition} 读回。
      *
-     * @throws IllegalArgumentException 缺少必填字段或类型 / 频率不认识
+     * @throws IllegalArgumentException 缺少必填字段（type、frequency、timezone、scope.type）或类型 / 频率不认识
      */
     public static ReportDefinition fromJson(ObjectMapper json, JsonNode node) {
         if (node == null || !node.isObject()) {
@@ -92,7 +92,7 @@ public record ReportDefinition(String name, ReportType type, JsonNode params, Sc
         JsonNode params = node.get("params");
         return new ReportDefinition(text(node, "name"), ReportType.valueOf(required(node, "type")),
                 params == null || params instanceof NullNode ? json.createObjectNode() : params, scope,
-                text(node, "timezone"), ReportFrequency.valueOf(required(node, "frequency")));
+                required(node, "timezone"), ReportFrequency.valueOf(required(node, "frequency")));
     }
 
     private static String text(JsonNode node, String field) {

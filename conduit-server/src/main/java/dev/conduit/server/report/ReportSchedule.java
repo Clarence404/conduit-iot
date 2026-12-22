@@ -31,6 +31,8 @@ public class ReportSchedule {
     public static final String DISABLED_SCOPE_NOT_FOUND = "SCOPE_NOT_FOUND";
     /** 自动停用原因：没有负责人。 */
     public static final String DISABLED_NO_OWNER = "NO_OWNER";
+    /** 自动停用原因：频率 / 星期 / 时刻 / 时区无法解析（数据被直接改坏），入队时停用。 */
+    public static final String DISABLED_INVALID_RULE = "INVALID_RULE";
 
     @TableId(type = IdType.AUTO)
     private Long id;

@@ -73,7 +73,7 @@ create table report_run (
     constraint ck_report_run_trigger check (trigger in ('SCHEDULED', 'MANUAL')),
     constraint ck_report_run_state check (state in ('PENDING', 'GENERATING', 'READY', 'SENT', 'FAILED', 'SKIPPED'))
 );
-create unique index uk_report_run_scheduled on report_run (schedule_id, period_start) where trigger = 'SCHEDULED';
+create unique index uk_report_run_scheduled on report_run (schedule_id, period_start, period_end) where trigger = 'SCHEDULED';
 create unique index uk_report_run_manual_active on report_run (schedule_id)
     where trigger = 'MANUAL' and state in ('PENDING', 'GENERATING');
 create index idx_report_run_due on report_run (next_attempt_at) where state in ('PENDING', 'GENERATING', 'READY');

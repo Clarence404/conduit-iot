@@ -27,6 +27,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 报表定时入队与保留清理（V0.6-C spec 5.2、5.6）。执行器在测试上下文中关闭，这里手动调用 {@link ReportScheduler#enqueueDue}。
@@ -287,6 +288,70 @@ class ReportSchedulerIT extends IntegrationTestBase {
         assertThat(first).isEqualTo(1);
         assertThat(second).isZero();
         assertThat(scheduledRuns(schedule)).hasSize(1);
+    }
+
+    /** 改频率后新周期与旧运行同一起点（日报 12-07 → 周报 12-07~12-13）：唯一键含终点，新周期照常入队。 */
+    @Test
+    void frequencyChangeSameStartEnqueuesNewPeriod() {
+        long tenant = createTenant("rs");
+        LocalTime at = sendTime();
+        long schedule = insertDaily(tenant, "改为周报", at, "1 hour", null);
+        Rule weekly = new Rule(ReportFrequency.WEEKLY, 1, at, SHANGHAI);
+        Period week = ReportCalendar.periodFor(weekly, ReportCalendar.lastTriggerAtOrBefore(weekly, dbNow()));
+        // 旧的日报运行：起点与周报周期相同（周一），终点为次日
+        Instant dayEnd = week.start().atZone(SHANGHAI).toLocalDate().plusDays(1).atStartOfDay(SHANGHAI).toInstant();
+        jdbc.update("""
+                insert into report_run (tenant_id, schedule_id, trigger, period_start, period_end, period_label,
+                    definition)
+                values (?, ?, 'SCHEDULED', ?, ?, 'day', '{}')
+                """, tenant, schedule, Timestamp.from(week.start()), Timestamp.from(dayEnd));
+        jdbc.update("update report_schedule set frequency = 'WEEKLY', weekday = 1, "
+                + "next_run_at = now() - interval '1 minute' where id = ?", schedule);
+
+        scheduler.enqueueDue();
+
+        List<Map<String, Object>> runs = scheduledRuns(schedule);
+        assertThat(runs).hasSize(2);
+        assertThat(runs).extracting(r -> instant(r.get("period_start"))).containsOnly(week.start());
+        assertThat(runs).extracting(r -> instant(r.get("period_end"))).containsExactlyInAnyOrder(dayEnd, week.end());
+        assertThat(runs).extracting(r -> r.get("period_label")).contains(week.label());
+    }
+
+    /** 规则无法解析的计划（时区被直接改坏）自动停用 INVALID_RULE，不入队、之后不再被锁定。 */
+    @Test
+    void invalidRuleAutoDisabled() {
+        long tenant = createTenant("rs");
+        long schedule = insertDaily(tenant, "坏时区", sendTime(), "-1 minute", null);
+        jdbc.update("update report_schedule set timezone = 'Mars/Base' where id = ?", schedule);
+
+        scheduler.enqueueDue();
+
+        Map<String, Object> row = jdbc.queryForMap(
+                "select enabled, next_run_at, disabled_reason, version from report_schedule where id = ?", schedule);
+        assertThat(row.get("enabled")).isEqualTo(false);
+        assertThat(row.get("next_run_at")).isNull();
+        assertThat(row.get("disabled_reason")).isEqualTo("INVALID_RULE");
+        assertThat(row.get("version")).isEqualTo(2);
+        assertThat(scheduledRuns(schedule)).isEmpty();
+    }
+
+    /** 租户上下文入队：tenantId 与当前绑定的租户不同即拒绝，不插入。 */
+    @Test
+    void tenantMapperRejectsForeignTenant() {
+        long tenant = createTenant("rs");
+        long other = createTenant("rs");
+        long schedule = insertDaily(tenant, "他租户", sendTime(), "1 hour", null);
+        ReportRun run = new ReportRun();
+        run.setTenantId(tenant);
+        run.setScheduleId(schedule);
+        OffsetDateTime start = OffsetDateTime.of(2026, 12, 14, 16, 0, 0, 0, ZoneOffset.UTC);
+        run.setPeriodStart(start);
+        run.setPeriodEnd(start.plusDays(1));
+        run.setPeriodLabel("2026-12-15");
+        run.setDefinition(json.createObjectNode());
+        assertThatThrownBy(() -> TenantContext.callAs(other, () -> runMapper.insertScheduledRun(run)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(scheduledRuns(schedule)).isEmpty();
     }
 
     @Test

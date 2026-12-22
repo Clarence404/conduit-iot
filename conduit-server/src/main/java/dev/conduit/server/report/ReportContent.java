@@ -79,10 +79,35 @@ public final class ReportContent {
      * @throws IOException 解压或写出失败（含客户端断开）
      */
     public static void inflateTo(byte[] gz, OutputStream out) throws IOException {
-        try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(gz), BUFFER)) {
-            in.transferTo(out);
+        InputStream in;
+        try {
+            in = new GZIPInputStream(new ByteArrayInputStream(gz), BUFFER);
+        } catch (IOException e) {
+            throw new CorruptContentException(e);
+        }
+        byte[] buf = new byte[BUFFER];
+        try (in) {
+            while (true) {
+                int n;
+                try {
+                    n = in.read(buf);
+                } catch (IOException e) {
+                    throw new CorruptContentException(e);   // 读的是内存里的字节：读失败只可能是内容损坏
+                }
+                if (n < 0) {
+                    break;
+                }
+                out.write(buf, 0, n);                        // 写失败（含客户端断开）原样抛 IOException
+            }
         }
         out.flush();
+    }
+
+    /** 存储的内容不是合法的 gzip（与写出失败、客户端断开区分开）。 */
+    public static final class CorruptContentException extends RuntimeException {
+        public CorruptContentException(IOException cause) {
+            super("Report content is not valid gzip: " + cause.getClass().getSimpleName(), cause);
+        }
     }
 
     /** 未压缩内容超过上限。 */

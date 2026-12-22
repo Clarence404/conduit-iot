@@ -99,6 +99,7 @@ class ReportGenerationIT extends IntegrationTestBase {
     void restore() {
         worker.clock = systemClock;
         worker.afterGenerate = null;
+        worker.beforeGenerate = null;
         worker.maxContentBytes = reportProps.maxContentBytes().toBytes();
         alarmGenerator.maxRows = exportProps.maxRows();
         deviceGenerator.maxRows = exportProps.maxRows();
@@ -480,5 +481,115 @@ class ReportGenerationIT extends IntegrationTestBase {
         // 释放后立即可被重新认领
         worker.afterGenerate = null;
         assertThat(runUntil(worker, jdbc, r3, finished()).get("state")).isEqualTo("READY");
+    }
+
+    /** 生成前步骤抛确定性的运行时异常：每次认领计一次、退避，第 5 次 FAILED(GENERATION_ERROR)，last_error 有值。 */
+    @Test
+    void preGenerationExceptionRetriesThenFails() throws Exception {
+        long s = schedule(ReportType.DEVICE_STATUS, "{}");
+        long r = run(s, ReportType.DEVICE_STATUS, "{}", ScopeSnapshot.tenant());
+        worker.beforeGenerate = claim -> {
+            if (claim.id() == r) {
+                throw new IllegalStateException("boom before generation");
+            }
+        };
+
+        for (int attempt = 1; attempt <= 4; attempt++) {
+            int expected = attempt;
+            Map<String, Object> row = runUntil(worker, jdbc, r, x -> ((Number) x.get("attempts")).intValue() == expected);
+            assertThat(row.get("state")).isEqualTo("PENDING");
+            assertThat(row.get("attempts")).isEqualTo(attempt);
+            clock.advance(ReportFailures.backoff(attempt));
+        }
+        Map<String, Object> row = runUntil(worker, jdbc, r, finished());
+
+        assertThat(row.get("state")).isEqualTo("FAILED");
+        assertThat(row.get("reason")).isEqualTo("GENERATION_ERROR");
+        assertThat(row.get("attempts")).isEqualTo(5);
+        assertThat((String) row.get("last_error")).contains("IllegalStateException").contains("boom before generation");
+    }
+
+    /** 非致命 Error（StackOverflowError）：不让运行停在 GENERATING，直接 FAILED(GENERATION_ERROR)、计一次。 */
+    @Test
+    void stackOverflowFailsRun() throws Exception {
+        long s = schedule(ReportType.DEVICE_STATUS, "{}");
+        long r = run(s, ReportType.DEVICE_STATUS, "{}", ScopeSnapshot.tenant());
+        worker.beforeGenerate = claim -> {
+            if (claim.id() == r) {
+                throw new StackOverflowError("deep");
+            }
+        };
+
+        Map<String, Object> row = generate(r);
+
+        assertThat(row.get("state")).isEqualTo("FAILED");
+        assertThat(row.get("reason")).isEqualTo("GENERATION_ERROR");
+        assertThat(row.get("attempts")).isEqualTo(1);
+        assertThat((String) row.get("last_error")).contains("StackOverflowError");
+    }
+
+    /** 快照参数读不出来（定义里多了未知字段）：与定义损坏一样 FAILED(GENERATION_ERROR)，不重试。 */
+    @Test
+    void corruptParamsIsGenerationError() throws Exception {
+        long s = schedule(ReportType.ALARM_SUMMARY, "{}");
+        long r = run(s, ReportType.ALARM_SUMMARY, "{\"bogus\":1}", ScopeSnapshot.tenant());
+
+        Map<String, Object> row = generate(r);
+
+        assertThat(row.get("state")).isEqualTo("FAILED");
+        assertThat(row.get("reason")).isEqualTo("GENERATION_ERROR");
+        assertThat(row.get("attempts")).isEqualTo(0);
+        assertThat((String) row.get("last_error")).contains("CorruptSnapshotException");
+    }
+
+    /** 定义快照损坏（缺类型）：FAILED(GENERATION_ERROR)，不重试。 */
+    @Test
+    void corruptDefinitionIsGenerationError() throws Exception {
+        long s = schedule(ReportType.DEVICE_STATUS, "{}");
+        long r = run(s, ReportType.DEVICE_STATUS, "{}", ScopeSnapshot.tenant());
+        jdbc.update("update report_run set definition = definition - 'type' where id = ?", r);
+
+        Map<String, Object> row = generate(r);
+
+        assertThat(row.get("state")).isEqualTo("FAILED");
+        assertThat(row.get("reason")).isEqualTo("GENERATION_ERROR");
+        assertThat(row.get("attempts")).isEqualTo(0);
+    }
+
+    /** 项目范围的告警汇总：只含该项目下各站点设备的告警（其他项目的不含）。 */
+    @Test
+    void projectScopeAlarmSummary() throws Exception {
+        String code = unique("p");
+        long projectId = jdbc.queryForObject("insert into project (tenant_id, code, name) values (?, ?, '项目甲') "
+                + "returning id", Long.class, tenant, code);
+        long s1 = jdbc.queryForObject("insert into site (tenant_id, project_id, code, name) values (?, ?, ?, '甲一站') "
+                + "returning id", Long.class, tenant, projectId, unique("s"));
+        long s2 = jdbc.queryForObject("insert into site (tenant_id, project_id, code, name) values (?, ?, ?, '甲二站') "
+                + "returning id", Long.class, tenant, projectId, unique("s"));
+        String inS1 = unique("dk");
+        String inS2 = unique("dk");
+        for (Object[] d : new Object[][]{{inS1, s1}, {inS2, s2}}) {
+            jdbc.update("insert into device (tenant_id, product_id, site_id, device_key, name, secret_hash, secret_salt, "
+                    + "status) values (?, ?, ?, ?, '项目设备', repeat('0', 64), repeat('0', 32), 'ENABLED')",
+                    tenant, productId(device.productKey()), d[1], d[0]);
+        }
+        for (String key : List.of(inS1, inS2, device.deviceKey())) {   // 最后一台在默认项目
+            jdbc.update("""
+                    insert into alarm (tenant_id, rule_name, rule_type, severity, product_id, device_id, status, opened_at)
+                    values (?, '油温过高', 'THRESHOLD', 'CRITICAL', ?, ?, 'ACTIVE', ?)
+                    """, tenant, productId(device.productKey()), deviceId(key),
+                    Timestamp.from(Instant.parse("2026-12-15T02:00:00Z")));
+        }
+        long sch = ReportTestSupport.schedule(jdbc, tenant, unique("项目告警"), ReportType.ALARM_SUMMARY, "{}", projectId,
+                null, ownerId, false);
+        long r = run(sch, ReportType.ALARM_SUMMARY, "{}",
+                new ScopeSnapshot(ReportDefinition.SCOPE_PROJECT, projectId, code, "项目甲"));
+
+        Map<String, Object> row = generate(r);
+
+        assertThat(row.get("state")).isEqualTo("READY");
+        assertThat(row.get("row_count")).isEqualTo(2);
+        String text = content(jdbc, r);
+        assertThat(text).contains(inS1, inS2).doesNotContain(device.deviceKey());
     }
 }

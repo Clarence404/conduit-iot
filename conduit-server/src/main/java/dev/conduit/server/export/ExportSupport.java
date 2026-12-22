@@ -68,13 +68,27 @@ public final class ExportSupport {
      * @param zone     文件名时刻所用时区（与导出内容的时区一致）
      */
     public static void attachment(HttpServletResponse response, String baseName, Instant now, ZoneId zone) {
-        String fileName = baseName + "-" + FILE_STAMP.format(now.atZone(zone)) + ".csv";
-        // URLEncoder 按表单编码把空格写成 +，filename* 需要 RFC 5987 的 %20
-        String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+        attachment(response, baseName + "-" + FILE_STAMP.format(now.atZone(zone)) + ".csv");
+    }
+
+    /**
+     * 设置 CSV 下载的响应头（同上），文件名由调用方给出完整的名字（V0.6-C 报表文件 {@code <名称>-<周期标签>.csv}）。
+     * 调用时机同上：全部校验通过、开始写出之前。
+     *
+     * @param fileName 完整文件名（含 .csv），调用方已去掉不允许的字符
+     */
+    public static void attachment(HttpServletResponse response, String fileName) {
         response.setContentType("text/csv");
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encoded);
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, contentDisposition(fileName));
+    }
+
+    /** {@code Content-Disposition} 头：{@code attachment; filename*=UTF-8''<RFC 5987 百分号编码>}。 */
+    public static String contentDisposition(String fileName) {
+        // URLEncoder 按表单编码把空格写成 +，filename* 需要 RFC 5987 的 %20
+        String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+        return "attachment; filename*=UTF-8''" + encoded;
     }
 
     /**

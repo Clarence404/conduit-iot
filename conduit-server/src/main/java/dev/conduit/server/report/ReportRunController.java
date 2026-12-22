@@ -2,11 +2,11 @@ package dev.conduit.server.report;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.export.ExportSupport;
 import dev.conduit.server.web.ApiException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
 /**
  * 报表运行文件下载 {@code GET /api/v1/report-runs/{id}/file}（V0.6-C spec 8、9.2）。
@@ -55,12 +54,13 @@ public class ReportRunController {
         JsonNode name = run.getDefinition() == null ? null : run.getDefinition().get("name");
         String fileName = ReportFiles.fileName(name == null || name.isNull() ? schedule.getName() : name.asText(),
                 run.getPeriodLabel());
-        response.setContentType("text/csv");
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, ReportFiles.contentDisposition(fileName));
+        ExportSupport.attachment(response, fileName);
         try {
             ReportContent.inflateTo(content, response.getOutputStream());
+        } catch (ReportContent.CorruptContentException e) {
+            // 库中内容不是合法的 gzip（只可能是数据被直接改坏）：响应可能已部分写出，只能中断
+            log.warn("Report file content is corrupt: run={} user={} error={}", id, actor.username(), e.getMessage());
+            return;
         } catch (IOException e) {
             log.info("Report file download aborted: run={} user={}", id, actor.username());
             return;

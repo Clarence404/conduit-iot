@@ -1,5 +1,7 @@
 package dev.conduit.server.report;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.export.CsvWriter;
 
@@ -70,6 +72,27 @@ public interface ReportGenerator {
         /** 上限。 */
         public long limit() {
             return limit;
+        }
+    }
+
+    /**
+     * 运行快照读不出来（定义或类型参数不合格，只在数据被直接改坏或旧快照与新规则不兼容时出现）：
+     * FAILED(GENERATION_ERROR)，不重试。
+     */
+    final class CorruptSnapshotException extends RuntimeException {
+        public CorruptSnapshotException(String what, Throwable cause) {
+            super("Corrupt report snapshot: " + what + " (" + cause.getClass().getSimpleName() + ")", cause);
+        }
+    }
+
+    /**
+     * 按类型严格读取快照中的参数；不合格抛 {@link CorruptSnapshotException}（不按 400 记为 QUERY_ERROR）。
+     */
+    static ReportParams params(ObjectMapper json, ReportType type, JsonNode params) {
+        try {
+            return ReportRequestReader.params(json, type, params);
+        } catch (RuntimeException e) {
+            throw new CorruptSnapshotException("params", e);
         }
     }
 

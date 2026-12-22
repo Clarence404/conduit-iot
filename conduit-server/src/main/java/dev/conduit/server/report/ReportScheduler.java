@@ -178,18 +178,33 @@ public class ReportScheduler implements SmartLifecycle {
         }
     }
 
-    /** 一轮：到时间则入队、到时间则清理，然后生成一批（至多 5 条）。发送接在生成之后。 */
+    /**
+     * 一轮：到时间则入队、到时间则清理，然后生成一批（至多 5 条）。发送接在生成之后。
+     * 各步各自兜底：一步出错（如清理遇到锁超时）只记 WARN，不让其余步骤饿死；清理失败时下一轮再试。
+     */
     void tick() {
         Instant now = clock.instant();
         if (lastEnqueue == null || !now.isBefore(lastEnqueue.plus(props.schedulePoll()))) {
             lastEnqueue = now;
-            enqueueDue();
+            step("enqueue", this::enqueueDue);
         }
         if (lastPurge == null || !now.isBefore(lastPurge.plus(PURGE_INTERVAL))) {
-            purgeExpired();
-            lastPurge = now;
+            if (step("purge", this::purgeExpired)) {
+                lastPurge = now;
+            }
         }
-        generation.runOnce();
+        step("generate", generation::runOnce);
+    }
+
+    /** 执行一步，运行时异常记 WARN（每分钟最多一条）；返回是否成功。Error 照常抛出，由循环外层处理。 */
+    private boolean step(String name, java.util.function.IntSupplier action) {
+        try {
+            action.getAsInt();
+            return true;
+        } catch (RuntimeException e) {
+            warn("Report scheduler step {} failed: {}", name, e.toString());
+            return false;
+        }
     }
 
     /**

@@ -78,6 +78,8 @@ public class ReportGenerationWorker {
     volatile long maxContentBytes;
     /** 测试钩子：生成完成、写回之前以认领回调（用来改掉令牌或推进时钟）；生产为 null。 */
     volatile Consumer<Claim> afterGenerate;
+    /** 测试钩子：读出运行之后、生成之前以认领回调（用来模拟生成前步骤抛异常）；生产为 null。 */
+    volatile Consumer<Claim> beforeGenerate;
 
     private Instant lastWarn;
 
@@ -119,7 +121,8 @@ public class ReportGenerationWorker {
         Duration lease = props.lease();
         List<Claim> claims = new ArrayList<>(TenantContext.callAsSystemQuietly(ReportScheduler.PURPOSE,
                 () -> systemMapper.claimGeneration(started, started.plus(lease), CLAIM_LIMIT)));
-        claims.sort(Comparator.comparing(Claim::token).thenComparingLong(Claim::id));
+        // 按认领前的到期时刻处理（RETURNING 的行序不保证）
+        claims.sort(Comparator.comparing(Claim::due).thenComparingLong(Claim::id));
         Instant halfLease = started.plus(lease.dividedBy(2));
         for (int i = 0; i < claims.size(); i++) {
             Claim claim = claims.get(i);
@@ -129,12 +132,44 @@ public class ReportGenerationWorker {
             }
             try {
                 TenantContext.runAs(claim.tenantId(), () -> process(claim, c));
-            } catch (RuntimeException e) {
-                // 写回本身失败（数据库不可用等）：租约到期后重新认领
-                warn(c, "Report generation write-back failed: run={} error={}", claim.id(), MailText.describe(e));
+            } catch (VirtualMachineError e) {
+                if (!(e instanceof StackOverflowError)) {
+                    throw e;   // OutOfMemoryError 等：进程状态不可信，交给 ExitOnOutOfMemoryError / 循环外层
+                }
+                recordUnexpected(claim, c, e);
+            } catch (Throwable e) {
+                recordUnexpected(claim, c, e);
             }
         }
         return claims.size();
+    }
+
+    /**
+     * 逃出 {@link #process} 的异常（每条运行各自兜底，不让一条运行永远停在 GENERATING、没有错误也不计次数）：
+     * 非致命 {@link Error}（{@code StackOverflowError}、{@code LinkageError} 等）直接 FAILED(GENERATION_ERROR)，不重试；
+     * 运行时异常（含写回失败）按 {@link ReportFailures} 分类计入重试。记录本身再失败（数据库不可用）只记 WARN，租约到期后重新认领。
+     */
+    private void recordUnexpected(Claim claim, Clock c, Throwable e) {
+        try {
+            TenantContext.runAs(claim.tenantId(), () -> {
+                if (e instanceof Error) {
+                    warn(c, "Report run {} generation error: {}", claim.id(), MailText.describe(e));
+                    end(claim, c, RunState.FAILED, RunReason.GENERATION_ERROR, MailText.describe(e), null,
+                            attemptsOf(claim) + 1);
+                } else {
+                    failed(claim, c, attemptsOf(claim), (RuntimeException) e);
+                }
+            });
+        } catch (RuntimeException again) {
+            warn(c, "Report run {} failure could not be recorded: {} (after {})", claim.id(), MailText.describe(again),
+                    MailText.describe(e));
+        }
+    }
+
+    /** 运行已失败的次数；运行不存在为 0。 */
+    private int attemptsOf(Claim claim) {
+        ReportRun run = runs.selectById(claim.id());
+        return run == null || run.getAttempts() == null ? 0 : run.getAttempts();
     }
 
     /** 释放本批其余行（令牌条件，状态不变），立即可被重新认领。 */
@@ -147,37 +182,60 @@ public class ReportGenerationWorker {
         log.debug("Report generation batch over half lease, released {} runs", released);
     }
 
-    /** 处理一条认领的运行（已在计划的租户上下文中）。 */
+    /**
+     * 处理一条认领的运行（已在计划的租户上下文中）。生成前各步（读运行与计划、解析快照、范围、身份复核）抛出的运行时异常
+     * 同样经 {@link #failed} 分类计次（运行没读出来时按 0 次计），不会让运行停在 GENERATING。
+     */
     private void process(Claim claim, Clock c) {
-        ReportRun run = runs.selectById(claim.id());
-        ReportSchedule schedule = schedules.selectById(claim.scheduleId());
-        if (run == null || schedule == null) {
-            return;   // 计划或运行已删除（运行随计划级联删除）
-        }
+        ReportRun run = null;
         ReportDefinition def;
         ZoneId zone;
-        try {
-            def = ReportDefinition.fromJson(json, run.getDefinition());
-            zone = ReportZones.parse(def.timezone());
-        } catch (IllegalArgumentException | DateTimeException | dev.conduit.server.web.ApiException e) {
-            end(claim, c, RunState.FAILED, RunReason.GENERATION_ERROR, MailText.describe(e), null);
-            return;
-        }
-        ReportType type = def.type();
         Resolved scope;
+        ReportRunIdentity.Result who;
         try {
-            scope = scopes.resolve(def.scope(), type.dataPermission());
-        } catch (ScopeGoneException e) {
-            end(claim, c, RunState.FAILED, RunReason.SCOPE_NOT_FOUND, null, ReportSchedule.DISABLED_SCOPE_NOT_FOUND);
+            run = runs.selectById(claim.id());
+            ReportSchedule schedule = schedules.selectById(claim.scheduleId());
+            if (run == null || schedule == null) {
+                return;   // 计划或运行已删除（运行随计划级联删除）
+            }
+            Consumer<Claim> hook = beforeGenerate;
+            if (hook != null) {
+                hook.accept(claim);
+            }
+            try {
+                def = ReportDefinition.fromJson(json, run.getDefinition());
+                zone = ReportZones.parse(def.timezone());
+            } catch (IllegalArgumentException | DateTimeException | dev.conduit.server.web.ApiException e) {
+                throw new ReportGenerator.CorruptSnapshotException("definition", e);
+            }
+            ReportType type = def.type();
+            try {
+                scope = scopes.resolve(def.scope(), type.dataPermission());
+            } catch (ScopeGoneException e) {
+                end(claim, c, RunState.FAILED, RunReason.SCOPE_NOT_FOUND, null,
+                        ReportSchedule.DISABLED_SCOPE_NOT_FOUND);
+                return;
+            }
+            who = identity.check(schedule, type, scope.projectId(), scope.siteId());
+            if (!who.allowed()) {
+                String disable = who.denied() == RunReason.TENANT_DISABLED ? null : who.denied().name();
+                end(claim, c, RunState.SKIPPED, who.denied(), null, disable);
+                return;
+            }
+        } catch (ReportGenerator.CorruptSnapshotException e) {
+            corrupt(claim, c, e);
             return;
-        }
-        ReportRunIdentity.Result who = identity.check(schedule, type, scope.projectId(), scope.siteId());
-        if (!who.allowed()) {
-            String disable = who.denied() == RunReason.TENANT_DISABLED ? null : who.denied().name();
-            end(claim, c, RunState.SKIPPED, who.denied(), null, disable);
+        } catch (RuntimeException e) {
+            failed(claim, c, run == null || run.getAttempts() == null ? 0 : run.getAttempts(), e);
             return;
         }
         generate(claim, c, run, def, zone, scope, who);
+    }
+
+    /** 快照损坏（定义或参数读不出来）：FAILED(GENERATION_ERROR)，不重试——同样的快照重试只会得到同样的结果。 */
+    private void corrupt(Claim claim, Clock c, ReportGenerator.CorruptSnapshotException e) {
+        warn(c, "Report run {} has a corrupt snapshot: {}", claim.id(), MailText.describe(e));
+        end(claim, c, RunState.FAILED, RunReason.GENERATION_ERROR, MailText.describe(e), null);
     }
 
     /** 生成并写回结果。 */
@@ -205,8 +263,11 @@ public class ReportGenerationWorker {
         } catch (ReportContent.TooLargeException e) {
             tooLarge(claim, c, "报表超过上限（超过 " + mib(maxContentBytes) + " MiB），未生成文件，请缩小范围或改用筛选后导出");
             return;
+        } catch (ReportGenerator.CorruptSnapshotException e) {
+            corrupt(claim, c, e);
+            return;
         } catch (Exception e) {
-            failed(claim, c, run, e);
+            failed(claim, c, run.getAttempts() == null ? 0 : run.getAttempts(), e);
             return;
         } finally {
             AuthorizationContext.clear();
@@ -235,15 +296,19 @@ public class ReportGenerationWorker {
         log.info("Report too large: run={} schedule={}", claim.id(), claim.scheduleId());
     }
 
-    /** 生成失败：按分类重试或结束。 */
-    private void failed(Claim claim, Clock c, ReportRun run, Exception e) {
+    /**
+     * 生成失败：按分类重试或结束。
+     *
+     * @param previousAttempts 本次之前库中已累计的失败次数
+     */
+    private void failed(Claim claim, Clock c, int previousAttempts, Exception e) {
         String error = MailText.describe(e);
         if (ReportFailures.classify(e) == ReportFailures.Kind.QUERY_ERROR) {
             warn(c, "Report run {} query rejected: {}", claim.id(), error);
             end(claim, c, RunState.FAILED, RunReason.QUERY_ERROR, error, null);
             return;
         }
-        int attempts = (run.getAttempts() == null ? 0 : run.getAttempts()) + 1;
+        int attempts = previousAttempts + 1;
         if (attempts >= ReportFailures.MAX_ATTEMPTS) {
             warn(c, "Report run {} failed after {} attempts: {}", claim.id(), attempts, error);
             end(claim, c, RunState.FAILED, RunReason.GENERATION_ERROR, error, null, attempts);

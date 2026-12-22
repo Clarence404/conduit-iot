@@ -20,8 +20,9 @@ import java.util.List;
  *   （运行 FAILED(SCOPE_NOT_FOUND)，计划自动停用）。</li>
  *   <li>按编码查对象不经授权范围过滤（{@link AuthorizationContext#unscoped}）：负责人是否还在该范围上持有权限由
  *   {@link ReportRunIdentity} 用解析出的 id 复核，失权记 {@code OWNER_NO_ACCESS}，与「对象没了」区分开（实施时裁定）。</li>
- *   <li>项目范围的站点列表在 {@code ScopeAccess.withPermission(数据权限)} 内查询（设好负责人上下文时按其权限过滤）；
- *   设备与告警本身另由 SQL 范围拦截器按数据权限过滤。</li>
+ *   <li>生成线程在执行身份复核<b>之前</b>调用本方法，此时还没有设授权上下文，因此项目范围的站点列表是该项目下的全部站点
+ *   （{@code ScopeAccess.withPermission} 在没有上下文时直接执行，不过滤）。这不会放宽数据范围：之后生成时设好
+ *   {@code AuthorizationContext(负责人快照, 数据权限)}，设备与告警由 SQL 范围拦截器按负责人的数据权限再过滤。</li>
  * </ul>
  */
 @Component

@@ -141,8 +141,9 @@ public interface ReportScheduleSystemMapper {
      * @param tenantId   所属租户（之后在该租户上下文中处理）
      * @param scheduleId 所属计划
      * @param token      租约令牌：认领时写入的 {@code next_attempt_at}（= now + 租约），结果写回都比对它
+     * @param due        认领前的到期时刻（处理顺序用：RETURNING 的行序不保证）
      */
-    record Claim(long id, long tenantId, long scheduleId, Instant token) {
+    record Claim(long id, long tenantId, long scheduleId, Instant token, Instant due) {
     }
 
     /**
@@ -157,7 +158,7 @@ public interface ReportScheduleSystemMapper {
     @InterceptorIgnore(tenantLine = "true")
     @Select("""
             with c as (
-              select id from report_run
+              select id, next_attempt_at as due from report_run
                where state in ('PENDING', 'GENERATING') and next_attempt_at <= #{now}
                order by next_attempt_at, id
                limit #{n}
@@ -165,13 +166,14 @@ public interface ReportScheduleSystemMapper {
             )
             update report_run r set state = 'GENERATING', next_attempt_at = #{leaseUntil}
               from c where r.id = c.id
-            returning r.id, r.tenant_id, r.schedule_id, r.next_attempt_at
+            returning r.id, r.tenant_id, r.schedule_id, r.next_attempt_at, c.due
             """)
     @ConstructorArgs({
             @Arg(column = "id", javaType = long.class),
             @Arg(column = "tenant_id", javaType = long.class),
             @Arg(column = "schedule_id", javaType = long.class),
-            @Arg(column = "next_attempt_at", javaType = Instant.class)
+            @Arg(column = "next_attempt_at", javaType = Instant.class),
+            @Arg(column = "due", javaType = Instant.class)
     })
     List<Claim> claimGeneration(@Param("now") Instant now, @Param("leaseUntil") Instant leaseUntil, @Param("n") int n);
 }

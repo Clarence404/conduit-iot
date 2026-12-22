@@ -1,7 +1,7 @@
 package dev.conduit.server.report;
 
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import dev.conduit.server.export.ExportSupport;
+
 import java.util.regex.Pattern;
 
 /**
@@ -26,8 +26,8 @@ public final class ReportFiles {
         return safe + "-" + FORBIDDEN.matcher(periodLabel).replaceAll("_") + ".csv";
     }
 
-    /** {@code Content-Disposition} 头：{@code attachment; filename*=UTF-8''<RFC 5987 百分号编码>}（空格为 %20）。 */
+    /** {@code Content-Disposition} 头，与导出同一编码（{@link ExportSupport#contentDisposition}）。 */
     public static String contentDisposition(String fileName) {
-        return "attachment; filename*=UTF-8''" + URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+        return ExportSupport.contentDisposition(fileName);
     }
 }

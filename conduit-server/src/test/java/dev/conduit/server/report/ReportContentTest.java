@@ -48,4 +48,29 @@ class ReportContentTest {
         }).isInstanceOfSatisfying(ReportContent.TooLargeException.class,
                 e -> assertThat(e.bytes()).isGreaterThan(100));
     }
+
+    /** 内容不是合法的 gzip：抛 CorruptContentException（与写出失败的 IOException 区分）。 */
+    @Test
+    void corruptContentIsDistinguished() {
+        assertThatThrownBy(() -> ReportContent.inflateTo("not gzip".getBytes(StandardCharsets.UTF_8),
+                new ByteArrayOutputStream())).isInstanceOf(ReportContent.CorruptContentException.class);
+        ReportContent content = new ReportContent(1024);
+        byte[] gz;
+        try {
+            content.writer().write("x".repeat(500));
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+        gz = content.gzipped();
+        byte[] truncated = java.util.Arrays.copyOf(gz, gz.length / 2);
+        assertThatThrownBy(() -> ReportContent.inflateTo(truncated, new ByteArrayOutputStream()))
+                .isInstanceOf(ReportContent.CorruptContentException.class);
+        // 写出失败是 IOException
+        assertThatThrownBy(() -> ReportContent.inflateTo(gz, new java.io.OutputStream() {
+            @Override
+            public void write(int b) throws java.io.IOException {
+                throw new java.io.IOException("broken pipe");
+            }
+        })).isInstanceOf(java.io.IOException.class);
+    }
 }

@@ -76,7 +76,7 @@ public class TelemetryGenerator implements ReportGenerator {
 
     @Override
     public Generated generate(GenerationContext ctx, CsvWriter csv) throws IOException {
-        TelemetryParams params = (TelemetryParams) ReportRequestReader.params(json, ReportType.TELEMETRY,
+        TelemetryParams params = (TelemetryParams) ReportGenerator.params(json, ReportType.TELEMETRY,
                 ctx.definition().params());
         Instant start = ctx.run().getPeriodStart().toInstant();
         Instant end = ctx.run().getPeriodEnd().toInstant();

@@ -49,7 +49,7 @@ public class AlarmSummaryGenerator implements ReportGenerator {
 
     @Override
     public Generated generate(GenerationContext ctx, CsvWriter csv) throws IOException {
-        AlarmSummaryParams params = (AlarmSummaryParams) ReportRequestReader.params(json, ReportType.ALARM_SUMMARY,
+        AlarmSummaryParams params = (AlarmSummaryParams) ReportGenerator.params(json, ReportType.ALARM_SUMMARY,
                 ctx.definition().params());
         AlarmService.AlarmQuery query = alarms.prepare(ctx.owner(), "ALL", params.severities(), null, null, null,
                 ctx.run().getPeriodStart().toInstant().toEpochMilli(), ctx.run().getPeriodEnd().toInstant().toEpochMilli(),

@@ -40,6 +40,42 @@ public final class ScopeAccess {
         return scope.permissionsAt(projectId, siteId).contains(permission);
     }
 
+    /**
+     * 授权快照的绑定中是否含该权限（V0.6-C spec 6.2）：与 {@link #allows} 的范围匹配相同，但<b>不看 {@code writable}</b>
+     * ——直接遍历 {@code scope.grants()}，只读授权模式下仍认非 {@code .read} 权限。
+     * <ul>
+     *   <li>{@code projectId} 为 null（全租户）：要求存在 {@code TENANT} 绑定含该权限；</li>
+     *   <li>否则任一绑定满足 {@code TENANT}、{@code PROJECT} 且项目相同、或 {@code siteId} 非空且 {@code SITE} 且站点相同，
+     *   并含该权限即可。</li>
+     * </ul>
+     * <b>只用于后台执行身份</b>（报表负责人复核：报表是读操作，只读模式照常生成），不得用于请求路径的写操作判断。
+     *
+     * @param scope 执行身份的授权快照；null（shadow 模式）返回 true
+     */
+    public static boolean holds(AuthorizedScope scope, String permission, Long projectId, Long siteId) {
+        if (scope == null) {
+            return true;
+        }
+        for (AuthorizedScope.Grant g : scope.grants()) {
+            if (!g.permissions().contains(permission)) {
+                continue;
+            }
+            if ("TENANT".equals(g.scope())) {
+                return true;
+            }
+            if (projectId == null) {
+                continue;
+            }
+            if ("PROJECT".equals(g.scope()) && projectId.equals(g.project())) {
+                return true;
+            }
+            if (siteId != null && "SITE".equals(g.scope()) && siteId.equals(g.site())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 当前请求的授权上下文是否在给定项目 / 站点上持有权限（shadow 模式为 true）。 */
     public static boolean allows(String permission, Long projectId, Long siteId) {
         AuthorizationContext.State state = AuthorizationContext.current();

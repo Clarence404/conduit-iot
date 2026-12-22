@@ -59,6 +59,9 @@ class ReportSchedulerIT extends IntegrationTestBase {
     @Autowired
     Clock clock;
 
+    @Autowired
+    ReportGenerationWorker generationWorker;
+
     private Instant dbNow() {
         return jdbc.queryForObject("select now()", Timestamp.class).toInstant();
     }
@@ -141,7 +144,7 @@ class ReportSchedulerIT extends IntegrationTestBase {
         for (int i = 0; i < 5; i++) {
             ids.add(insertDaily(tenant, "并发" + i, at, "-1 minute", null));
         }
-        ReportScheduler other = new ReportScheduler(systemMapper, props, json, txManager, clock);
+        ReportScheduler other = new ReportScheduler(systemMapper, props, json, txManager, clock, generationWorker);
         List<Throwable> errors = new CopyOnWriteArrayList<>();
         AtomicBoolean done = new AtomicBoolean();
         CountDownLatch start = new CountDownLatch(1);

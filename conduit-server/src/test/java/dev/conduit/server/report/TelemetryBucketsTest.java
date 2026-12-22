@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
@@ -60,7 +61,8 @@ class TelemetryBucketsTest {
                 hour(day.plusSeconds(3600), 10.0, 5.0, 15.0, 1L, null),
                 hour(day.plusSeconds(7200), 20.0, 2.0, 30.0, 3L, null));
 
-        Map<Instant, Map<String, Object>> merged = TelemetryBuckets.mergeToDays(hours, COLUMNS, List.of(day));
+        Map<Instant, Map<String, Object>> merged = TelemetryBuckets.mergeToDays(hours, COLUMNS, List.of(day),
+                day.plusSeconds(86400));
 
         assertThat(merged).containsOnlyKeys(day);
         Map<String, Object> row = merged.get(day);
@@ -79,7 +81,8 @@ class TelemetryBucketsTest {
                 hour(day, 3.0, 3L, 3L, 1L, null),
                 hour(day.plusSeconds(3600), 7.0, 7L, 7L, 1L, null));
 
-        Map<String, Object> row = TelemetryBuckets.mergeToDays(hours, COLUMNS, List.of(day)).get(day);
+        Map<String, Object> row = TelemetryBuckets.mergeToDays(hours, COLUMNS, List.of(day),
+                day.plusSeconds(86400)).get(day);
 
         assertThat(row.get("min_0")).isEqualTo(3L);
         assertThat(row.get("max_0")).isEqualTo(7L);
@@ -95,7 +98,8 @@ class TelemetryBucketsTest {
                 hour(day.plusSeconds(10 * 3600), null, null, null, 0L, true),
                 hour(day.plusSeconds(11 * 3600), 1.0, 1.0, 1.0, 1L, null));
 
-        Map<String, Object> row = TelemetryBuckets.mergeToDays(hours, COLUMNS, List.of(day)).get(day);
+        Map<String, Object> row = TelemetryBuckets.mergeToDays(hours, COLUMNS, List.of(day),
+                day.plusSeconds(86400)).get(day);
 
         assertThat(row.get("last_1")).isEqualTo(false);
         assertThat(row.get("avg_0")).isEqualTo(1.0);
@@ -111,7 +115,8 @@ class TelemetryBucketsTest {
                 hour(d1.plusSeconds(3600), null, null, null, 0L, true),
                 hour(d2.plusSeconds(3600), null, null, null, 0L, null));
 
-        Map<Instant, Map<String, Object>> merged = TelemetryBuckets.mergeToDays(hours, COLUMNS, List.of(d1, d2, d3));
+        Map<Instant, Map<String, Object>> merged = TelemetryBuckets.mergeToDays(hours, COLUMNS, List.of(d1, d2, d3),
+                d3.plusSeconds(86400));
 
         assertThat(merged).containsOnlyKeys(d1);
         assertThat(merged.get(d1).get("avg_0")).isNull();
@@ -130,10 +135,41 @@ class TelemetryBucketsTest {
                 hour(Instant.parse("2026-12-15T17:30:00Z"), 1.0, 1.0, 1.0, 1L, null),
                 hour(Instant.parse("2026-12-15T18:30:00Z"), 2.0, 2.0, 2.0, 1L, null));
 
-        Map<Instant, Map<String, Object>> merged = TelemetryBuckets.mergeToDays(hours, COLUMNS, List.of(d1, d2));
+        Map<Instant, Map<String, Object>> merged = TelemetryBuckets.mergeToDays(hours, COLUMNS, List.of(d1, d2),
+                d2.plusSeconds(86400));
 
         assertThat(merged.get(d1).get("avg_0")).isEqualTo(1.0);
         assertThat(merged.get(d2).get("avg_0")).isEqualTo(2.0);
+    }
+
+    /** 月报 2028-02（闰年）：周期 29 个本地日。 */
+    @Test
+    void february2028Has29Days() {
+        ReportCalendar.Rule rule = new ReportCalendar.Rule(ReportFrequency.MONTHLY, null, LocalTime.of(8, 0), SHANGHAI);
+        Instant trigger = LocalDate.of(2028, 3, 1).atTime(8, 0).atZone(SHANGHAI).toInstant();
+        ReportCalendar.Period period = ReportCalendar.periodFor(rule, trigger);
+
+        assertThat(period.label()).isEqualTo("2028-02");
+        assertThat(TelemetryBuckets.localDayStarts(period.start(), period.end(), SHANGHAI)).hasSize(29);
+    }
+
+    /** 周期终点及之后的小时桶不归入任何日（不会被并进最后一天）。 */
+    @Test
+    void hoursAtOrAfterEndDropped() {
+        Instant day = LocalDate.of(2026, 12, 15).atStartOfDay(SHANGHAI).toInstant();
+        Instant end = day.plusSeconds(86400);
+        List<Map<String, Object>> hours = List.of(
+                hour(day.plusSeconds(3600), 1.0, 1.0, 1.0, 1L, null),
+                hour(end, 100.0, 100.0, 100.0, 1L, true),
+                hour(end.plusSeconds(3600), 200.0, 200.0, 200.0, 1L, false));
+
+        Map<Instant, Map<String, Object>> merged = TelemetryBuckets.mergeToDays(hours, COLUMNS, List.of(day), end);
+
+        assertThat(merged).containsOnlyKeys(day);
+        assertThat(merged.get(day).get("avg_0")).isEqualTo(1.0);
+        assertThat(merged.get(day).get("max_0")).isEqualTo(1.0);
+        assertThat(merged.get(day).get("n_0")).isEqualTo(1L);
+        assertThat(merged.get(day).get("last_1")).isNull();
     }
 
     /** byStart 按 t 索引；缺失的小时不在 map 中，不补 0。 */

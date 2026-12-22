@@ -105,4 +105,19 @@ public interface ReportScheduleMapper extends BaseMapper<ReportSchedule> {
              where id = #{id}
             """)
     int disable(@Param("id") long id, @Param("operator") String operator);
+
+    /**
+     * 自动停用（V0.6-C spec 6.2，生成前复核不通过）：{@code enabled = false}、{@code next_run_at = null}（显式 SET，满足
+     * {@code ck_report_schedule_enabled}）、写停用原因、{@code version + 1}；负责人不变。已停用的计划（如对停用计划立即运行）
+     * 同样写上原因，界面据此提示。
+     *
+     * @return 1 = 已更新；0 = 计划已删除
+     */
+    @Update("""
+            update report_schedule
+               set enabled = false, next_run_at = null, disabled_reason = #{reason}, version = version + 1,
+                   updated_at = now()
+             where id = #{id}
+            """)
+    int autoDisable(@Param("id") long id, @Param("reason") String reason);
 }

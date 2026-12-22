@@ -1,0 +1,144 @@
+package dev.conduit.server.report;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.conduit.server.auth.Roles;
+import dev.conduit.server.export.ExportSupport;
+import dev.conduit.server.report.ReportDefinition.ScopeSnapshot;
+import dev.conduit.server.support.IntegrationTestBase;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 报表运行文件下载 {@code GET /api/v1/report-runs/{id}/file}（V0.6-C spec 8、9.2，enforce 授权模式）：响应头与文件名、
+ * 服务端解压且正文以 BOM 开头；下载要求 report.read 加类型的数据权限（只有 report.read 的自定义角色 404，视图 canDownload 同步）；
+ * 没有内容 409 {@code REPORT_FILE_UNAVAILABLE}。
+ */
+@SpringBootTest(properties = "conduit.authorization.mode=enforce")
+class ReportDownloadIT extends IntegrationTestBase {
+
+    private static final Instant START = Instant.parse("2026-12-14T16:00:00Z");
+    private static final Instant END = Instant.parse("2026-12-15T16:00:00Z");
+
+    @Autowired
+    ObjectMapper json;
+
+    private long tenant;
+    private String admin;
+    private long schedule;
+    private static final String NAME = "告警:日报 A";
+
+    @BeforeEach
+    void setUp() throws Exception {
+        tenant = createTenant("rd-");
+        String adminName = createUser(tenant, Roles.TENANT_ADMIN, false);
+        admin = bearer(login(adminName, TEST_PASSWORD));
+        mvc.perform(get("/api/v1/roles").header(HttpHeaders.AUTHORIZATION, admin)).andExpect(status().isOk());
+        schedule = ReportTestSupport.schedule(jdbc, tenant, NAME, ReportType.ALARM_SUMMARY, "{}", null, null,
+                userId(adminName), false);
+    }
+
+    /** 插入一条运行；content 非空时为 READY 并存入 gzip 内容。 */
+    private long run(String state, String reason, String csvBody, int dayOffset) throws Exception {
+        ReportDefinition def = new ReportDefinition(NAME, ReportType.ALARM_SUMMARY, json.readTree("{}"),
+                ScopeSnapshot.tenant(), "Asia/Shanghai", ReportFrequency.DAILY);
+        long id = ReportTestSupport.run(jdbc, json, tenant, schedule, def, START.plusSeconds(86400L * dayOffset),
+                END.plusSeconds(86400L * dayOffset), "2026-12-15", Instant.now(), 0);
+        jdbc.update("update report_run set state = ?, reason = ? where id = ?", state, reason, id);
+        if (csvBody != null) {
+            ReportContent content = new ReportContent(1 << 20);
+            ExportSupport.writeTo(content.writer(), csv -> {
+                csv.row(List.of("告警ID", "级别"));
+                csv.row(List.of("1", csvBody));
+                return 1;
+            });
+            jdbc.update("update report_run set content = ?, size_bytes = ?, row_count = 1, generated_at = now() "
+                    + "where id = ?", content.gzipped(), content.uncompressedBytes(), id);
+        }
+        return id;
+    }
+
+    private MockHttpServletResponse download(String token, long run) throws Exception {
+        return mvc.perform(get("/api/v1/report-runs/{id}/file", run).header(HttpHeaders.AUTHORIZATION, token))
+                .andReturn().getResponse();
+    }
+
+    private String member(String roleKey, String permissions) throws Exception {
+        mvc.perform(post("/api/v1/roles").header(HttpHeaders.AUTHORIZATION, admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"roleKey\":\"%s\",\"name\":\"下载 %s\",\"scopeMask\":\"TENANT\",\"permissions\":%s}"
+                        .formatted(roleKey, roleKey, permissions))).andExpect(status().is2xxSuccessful());
+        String username = createUser(tenant, Roles.TENANT_VIEWER, false);
+        mvc.perform(put("/api/v1/users/{u}/bindings", username).header(HttpHeaders.AUTHORIZATION, admin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("[{\"roleKey\":\"%s\",\"scopeType\":\"TENANT\"}]".formatted(roleKey)))
+                .andExpect(status().isOk());
+        return bearer(login(username, TEST_PASSWORD));
+    }
+
+    /** 响应头同 V0.6-B 导出；文件名为「名称-周期标签.csv」（名称中的冒号换成 _）；正文解压后以 BOM 开头。 */
+    @Test
+    void downloadInflatesWithBom() throws Exception {
+        long r = run("READY", null, "紧急", 0);
+
+        MockHttpServletResponse res = download(admin, r);
+
+        assertThat(res.getStatus()).isEqualTo(200);
+        assertThat(res.getContentType()).isEqualTo("text/csv;charset=UTF-8");
+        assertThat(res.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(res.getHeader(HttpHeaders.CONTENT_DISPOSITION))
+                .isEqualTo(ReportFiles.contentDisposition("告警_日报 A-2026-12-15.csv"))
+                .startsWith("attachment; filename*=UTF-8''%E5%91%8A%E8%AD%A6_%E6%97%A5%E6%8A%A5%20A-2026-12-15.csv");
+        byte[] body = res.getContentAsByteArray();
+        assertThat(body[0]).isEqualTo((byte) 0xEF);
+        assertThat(body[1]).isEqualTo((byte) 0xBB);
+        assertThat(body[2]).isEqualTo((byte) 0xBF);
+        assertThat(new String(body, StandardCharsets.UTF_8)).isEqualTo("\uFEFF告警ID,级别\r\n1,紧急\r\n");
+    }
+
+    /** 只有 report.read 的自定义角色下载 404（视图 canDownload 为 false）；加上 alarm.read 后 200（canDownload 为 true）。 */
+    @Test
+    void downloadRequiresDataPermission() throws Exception {
+        long r = run("READY", null, "紧急", 0);
+        String readOnly = member("CUSTOM_RPT_READ_ONLY", "[\"report.read\"]");
+        String withData = member("CUSTOM_RPT_READ_ALARM", "[\"report.read\",\"alarm.read\"]");
+
+        assertThat(download(readOnly, r).getStatus()).isEqualTo(404);
+        mvc.perform(get("/api/v1/report-schedules/{id}/runs", schedule).header(HttpHeaders.AUTHORIZATION, readOnly))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].canDownload").value(false));
+
+        assertThat(download(withData, r).getStatus()).isEqualTo(200);
+        mvc.perform(get("/api/v1/report-schedules/{id}/runs", schedule).header(HttpHeaders.AUTHORIZATION, withData))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].canDownload").value(true));
+
+        // 不存在的运行与其他租户的运行同样 404
+        assertThat(download(withData, r + 1_000_000).getStatus()).isEqualTo(404);
+    }
+
+    /** 没有内容：PENDING、TOO_LARGE、SKIPPED 都 409 REPORT_FILE_UNAVAILABLE。 */
+    @Test
+    void noContent409() throws Exception {
+        long pending = run("PENDING", null, null, 0);
+        long tooLarge = run("READY", "TOO_LARGE", null, 1);
+        long skipped = run("SKIPPED", "OWNER_DISABLED", null, 2);
+        for (long r : new long[]{pending, tooLarge, skipped}) {
+            mvc.perform(get("/api/v1/report-runs/{id}/file", r).header(HttpHeaders.AUTHORIZATION, admin))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("REPORT_FILE_UNAVAILABLE"));
+        }
+    }
+}

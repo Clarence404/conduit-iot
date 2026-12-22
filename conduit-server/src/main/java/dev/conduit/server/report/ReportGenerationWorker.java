@@ -1,0 +1,313 @@
+package dev.conduit.server.report;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.conduit.server.authorization.AuthorizationContext;
+import dev.conduit.server.export.ExportSupport;
+import dev.conduit.server.notification.MailText;
+import dev.conduit.server.report.ReportGenerator.GenerationContext;
+import dev.conduit.server.report.ReportGenerator.Generated;
+import dev.conduit.server.report.ReportGenerator.RowLimitException;
+import dev.conduit.server.report.ReportScopeResolver.Resolved;
+import dev.conduit.server.report.ReportScopeResolver.ScopeGoneException;
+import dev.conduit.server.tenant.TenantContext;
+import dev.conduit.server.tenant.system.ReportScheduleSystemMapper;
+import dev.conduit.server.tenant.system.ReportScheduleSystemMapper.Claim;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Clock;
+import java.time.DateTimeException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/**
+ * 报表运行的生成（V0.6-C spec 5.3～5.5、6.2），由 {@link ReportScheduler} 的线程每轮调用一次 {@link #runOnce()}。
+ *
+ * <p><b>认领</b>：{@code callAsSystemQuietly("report-schedule")} 内一条单独提交的语句，至多 5 条到期的 PENDING 与租约过期的
+ * GENERATING，置 GENERATING 并把 {@code next_attempt_at} 推到 now + 租约（10 分钟）作令牌。认领与令牌一律按应用时钟。
+ * 之后的写回、退避、释放都带令牌条件，0 行即已失去租约（结果丢弃、记 WARN）。逐条处理前检查本批用时，超过租约一半即把其余行释放。
+ *
+ * <p><b>每条</b>在计划的租户上下文中（不进系统模式）：
+ * <ol>
+ *   <li>读运行与计划（已删除则无事可做）；读定义快照与时区（快照损坏记 FAILED(GENERATION_ERROR)）。</li>
+ *   <li>按快照编码重新解析范围（{@link ReportScopeResolver}）：解析不到 → FAILED(SCOPE_NOT_FOUND)，计划自动停用。</li>
+ *   <li>执行身份复核（{@link ReportRunIdentity}）：不通过 → SKIPPED(原因)，除 TENANT_DISABLED 外计划自动停用。</li>
+ *   <li>enforce / read-only 下设 {@code AuthorizationContext(负责人快照, 类型的数据权限)}（finally 清除），shadow 下不设；
+ *   按类型生成，边写边 gzip 到内存（{@link ReportContent}）。</li>
+ *   <li>成功写 READY + 内容；行数或字节超限写 READY + TOO_LARGE（无内容）；失败按 {@link ReportFailures} 分类：可重试的
+ *   {@code attempts + 1}、退避后退回 PENDING，第 5 次 FAILED(GENERATION_ERROR)；400 / 500 直接 FAILED(QUERY_ERROR)。</li>
+ * </ol>
+ * 单线程顺序生成：每实例同时至多一份报表在内存中。生成一行 INFO（运行、计划、类型、行数、字节、耗时），不记内容与摘要；
+ * {@code last_error} 经 {@link MailText#describe}；WARN 每分钟最多一条。
+ */
+@Component
+public class ReportGenerationWorker {
+
+    private static final Logger log = LoggerFactory.getLogger(ReportGenerationWorker.class);
+
+    /** 每轮最多认领的条数。 */
+    static final int CLAIM_LIMIT = 5;
+    /** 同类 WARN 的最短间隔。 */
+    static final Duration WARN_INTERVAL = Duration.ofMinutes(1);
+    private static final double MIB = 1024.0 * 1024.0;
+
+    private final ReportScheduleSystemMapper systemMapper;
+    private final ReportRunMapper runs;
+    private final ReportScheduleMapper schedules;
+    private final ReportScopeResolver scopes;
+    private final ReportRunIdentity identity;
+    private final Map<ReportType, ReportGenerator> generators = new EnumMap<>(ReportType.class);
+    private final ReportProperties props;
+    private final ObjectMapper json;
+    private final TransactionTemplate tx;
+
+    /** 时钟；测试可替换为可前进的时钟（同包可见）。 */
+    volatile Clock clock;
+    /** 未压缩内容上限，取自 {@code conduit.report.max-content-bytes}；测试可调小（同包可见）。 */
+    volatile long maxContentBytes;
+    /** 测试钩子：生成完成、写回之前以认领回调（用来改掉令牌或推进时钟）；生产为 null。 */
+    volatile Consumer<Claim> afterGenerate;
+
+    private Instant lastWarn;
+
+    public ReportGenerationWorker(ReportScheduleSystemMapper systemMapper, ReportRunMapper runs,
+                                  ReportScheduleMapper schedules, ReportScopeResolver scopes,
+                                  ReportRunIdentity identity, List<ReportGenerator> generators,
+                                  ReportProperties props, ObjectMapper json, PlatformTransactionManager txManager,
+                                  Clock clock) {
+        this.systemMapper = systemMapper;
+        this.runs = runs;
+        this.schedules = schedules;
+        this.scopes = scopes;
+        this.identity = identity;
+        for (ReportGenerator g : generators) {
+            if (this.generators.put(g.type(), g) != null) {
+                throw new IllegalStateException("Duplicate report generator: " + g.type());
+            }
+        }
+        for (ReportType t : ReportType.values()) {
+            if (!this.generators.containsKey(t)) {
+                throw new IllegalStateException("Missing report generator: " + t);
+            }
+        }
+        this.props = props;
+        this.json = json;
+        this.tx = new TransactionTemplate(txManager);
+        this.clock = clock;
+        this.maxContentBytes = props.maxContentBytes().toBytes();
+    }
+
+    /**
+     * 一轮生成：认领至多 5 条并逐条处理；本批用时超过租约一半时把其余行释放。
+     *
+     * @return 认领到的条数（含被释放的）
+     */
+    public int runOnce() {
+        Clock c = clock;
+        Instant started = now(c);
+        Duration lease = props.lease();
+        List<Claim> claims = new ArrayList<>(TenantContext.callAsSystemQuietly(ReportScheduler.PURPOSE,
+                () -> systemMapper.claimGeneration(started, started.plus(lease), CLAIM_LIMIT)));
+        claims.sort(Comparator.comparing(Claim::token).thenComparingLong(Claim::id));
+        Instant halfLease = started.plus(lease.dividedBy(2));
+        for (int i = 0; i < claims.size(); i++) {
+            Claim claim = claims.get(i);
+            if (now(c).isAfter(halfLease)) {
+                release(claims.subList(i, claims.size()), c);
+                break;
+            }
+            try {
+                TenantContext.runAs(claim.tenantId(), () -> process(claim, c));
+            } catch (RuntimeException e) {
+                // 写回本身失败（数据库不可用等）：租约到期后重新认领
+                warn(c, "Report generation write-back failed: run={} error={}", claim.id(), MailText.describe(e));
+            }
+        }
+        return claims.size();
+    }
+
+    /** 释放本批其余行（令牌条件，状态不变），立即可被重新认领。 */
+    private void release(List<Claim> rest, Clock c) {
+        Instant now = now(c);
+        int released = 0;
+        for (Claim claim : rest) {
+            released += TenantContext.callAs(claim.tenantId(), () -> runs.release(claim.id(), claim.token(), now));
+        }
+        log.debug("Report generation batch over half lease, released {} runs", released);
+    }
+
+    /** 处理一条认领的运行（已在计划的租户上下文中）。 */
+    private void process(Claim claim, Clock c) {
+        ReportRun run = runs.selectById(claim.id());
+        ReportSchedule schedule = schedules.selectById(claim.scheduleId());
+        if (run == null || schedule == null) {
+            return;   // 计划或运行已删除（运行随计划级联删除）
+        }
+        ReportDefinition def;
+        ZoneId zone;
+        try {
+            def = ReportDefinition.fromJson(json, run.getDefinition());
+            zone = ReportZones.parse(def.timezone());
+        } catch (IllegalArgumentException | DateTimeException | dev.conduit.server.web.ApiException e) {
+            end(claim, c, RunState.FAILED, RunReason.GENERATION_ERROR, MailText.describe(e), null);
+            return;
+        }
+        ReportType type = def.type();
+        Resolved scope;
+        try {
+            scope = scopes.resolve(def.scope(), type.dataPermission());
+        } catch (ScopeGoneException e) {
+            end(claim, c, RunState.FAILED, RunReason.SCOPE_NOT_FOUND, null, ReportSchedule.DISABLED_SCOPE_NOT_FOUND);
+            return;
+        }
+        ReportRunIdentity.Result who = identity.check(schedule, type, scope.projectId(), scope.siteId());
+        if (!who.allowed()) {
+            String disable = who.denied() == RunReason.TENANT_DISABLED ? null : who.denied().name();
+            end(claim, c, RunState.SKIPPED, who.denied(), null, disable);
+            return;
+        }
+        generate(claim, c, run, def, zone, scope, who);
+    }
+
+    /** 生成并写回结果。 */
+    private void generate(Claim claim, Clock c, ReportRun run, ReportDefinition def, ZoneId zone, Resolved scope,
+                          ReportRunIdentity.Result who) {
+        long startedNanos = System.nanoTime();
+        ReportGenerator generator = generators.get(def.type());
+        GenerationContext ctx = new GenerationContext(run, def, who.actor(), scope, zone);
+        ReportContent content = new ReportContent(maxContentBytes);
+        Generated[] result = new Generated[1];
+        byte[] gz;
+        try {
+            if (who.scope() != null) {
+                AuthorizationContext.set(who.scope(), def.type().dataPermission());
+            }
+            ExportSupport.writeTo(content.writer(), csv -> {
+                result[0] = generator.generate(ctx, csv);
+                return result[0].rows();
+            });
+            gz = content.gzipped();
+        } catch (RowLimitException e) {
+            tooLarge(claim, c, "报表超过上限（" + e.total() + " 行，上限 " + e.limit() + " 行），未生成文件，"
+                    + "请缩小范围或改用筛选后导出");
+            return;
+        } catch (ReportContent.TooLargeException e) {
+            tooLarge(claim, c, "报表超过上限（超过 " + mib(maxContentBytes) + " MiB），未生成文件，请缩小范围或改用筛选后导出");
+            return;
+        } catch (Exception e) {
+            failed(claim, c, run, e);
+            return;
+        } finally {
+            AuthorizationContext.clear();
+        }
+        Consumer<Claim> hook = afterGenerate;
+        if (hook != null) {
+            hook.accept(claim);
+        }
+        long size = content.uncompressedBytes();
+        int n = runs.completeGeneration(claim.id(), claim.token(), gz, result[0].rows(), size,
+                ReportGenerator.truncateSummary(result[0].summary()), now(c));
+        if (n == 0) {
+            warn(c, "Report run {} lost its lease during generation, result discarded", claim.id());
+            return;
+        }
+        log.info("Report generated: run={} schedule={} type={} rows={} bytes={} millis={}", claim.id(),
+                claim.scheduleId(), def.type(), result[0].rows(), size, (System.nanoTime() - startedNanos) / 1_000_000);
+    }
+
+    /** 超限：READY + TOO_LARGE，不存内容。 */
+    private void tooLarge(Claim claim, Clock c, String summary) {
+        if (runs.markTooLarge(claim.id(), claim.token(), summary, now(c)) == 0) {
+            warn(c, "Report run {} lost its lease during generation, result discarded", claim.id());
+            return;
+        }
+        log.info("Report too large: run={} schedule={}", claim.id(), claim.scheduleId());
+    }
+
+    /** 生成失败：按分类重试或结束。 */
+    private void failed(Claim claim, Clock c, ReportRun run, Exception e) {
+        String error = MailText.describe(e);
+        if (ReportFailures.classify(e) == ReportFailures.Kind.QUERY_ERROR) {
+            warn(c, "Report run {} query rejected: {}", claim.id(), error);
+            end(claim, c, RunState.FAILED, RunReason.QUERY_ERROR, error, null);
+            return;
+        }
+        int attempts = (run.getAttempts() == null ? 0 : run.getAttempts()) + 1;
+        if (attempts >= ReportFailures.MAX_ATTEMPTS) {
+            warn(c, "Report run {} failed after {} attempts: {}", claim.id(), attempts, error);
+            end(claim, c, RunState.FAILED, RunReason.GENERATION_ERROR, error, null, attempts);
+            return;
+        }
+        Instant next = now(c).plus(ReportFailures.backoff(attempts));
+        if (runs.retry(claim.id(), claim.token(), attempts, next, error, RunState.PENDING) == 0) {
+            warn(c, "Report run {} lost its lease during generation, result discarded", claim.id());
+            return;
+        }
+        warn(c, "Report run {} generation failed (attempt {}), retry at {}: {}", claim.id(), attempts, next, error);
+    }
+
+    /**
+     * 结束为终态；{@code disableReason} 非空时同一事务自动停用计划（只在写回成功时）。
+     */
+    private void end(Claim claim, Clock c, RunState state, RunReason reason, String error, String disableReason) {
+        end(claim, c, state, reason, error, disableReason, null);
+    }
+
+    /**
+     * 同 {@link #end(Claim, Clock, RunState, RunReason, String, String)}；{@code attempts} 非空时在同一事务里先写失败次数
+     * （重试耗尽的第 5 次失败）。
+     */
+    private void end(Claim claim, Clock c, RunState state, RunReason reason, String error, String disableReason,
+                     Integer attempts) {
+        Boolean done = tx.execute(st -> {
+            if (attempts != null
+                    && runs.retry(claim.id(), claim.token(), attempts, claim.token(), error, state) == 0) {
+                return false;
+            }
+            if (runs.finish(claim.id(), claim.token(), state, reason, error) == 0) {
+                return false;
+            }
+            if (disableReason != null && schedules.autoDisable(claim.scheduleId(), disableReason) > 0) {
+                log.info("Report schedule {} auto-disabled: {}", claim.scheduleId(), disableReason);
+            }
+            return true;
+        });
+        if (!Boolean.TRUE.equals(done)) {
+            warn(c, "Report run {} lost its lease during generation, result discarded", claim.id());
+            return;
+        }
+        log.info("Report run ended: run={} schedule={} state={} reason={}", claim.id(), claim.scheduleId(), state,
+                reason);
+    }
+
+    /** 应用时钟的当前时刻，截到微秒（与 PostgreSQL timestamptz 精度一致）。 */
+    private static Instant now(Clock c) {
+        return c.instant().truncatedTo(ChronoUnit.MICROS);
+    }
+
+    private static String mib(long bytes) {
+        return String.format("%.1f", bytes / MIB);
+    }
+
+    /** WARN 每分钟最多一条，其余降为 DEBUG。 */
+    private synchronized void warn(Clock c, String format, Object... args) {
+        Instant now = c.instant();
+        if (lastWarn == null || !now.isBefore(lastWarn.plus(WARN_INTERVAL))) {
+            lastWarn = now;
+            log.warn(format, args);
+        } else if (log.isDebugEnabled()) {
+            log.debug(format, args);
+        }
+    }
+}

@@ -86,17 +86,20 @@ public final class TelemetryBuckets {
      * <ul>
      *   <li>平均 = Σ(avg × n) ÷ Σn（精确加权平均）；最小 / 最大取各小时的极值，保留原值类型（INT 仍为整数）。</li>
      *   <li>状态列（布尔、枚举）取当天最后一个有值的小时桶的值。</li>
-     *   <li>每个小时桶归入起点不晚于它的最近一个本地日；早于第一个日起点的桶忽略。</li>
+     *   <li>每个小时桶归入起点不晚于它的最近一个本地日；早于第一个日起点、或不早于周期终点 {@code end} 的桶忽略
+     *   （查询按 [from, to) 取数，正常不会返回后者；这里再挡一次，避免并进最后一天）。</li>
      *   <li>当天全部测点都没有样本的日不出现在结果中；某测点当天无样本时其列为 null。</li>
      * </ul>
      *
      * @param hourlyRows 小时桶结果行（含 t、各测点别名，数值列须带 n_i）
      * @param columns    与查询一致的列定义（下标即别名序号）
      * @param dayStarts  本地日起点（{@link #localDayStarts}）
+     * @param end        周期终点（不含）
      * @return 本地日起点 → 归并后的行，按日升序
      */
     public static Map<Instant, Map<String, Object>> mergeToDays(List<Map<String, Object>> hourlyRows,
-                                                                 List<AggColumn> columns, List<Instant> dayStarts) {
+                                                                 List<AggColumn> columns, List<Instant> dayStarts,
+                                                                 Instant end) {
         NavigableMap<Instant, List<Map<String, Object>>> byDay = new TreeMap<>();
         for (Instant day : dayStarts) {
             byDay.put(day, new ArrayList<>());
@@ -104,8 +107,11 @@ public final class TelemetryBuckets {
         List<Map<String, Object>> sorted = new ArrayList<>(hourlyRows);
         sorted.sort(Comparator.comparingLong(row -> InfluxTime.epochMillis(row.get("t"))));
         for (Map<String, Object> row : sorted) {
-            Map.Entry<Instant, List<Map<String, Object>>> day =
-                    byDay.floorEntry(Instant.ofEpochMilli(InfluxTime.epochMillis(row.get("t"))));
+            Instant t = Instant.ofEpochMilli(InfluxTime.epochMillis(row.get("t")));
+            if (!t.isBefore(end)) {
+                continue;
+            }
+            Map.Entry<Instant, List<Map<String, Object>>> day = byDay.floorEntry(t);
             if (day != null) {
                 day.getValue().add(row);
             }

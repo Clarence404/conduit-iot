@@ -82,6 +82,29 @@ class HistoryAggregateFromIT extends IntegrationTestBase {
         });
     }
 
+    /** count(列) 只计该测点有值的行：同一桶里只有另一字段的行不改变 n（周 / 月报加权平均依赖它）。 */
+    @Test
+    void countIgnoresRowsWithoutTheProperty() {
+        long origin = LocalDate.now(ZoneOffset.UTC).minusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()
+                .plusSeconds(10 * 3600).toEpochMilli();
+        String dk = unique("dk");
+        String f = unique("f_");
+        String g = unique("g_");
+        write(dk, f, List.of(
+                f + "=4.0 " + (origin + MINUTE),
+                f + "=8.0 " + (origin + 2 * MINUTE),
+                g + "=1.0 " + (origin + 3 * MINUTE)));
+        awaitCount(client, dk, f, 2);
+        awaitCount(client, dk, g, 1);
+
+        List<Map<String, Object>> rows = run(dk, List.of(new AggColumn(f, false)), origin, origin + HOUR);
+
+        assertThat(rows).singleElement().satisfies(row -> {
+            assertThat(((Number) row.get("n_0")).longValue()).isEqualTo(2);
+            assertThat(((Number) row.get("avg_0")).doubleValue()).isEqualTo(6.0);
+        });
+    }
+
     /** 布尔状态列取桶内时间最大的值，与写入顺序无关。 */
     @Test
     void booleanLast() {

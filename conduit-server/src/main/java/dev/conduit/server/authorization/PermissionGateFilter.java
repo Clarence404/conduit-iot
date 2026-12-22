@@ -66,6 +66,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                             || path.matches("/api/v1/dashboards/\\d+(?:/.*)?")
                             // 报表计划（V0.6-C）：单个计划（含启停、立即运行、运行记录）越权统一 404；列表、创建与收件人候选 403
                             || path.matches("/api/v1/report-schedules/\\d+(?:/.*)?")
+                            // 报表运行文件下载（V0.6-C）：运行不存在、越权或缺类型的数据权限统一 404
+                            || path.matches("/api/v1/report-runs/\\d+(?:/.*)?")
                             || (path.equals("/api/v1/alarm-rules") && "POST".equals(request.getMethod()));
                     // 按写处理的 GET 在只读模式下被拒是全局模式所致、与资源存在性无关：403（持有权限时）
                     if(writeGet && scope.any(permission) && !scope.writable()) resource=false;
@@ -144,6 +146,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         // 报表计划（V0.6-C）：查看 report.read；创建 / 修改 / 删除 / 启停 / 立即运行与收件人候选（按写处理的 GET）report.manage。
         // 计划范围与类型的数据权限在服务内显式判断
         if(path.equals("/api/v1/report-schedules") || path.startsWith("/api/v1/report-schedules/")) return read ? "report.read" : "report.manage";
+        // 报表运行文件下载（V0.6-C）：report.read；计划范围与类型的数据权限在服务内判断
+        if(path.matches("/api/v1/report-runs/\\d+(?:/.*)?")) return read ? "report.read" : "report.manage";
         if(path.equals("/api/v1/overview")) return "device.read";
         if(path.equals("/api/v1/codecs")) return "product.read";
         return "__unregistered__";

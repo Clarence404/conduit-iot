@@ -10,6 +10,8 @@ import dev.conduit.server.report.ReportRunMapper;
 import dev.conduit.server.report.ReportSchedule;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+import org.apache.ibatis.annotations.Arg;
+import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -28,6 +30,7 @@ import java.util.List;
  * 入队的锁定、插入与推进须在同一个事务里：{@link #lockDue} 以 {@code for update skip locked} 锁住到期的计划行，
  * 多个 server 实例同时扫描时各自拿不同的行；同一周期被先后处理时，由唯一索引 {@code uk_report_run_scheduled}
  * 与 {@code on conflict do nothing} 保证只有一条定时运行。到期判断用数据库 {@code now()}。
+ * <p>运行的生成认领（{@link #claimGeneration}，spec 5.3）同样在这里：按<b>应用时钟</b>判断到期，认领语句单独提交。
  */
 @Mapper
 public interface ReportScheduleSystemMapper {
@@ -130,4 +133,45 @@ public interface ReportScheduleSystemMapper {
                            for update skip locked)
             """)
     int deleteRunsBefore(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
+
+    /**
+     * 一条被认领的运行。
+     *
+     * @param id         运行 id
+     * @param tenantId   所属租户（之后在该租户上下文中处理）
+     * @param scheduleId 所属计划
+     * @param token      租约令牌：认领时写入的 {@code next_attempt_at}（= now + 租约），结果写回都比对它
+     */
+    record Claim(long id, long tenantId, long scheduleId, Instant token) {
+    }
+
+    /**
+     * 生成认领（spec 5.3）：以 {@code for update skip locked} 取到期的 PENDING 与租约已过期的 GENERATING 运行（最多 n 条，
+     * 按下次尝试时刻、id），同一条语句里置 {@code state = GENERATING}、{@code next_attempt_at = leaseUntil}（租约令牌）后返回。
+     * 语句自动提交（不在事务内调用）；生成在之后进行，进程中途退出时租约到期由任一实例重新认领。
+     *
+     * @param now        应用时钟的当前时刻
+     * @param leaseUntil now + 租约（10 分钟）
+     * @param n          每轮最多条数
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("""
+            with c as (
+              select id from report_run
+               where state in ('PENDING', 'GENERATING') and next_attempt_at <= #{now}
+               order by next_attempt_at, id
+               limit #{n}
+               for update skip locked
+            )
+            update report_run r set state = 'GENERATING', next_attempt_at = #{leaseUntil}
+              from c where r.id = c.id
+            returning r.id, r.tenant_id, r.schedule_id, r.next_attempt_at
+            """)
+    @ConstructorArgs({
+            @Arg(column = "id", javaType = long.class),
+            @Arg(column = "tenant_id", javaType = long.class),
+            @Arg(column = "schedule_id", javaType = long.class),
+            @Arg(column = "next_attempt_at", javaType = Instant.class)
+    })
+    List<Claim> claimGeneration(@Param("now") Instant now, @Param("leaseUntil") Instant leaseUntil, @Param("n") int n);
 }

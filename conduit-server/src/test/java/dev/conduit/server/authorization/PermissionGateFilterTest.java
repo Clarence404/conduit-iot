@@ -360,6 +360,7 @@ class PermissionGateFilterTest {
     /** V0.6-C：报表计划 GET 为 report.read、其余 report.manage；内置角色只读集合有 read，项目管理员及以上有 manage。 */
     @Test void reportSchedulesReadAndManageMapping() {
         assertThat(PermissionGateFilter.permission("/api/v1/report-schedules",true)).isEqualTo("report.read");
+        assertThat(PermissionGateFilter.permission("/api/v1/report-runs/9/file",true)).isEqualTo("report.read");
         assertThat(PermissionGateFilter.permission("/api/v1/report-schedules/7/runs",true)).isEqualTo("report.read");
         assertThat(PermissionGateFilter.permission("/api/v1/report-schedules",false)).isEqualTo("report.manage");
         assertThat(PermissionGateFilter.permission("/api/v1/report-schedules/7/run",false)).isEqualTo("report.manage");

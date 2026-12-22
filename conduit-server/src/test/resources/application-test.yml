@@ -34,6 +34,10 @@ conduit:
     executor:
       # 批量任务执行器默认不运行：接口测试断言任务保持 RUNNING / PENDING。执行器的集成测试显式打开（并在结束后关闭上下文）或手动驱动
       enabled: false
+  report:
+    executor:
+      # 报表执行器默认不运行：接口测试断言运行记录保持 PENDING。执行器的集成测试显式打开（并在结束后关闭上下文）或手动驱动
+      enabled: false
   rules:
     runtime:
       # 规则运行时的分配线程不在测试上下文中运行；分配器的集成测试自行构造实例并手动驱动

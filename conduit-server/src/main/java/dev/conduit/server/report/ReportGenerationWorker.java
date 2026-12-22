@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -157,7 +158,8 @@ public class ReportGenerationWorker {
                     end(claim, c, RunState.FAILED, RunReason.GENERATION_ERROR, MailText.describe(e), null,
                             attemptsOf(claim) + 1);
                 } else {
-                    failed(claim, c, attemptsOf(claim), (RuntimeException) e);
+                    failed(claim, c, attemptsOf(claim),
+                            e instanceof RuntimeException re ? re : new RuntimeException(e));
                 }
             });
         } catch (RuntimeException again) {
@@ -359,7 +361,7 @@ public class ReportGenerationWorker {
     }
 
     private static String mib(long bytes) {
-        return String.format("%.1f", bytes / MIB);
+        return String.format(Locale.ROOT, "%.1f", bytes / MIB);
     }
 
     /** WARN 每分钟最多一条，其余降为 DEBUG。 */

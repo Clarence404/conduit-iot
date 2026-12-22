@@ -1,9 +1,11 @@
 package dev.conduit.server.report;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import dev.conduit.server.auth.AppUser;
 import dev.conduit.server.auth.AppUserMapper;
 import dev.conduit.server.authorization.AuthorizationService;
 import dev.conduit.server.report.ReportScheduleRecipientMapper.RecipientRow;
+import dev.conduit.server.tenant.TenantContext;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -53,7 +55,10 @@ public class ReportRecipients {
         Map<String, String> byLower = new LinkedHashMap<>();
         List<RecipientRow> rows = recipients.selectBySchedules(List.of(s.getId()));
         if (!rows.isEmpty()) {
-            Map<Long, AppUser> byId = users.selectBatchIds(rows.stream().map(RecipientRow::getUserId).toList())
+            // app_user 不受租户拦截器过滤：显式带当前租户
+            Map<Long, AppUser> byId = users.selectList(new LambdaQueryWrapper<AppUser>()
+                            .eq(AppUser::getTenantId, TenantContext.require())
+                            .in(AppUser::getId, rows.stream().map(RecipientRow::getUserId).toList()))
                     .stream().collect(Collectors.toMap(AppUser::getId, Function.identity()));
             for (RecipientRow row : rows) {   // 按用户名排序
                 AppUser u = byId.get(row.getUserId());

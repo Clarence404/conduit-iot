@@ -796,7 +796,7 @@ public class ReportScheduleService {
 
     /** 邮件通道是否已配置：容器中存在 {@link ReportMailChannel} Bean（与发送认领的条件一致）。 */
     private boolean channelConfigured() {
-        return channels.getIfAvailable() != null;
+        return channels.orderedStream().findFirst().isPresent();
     }
 
     /** 一组计划的视图：范围、收件人、最近一次运行各一次查询。 */

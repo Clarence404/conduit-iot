@@ -6,6 +6,7 @@ import dev.conduit.server.report.ReportDefinition.ScopeSnapshot;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 
 /**
  * 报表邮件的主题与正文（V0.6-C spec 10、5.4、5.5）。纯函数，无状态。
@@ -82,7 +83,7 @@ public final class ReportMailContent {
                 b.append("报表文件见附件。\n");
             } else {
                 long size = run.getSizeBytes() == null ? 0 : run.getSizeBytes();
-                b.append("文件较大（").append(String.format("%.1f", size / MIB)).append(" MiB），请登录平台下载。\n");
+                b.append("文件较大（").append(String.format(Locale.ROOT, "%.1f", size / MIB)).append(" MiB），请登录平台下载。\n");
             }
         }
         if (publicUrl != null && !publicUrl.isBlank()) {

@@ -268,7 +268,8 @@ public class ReportSendWorker {
                     warn(c, "Report run {} send error: {}", claim.id(), MailText.describe(e));
                     finish(claim, c, RunState.FAILED, RunReason.SEND_ERROR, MailText.describe(e), attemptsOf(claim) + 1);
                 } else {
-                    failed(claim, c, attemptsOf(claim), (RuntimeException) e);
+                    failed(claim, c, attemptsOf(claim),
+                            e instanceof RuntimeException re ? re : new RuntimeException(e));
                 }
             });
         } catch (RuntimeException again) {

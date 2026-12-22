@@ -27,7 +27,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>{@code @DirtiesContext}：本类的上下文带着运行中的执行器，测试结束即关闭，不被其他测试类复用。
  * 这是 brief 中 {@code ReportSendIT.runNowWakesExecutor}，因需要单独的上下文另成一类。
  */
-@SpringBootTest(properties = {"conduit.report.executor.enabled=true", "conduit.report.run-poll=1m"})
+@SpringBootTest(properties = {"conduit.report.executor.enabled=true", "conduit.report.run-poll=1m",
+        "conduit.report.schedule-poll=1h"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ReportSendExecutorIT extends IntegrationTestBase {
 
@@ -54,17 +55,22 @@ class ReportSendExecutorIT extends IntegrationTestBase {
     @Autowired
     ReportScheduler scheduler;
 
-    /** 共享测试库里其他测试留下的到期运行先由执行线程处理掉（最多 60 秒），避免占满本测试那一轮的认领名额。 */
+    /**
+     * 共享测试库里其他测试留下的到期运行先由执行线程处理掉（最多 60 秒），避免占满本测试那一轮的认领名额；
+     * 排不空即失败（否则后面的 10 秒断言失败原因不明）。入队间隔调到 1 小时，测试期间调度器不再入队新运行。
+     */
     private void drainLeftovers() throws InterruptedException {
+        int due = -1;
         for (int i = 0; i < 300; i++) {
-            Integer due = jdbc.queryForObject("select count(*) from report_run where state in ('PENDING', 'GENERATING', "
+            due = jdbc.queryForObject("select count(*) from report_run where state in ('PENDING', 'GENERATING', "
                     + "'READY') and next_attempt_at <= now()", Integer.class);
             if (due == 0) {
-                return;
+                break;
             }
             scheduler.wake();
             Thread.sleep(200);
         }
+        assertThat(due).as("leftover due report runs not drained within 60s").isZero();
     }
 
     @Test

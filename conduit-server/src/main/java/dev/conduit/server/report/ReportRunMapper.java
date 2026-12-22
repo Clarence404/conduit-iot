@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.Collection;
 import java.util.List;
 
 /** 报表运行记录的 MyBatis-Plus Mapper，受租户拦截器过滤（只见当前租户的运行）。 */
@@ -65,4 +66,20 @@ public interface ReportRunMapper extends BaseMapper<ReportRun> {
     /** {@link #selectContent} 的查询本体：MyBatis 会把 {@code byte[]} 返回类型当作 Byte 数组结果集，须以列表承接。 */
     @Select("select content from report_run where id = #{runId}")
     List<byte[]> selectContentRows(@Param("runId") long runId);
+
+    /**
+     * 一组计划各自最近的一次运行（按创建时刻，同时刻取 id 较大者），一次查询（{@code distinct on}），不读内容与定义。
+     *
+     * @param scheduleIds 非空
+     */
+    @Select("""
+            <script>
+            select distinct on (schedule_id) id, schedule_id, state, reason, period_label, created_at
+              from report_run
+             where schedule_id in
+            <foreach collection="scheduleIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+             order by schedule_id, created_at desc, id desc
+            </script>
+            """)
+    List<ReportRun> selectLatestBySchedules(@Param("scheduleIds") Collection<Long> scheduleIds);
 }

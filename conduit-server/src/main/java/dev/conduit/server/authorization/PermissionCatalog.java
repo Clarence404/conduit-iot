@@ -8,6 +8,8 @@ import java.util.*;
  * （批量操作影响面大，OPERATOR 只能看）。
  * 告警与规则（V0.5-B）：alarm.read 随只读集合给所有内置角色；alarm.ack 给 OPERATOR 及以上；rule.manage 给 PROJECT_ADMIN 及以上。
  * 仪表盘（V0.6-A）：dashboard.read 随只读集合给所有内置角色；dashboard.manage 给 PROJECT_ADMIN 及以上（OPERATOR 与 VIEWER 没有）。
+ * 报表计划（V0.6-C）：report.read 随只读集合给所有内置角色；report.manage 给 PROJECT_ADMIN 及以上（OPERATOR 与 VIEWER 没有）；
+ * 写操作与下载另要求报表类型的数据权限（alarm.read / device.read / telemetry.history.read），在报表服务内判断。
  */
 public final class PermissionCatalog {
     public static final Set<String> ALL = Set.of("tenant.read", "tenant.manage", "member.read", "member.manage",
@@ -15,19 +17,20 @@ public final class PermissionCatalog {
             "site.read", "site.manage", "asset.read", "asset.manage", "product.read", "product.manage",
             "device.read", "device.manage", "device.secret.rotate", "device.command", "telemetry.latest.read",
             "telemetry.history.read", "telemetry.replay", "audit.read", "audit.export", "batch.read", "batch.manage",
-            "alarm.read", "alarm.ack", "rule.manage", "dashboard.read", "dashboard.manage");
+            "alarm.read", "alarm.ack", "rule.manage", "dashboard.read", "dashboard.manage", "report.read",
+            "report.manage");
     /** 不可变预置角色；scopes 是允许绑定的范围，不代表自动获得这些范围。 */
     public record Builtin(String name, String scopes, Set<String> permissions) { }
     public static final Map<String, Builtin> ROLES;
     static {
         Set<String> read = Set.of("tenant.read", "customer.read", "project.read", "site.read", "asset.read",
                 "product.read", "device.read", "telemetry.latest.read", "telemetry.history.read", "batch.read", "alarm.read",
-                "dashboard.read");
+                "dashboard.read", "report.read");
         Set<String> operator = new HashSet<>(read);
         operator.addAll(Set.of("device.manage", "device.secret.rotate", "device.command", "alarm.ack"));
         Set<String> project = new HashSet<>(operator);
         project.addAll(Set.of("project.manage", "site.manage", "asset.manage", "project.member.manage", "batch.manage", "rule.manage",
-                "dashboard.manage"));
+                "dashboard.manage", "report.manage"));
         Set<String> admin = new HashSet<>(ALL);
         admin.removeAll(Set.of("tenant.manage", "telemetry.replay"));
         ROLES = Map.of("TENANT_OWNER", new Builtin("租户所有者", "TENANT", ALL),

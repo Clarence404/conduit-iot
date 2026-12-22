@@ -135,16 +135,62 @@ class OrganizationApiIT extends IntegrationTestBase {
         mvc.perform(delete("/api/v1/projects/{code}", other).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"))
-                .andExpect(jsonPath("$.detail").value("有 2 个仪表盘以此为范围，请先修改或删除"));
+                .andExpect(jsonPath("$.detail").value("有 2 个仪表盘或报表计划以此为范围，请先修改或删除"));
         mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"))
-                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘以此为范围，请先修改或删除"));
+                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘或报表计划以此为范围，请先修改或删除"));
 
         jdbc.update("delete from dashboard where id in (?, ?, ?)", onProject1, onProject2, onSite);
         mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isNoContent());
         mvc.perform(delete("/api/v1/projects/{code}", other).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isNoContent());
+    }
+
+    /** V0.6-C：被报表计划引用为范围的项目 / 站点同样不能删除（引用数与仪表盘合计），解除引用后可删。 */
+    @Test
+    void deleteSiteReferencedByReport409() throws Exception {
+        String project = unique("p");
+        String site = unique("s");
+        postJson("/api/v1/projects", "{\"code\":\"%s\",\"name\":\"报表项目\",\"status\":\"ACTIVE\"}".formatted(project))
+                .andExpect(status().isCreated());
+        postJson("/api/v1/sites", """
+                {"code":"%s","name":"报表站点","projectCode":"%s","timezone":"Asia/Shanghai","status":"ACTIVE"}
+                """.formatted(site, project)).andExpect(status().isCreated());
+        long tenantId = defaultTenantId();
+        long projectId = jdbc.queryForObject("select id from project where tenant_id = ? and code = ?", Long.class, tenantId, project);
+        long siteId = jdbc.queryForObject("select id from site where tenant_id = ? and code = ?", Long.class, tenantId, site);
+        String schedule = """
+                insert into report_schedule (tenant_id, scope_project_id, scope_site_id, name, type, params, frequency,
+                    send_time, timezone, enabled, created_by_name, updated_by_name)
+                values (?, ?, ?, ?, 'DEVICE_STATUS', '{}', 'DAILY', '08:00', 'Asia/Shanghai', false, 'seed', 'seed')
+                returning id
+                """;
+        long onSite = jdbc.queryForObject(schedule, Long.class, tenantId, null, siteId, unique("站点日报"));
+        long dashboard = jdbc.queryForObject("insert into dashboard (tenant_id, scope_project_id, scope_site_id, name, layout, "
+                + "created_by_name, updated_by_name) values (?, null, ?, ?, '{}'::jsonb, 'seed', 'seed') returning id",
+                Long.class, tenantId, siteId, unique("站点看板"));
+
+        mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"))
+                .andExpect(jsonPath("$.detail").value("有 2 个仪表盘或报表计划以此为范围，请先修改或删除"));
+        jdbc.update("delete from dashboard where id = ?", dashboard);
+        mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘或报表计划以此为范围，请先修改或删除"));
+        jdbc.update("delete from report_schedule where id = ?", onSite);
+        mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isNoContent());
+
+        long onProject = jdbc.queryForObject(schedule, Long.class, tenantId, projectId, null, unique("项目日报"));
+        mvc.perform(delete("/api/v1/projects/{code}", project).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"))
+                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘或报表计划以此为范围，请先修改或删除"));
+        jdbc.update("delete from report_schedule where id = ?", onProject);
+        mvc.perform(delete("/api/v1/projects/{code}", project).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isNoContent());
     }
 

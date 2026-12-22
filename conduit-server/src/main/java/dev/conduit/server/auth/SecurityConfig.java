@@ -32,7 +32,9 @@ import java.io.IOException;
  *       V0.6-B 的指派 / 关闭 / 重新打开 / 评论同理，单条告警候选人 GET /api/v1/alarms/{id}/assignees 也只给租户管理员
  *       （enforce 下交给权限网关），租户级候选人与我的待处理计数只读用户可读。
  *       CSV 导出 GET /api/v1/device-exports、/api/v1/alarms/export（V0.6-B）是普通 GET，沿用这条：租户管理员与只读用户都可导出
- *       （/alarms/export 不匹配单条告警候选人的 {@code /alarms/*}{@code /assignees} 规则）。</li>
+ *       （/alarms/export 不匹配单条告警候选人的 {@code /alarms/*}{@code /assignees} 规则）。
+ *       报表计划 /api/v1/report-schedules/**（V0.6-C）同理：租户管理员可增删改、启停、立即运行，只读用户可看列表、详情与运行记录；
+ *       收件人候选 GET /api/v1/report-schedules/recipients 只给租户管理员（enforce 下交给权限网关）。</li>
  *   <li>GET /api/v1/ota/download/**（V0.4-C 固件下载）公开：设备没有 JWT，由下载接口凭升级通知里的一次性令牌鉴权，
  *       令牌无效、升级已结束或过期一律 404；权限网关同样放行该路径。</li>
  * </ul>
@@ -70,6 +72,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/telemetry/latest/batch").hasAnyRole(Roles.TENANT_ADMIN, Roles.TENANT_VIEWER)
                         // 单条告警的候选被指派人（V0.6-B）是 GET 但属于处理告警：与写接口同一规则（shadow 下只给租户管理员）
                         .requestMatchers(HttpMethod.GET, "/api/v1/alarms/*/assignees").access((authentication, context) ->
+                                new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()
+                                        ? authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN) || a.getAuthority().equals("ROLE_"+Roles.TENANT_VIEWER))
+                                        : authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN))))
+                        // 报表收件人候选（V0.6-C）是 GET 但属于管理报表计划：同写接口规则（shadow 下只给租户管理员）
+                        .requestMatchers(HttpMethod.GET, "/api/v1/report-schedules/recipients").access((authentication, context) ->
                                 new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()
                                         ? authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN) || a.getAuthority().equals("ROLE_"+Roles.TENANT_VIEWER))
                                         : authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN))))

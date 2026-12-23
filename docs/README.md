@@ -13,9 +13,9 @@
 
 | 文档 | 内容 |
 |---|---|
-| [`device-integration.md`](device-integration.md) | 设备接入指南：鉴权、上报、可靠上报、指令、影子、凭据轮换、OTA |
+| [`device-integration.md`](device-integration.md) | 设备接入指南：鉴权、上报、可靠上报、指令、影子、凭据轮换、OTA、网关与子设备。**同时在界面「接入中心 → 设备接入」原样展示，面向外部读者措辞**：不写仓库路径、类名、部署变量、内部组件名与 spec / 测试报告链接，地址用 `<平台地址>`；与 `open-api.md` 互链用 `xxx.md#锚点`，其余仓库内链接在界面中显示为纯文本 |
 | [`authorization.md`](authorization.md) | 项目 / 站点授权模型（V0.3-B2） |
-| [`open-api.md`](open-api.md) | 开放 API 接入说明：API 密钥、开放接口、访问级别、限流、调用记录、OpenAPI 文档、错误码（V0.7-A） |
+| [`open-api.md`](open-api.md) | 开放 API 接入说明：API 密钥、开放接口、访问级别、限流、调用记录、OpenAPI 文档、错误码（V0.7-A）。同时在界面「接入中心 → 系统接入」展示，措辞规则同上 |
 | [`identity-governance.md`](identity-governance.md) | 会话、邀请与身份治理（V0.3-B3） |
 | [`telemetry-value-semantics.md`](telemetry-value-semantics.md) | 遥测缺测与零值的全局语义 |
 | [`durability-validation.md`](durability-validation.md) | 基础服务部署与持久性验证 |

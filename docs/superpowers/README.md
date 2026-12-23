@@ -91,4 +91,5 @@
 | 日期 | 主题 | 设计 | 计划 | 状态 | 测试报告 |
 |---|---|---|---|---|---|
 | 12-23 | V0.7-A 开放 API | [设计](specs/2026-12-23-conduit-v0.7a-open-api-design.md) | [计划](plans/2026-12-23-conduit-v0.7a-open-api.md) | 已实施（2026-12-23），演示验收接口项通过、界面观感项待人工 | [v0.7a-open-api](../test-reports/2026-12-23-v0.7a-open-api.md) |
-| 12-23 | V0.7-A 补充：内置接口文档页 | [设计](specs/2026-12-23-conduit-v0.7a-api-docs-page-design.md) | [计划](plans/2026-12-23-conduit-v0.7a-api-docs-page.md) | 已实施（2026-12-23），单测与构建通过、演示项待部署后核对 | [v0.7a-open-api「内置接口文档页」](../test-reports/2026-12-23-v0.7a-open-api.md) |
+| 12-23 | V0.7-A 补充：内置接口文档页 | [设计](specs/2026-12-23-conduit-v0.7a-api-docs-page-design.md) | [计划](plans/2026-12-23-conduit-v0.7a-api-docs-page.md) | 已实施（2026-12-23），已并入接入中心「接口文档」标签；单测与构建通过、演示项待部署后核对 | [v0.7a-open-api「内置接口文档页」](../test-reports/2026-12-23-v0.7a-open-api.md) |
+| 12-23 | V0.7-A 补充：接入中心 | [设计](specs/2026-12-23-conduit-v0.7a-access-center-design.md) | [计划](plans/2026-12-23-conduit-v0.7a-access-center.md) | 已实施（2026-12-23），单测与构建通过、演示项待部署后核对 | [v0.7a-open-api「接入中心」](../test-reports/2026-12-23-v0.7a-open-api.md) |

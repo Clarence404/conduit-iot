@@ -199,7 +199,7 @@ V0.4-D 明确**不做**（2026-12-14 定稿时决定，需要时另写 spec）�
 
 | 子项目 | 范围 |
 |---|---|
-| V0.7-A 开放 API | **已实施（2026-12-23，演示验收接口项通过、界面观感项待人工）**：挂在租户用户名下的 API 密钥（`cdk_…`，只读 / 同用户权限两档，权限 = 用户当前权限 ∩ 访问级别 ∩ 开放清单，吊销与停用下一请求即生效）、开放接口清单（身份、权限、密钥、平台接口不开放）、按密钥与按租户的每秒限流（Redis 固定窗口）、异步调用审计（保留 30 天）、按开放清单生成的 OpenAPI 文档、「API 密钥」页与接入说明 [`open-api.md`](open-api.md)，见 [spec](superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md) 与 [测试报告](test-reports/2026-12-23-v0.7a-open-api.md)；补充内置接口文档页「系统管理 → 接口文档」（前端 swagger-ui-dist 5.36.0 渲染、可在线试调，[spec](superpowers/specs/2026-12-23-conduit-v0.7a-api-docs-page-design.md)）；延后项（IP 白名单、可信转发头、文档摘要、按接口加权限流）见 `docs/backlog.md` |
+| V0.7-A 开放 API | **已实施（2026-12-23，演示验收接口项通过、界面观感项待人工）**：挂在租户用户名下的 API 密钥（`cdk_…`，只读 / 同用户权限两档，权限 = 用户当前权限 ∩ 访问级别 ∩ 开放清单，吊销与停用下一请求即生效）、开放接口清单（身份、权限、密钥、平台接口不开放）、按密钥与按租户的每秒限流（Redis 固定窗口）、异步调用审计（保留 30 天）、按开放清单生成的 OpenAPI 文档、「API 密钥」页与接入说明 [`open-api.md`](open-api.md)，见 [spec](superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md) 与 [测试报告](test-reports/2026-12-23-v0.7a-open-api.md)；补充登录用户可见的「系统管理 → 接入中心」（快速开始、设备接入与系统接入文档在界面渲染、接口文档以前端 swagger-ui-dist 5.36.0 渲染并可在线试调，[接口文档 spec](superpowers/specs/2026-12-23-conduit-v0.7a-api-docs-page-design.md)、[接入中心 spec](superpowers/specs/2026-12-23-conduit-v0.7a-access-center-design.md)）；未登录访客访问留待后续；延后项（IP 白名单、可信转发头、文档摘要、按接口加权限流）见 `docs/backlog.md` |
 | 国际化（紧随 V0.7-A，2026-12-23 所有者决定） | 独立子项目，实施前写 spec：vue-i18n（zh-CN + en）覆盖全部界面文案；后端错误信息按 `code` 翻译（`detail` 不再是唯一的人读文案）；建立全系统错误码目录与统一错误处理（前端按码取文案、未知码兜底）。V0.7-A 的 `apiKeyErrorMessage` 等按码映射是它的前身 |
 | V0.7-B Webhook 与数据转发 | 计划：Webhook（签名、重试、限流、熔断、死信可观测）、MQTT / Kafka 数据转发、出站地址网络限制 |
 | V0.7-C 配置导入导出 | 计划：租户配置、物模型、规则、仪表盘、资产的导入导出与环境迁移 |

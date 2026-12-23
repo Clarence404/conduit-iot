@@ -155,6 +155,17 @@ conduit:
     max-concurrent: 4
     max-rows: 50000
     max-history-rows: 200000
+  # 开放 API（V0.7-A）：任一项非正时启动失败。
+  api:
+    # 同一租户全部 API 密钥合计的每秒请求数上限（单把密钥上限取它与 1000 的较小值）；创建密钥时缺省的每秒请求数
+    tenant-rate-limit: ${CONDUIT_API_TENANT_RATE_LIMIT:200}
+    default-rate-limit: 20
+    # 调用审计：内存队列容量（满了丢弃）、批量写入间隔与条数、记录保留期
+    audit:
+      queue-capacity: 10000
+      flush-interval: 1s
+      batch-size: 500
+      retention: 30d
   # 批量任务（V0.4-A3 spec 5）：任务存 PostgreSQL，各实例以租约认领执行；任一项非法（非正数、心跳不小于租约）时启动失败。
   batch:
     # 单个任务的目标设备上限、每租户进行中（含暂停）任务上限

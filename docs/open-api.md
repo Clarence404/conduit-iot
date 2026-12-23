@@ -108,6 +108,10 @@ curl -H "Authorization: Bearer cdk_<keyId>_<secret>" https://<站点>/api/v1/dev
 ## 7. OpenAPI 文档
 
 - 地址 `GET /api/v1/openapi.json`（OpenAPI 3），登录用户的 JWT 或任一有效密钥都可下载；未认证 401。界面「API 密钥」页右上角「下载 OpenAPI 文档」保存为 `conduit-openapi.json`。
+- 在线文档（2026-12-23 补充）：界面「系统管理 → 接口文档」（`/api-docs`，「API 密钥」页右上角「在线文档」也可进入）以 swagger-ui 渲染同一份文档，按中文标签分组，平台管理员、租户用户与代入身份登录后都能看。
+  - 在线试调（Try it out）以**当前登录身份**执行（请求自动带登录令牌，权限与界面一致）；在页面「Authorize」中填写完整的 `cdk_…` 密钥后改用密钥，可验证密钥的访问级别与开放清单。
+  - 平台管理员没有租户，试调租户接口会得到 401 / 403：请先代入租户，或使用租户用户的密钥。
+  - 试调请求不经界面的自动续期：登录过期（15 分钟）后试调返回 401，刷新页面即可。页面不保存令牌与填写的密钥，离开页面即失效。
 - 同一份内容的 YAML 形式 `GET /api/v1/openapi.json.yaml`（同样只含开放清单内的接口）只对租户用户的 JWT 开放：它不在开放清单内，**用密钥访问返回 403 `API_KEY_PATH_NOT_ALLOWED`**；平台管理员 403；授权模式为 enforce 时一律 403 `FORBIDDEN`。集成方请用 JSON 地址。
 - 文档只包含第 3 节开放清单内的接口，与认证用同一份清单；安全方案为 HTTP Bearer（`cdk_…`），`servers` 固定为 `/`，导入后把服务器地址改成实际站点地址。
 - 导入 Postman：Import → 选择文件 → `conduit-openapi.json` → 生成集合；在集合的 Authorization 选 Bearer Token，填完整密钥。导入 Apifox：项目设置 → 导入数据 → OpenAPI / Swagger → 选择文件；在环境中设置前置 URL 与 Bearer 鉴权。
@@ -158,5 +162,5 @@ curl -H "Authorization: Bearer cdk_<keyId>_<secret>" https://<站点>/api/v1/dev
 - 来源 IP 经代理时是代理地址；没有按密钥的 IP 白名单（backlog）。
 - 每次密钥调用都有一次 PostgreSQL 认证查询（与登录会话校验同量级）；最后使用时间每把密钥每 60 秒最多多一条更新。高频集成的数据库开销未压测。
 - 限流在认证之后，挡不住大量带密钥（含无效、已吊销密钥）的请求冲击数据库认证查询；需要防护时在入口（nginx / HAProxy）按来源限速。
-- OpenAPI 文档摘要不完整，严格读取的请求体显示为空结构；没有 Swagger UI 在线调试页（backlog）。
+- OpenAPI 文档摘要不完整，严格读取的请求体显示为空结构（在线文档同样如此）；在线文档只有浅色样式，深色主题下文档区保持白底。
 - 集成账号会出现在指派候选人、报表收件人候选等用户列表中（它就是一个用户）。

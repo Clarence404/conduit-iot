@@ -459,7 +459,6 @@
 
 设计层面的已知限制见 V0.7-A spec 第 16 节与 [`open-api.md`](open-api.md) 第 10 节；以下为延后事项。
 
-- Swagger UI 在线调试页：现在只提供 `/api/v1/openapi.json` 下载，导入 Postman / Apifox 使用。
 - 按密钥可配的 IP 白名单。
 - 可信转发头解析来源 IP：调用记录与最后使用 IP 现在取连接地址，经 web nginx / HAProxy 时是代理地址；需配置可信代理网段后解析 `X-Forwarded-For`（或 HAProxy PROXY protocol）。
 - OpenAPI 文档补全：控制器只有 `@Tag`，接口 `@Operation` 摘要与中文说明待补；以 `JsonNode` 严格读取的请求体（告警处理、告警规则、批量任务、设备批量调整归属、多设备最新值、仪表盘、报表计划）在文档中显示为空结构，需用 `@io.swagger.v3.oas.annotations.parameters.RequestBody` 指定请求类或写字段说明。

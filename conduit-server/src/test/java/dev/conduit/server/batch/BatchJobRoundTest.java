@@ -347,6 +347,90 @@ class BatchJobRoundTest {
                 ApiException.legacy(HttpStatus.NOT_FOUND, "x", "SERVICE_NOT_FOUND"))).isEqualTo("SERVICE_NOT_FOUND");
     }
 
+    /**
+     * 国际化 A Review Focus 2：同一输入在迁移前（基线 dfdb580：无码或旧码的文字型异常）与迁移后（新码）得到的明细原因相同。
+     * 每对的左边是基线抛出的形式，右边是本次迁移后同一抛出点的形式。
+     */
+    @Test
+    void payloadReasonUnchangedForNewlyCodedErrors() {
+        List<ApiException[]> pairs = List.of(
+                // 指令参数不合格（基线无码 → INVALID_PARAMS 联合说明）
+                new ApiException[] {ApiException.legacyBadRequest("参数 open：必填"),
+                        paramError("{}")},
+                new ApiException[] {ApiException.legacyBadRequest("参数必须是 JSON 对象"),
+                        paramError("[1]")},
+                new ApiException[] {ApiException.legacyBadRequest("服务标识不能为空"),
+                        ApiException.badRequest("SERVICE_REQUIRED")},
+                // 期望值不合格（基线无码 → INVALID_DESIRED）
+                new ApiException[] {ApiException.legacyBadRequest("desired 必须是非空的 JSON 对象"),
+                        ApiException.badRequest("INVALID_DESIRED", "notObject")},
+                new ApiException[] {ApiException.legacyBadRequest("属性 powerLimit：不能大于 100"),
+                        ApiException.badRequestJoined("INVALID_DESIRED",
+                                List.of(dev.conduit.server.web.LocalizedMessage.of("message.desiredValue.max",
+                                        "powerLimit", "100")))},
+                // 基线无码的 404（产品 / 设备不存在）→ 新码
+                new ApiException[] {ApiException.legacyNotFound("产品不存在: pk"),
+                        ApiException.notFound("PRODUCT_NOT_FOUND", "named", "pk")},
+                new ApiException[] {ApiException.legacyNotFound("产品不存在"),
+                        ApiException.notFound("PRODUCT_NOT_FOUND")},
+                new ApiException[] {ApiException.legacyNotFound("设备不存在: k1"),
+                        ApiException.notFound("DEVICE_NOT_FOUND", "named", "k1")},
+                // 以后任何新码同样不改变原因
+                new ApiException[] {ApiException.legacyBadRequest("x"), ApiException.badRequest("SOME_NEW_CODE")},
+                new ApiException[] {ApiException.legacyConflict("x"), ApiException.conflict("SOME_NEW_CODE")},
+                // 基线已有的码：迁移后仍原样
+                new ApiException[] {ApiException.legacy(HttpStatus.BAD_REQUEST, "x", "PROPERTY_NOT_WRITABLE"),
+                        ApiException.badRequest("PROPERTY_NOT_WRITABLE", null, "pac")},
+                new ApiException[] {ApiException.legacy(HttpStatus.BAD_REQUEST, "x", "TOO_MANY_PROPERTIES"),
+                        ApiException.badRequest("TOO_MANY_PROPERTIES", "perChange", 32)},
+                new ApiException[] {ApiException.legacy(HttpStatus.BAD_REQUEST, "x", "SHADOW_TOO_LARGE"),
+                        ApiException.badRequest("SHADOW_TOO_LARGE", "bytes")},
+                new ApiException[] {ApiException.legacy(HttpStatus.NOT_FOUND, "x", "SERVICE_NOT_FOUND"),
+                        ApiException.notFound("SERVICE_NOT_FOUND", "named", "reboot")},
+                new ApiException[] {ApiException.legacy(HttpStatus.CONFLICT, "x", "DEVICE_DISABLED"),
+                        ApiException.conflict("DEVICE_DISABLED", "desired")},
+                new ApiException[] {ApiException.legacy(HttpStatus.CONFLICT, "x", "DEVICE_RETIRED"),
+                        ApiException.conflict("DEVICE_RETIRED", "upgrade")},
+                new ApiException[] {ApiException.legacy(HttpStatus.CONFLICT, "x", "SUB_DEVICE_VIA_GATEWAY"),
+                        ApiException.conflict("SUB_DEVICE_VIA_GATEWAY")},
+                new ApiException[] {ApiException.legacy(HttpStatus.BAD_REQUEST, "x", "INVALID_REQUEST"),
+                        ApiException.badRequest("INVALID_REQUEST", "upgradePackageRequired")});
+        for (ApiException[] pair : pairs) {
+            for (BatchJobType type : BatchJobType.values()) {
+                assertThat(BatchJobRound.payloadReason(type, pair[1]))
+                        .as("payloadReason %s %s", type, pair[1].getMessage())
+                        .isEqualTo(BatchJobRound.payloadReason(type, pair[0]));
+                assertThat(BatchJobRound.rejectedByCall(type, pair[1]))
+                        .as("rejectedByCall %s %s", type, pair[1].getMessage())
+                        .isEqualTo(BatchJobRound.rejectedByCall(type, pair[0]));
+            }
+        }
+        // 基线中这些输入的原因（防止左右两边一起变）
+        assertThat(BatchJobRound.payloadReason(BatchJobType.SET_DESIRED,
+                ApiException.badRequest("INVALID_DESIRED", "notObject"))).isEqualTo("INVALID_VALUE");
+        assertThat(BatchJobRound.payloadReason(BatchJobType.INVOKE_SERVICE, paramError("{}")))
+                .isEqualTo("INVALID_PARAMS");
+        assertThat(BatchJobRound.payloadReason(BatchJobType.SET_DESIRED,
+                ApiException.notFound("PRODUCT_NOT_FOUND", "named", "pk"))).isEqualTo("INVALID_VALUE");
+        assertThat(BatchJobRound.payloadReason(BatchJobType.SET_DESIRED,
+                ApiException.badRequest("PROPERTY_NOT_WRITABLE", null, "pac"))).isEqualTo("PROPERTY_NOT_WRITABLE");
+    }
+
+    /** 指令参数校验的真实异常（迁移后为 INVALID_PARAMS）。 */
+    private static ApiException paramError(String params) {
+        try {
+            dev.conduit.server.command.CommandParamValidator.validate(
+                    List.of(new dev.conduit.server.thingmodel.ServiceParam("open", "开阀",
+                            dev.conduit.server.thingmodel.DataType.BOOL, true, null, null, null, null, null)),
+                    new ObjectMapper().readTree(params));
+        } catch (ApiException e) {
+            return e;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        throw new IllegalStateException("参数应不合格: " + params);
+    }
+
     /** n 台到期设备（seq 1～n，deviceKey k1～kn），设备都存在且启用；认领与回写都成功。 */
     private List<BatchJobItem> dueItems(int n) {
         List<BatchJobItem> due = new ArrayList<>();

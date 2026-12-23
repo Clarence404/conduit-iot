@@ -14,7 +14,6 @@ import dev.conduit.server.web.PageView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
@@ -81,7 +80,7 @@ public class OtaPackageService {
     public PackageView upload(AuthPrincipal actor, String productKey, UploadRequest req, MultipartFile file) {
         Product product = products.require(productKey);
         if (file == null) {
-            throw invalid("请选择要上传的固件文件");
+            throw ApiException.badRequest("INVALID_REQUEST", "firmwareFileRequired");
         }
         Fields f = validate(req);
         if (findByVersion(product.getId(), f.version()) != null) {
@@ -123,7 +122,7 @@ public class OtaPackageService {
     public StagingView stage(AuthPrincipal actor, String productKey, MultipartFile file) {
         Product product = products.require(productKey);
         if (file == null) {
-            throw invalid("请选择要上传的固件文件");
+            throw ApiException.badRequest("INVALID_REQUEST", "firmwareFileRequired");
         }
         checkFileSize(file);
         OtaPackage staged = tx.execute(status -> {
@@ -149,7 +148,7 @@ public class OtaPackageService {
     public PackageView create(AuthPrincipal actor, String productKey, CreateRequest req) {
         Product product = products.require(productKey);
         if (req == null || req.stagingId() == null) {
-            throw invalid("请先选择固件文件并等待上传完成");
+            throw ApiException.badRequest("INVALID_REQUEST", "stagingRequired");
         }
         Fields f = validate(req.fields());
         if (findByVersion(product.getId(), f.version()) != null) {
@@ -224,8 +223,7 @@ public class OtaPackageService {
                 throw packageNotFound();
             }
             if (upgrades.existsActiveForPackage(id)) {
-                throw ApiException.legacy(HttpStatus.CONFLICT, "该固件包正被进行中的升级使用，升级结束后才能删除",
-                        "PACKAGE_IN_USE");
+                throw ApiException.conflict("PACKAGE_IN_USE");
             }
             packages.deleteById(id);
             return pkg;
@@ -260,11 +258,11 @@ public class OtaPackageService {
 
     /** 包不存在或不属于该产品的 404。 */
     static ApiException packageNotFound() {
-        return ApiException.legacy(HttpStatus.NOT_FOUND, "固件包不存在", "PACKAGE_NOT_FOUND");
+        return ApiException.notFound("PACKAGE_NOT_FOUND");
     }
 
     private static ApiException versionExists(String version) {
-        return ApiException.legacy(HttpStatus.CONFLICT, "该产品已有版本为 " + version + " 的固件包", "PACKAGE_VERSION_EXISTS");
+        return ApiException.conflict("PACKAGE_VERSION_EXISTS", null, version);
     }
 
     private OtaPackage findByVersion(long productId, String version) {
@@ -280,30 +278,30 @@ public class OtaPackageService {
     private static Fields validate(UploadRequest req) {
         String version = blankToNull(req.version());
         if (!OtaVersions.valid(version)) {
-            throw invalid("版本号须为 1～32 位，字母或数字开头，只含字母、数字与 . _ + -");
+            throw ApiException.badRequest("INVALID_REQUEST", "firmwareVersion");
         }
         String sha256 = blankToNull(req.sha256());
         if (sha256 != null && !SHA256.matcher(sha256).matches()) {
-            throw invalid("校验值须为 64 位十六进制 SHA-256");
+            throw ApiException.badRequest("INVALID_REQUEST", "sha256Format");
         }
         String sign = blankToNull(req.sign());
         String signAlg = blankToNull(req.signAlg());
         String description = blankToNull(req.description());
         if (sign != null && (sign.length() > MAX_SIGN || hasNul(sign))) {
-            throw invalid("签名不能超过 " + MAX_SIGN + " 个字符");
+            throw ApiException.badRequest("INVALID_REQUEST", "signTooLong", MAX_SIGN);
         }
         if (sign != null && signAlg == null) {
-            throw invalid("填写签名时必须同时填写签名算法");
+            throw ApiException.badRequest("INVALID_REQUEST", "signAlgRequired");
         }
         if (sign == null && signAlg != null) {
-            throw invalid("填写签名算法时必须同时填写签名");
+            throw ApiException.badRequest("INVALID_REQUEST", "signRequired");
         }
         if (signAlg != null && (signAlg.length() > MAX_SIGN_ALG || hasControl(signAlg))) {
-            throw invalid("签名算法不能超过 " + MAX_SIGN_ALG + " 个字符，且不能含控制字符");
+            throw ApiException.badRequest("INVALID_REQUEST", "signAlgInvalid", MAX_SIGN_ALG);
         }
         if (description != null && (description.codePointCount(0, description.length()) > MAX_DESCRIPTION
                 || hasNul(description))) {
-            throw invalid("说明不能超过 " + MAX_DESCRIPTION + " 个字符");
+            throw ApiException.badRequest("INVALID_REQUEST", "descriptionTooLong", MAX_DESCRIPTION);
         }
         return new Fields(version, sha256 == null ? null : sha256.toLowerCase(Locale.ROOT), sign, signAlg,
                 description);
@@ -313,11 +311,10 @@ public class OtaPackageService {
     private void checkFileSize(MultipartFile file) {
         long max = props.maxPackageBytes();
         if (file.getSize() > max) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "固件文件不能超过 " + OtaPackageStore.humanSize(max),
-                    "FILE_TOO_LARGE");
+            throw OtaPackageStore.tooLarge(max);
         }
         if (file.getSize() == 0) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "固件文件不能为空", "EMPTY_FILE");
+            throw OtaPackageStore.emptyFile();
         }
     }
 
@@ -339,21 +336,16 @@ public class OtaPackageService {
         try (InputStream in = file.getInputStream()) {
             return store.write(product.getTenantId(), row.getId(), in, props.maxPackageBytes());
         } catch (IOException e) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "无法读取上传的文件", "INVALID_REQUEST");
+            throw ApiException.badRequest("INVALID_REQUEST", "fileUnreadable");
         }
     }
 
     private static ApiException checksumMismatch() {
-        return ApiException.legacy(HttpStatus.BAD_REQUEST, "文件的 SHA-256 与填写的校验值不一致，请确认上传的文件",
-                "CHECKSUM_MISMATCH");
+        return ApiException.badRequest("CHECKSUM_MISMATCH");
     }
 
     private static ApiException stagingNotFound() {
-        return ApiException.legacy(HttpStatus.NOT_FOUND, "上传的文件已过期或不存在，请重新选择文件", "STAGING_NOT_FOUND");
-    }
-
-    private static ApiException invalid(String detail) {
-        return ApiException.legacy(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST");
+        return ApiException.notFound("STAGING_NOT_FOUND");
     }
 
     private static String blankToNull(String s) {

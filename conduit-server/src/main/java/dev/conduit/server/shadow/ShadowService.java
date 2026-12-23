@@ -25,9 +25,9 @@ import dev.conduit.server.thingmodel.ProductProfile;
 import dev.conduit.server.thingmodel.PropertySpec;
 import dev.conduit.server.thingmodel.ThingModelCache;
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.LocalizedMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -161,10 +161,10 @@ public class ShadowService {
     /** 请求体须为非空 JSON 对象，最多 {@value #MAX_CHANGES} 个属性。 */
     private static void checkBody(JsonNode body) {
         if (body == null || !body.isObject() || body.isEmpty()) {
-            throw ApiException.legacyBadRequest("desired 必须是非空的 JSON 对象");
+            throw ApiException.badRequest("INVALID_DESIRED", "notObject");
         }
         if (body.size() > MAX_CHANGES) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "单次最多修改 " + MAX_CHANGES + " 个属性", "TOO_MANY_PROPERTIES");
+            throw ApiException.badRequest("TOO_MANY_PROPERTIES", "perChange", MAX_CHANGES);
         }
     }
 
@@ -351,10 +351,10 @@ public class ShadowService {
             }
         });
         if (!notWritable.isEmpty()) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "属性不存在或不可写: " + String.join(", ", notWritable),
-                    "PROPERTY_NOT_WRITABLE");
+            // 迁移前中文即以「, 」连接：作为一个原始参数传入，两种语言相同
+            throw ApiException.badRequest("PROPERTY_NOT_WRITABLE", null, String.join(", ", notWritable));
         }
-        List<String> errors = new ArrayList<>();
+        List<LocalizedMessage> errors = new ArrayList<>();
         Map<String, JsonNode> out = new LinkedHashMap<>();
         raw.forEach((id, v) -> {
             if (v == null || v.isNull()) {
@@ -367,7 +367,7 @@ public class ShadowService {
             }
         });
         if (!errors.isEmpty()) {
-            throw ApiException.legacyBadRequest(String.join("；", errors));
+            throw ApiException.badRequestJoined("INVALID_DESIRED", errors);
         }
         return out;
     }
@@ -375,7 +375,7 @@ public class ShadowService {
     /** 文档最多 64 个属性，序列化后不超过 16 KiB；超出 400 SHADOW_TOO_LARGE。 */
     private void checkSize(Map<String, DesiredEntry> merged) {
         if (merged.size() > MAX_PROPERTIES) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "期望值最多 " + MAX_PROPERTIES + " 个属性", "SHADOW_TOO_LARGE");
+            throw ApiException.badRequest("SHADOW_TOO_LARGE", "properties", MAX_PROPERTIES);
         }
         int bytes;
         try {
@@ -384,23 +384,22 @@ public class ShadowService {
             throw new IllegalStateException("Cannot serialize desired document", e);
         }
         if (bytes > MAX_DOCUMENT_BYTES) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "期望值文档不能超过 16 KiB", "SHADOW_TOO_LARGE");
+            throw ApiException.badRequest("SHADOW_TOO_LARGE", "bytes");
         }
     }
 
     private static void checkVersion(Long expected, long current) {
         if (expected != null && expected != current) {
-            throw ApiException.legacy(HttpStatus.CONFLICT, "影子已被他人修改（当前版本 " + current + "）",
-                    "SHADOW_VERSION_CONFLICT");
+            throw ApiException.conflict("SHADOW_VERSION_CONFLICT", null, current);
         }
     }
 
     private static void requireEnabled(Device device) {
         if (Device.RETIRED.equals(device.getStatus())) {
-            throw ApiException.legacy(HttpStatus.CONFLICT, "设备已退役，不能修改期望值", "DEVICE_RETIRED");
+            throw ApiException.conflict("DEVICE_RETIRED", "desired");
         }
         if (!Device.ENABLED.equals(device.getStatus())) {
-            throw ApiException.legacy(HttpStatus.CONFLICT, "设备已停用，不能修改期望值", "DEVICE_DISABLED");
+            throw ApiException.conflict("DEVICE_DISABLED", "desired");
         }
     }
 
@@ -416,7 +415,7 @@ public class ShadowService {
     }
 
     private static ApiException emptyShadow() {
-        return ApiException.legacy(HttpStatus.CONFLICT, "设备没有可下发的期望值（无期望值，或期望的属性均已不可写或已删除），无需重新下发", "SHADOW_EMPTY");
+        return ApiException.conflict("SHADOW_EMPTY");
     }
 
     /** 同一值：数值按数值比较（库中读回的 IntNode 与新值 LongNode 视为相等），其余按 JSON 相等。 */
@@ -455,7 +454,7 @@ public class ShadowService {
     private String productKey(Device device) {
         Product product = products.selectById(device.getProductId());
         if (product == null) {
-            throw ApiException.legacyNotFound("产品不存在");
+            throw ApiException.notFound("PRODUCT_NOT_FOUND");
         }
         return product.getProductKey();
     }

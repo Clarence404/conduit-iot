@@ -186,6 +186,41 @@ class CommandApiIT extends IntegrationTestBase {
         issue(admin, d.deviceKey(), OPEN).andExpect(status().isAccepted());
     }
 
+    /** 设备不在线：中文与迁移前一致，英文按 Accept-Language 生成（国际化 A）。 */
+    @Test
+    void offlineEnglish() throws Exception {
+        TestDevice d = onlineDevice(defaultTenantId());
+        presence.delete(d.deviceKey());
+        issue(admin, d.deviceKey(), OPEN).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_OFFLINE"))
+                .andExpect(jsonPath("$.detail").value("设备不在线，不能下发指令"));
+        mvc.perform(post("/api/v1/devices/{dk}/commands", d.deviceKey())
+                        .header(HttpHeaders.AUTHORIZATION, admin).header(HttpHeaders.ACCEPT_LANGUAGE, "en")
+                        .contentType(MediaType.APPLICATION_JSON).content(OPEN))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_OFFLINE"))
+                .andExpect(jsonPath("$.detail").value("The device is offline; commands cannot be sent"));
+    }
+
+    /** 未结束指令已满：上限作为参数，中英文都带原始数字。 */
+    @Test
+    void tooManyPendingArgs() throws Exception {
+        TestDevice d = onlineDevice(defaultTenantId());
+        for (int i = 0; i < 5; i++) {
+            issue(admin, d.deviceKey(), OPEN).andExpect(status().isAccepted());
+        }
+        issue(admin, d.deviceKey(), OPEN).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TOO_MANY_PENDING"))
+                .andExpect(jsonPath("$.detail").value("该设备未结束的指令已达 5 条，请等待完成后再下发"));
+        mvc.perform(post("/api/v1/devices/{dk}/commands", d.deviceKey())
+                        .header(HttpHeaders.AUTHORIZATION, admin).header(HttpHeaders.ACCEPT_LANGUAGE, "en")
+                        .contentType(MediaType.APPLICATION_JSON).content(OPEN))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TOO_MANY_PENDING"))
+                .andExpect(jsonPath("$.detail").value(
+                        "This device already has 5 unfinished commands; wait for them to finish before sending more"));
+    }
+
     @Test
     void unknownServiceIs404AndInvalidParamsAre400() throws Exception {
         TestDevice d = onlineDevice(defaultTenantId());

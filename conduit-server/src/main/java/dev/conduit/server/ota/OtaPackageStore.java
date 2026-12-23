@@ -1,7 +1,6 @@
 package dev.conduit.server.ota;
 
 import dev.conduit.server.web.ApiException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -73,10 +72,10 @@ public class OtaPackageStore {
                 }
             }
         } catch (IOException e) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "无法读取上传的文件", "INVALID_REQUEST");
+            throw ApiException.badRequest("INVALID_REQUEST", "fileUnreadable");
         }
         if (total == 0) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "固件文件不能为空", "EMPTY_FILE");
+            throw emptyFile();
         }
         return new Written(total, HexFormat.of().formatHex(digest.digest()));
     }
@@ -114,13 +113,19 @@ public class OtaPackageStore {
         mapper.insertChunk(tenantId, packageId, seq, data);
     }
 
-    private static ApiException tooLarge(long maxBytes) {
-        return ApiException.legacy(HttpStatus.BAD_REQUEST, "固件文件不能超过 " + humanSize(maxBytes), "FILE_TOO_LARGE");
+    /**
+     * 400 FILE_TOO_LARGE：上限整 MiB 时写「64 MiB」（变体 firmwareMib），否则写字节数（变体 firmwareBytes）。
+     * 上传前按声明大小判断（{@code OtaPackageService}）与写入时按实际字节判断共用。
+     */
+    static ApiException tooLarge(long maxBytes) {
+        return maxBytes % CHUNK_SIZE == 0
+                ? ApiException.badRequest("FILE_TOO_LARGE", "firmwareMib", maxBytes / CHUNK_SIZE)
+                : ApiException.badRequest("FILE_TOO_LARGE", "firmwareBytes", maxBytes);
     }
 
-    /** 上限的人读形式：整 MiB 时写「64 MiB」，否则写字节数。 */
-    static String humanSize(long bytes) {
-        return bytes % CHUNK_SIZE == 0 ? (bytes / CHUNK_SIZE) + " MiB" : bytes + " 字节";
+    /** 400 EMPTY_FILE：固件文件为 0 字节。 */
+    static ApiException emptyFile() {
+        return ApiException.badRequest("EMPTY_FILE", "firmware");
     }
 
     private static MessageDigest sha256() {

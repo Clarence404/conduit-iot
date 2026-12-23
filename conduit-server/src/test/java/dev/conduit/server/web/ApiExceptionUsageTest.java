@@ -39,20 +39,11 @@ class ApiExceptionUsageTest {
             "alarm/AlarmService.java",
             "alarm/AlarmWorkflowService.java",
             "alarm/RuleParams.java",
-            "batch/BatchJobService.java",
-            "batch/BatchRequestReader.java",
-            "batch/BatchTargetResolver.java",
-            "command/CommandParamValidator.java",
-            "command/CommandService.java",
             "export/DeviceExporter.java",
             "export/ExportController.java",
             "export/ExportGate.java",
             "export/ExportSupport.java",
             "export/HistoryExporter.java",
-            "ota/OtaDownloadController.java",
-            "ota/OtaPackageService.java",
-            "ota/OtaPackageStore.java",
-            "ota/OtaUpgradeService.java",
             "replay/ReplayRequest.java",
             "replay/ReplayService.java",
             "report/ReportRequestReader.java",
@@ -60,8 +51,7 @@ class ApiExceptionUsageTest {
             "report/ReportScheduleService.java",
             "report/ReportZones.java",
             "rules/runtime/RulesRuntimeController.java",
-            "rules/runtime/RulesRuntimeService.java",
-            "shadow/ShadowService.java"
+            "rules/runtime/RulesRuntimeService.java"
     );
 
     private static final Pattern LEGACY = Pattern.compile("ApiException\\s*\\.\\s*legacy\\w*\\s*\\(");

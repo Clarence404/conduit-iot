@@ -6,6 +6,7 @@ import dev.conduit.server.command.CommandParamValidator;
 import dev.conduit.server.thingmodel.EnumItem;
 import dev.conduit.server.thingmodel.PropertySpec;
 import dev.conduit.server.thingmodel.ServiceParam;
+import dev.conduit.server.web.LocalizedMessage;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,11 +27,12 @@ final class DesiredValueValidator {
      *
      * @param spec   属性定义（调用方已确认存在且可写）
      * @param value  非 null、非 JSON null 的值
-     * @param errors 不合格时追加形如「属性 valve：必须是枚举值之一」的错误
+     * @param errors 不合格时追加形如「属性 valve：必须是枚举值之一」的说明（目录键 message.desiredValue.*）
      * @return 规范化后的 JSON 值（DOUBLE 已按小数位舍入）；不合格返回 null
      */
-    static JsonNode validate(PropertySpec spec, JsonNode value, List<String> errors) {
-        Object normalized = CommandParamValidator.convertValue(param(spec), value, "属性 " + spec.identifier(), errors);
+    static JsonNode validate(PropertySpec spec, JsonNode value, List<LocalizedMessage> errors) {
+        Object normalized = CommandParamValidator.convertValue(param(spec), value,
+                CommandParamValidator.Subject.PROPERTY, errors);
         return normalized == null ? null : JSON.valueToTree(normalized);
     }
 

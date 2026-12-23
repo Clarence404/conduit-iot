@@ -317,7 +317,7 @@ class ShadowServiceTest {
         ApiException value = assertThrows(ApiException.class,
                 () -> service.patchDesired(admin, "dk1", req("{\"valve\":9,\"powerLimit\":101}", 99L)));
         assertThat(value.status()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(value.getMessage()).contains("属性 valve").contains("属性 powerLimit");
+        assertThat(dev.conduit.server.web.TestErrorMessages.zh(value)).contains("属性 valve").contains("属性 powerLimit");
         ApiException conflict = assertThrows(ApiException.class,
                 () -> service.patchDesired(admin, "dk1", req("{\"valve\":1}", 1L)));
         assertCode(conflict, HttpStatus.CONFLICT, "SHADOW_VERSION_CONFLICT");

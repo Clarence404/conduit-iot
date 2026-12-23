@@ -444,7 +444,7 @@ class BatchJobServiceTest {
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(e.code()).isEqualTo("PACKAGE_DELETED");
-                    assertThat(e.getMessage()).contains("取消后用新包重建");
+                    assertThat(dev.conduit.server.web.TestErrorMessages.zh(e)).contains("取消后用新包重建");
                 });
     }
 

@@ -280,6 +280,8 @@ services:
       # OTA 固件下载地址前缀：设备经 VIP 上的 web 入口下载（任一台 server 都能从 PostgreSQL 读出固件）。
       # 不兜底，未设置时不能发起升级（503 OTA_NOT_CONFIGURED）
       CONDUIT_OTA_DOWNLOAD_BASE_URL: ${CONDUIT_OTA_DOWNLOAD_BASE_URL:-}
+      # 开放 API（V0.7-A）：同一租户全部 API 密钥合计的每秒请求数上限（Redis 计数，三台共享）
+      CONDUIT_API_TENANT_RATE_LIMIT: ${CONDUIT_API_TENANT_RATE_LIMIT:-200}
     # 只发布到本机节点地址，供各节点 HAProxy 转发
     ports: !override
       - "${NODE_ADDR}:${SERVER_NODE_PORT:-28091}:8080"

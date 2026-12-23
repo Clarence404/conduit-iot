@@ -18,8 +18,12 @@ import java.util.List;
 /**
  * 解析 Bearer access token，设置认证信息（权限为 ROLE_<有效角色>）并绑定租户；未代入的平台管理员没有租户，不绑定。
  * token 无效时保持未认证，由入口点返回 401。
+ * <p>{@code Bearer cdk_…} 是 API 密钥（V0.7-A，由 ApiKeyAuthFilter 处理），这里一律跳过、不当 JWT 解析，两种凭据不会同时生效。
  */
 public class JwtAuthFilter extends OncePerRequestFilter {
+
+    /** API 密钥的 Authorization 值前缀（V0.7-A），JWT 过滤器不处理。 */
+    static final String API_KEY_PREFIX = "Bearer cdk_";
 
     private final JwtService jwt;
     private final UserSessionRegistry registry;
@@ -37,7 +41,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if (header != null && header.startsWith("Bearer ")) {
+        if (header != null && header.startsWith("Bearer ") && !header.startsWith(API_KEY_PREFIX)) {
             try {
                 AuthPrincipal principal = jwt.parse(header.substring(7), JwtService.TokenType.ACCESS);
                 if (!registry.valid(principal)) throw new JwtException("Session inactive");

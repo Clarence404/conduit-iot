@@ -414,4 +414,32 @@ class PermissionGateFilterTest {
         filter.doFilter(ok,new MockHttpServletResponse(),chain);
         verify(chain).doFilter(eq(ok),any());
     }
+    /** API 密钥管理（V0.7-A）：集合与单个密钥读写同码 apikey.manage。 */
+    @Test void apiKeyPathsMapToApiKeyManage() {
+        assertThat(PermissionGateFilter.permission("/api/v1/api-keys",true)).isEqualTo("apikey.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/api-keys",false)).isEqualTo("apikey.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/api-keys/5/revoke",false)).isEqualTo("apikey.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/api-keys/5/calls",true)).isEqualTo("apikey.manage");
+    }
+    /** 网关拒绝的 problem 都带稳定错误码（V0.7-A 终审）：集合入口 403 FORBIDDEN、资源越权 404 NOT_FOUND、异常自带的码原样透传。 */
+    @Test void deniedProblemsCarryStableCode() throws Exception {
+        var actor=actor();
+        var service=mock(AuthorizationService.class);
+        when(service.enforcing()).thenReturn(true);
+        when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(),true));
+        var mapper=org.springframework.http.converter.json.Jackson2ObjectMapperBuilder.json().build();
+        var filter=new PermissionGateFilter(service,mapper);
+        var forbidden=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("GET","/api/v1/devices"),forbidden,mock(FilterChain.class));
+        assertThat(forbidden.getStatus()).isEqualTo(403);
+        var body=mapper.readTree(forbidden.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+        assertThat(body.path("code").asText()).isEqualTo("FORBIDDEN");
+        assertThat(body.path("detail").asText()).isEqualTo("无权限");
+        var notFound=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("GET","/api/v1/devices/dk-1"),notFound,mock(FilterChain.class));
+        assertThat(notFound.getStatus()).isEqualTo(404);
+        assertThat(mapper.readTree(notFound.getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).path("code").asText()).isEqualTo("NOT_FOUND");
+        assertThat(PermissionGateFilter.problemCode(new dev.conduit.server.web.ApiException(org.springframework.http.HttpStatus.FORBIDDEN,"x","CUSTOM_CODE"))).isEqualTo("CUSTOM_CODE");
+        assertThat(PermissionGateFilter.problemCode(new dev.conduit.server.web.ApiException(org.springframework.http.HttpStatus.CONFLICT,"x"))).isNull();
+    }
 }

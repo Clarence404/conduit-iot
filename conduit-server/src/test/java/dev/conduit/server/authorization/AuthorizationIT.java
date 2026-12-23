@@ -132,12 +132,14 @@ class AuthorizationIT extends IntegrationTestBase {
         assertThatThrownBy(()->jdbc.update("insert into role_binding(tenant_id,user_id,role_id,scope_type) values(?,?,?,'TENANT')",
                 defaultTenantId(),userId(otherUser),role)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
-    /** 业务路由都要登记权限点；登录 / 个人 / 平台接口与固件令牌下载（设备凭一次性令牌访问、不经权限网关，V0.4-C）除外 */
+    /** 业务路由都要登记权限点；登录 / 个人 / 平台接口与固件令牌下载（设备凭一次性令牌访问、不经权限网关，V0.4-C）与 OpenAPI 文档（任何已认证身份可下载，V0.7-A；
+     * springdoc 另登记的 .yaml 变体不放行，enforce 下按未登记入口拒绝）除外 */
     @Test void everyExistingBusinessRouteHasRegisteredPermission() {
         mappings.getHandlerMethods().keySet().stream().flatMap(m->m.getPatternValues().stream())
                 .filter(p->p.startsWith("/api/v1/"))
                 .filter(p->!p.startsWith("/api/v1/auth/") && !p.equals("/api/v1/me") && !p.startsWith("/api/v1/me/") && !p.startsWith("/api/v1/platform/")
-                        && !p.equals("/api/v1/ota/download/{id}"))
+                        && !p.equals("/api/v1/ota/download/{id}")
+                        && !p.equals("/api/v1/openapi.json") && !p.equals("/api/v1/openapi.json.yaml"))
                 .forEach(p->{assertThat(PermissionGateFilter.permission(p,true)).as(p).isIn(PermissionCatalog.ALL);
                     assertThat(PermissionGateFilter.permission(p,false)).as(p).isIn(PermissionCatalog.ALL);});
     }

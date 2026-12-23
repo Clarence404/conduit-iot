@@ -6,9 +6,31 @@
 |---|---|---|
 | `authorization-demo.py` | 项目 / 站点授权演示（A 可写 / B 只读 / C 不可见的账号与绑定） | 见 [`docs/authorization.md`](../../docs/authorization.md) |
 | `identity-demo.py` | 身份治理演示：待处理邀请与两条可查看会话 | 见 [`docs/identity-governance.md`](../../docs/identity-governance.md) |
+| `api-demo.py` | 开放 API 演示：现建只读 API 密钥并调用、演示 403 与 429、打印调用记录 | 见下文「开放 API 演示」与 [`docs/open-api.md`](../../docs/open-api.md) |
 | `import-demo.csv` | 设备批量导入示例（西北新能源，10 行，第 8 行故意出错） | 见 [`docs/device-integration.md`](../../docs/device-integration.md) 第 2 节 |
 
 口令一律从环境变量读取，不写进脚本或命令历史。动态数据（在线状态、曲线、指令回执等）由模拟器产生。
+
+## 开放 API 演示（V0.7-A，`api-demo.py`）
+
+V0.7-A 没有演示种子（密钥明文不能入库），由脚本经正式 API 现建一把只读密钥。需要模拟器在运行（脚本要找一台有最新值的设备）。
+
+```bash
+export CONDUIT_DEMO_PASSWORD='<租户管理员口令>'   # 只从环境变量读，不写进命令行
+python3 deploy/demo/api-demo.py --base-url http://<docker-host>:8090 --username <租户管理员用户名>
+```
+
+步骤（每步打印中文结果，任一预期不满足时退出码 1；口令缺失时退出码 2）：登录 → 吊销本人名为「演示集成（脚本）」的有效旧密钥（幂等）→ 新建只读密钥（限流 5 次/秒、30 天）→ 用密钥依次调用设备列表、一台设备最新值、最近 1 小时历史、活跃告警 → 写接口 `POST /alarms/ack` 被拒 403 `API_KEY_READ_ONLY`（业务不会执行）→ 清单外接口 `GET /users` 被拒 403 `API_KEY_PATH_NOT_ALLOWED` → 新一秒起点连发 15 次，出现 429 `RATE_LIMITED` → 打印该密钥的调用记录条数与状态分布。密钥只打印前缀 `cdk_<keyId>_…`。用平台管理员账号运行会失败（平台管理员不能创建密钥）。
+
+看哪里、预期现象（逐条验收结果写在测试报告 `docs/test-reports/2026-12-23-v0.7a-open-api.md`「演示验收」）：
+
+| 入口 | 操作 | 预期现象 |
+|---|---|---|
+| 脚本输出 | 运行一次 | 全部「通过」，15 次连发中约 5 次 200、其余 429；调用记录含 2xx、403、429 |
+| 「系统管理 → API 密钥」 | 用同一账号登录打开 | 「我的密钥」有「演示集成（脚本）」（只读、5 次/秒、30 天后过期），最后使用时间与 IP；再次运行脚本后旧的一把显示「已吊销」 |
+| 调用记录 | 行内「调用记录」 | 时间倒序，状态 2xx 绿、403 / 429 橙，可按 2xx / 4xx 筛选 |
+| 「全部密钥」 | 租户管理员打开 | 多「所属用户」列，可吊销他人的密钥；只读成员看不到该标签 |
+| 「下载 OpenAPI 文档」 | 下载后导入 Postman / Apifox | 生成按资源分组的集合，只含开放接口（无 `/auth`、`/users`、`/api-keys` 等）；填 Bearer Token 后可调通设备列表 |
 
 ## 告警演示（V0.5-B，V23 + 模拟器）
 

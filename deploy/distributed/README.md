@@ -215,6 +215,18 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 - **回滚**（只能在旧单流尚未删除时）：停三台 transport → 等全部上行流的入库积压为 0（`check.py` 第 7 项显示「入库已排空：是」；有「lag 未知」的流不算排空，按提示比较 last-delivered-id 与 last-generated-id）→ 回滚三台 server → 回滚 transport → 在 Redis 主库删除 `conduit:bus:layout*`（布局与切换 / 封口记录）。之后再次升级前必须清空 V21 的规则运行时表（`rule_runtime_member`、`rule_stream_lease`、`rule_stream_checkpoint`、`rule_slot_state`、`rule_runtime_probe_effect`）与残留的新流，否则运行时会从过期存档续读、可能报一次 `gap`。完整说明见 `deploy/standalone/UPGRADING.md`「升级到按设备分区」与 spec 第 9 节。
 - 观测：redis-exporter 改为按模式检查 `conduit:stream:up:*`（另单独检查旧单流与死信流），Grafana「Redis 总线」面板按全部流求和并可按流展开。
 
+**开放 API（V0.7-A）**
+- 只改 server 与 web（Flyway V31 只含表结构 `api_key`、`api_call_log`，无演示种子）。逐台 `docker compose up -d --build --no-deps conduit-server`，三台都健康后再逐台 `docker compose up -d --build --no-deps conduit-web`；server 与 web 一起升级（新页面依赖新接口）。HAProxy 与 nginx 不改（原样透传 `Authorization`）。
+- 新增可选变量 `CONDUIT_API_TENANT_RATE_LIMIT`（同一租户全部密钥合计的每秒请求数，缺省 200）；限流计数在 Redis（经哨兵连主库），三台共享。限流脚本在 Lua 内取 Redis `TIME` 拼键，只适用于非 Cluster 的 Redis，本包的主从 + 哨兵满足。
+- **安全提示：VIP 入口对公网暴露时必须在前面配置 TLS**，API 密钥经请求头明文传输。调用记录中的来源 IP 是 HAProxy 所在节点的地址。接入说明见 `docs/open-api.md`。
+- **三台 server 都升级完成之前不要发放密钥**：旧 server 把 `Bearer cdk_…` 当 JWT 解析失败、返回 401，经 HAProxy 分到旧实例的调用会间歇 401。
+- 回滚到 V0.7-A 之前的 server：逐台回滚 server 与 web，两张表与数据留在库中不再使用，已发放的密钥失效（401）。自定义角色若勾选过 `apikey.manage`，旧版界面编辑这类角色会 400；要在旧版编辑，先在 **Patroni 主库**删除这些行（重新升级后需重新勾选）：
+  ```bash
+  echo "delete from role_permission where permission_code = 'apikey.manage';" \
+    | docker exec -i conduit-dist-postgres sh -c 'psql -h /var/run/postgresql -p "$PG_PORT" -U "$POSTGRES_USER" "$POSTGRES_DB"'
+  ```
+  完整说明见 `deploy/standalone/UPGRADING.md`「升级到开放 API」与 spec 第 13 节。
+
 **报表计划（V0.6-C）**
 - 只改 server 与 web（Flyway V29 只含表结构，V30 为演示租户的三条停用计划）。逐台 `docker compose up -d --build --no-deps conduit-server`，三台都健康后再逐台 `docker compose up -d --build --no-deps conduit-web`；server 与 web 一起升级（新菜单依赖新接口）。
 - 不新增部署变量，HAProxy 与 nginx 不改。报表邮件复用 SMTP 配置（`spring.mail.*`），没有 SMTP 时报表只生成、停在「待发送」、可下载；之后再配置 SMTP 时，生成超过 48 小时的不再补发。

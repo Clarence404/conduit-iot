@@ -28,9 +28,9 @@ declare module 'vue-router' {
     /**
      * 额外要求：manageUsers 只有租户管理员（含代入的平台管理员）可以进入；batchRead 需要批量任务查看权限；alarmRead 需要告警查看权限（alarm.read）；
      * assetRead 需要资产查看权限（asset.read，V0.6-A 资产工作台）；dashboardRead 需要仪表盘查看权限（dashboard.read）；
-     * reportRead 需要报表查看权限（report.read，V0.6-C 报表计划）
+     * reportRead 需要报表查看权限（report.read，V0.6-C 报表计划）；apiKeys 为 API 密钥页（V0.7-A），所有租户用户可进，代入身份不能进
      */
-    requires?: 'manageUsers' | 'batchRead' | 'alarmRead' | 'assetRead' | 'dashboardRead' | 'reportRead'
+    requires?: 'manageUsers' | 'batchRead' | 'alarmRead' | 'assetRead' | 'dashboardRead' | 'reportRead' | 'apiKeys'
   }
 }
 
@@ -154,10 +154,10 @@ export const ROUTE_META = {
     breadcrumb: [{ label: '告警' }, { label: '规则管理' }],
   },
   tenants: {
-    title: '租户',
+    title: '租户管理',
     menu: '/tenants',
     scope: 'platform',
-    breadcrumb: [{ label: '系统管理' }, { label: '租户' }],
+    breadcrumb: [{ label: '系统管理' }, { label: '租户管理' }],
   },
   'telemetry-replay': {
     title: '数据重放',
@@ -177,6 +177,13 @@ export const ROUTE_META = {
     scope: 'tenant',
     requires: 'manageUsers',
     breadcrumb: [{ label: '系统管理' }, { label: '用户' }],
+  },
+  'api-keys': {
+    title: 'API 密钥',
+    menu: '/api-keys',
+    scope: 'tenant',
+    requires: 'apiKeys',
+    breadcrumb: [{ label: '概览' }, { label: 'API 密钥' }],
   },
   'not-found': { title: '页面不存在', breadcrumb: [{ label: '页面不存在' }] },
 } satisfies Record<string, RouteMeta>

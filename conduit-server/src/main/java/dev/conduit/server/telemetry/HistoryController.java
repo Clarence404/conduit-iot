@@ -7,6 +7,7 @@ import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.thingmodel.ProductProfile;
 import dev.conduit.server.thingmodel.PropertySpec;
 import dev.conduit.server.thingmodel.ThingModelCache;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -16,6 +17,7 @@ import java.time.Clock;
 import java.util.Map;
 
 /** 设备历史查询接口（V0.2-B spec 2）：参数校验、按当前租户查设备、取物模型，再交给 {@link HistoryService}。 */
+@Tag(name = "遥测")
 @RestController
 public class HistoryController {
 

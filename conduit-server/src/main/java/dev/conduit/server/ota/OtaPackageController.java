@@ -6,6 +6,7 @@ import dev.conduit.server.ota.OtaDtos.PackageView;
 import dev.conduit.server.ota.OtaDtos.StagingView;
 import dev.conduit.server.ota.OtaDtos.UploadRequest;
 import dev.conduit.server.web.PageView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
@@ -28,6 +29,7 @@ import org.springframework.web.multipart.MultipartFile;
  * 选中即上传：{@code POST /staging} 只收文件，{@code POST}（JSON）保存元数据；原有一次性 multipart {@code POST} 保留。
  * 上传的 multipart 上限见 application.yml（65 MB / 66 MB），业务上限 {@code conduit.ota.max-package-bytes} 由服务判断。
  */
+@Tag(name = "产品")
 @RestController
 @RequestMapping("/api/v1/products/{productKey}/firmware")
 public class OtaPackageController {

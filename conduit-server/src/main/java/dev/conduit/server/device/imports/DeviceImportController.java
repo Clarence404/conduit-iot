@@ -2,6 +2,7 @@ package dev.conduit.server.device.imports;
 
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.web.ApiException;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -18,6 +19,7 @@ import java.io.IOException;
  * 设备 CSV 批量导入接口（/api/v1/device-imports，multipart/form-data）。不放在 /devices/ 下，避免与 /devices/{deviceKey}
  * 路由及权限网关的路径规则冲突。权限 device.manage 由 PermissionGateFilter 登记；业务逻辑在 {@link DeviceImportService}。
  */
+@Tag(name = "设备导入")
 @RestController
 @RequestMapping("/api/v1/device-imports")
 public class DeviceImportController {

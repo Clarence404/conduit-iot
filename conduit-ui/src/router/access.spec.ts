@@ -80,4 +80,18 @@ describe('accessRedirect', () => {
     expect(accessRedirect({ meta: ROUTE_META['report-detail'] }, viewer)).toBeNull()
     expect(accessRedirect({ meta: ROUTE_META.reports }, platform)).toEqual({ name: 'tenants' })
   })
+  it('apiKeysRoute: impersonation goes home, platform admin goes to tenant management, viewers may enter (V0.7-A)', () => {
+    expect(accessRedirect({ meta: ROUTE_META['api-keys'] }, impersonating)).toEqual({ name: 'home' })
+    expect(accessRedirect({ meta: ROUTE_META['api-keys'] }, platform)).toEqual({ name: 'tenants' })
+    expect(accessRedirect({ meta: ROUTE_META['api-keys'] }, viewer)).toBeNull()
+    expect(accessRedirect({ meta: ROUTE_META['api-keys'] }, admin)).toBeNull()
+    expect(accessRedirect({ meta: ROUTE_META['api-keys'] }, user({ authorizationEnforced: true, permissions: [], tenantPermissions: [] }))).toBeNull()
+  })
+
+  it('names the platform tenant page 租户管理 (V0.7-A)', () => {
+    expect(ROUTE_META.tenants.title).toBe('租户管理')
+    expect(ROUTE_META.tenants.breadcrumb.at(-1)?.label).toBe('租户管理')
+    expect(ROUTE_META['api-keys'].title).toBe('API 密钥')
+    expect(ROUTE_META['api-keys'].breadcrumb.map((b) => b.label)).toEqual(['概览', 'API 密钥'])
+  })
 })

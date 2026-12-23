@@ -2,6 +2,7 @@ package dev.conduit.server.device;
 
 import dev.conduit.server.device.DeviceStats.DeviceStatsView;
 import dev.conduit.server.organization.OrganizationScopeResolver;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 路径不放在 {@code /devices/} 下：{@code stats} 是合法的自定义 deviceKey，{@code GET /devices/stats} 会与设备详情冲突。
  * 网关登记 {@code device.read}；设备由拦截器按调用者范围过滤。
  */
+@Tag(name = "设备统计")
 @RestController
 public class DeviceStatsController {
 

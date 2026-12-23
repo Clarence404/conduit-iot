@@ -1,6 +1,7 @@
 package dev.conduit.server.authorization;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.conduit.server.apikey.OpenApiCatalog;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.web.ApiException;
 import jakarta.servlet.*;
@@ -39,18 +40,21 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(authentication==null || !(authentication.getPrincipal() instanceof AuthPrincipal actor) || actor.tenantId()==null
                 || !path.startsWith("/api/v1/") || path.startsWith("/api/v1/auth/") || path.equals("/api/v1/me") || path.startsWith("/api/v1/me/")
                 || path.startsWith("/api/v1/platform/") || path.equals("/api/v1/invitations/accept")
+                // OpenAPI 文档（V0.7-A）不对应业务资源，任何已认证身份可下载
+                || path.equals(OpenApiCatalog.DOC_PATH)
                 // 固件下载只凭升级令牌鉴权（OtaDownloadController），即使请求恰好带着有效 JWT 也不按用户权限判断
                 || path.startsWith("/api/v1/ota/download/")) { chain.doFilter(request,response);return; }
-        boolean writeGet=path.matches(ALARM_ASSIGNEES) || path.equals(REPORT_RECIPIENTS);
-        boolean read=("GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())) && !writeGet
-                || ("POST".equals(request.getMethod()) && READ_ONLY_POSTS.contains(path));
+        boolean writeGet=writeGet(path);
+        boolean read=isRead(request);
         try {
             var scope=authorization.resolve(actor);
             String permission=permission(path,read);
             boolean allowed=scope.any(permission) && (read || scope.writable());
             boolean tenantOnly=path.startsWith("/api/v1/roles") || path.startsWith("/api/v1/users")
                     || (path.equals("/api/v1/projects") && "POST".equals(request.getMethod()))
-                    || (!read && (path.startsWith("/api/v1/products") || path.startsWith("/api/v1/customers")));
+                    || (!read && (path.startsWith("/api/v1/products") || path.startsWith("/api/v1/customers")))
+                    // API 密钥管理（V0.7-A）：读写都要求租户级持有 apikey.manage
+                    || path.startsWith("/api/v1/api-keys");
             if(tenantOnly) allowed=allowed && scope.tenantPermission(permission);
             if(authorization.enforcing()) {
                 if(!allowed) {
@@ -68,6 +72,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                             || path.matches("/api/v1/report-schedules/\\d+(?:/.*)?")
                             // 报表运行文件下载（V0.6-C）：运行不存在、越权或缺类型的数据权限统一 404
                             || path.matches("/api/v1/report-runs/\\d+(?:/.*)?")
+                            // API 密钥（V0.7-A）：单个密钥（吊销、调用记录）越权统一 404；列表是集合入口，403
+                            || path.matches("/api/v1/api-keys/\\d+(?:/.*)?")
                             || (path.equals("/api/v1/alarm-rules") && "POST".equals(request.getMethod()));
                     // 按写处理的 GET 在只读模式下被拒是全局模式所致、与资源存在性无关：403（持有权限时）
                     if(writeGet && scope.any(permission) && !scope.writable()) resource=false;
@@ -78,9 +84,36 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         } catch(ApiException e) {
             if(!authorization.enforcing()) { chain.doFilter(request,response);return; }
             var problem=org.springframework.http.ProblemDetail.forStatusAndDetail(e.status(),e.getMessage());
+            // 每个错误都带稳定错误码（V0.7-A 终审）：异常自带的码原样透传，否则 403 → FORBIDDEN、404 → NOT_FOUND
+            String code=problemCode(e);
+            if(code!=null) problem.setProperty("code",code);
+            e.properties().forEach(problem::setProperty);
             response.setStatus(e.status().value());response.setContentType("application/problem+json");json.writeValue(response.getOutputStream(),problem);return;
         }
         try { chain.doFilter(request,response); } finally { AuthorizationContext.clear(); }
+    }
+    /** 网关拒绝时写入 problem 的错误码：异常自带的码优先，否则按状态取通用码（403 FORBIDDEN、404 NOT_FOUND），其他状态不补。 */
+    static String problemCode(ApiException e) {
+        if(e.code()!=null) return e.code();
+        return switch(e.status()) {
+            case FORBIDDEN -> "FORBIDDEN";
+            case NOT_FOUND -> "NOT_FOUND";
+            default -> null;
+        };
+    }
+    /**
+     * 请求是否按读处理（V0.7-A 抽出，与 API 密钥的只读判定共用）：GET / HEAD 为读，但单条告警候选人与报表收件人候选两个 GET
+     * 按写处理；{@link #READ_ONLY_POSTS} 里的 POST 为读；其余方法一律为写。路径取 {@code getRequestURI()}。
+     */
+    public static boolean isRead(HttpServletRequest request) {
+        String path=request.getRequestURI();
+        String method=request.getMethod();
+        return ("GET".equals(method) || "HEAD".equals(method)) && !writeGet(path)
+                || ("POST".equals(method) && READ_ONLY_POSTS.contains(path));
+    }
+    /** 虽是 GET、但按写请求处理的入口。 */
+    private static boolean writeGet(String path) {
+        return path.matches(ALARM_ASSIGNEES) || path.equals(REPORT_RECIPIENTS);
     }
     /** 业务资源入口到权限码的集中登记；未知入口返回不可授予的哨兵码。 */
     static String permission(String path,boolean read) {
@@ -148,6 +181,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.equals("/api/v1/report-schedules") || path.startsWith("/api/v1/report-schedules/")) return read ? "report.read" : "report.manage";
         // 报表运行文件下载（V0.6-C）：report.read；计划范围与类型的数据权限在服务内判断
         if(path.equals("/api/v1/report-runs") || path.startsWith("/api/v1/report-runs/")) return read ? "report.read" : "report.manage";
+        // API 密钥管理（V0.7-A）：列表、吊销、调用记录读写同码 apikey.manage（加入 tenantOnly，要求租户级持有）
+        if(path.equals("/api/v1/api-keys") || path.startsWith("/api/v1/api-keys/")) return "apikey.manage";
         if(path.equals("/api/v1/overview")) return "device.read";
         if(path.equals("/api/v1/codecs")) return "product.read";
         return "__unregistered__";

@@ -10,6 +10,7 @@ import dev.conduit.server.report.ReportDtos.RunView;
 import dev.conduit.server.report.ReportDtos.ScheduleView;
 import dev.conduit.server.report.ReportDtos.UpdateReportRequest;
 import dev.conduit.server.web.PageView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
@@ -37,6 +38,7 @@ import java.util.List;
  * <p>请求体经 {@link ReportRequestReader} 严格读取：顶层、{@code scope} 与 {@code params}（按类型）的未知字段 400
  * {@code UNKNOWN_FIELD}。
  */
+@Tag(name = "报表计划")
 @RestController
 @Validated
 @RequestMapping("/api/v1/report-schedules")

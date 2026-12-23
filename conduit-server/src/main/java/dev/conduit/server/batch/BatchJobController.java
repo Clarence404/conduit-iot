@@ -9,6 +9,7 @@ import dev.conduit.server.batch.BatchJobDtos.CreateBatchJobRequest;
 import dev.conduit.server.batch.BatchJobDtos.PreviewRequest;
 import dev.conduit.server.batch.BatchJobDtos.PreviewView;
 import dev.conduit.server.web.PageView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>创建与预览的请求体经 {@link BatchRequestReader} 严格读取：未知字段（含 {@code target} 内）400 {@code UNKNOWN_FIELD}，
  * 不会因拼错圈选字段而静默变成全租户圈选。
  */
+@Tag(name = "批量任务")
 @RestController
 @Validated
 @RequestMapping("/api/v1/batch-jobs")

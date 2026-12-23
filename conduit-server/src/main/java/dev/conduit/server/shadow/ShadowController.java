@@ -3,6 +3,7 @@ package dev.conduit.server.shadow;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.shadow.ShadowDtos.PatchDesiredRequest;
 import dev.conduit.server.shadow.ShadowDtos.ShadowView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
  * （由 PermissionGateFilter 映射；shadow 授权模式按旧路径矩阵：租户成员可读，仅租户管理员可写）。
  * 设备范围与租户过滤、读最新值权限在 {@link ShadowService} 中完成。
  */
+@Tag(name = "设备")
 @RestController
 @RequestMapping("/api/v1/devices/{deviceKey}/shadow")
 public class ShadowController {

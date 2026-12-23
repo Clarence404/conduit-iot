@@ -3,6 +3,7 @@ package dev.conduit.server.thingmodel;
 import dev.conduit.server.thingmodel.ThingModelDtos.PropertyRequest;
 import dev.conduit.server.thingmodel.ThingModelDtos.PropertyView;
 import dev.conduit.server.thingmodel.ThingModelDtos.ThingModelDocument;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,6 +21,7 @@ import java.util.List;
 /**
  * 物模型 REST 接口（/api/v1/products/{productKey}）：属性的增删改查，以及整份物模型的导出与导入。给 UI 的产品详情页使用。
  */
+@Tag(name = "产品")
 @RestController
 @RequestMapping("/api/v1/products/{productKey}")
 public class ThingModelController {

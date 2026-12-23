@@ -13,6 +13,7 @@ describe('menuGroupsFor', () => {
       '概览:/home',
       '系统管理:/tenants,/telemetry-replay,/rules-runtime',
     ])
+    expect(menuGroupsFor({ isPlatformAdmin: true, isImpersonating: false, canWrite: false, canManageUsers: false })[1].items[0].label).toBe('租户管理')
   })
 
   it('gives tenant admins devices and users', () => {
@@ -30,12 +31,25 @@ describe('menuGroupsFor', () => {
     expect(layout(viewer).join('|')).not.toContain('/batch-jobs')
   })
 
-  it('gives viewers only the overview and devices', () => {
+  it('gives viewers the overview, devices and their API keys under 系统管理 (V0.7-A)', () => {
     expect(layout({ isPlatformAdmin: false, isImpersonating: false, canWrite: false, canManageUsers: false })).toEqual([
       '概览:/home',
       '组织管理:/organization',
       '设备接入:/products,/devices',
+      '系统管理:/api-keys',
     ])
+  })
+
+  it('gives non-impersonating tenant admins 用户 and API 密钥 under 系统管理 (V0.7-A)', () => {
+    const groups = menuGroupsFor({ isPlatformAdmin: false, isImpersonating: false, canWrite: true, canManageUsers: true })
+    const system = groups.find((g) => g.title === '系统管理')
+    expect(system?.items.map((i) => i.label)).toEqual(['用户', 'API 密钥'])
+    expect(system?.items[1].path).toBe('/api-keys')
+  })
+
+  it('leaves API 密钥 out while impersonating (V0.7-A)', () => {
+    const groups = menuGroupsFor({ isPlatformAdmin: false, isImpersonating: true, canWrite: true, canManageUsers: true })
+    expect(groups.flatMap((g) => g.items.map((i) => i.path))).not.toContain('/api-keys')
   })
 
   it('adds the 告警 group with the alarm center only when alarm.read is held', () => {

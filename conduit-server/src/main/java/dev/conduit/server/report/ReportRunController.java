@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.export.ExportSupport;
 import dev.conduit.server.web.ApiException;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +27,7 @@ import java.io.IOException;
  * <p>写出途中：客户端断开记 INFO 后正常返回；库中内容损坏（gzip 读失败）记 ERROR 并中断连接（同导出的中途失败，
  * {@link ExportSupport#aborted}），不返回 200 加截断的文件。
  */
+@Tag(name = "报表运行")
 @RestController
 public class ReportRunController {
 

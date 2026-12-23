@@ -55,6 +55,12 @@ docker compose up -d --build
 
 升级步骤见 [`UPGRADING.md`](UPGRADING.md)。
 
+## 开放 API 配置（V0.7-A）
+
+- 租户用户在「系统管理 → API 密钥」创建密钥，外部系统以 `Authorization: Bearer cdk_…` 调用业务接口，接入说明见 [`docs/open-api.md`](../../docs/open-api.md)（离线包不含 `docs/` 时见仓库）。
+- **`CONDUIT_API_TENANT_RATE_LIMIT`**（缺省 200）：同一租户全部 API 密钥合计的每秒请求数上限；单把密钥可设的上限取它与 1000 的较小值。
+- **安全提示：公网暴露时必须在入口配置 TLS（HTTPS）**。API 密钥经请求头明文传输，平台不做请求签名；部署包的 web 入口是 HTTP，由使用者在前面加 TLS 终结。调用记录中的来源 IP 是 web 入口 nginx 的地址（不解析转发头）。
+
 ## 规则运行时配置（V0.5-A）
 
 - **`CONDUIT_RULES_RUNTIME_ENABLED`**（缺省 `true`）：server 内的规则运行时开关。设为 `false` 时该实例不领上行流、不做规则处理，入库与接口照常；所有实例都关闭时，扩容 S 不检查运行时积压。查看与扩容在平台管理员的「系统管理 → 规则运行时」。

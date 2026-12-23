@@ -97,6 +97,16 @@ V0.6-C 新增两个权限点 `report.read`（随只读集合给全部内置角�
 - 收件人在发送时按计划范围上的数据权限过滤（`UserScopes.allowedAtScope`，enforce 下全租户范围要求租户级持有），不需要 `report.read`、不看 `alarm_email_enabled`；另填邮箱不经权限判断。
 - shadow 下租户管理员可管理，只读用户可看列表、详情、运行记录并下载。界面按 `report.manage` 与行级 `permissions` 显示写按钮与开关，只读身份隐藏而不是禁用。
 
+## API 密钥
+
+V0.7-A 新增权限点 `apikey.manage`（查看与吊销本租户全部密钥），只随全部权限集合给 TENANT_OWNER、TENANT_ADMIN，其他内置角色没有；只写在代码的权限目录里，迁移不写授予行，自定义角色可勾选（详见 spec `2026-12-23-conduit-v0.7a-open-api-design.md` 第 9 节、接入说明 [`open-api.md`](open-api.md)）。
+
+- **密钥的权限 = 所属用户当前权限 ∩ 访问级别 ∩ 开放清单。** 密钥认证（`ApiKeyAuthFilter`，在 `JwtAuthFilter` 之前）把请求认证为密钥所属用户（权限 `ROLE_<角色>`、绑定租户、无会话 id），之后的改密码闸门、shadow 下的路径矩阵、enforce 下的权限网关与 SQL 范围过滤全部照常执行；每次请求回源 PostgreSQL，停用、撤权、吊销下一请求即生效。被要求改密码的用户其密钥一律 403 `PASSWORD_CHANGE_REQUIRED`。
+- 开放清单外的路径 403 `API_KEY_PATH_NOT_ALLOWED`（身份、权限、密钥、平台接口都不开放，含 `/me`、`/api-keys`、`/users`、`/roles`、`/authorization`、项目成员管理）；只读密钥的写请求 403 `API_KEY_READ_ONLY`，读 / 写判定与权限网关同一规则（`PermissionGateFilter.isRead`），另允许只读密钥调用 `POST /api/v1/batch-jobs/preview`；两项都与授权模式无关。
+- 为自己创建、吊销、查看密钥（`/api/v1/me/api-keys`）不需要权限点：任何租户用户都可以，权限天然不超过本人；只读成员也能创建。平台管理员与代入身份 403 `API_KEY_NOT_ALLOWED`。
+- `/api/v1/api-keys`（本租户全部密钥）：enforce 下读写都要求**租户级**持有 `apikey.manage`（加入 `tenantOnly`；单个密钥 `/api-keys/{id}…` 越权 404、集合 403）；shadow 下 `SecurityConfig` 含 GET 在内只放行租户管理员（不落入「GET 只读成员可调」的通用规则）。代入的平台管理员按权限照常可用（吊销泄露密钥是合理的支持操作），界面对代入身份不显示该页。
+- OpenAPI 文档 `GET /api/v1/openapi.json`：任何已认证身份（含平台管理员与密钥），权限网关跳过该路径、不映射权限码。
+
 ## 兼容迁移
 
 Flyway V8 只扩展表，不删除旧 `app_user.role` 或 JWT role。`authz_managed=false` 的用户继续按数据库当前旧角色获得兼容权限：最早创建且启用的未接管管理员为兼容 OWNER，其他管理员为 TENANT_ADMIN，旧 viewer 为租户级 VIEWER。新建账号同样适用，直到显式保存资源权限。

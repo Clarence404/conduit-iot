@@ -10,6 +10,8 @@ import java.util.*;
  * 仪表盘（V0.6-A）：dashboard.read 随只读集合给所有内置角色；dashboard.manage 给 PROJECT_ADMIN 及以上（OPERATOR 与 VIEWER 没有）。
  * 报表计划（V0.6-C）：report.read 随只读集合给所有内置角色；report.manage 给 PROJECT_ADMIN 及以上（OPERATOR 与 VIEWER 没有）；
  * 写操作与下载另要求报表类型的数据权限（alarm.read / device.read / telemetry.history.read），在报表服务内判断。
+ * API 密钥（V0.7-A）：apikey.manage（查看与吊销本租户全部密钥）只随 ALL 给 TENANT_OWNER、TENANT_ADMIN，且网关要求租户级持有；
+ * 为自己创建密钥不需要权限点（/api/v1/me/api-keys）。
  */
 public final class PermissionCatalog {
     public static final Set<String> ALL = Set.of("tenant.read", "tenant.manage", "member.read", "member.manage",
@@ -18,7 +20,7 @@ public final class PermissionCatalog {
             "device.read", "device.manage", "device.secret.rotate", "device.command", "telemetry.latest.read",
             "telemetry.history.read", "telemetry.replay", "audit.read", "audit.export", "batch.read", "batch.manage",
             "alarm.read", "alarm.ack", "rule.manage", "dashboard.read", "dashboard.manage", "report.read",
-            "report.manage");
+            "report.manage", "apikey.manage");
     /** 不可变预置角色；scopes 是允许绑定的范围，不代表自动获得这些范围。 */
     public record Builtin(String name, String scopes, Set<String> permissions) { }
     public static final Map<String, Builtin> ROLES;

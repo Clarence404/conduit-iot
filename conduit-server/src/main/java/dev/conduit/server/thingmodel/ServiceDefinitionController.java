@@ -2,6 +2,7 @@ package dev.conduit.server.thingmodel;
 
 import dev.conduit.server.thingmodel.ThingModelDtos.ServiceRequest;
 import dev.conduit.server.thingmodel.ThingModelDtos.ServiceView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /** 产品服务定义 REST 接口（/api/v1/products/{productKey}/services）：读需 product.read，写需 product.manage。 */
+@Tag(name = "产品")
 @RestController
 @RequestMapping("/api/v1/products/{productKey}/services")
 public class ServiceDefinitionController {

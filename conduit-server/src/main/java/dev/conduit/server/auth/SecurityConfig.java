@@ -1,9 +1,15 @@
 package dev.conduit.server.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.conduit.server.apikey.ApiAuditQueue;
+import dev.conduit.server.apikey.ApiKeyAuthFilter;
+import dev.conduit.server.apikey.ApiKeyAuthenticator;
+import dev.conduit.server.apikey.ApiKeyRateLimiter;
+import dev.conduit.server.apikey.OpenApiCatalog;
 import dev.conduit.server.authorization.AuthorizationService;
 import dev.conduit.server.authorization.PermissionGateFilter;
 import dev.conduit.server.tenant.TenantMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,6 +22,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 import java.io.IOException;
+import java.time.Clock;
 
 /**
  * Spring Security 配置：无状态 JWT 认证与权限矩阵（spec §3.3，后端统一按路径与方法判断，前端只做隐藏）：
@@ -34,11 +41,17 @@ import java.io.IOException;
  *       CSV 导出 GET /api/v1/device-exports、/api/v1/alarms/export（V0.6-B）是普通 GET，沿用这条：租户管理员与只读用户都可导出
  *       （/alarms/export 不匹配单条告警候选人的 {@code /alarms/*}{@code /assignees} 规则）。
  *       报表计划 /api/v1/report-schedules/**（V0.6-C）同理：租户管理员可增删改、启停、立即运行，只读用户可看列表、详情与运行记录；
- *       收件人候选 GET /api/v1/report-schedules/recipients 只给租户管理员（enforce 下交给权限网关）。</li>
+ *       收件人候选 GET /api/v1/report-schedules/recipients 只给租户管理员（enforce 下交给权限网关）。
+ *       本租户 API 密钥管理 /api/v1/api-keys/**（V0.7-A）含 GET 在内只给租户管理员（enforce 下交给权限网关的 apikey.manage）；
+ *       为自己创建与吊销密钥走 /api/v1/me/api-keys（所有登录用户，平台管理员与代入身份由接口拒绝）。</li>
+ *   <li>GET /api/v1/openapi.json（V0.7-A OpenAPI 文档）：任何已认证身份，含平台管理员；权限网关跳过该路径。</li>
  *   <li>GET /api/v1/ota/download/**（V0.4-C 固件下载）公开：设备没有 JWT，由下载接口凭升级通知里的一次性令牌鉴权，
  *       令牌无效、升级已结束或过期一律 404；权限网关同样放行该路径。</li>
  * </ul>
- * 未认证 401、无权限 403，均为 problem+json。过滤器顺序：JwtAuthFilter → PasswordChangeGateFilter → ImpersonationLogFilter → 权限判断。
+ * 未认证 401、无权限 403，均为 problem+json。过滤器顺序：ApiKeyAuthFilter → JwtAuthFilter → PasswordChangeGateFilter →
+ * ImpersonationLogFilter → PermissionGateFilter → 路径矩阵。ApiKeyAuthFilter（V0.7-A）只处理 /api/v1/**（跳过固件下载）且
+ * Authorization 为 {@code Bearer cdk_…} 的请求，认证为密钥所属用户后同样经过其后的全部过滤器与路径矩阵；JwtAuthFilter 跳过这类值。
+ * 它不注册为 Bean（避免 Servlet 容器重复注册），在这里构造，协作者经本方法参数注入。
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
@@ -47,7 +60,9 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwt, ObjectMapper objectMapper,
                                             TenantMapper tenants, AuthorizationService authorization,
-                                            UserSessionRegistry registry) throws Exception {
+                                            UserSessionRegistry registry, ApiKeyAuthenticator apiKeys,
+                                            MeterRegistry meters, Clock clock,
+                                            ApiKeyRateLimiter apiKeyLimiter, ApiAuditQueue apiAudit) throws Exception {
         http
                 // 无会话 + refresh Cookie 为 SameSite=Strict 且只发往 /api/v1/auth，关闭 CSRF
                 .csrf(c -> c.disable())
@@ -64,6 +79,8 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/**").hasRole(Roles.PLATFORM_ADMIN)
                         .requestMatchers("/api/v1/auth/**", "/api/v1/me", "/api/v1/me/**").authenticated()
                         .requestMatchers("/api/v1/platform/**").hasRole(Roles.PLATFORM_ADMIN)
+                        // OpenAPI 文档（V0.7-A）：任何已认证身份（含平台管理员与 API 密钥），须在通用 /api/v1/** 规则之前
+                        .requestMatchers(HttpMethod.GET, OpenApiCatalog.DOC_PATH).authenticated()
                         .requestMatchers("/api/v1/users", "/api/v1/users/**").access((authentication, context) ->
                                 new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()
                                         ? authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN) || a.getAuthority().equals("ROLE_"+Roles.TENANT_VIEWER)) : authentication.get().getAuthorities().stream()
@@ -80,6 +97,11 @@ public class SecurityConfig {
                                 new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()
                                         ? authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN) || a.getAuthority().equals("ROLE_"+Roles.TENANT_VIEWER))
                                         : authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN))))
+                        // 本租户 API 密钥管理（V0.7-A）：含 GET 在内只给租户管理员（shadow），enforce 下交给权限网关（apikey.manage）
+                        .requestMatchers("/api/v1/api-keys", "/api/v1/api-keys/**").access((authentication, context) ->
+                                new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()
+                                        ? authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN) || a.getAuthority().equals("ROLE_"+Roles.TENANT_VIEWER))
+                                        : authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN))))
                         .requestMatchers(HttpMethod.GET, "/api/v1/**").hasAnyRole(Roles.TENANT_ADMIN, Roles.TENANT_VIEWER)
                         .requestMatchers("/api/v1/**").access((authentication, context) ->
                                 new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()
@@ -88,10 +110,11 @@ public class SecurityConfig {
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint((req, res, ex) ->
-                                writeProblem(res, objectMapper, HttpStatus.UNAUTHORIZED, "未认证或登录已过期", null))
+                                writeProblem(res, objectMapper, HttpStatus.UNAUTHORIZED, "未认证或登录已过期", "UNAUTHENTICATED"))
                         .accessDeniedHandler((req, res, ex) ->
-                                writeProblem(res, objectMapper, HttpStatus.FORBIDDEN, "无权限", null)))
+                                writeProblem(res, objectMapper, HttpStatus.FORBIDDEN, "无权限", "FORBIDDEN")))
                 .addFilterBefore(new JwtAuthFilter(jwt, registry), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new ApiKeyAuthFilter(apiKeys, objectMapper, meters, clock, apiKeyLimiter, apiAudit), JwtAuthFilter.class)
                 .addFilterAfter(new PasswordChangeGateFilter(objectMapper), JwtAuthFilter.class)
                 .addFilterAfter(new ImpersonationLogFilter(tenants), PasswordChangeGateFilter.class)
                 .addFilterAfter(new PermissionGateFilter(authorization,objectMapper), ImpersonationLogFilter.class);
@@ -103,7 +126,7 @@ public class SecurityConfig {
      *
      * @param code 非空时写入 ProblemDetail 的 code 属性（如 PASSWORD_CHANGE_REQUIRED）
      */
-    static void writeProblem(HttpServletResponse response, ObjectMapper objectMapper,
+    public static void writeProblem(HttpServletResponse response, ObjectMapper objectMapper,
                              HttpStatus status, String detail, String code) throws IOException {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
         if (code != null) {

@@ -1,6 +1,7 @@
 /**
  * 路由访问规则（身份与页面是否匹配）：未代入的平台管理员进入租户页面时带到租户管理；其他身份进入平台页面时带到首页；
- * 不能管理用户的身份进入用户管理时带到首页；缺少页面所需的查看权限（批量任务、告警、资产、仪表盘、报表）时带到首页。路由守卫与 AppLayout（会话身份变化时）共用。只做体验上的引导，权限以后端为准。
+ * 不能管理用户的身份进入用户管理时带到首页；缺少页面所需的查看权限（批量任务、告警、资产、仪表盘、报表）时带到首页；
+ * 代入中的平台管理员进入 API 密钥页时带到首页（代入不应留下长期凭据，V0.7-A）。路由守卫与 AppLayout（会话身份变化时）共用。只做体验上的引导，权限以后端为准。
  */
 import type { RouteLocationRaw, RouteMeta } from 'vue-router'
 import type { UserView } from '@/api/types'
@@ -36,6 +37,9 @@ export function accessRedirect(to: { meta: RouteMeta }, user: UserView | null): 
     return { name: 'home' }
   }
   if (to.meta.requires === 'reportRead' && !canRead(user, 'report.read')) {
+    return { name: 'home' }
+  }
+  if (to.meta.requires === 'apiKeys' && p.isImpersonating) {
     return { name: 'home' }
   }
   return null

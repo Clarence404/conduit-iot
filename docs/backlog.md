@@ -454,3 +454,14 @@
 **测试缺口**
 - 没有项目范围的收件人集成测试（全租户与站点范围已覆盖，项目范围走同一 `allowedAtScope` 分支）。
 - `ReportDemoSeedIT.telemetryParams` 断言恰好 16 台设备：在共享测试库中其他测试改动西北新能源逆变器设备时会误报；V30 遥测计划的跳过分支（产品 / 测点 / 启用设备缺失）没有测试。
+
+## 2026-12-23 V0.7-A 开放 API 遗留
+
+设计层面的已知限制见 V0.7-A spec 第 16 节与 [`open-api.md`](open-api.md) 第 10 节；以下为延后事项。
+
+- Swagger UI 在线调试页：现在只提供 `/api/v1/openapi.json` 下载，导入 Postman / Apifox 使用。
+- 按密钥可配的 IP 白名单。
+- 可信转发头解析来源 IP：调用记录与最后使用 IP 现在取连接地址，经 web nginx / HAProxy 时是代理地址；需配置可信代理网段后解析 `X-Forwarded-For`（或 HAProxy PROXY protocol）。
+- OpenAPI 文档补全：控制器只有 `@Tag`，接口 `@Operation` 摘要与中文说明待补；以 `JsonNode` 严格读取的请求体（告警处理、告警规则、批量任务、设备批量调整归属、多设备最新值、仪表盘、报表计划）在文档中显示为空结构，需用 `@io.swagger.v3.oas.annotations.parameters.RequestBody` 指定请求类或写字段说明。
+- 限流按接口加权：租户合计上限现在导出与列表同算一次，可按接口轻重（导出、历史、批量）计权重或单独限额。
+- 带只读密钥的 `OPTIONS` 请求按写处理返回 403（浏览器预检不带 `Authorization`，影响可忽略）。

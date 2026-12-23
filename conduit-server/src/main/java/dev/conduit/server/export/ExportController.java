@@ -13,6 +13,7 @@ import dev.conduit.server.thingmodel.ProductProfile;
 import dev.conduit.server.thingmodel.PropertySpec;
 import dev.conduit.server.thingmodel.ThingModelCache;
 import dev.conduit.server.web.ApiException;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -61,6 +62,7 @@ public class ExportController {
     }
 
     /** 设备导出：参数同 {@code GET /api/v1/devices}（不含分页）。 */
+    @Tag(name = "设备导出")
     @GetMapping("/api/v1/device-exports")
     public void devices(@AuthenticationPrincipal AuthPrincipal actor,
                         @RequestParam(required = false) String productKey,
@@ -89,6 +91,7 @@ public class ExportController {
     }
 
     /** 告警导出：参数同 {@code GET /api/v1/alarms}（不含分页）。 */
+    @Tag(name = "告警")
     @GetMapping("/api/v1/alarms/export")
     public void alarms(@AuthenticationPrincipal AuthPrincipal actor,
                        @RequestParam(required = false) String state,
@@ -125,6 +128,7 @@ public class ExportController {
      * @param bucket     raw（缺省）、1m、5m、15m、1h、1d
      * @param tz         时间列时区，缺省 Asia/Shanghai
      */
+    @Tag(name = "遥测")
     @GetMapping("/api/v1/telemetry/history/export")
     public void history(@AuthenticationPrincipal AuthPrincipal actor,
                         @RequestParam(required = false) String deviceKey,

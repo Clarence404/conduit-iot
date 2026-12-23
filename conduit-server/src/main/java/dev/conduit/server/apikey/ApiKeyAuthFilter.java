@@ -47,6 +47,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private final ApiKeyAuthenticator authenticator;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final ThrottledWarn warn;
     private final Counter ok;
     private final Counter forbidden;
 
@@ -55,6 +56,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         this.authenticator = authenticator;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.warn = new ThrottledWarn(clock);
         this.ok = requests(meters, "ok");
         this.forbidden = requests(meters, "forbidden");
         requests(meters, "rate_limited");
@@ -67,7 +69,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
 
     /**
      * 认证密钥并检查开放清单与访问级别（规则见类注释）。认证失败 401 {@code API_KEY_INVALID} 不区分原因；
-     * 请求结束（含异常）在 finally 中清理 TenantContext。
+     * 认证回源出错（数据库不可用等）503 {@code API_KEY_AUTH_UNAVAILABLE}（WARN 每分钟一条）；请求结束（含异常）在 finally 中清理 TenantContext。
      */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -80,8 +82,18 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             return;
         }
         long startedAt = clock.millis();
-        ApiKeyAuthenticator.Result result = authenticator.authenticate(header.substring("Bearer ".length()),
-                request.getRemoteAddr());
+        ApiKeyAuthenticator.Result result;
+        try {
+            result = authenticator.authenticate(header.substring("Bearer ".length()), request.getRemoteAddr());
+        } catch (RuntimeException e) {
+            // 认证阶段回源失败（数据库不可用等）：没有可信租户，不审计、不动 TenantContext；日志只记异常类型，绝不记请求头
+            if (warn.tryAcquire("auth-unavailable")) {
+                log.warn("API key authentication unavailable: error={}", e.getClass().getSimpleName());
+            }
+            SecurityConfig.writeProblem(response, objectMapper, HttpStatus.SERVICE_UNAVAILABLE,
+                    "认证服务暂时不可用，请稍后重试", "API_KEY_AUTH_UNAVAILABLE");
+            return;
+        }
         if (!(result instanceof ApiKeyAuthenticator.Ok(var principal, var caller))) {
             SecurityConfig.writeProblem(response, objectMapper, HttpStatus.UNAUTHORIZED,
                     "API 密钥无效、已吊销或已过期", "API_KEY_INVALID");

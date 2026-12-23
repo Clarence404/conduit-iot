@@ -205,6 +205,7 @@ class ApiKeyAuthIT extends IntegrationTestBase {
         Key key = createKey(adminJwt, "FULL");
         Key other = createKey(adminJwt, "FULL");
         long before = jdbc.queryForObject("select count(*) from api_key where tenant_id = ?", Long.class, tenant);
+        // 防火墙（StrictHttpFirewall）在过滤链之前以 400 拒绝的变形；断言只放宽到 400 / 403，绝不 200
         List<String> paths = List.of(
                 "/api/v1/devices/%2e%2e/users",
                 "/api/v1/devices/%2E%2E/api-keys",
@@ -215,9 +216,6 @@ class ApiKeyAuthIT extends IntegrationTestBase {
                 "/api/v1/devices;x=1/../users",
                 "/api/v1/devices/%252e%252e/users",
                 "/api/v1//users",
-                "/api/v1/projects/p1/members/",
-                "/api/v1/projects/p1/members",
-                "/api/v1/devicesX",
                 "/api/v1/devices\\..\\users");
         for (String path : paths) {
             for (MockHttpServletRequestBuilder request : List.of(get(URI.create(path.replace("\\", "%5C"))),
@@ -226,6 +224,15 @@ class ApiKeyAuthIT extends IntegrationTestBase {
                 int status = call(request, key).andReturn().getResponse().getStatus();
                 assertThat(status).as(path).isIn(400, 403);
             }
+        }
+        // 防火墙放行的路径由开放清单拒绝：恰好 403 API_KEY_PATH_NOT_ALLOWED
+        for (String path : List.of("/api/v1/projects/p1/members", "/api/v1/projects/p1/members/",
+                "/api/v1/projects/p1/members/u1", "/api/v1/devicesX")) {
+            call(get(URI.create(path)), key).andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("API_KEY_PATH_NOT_ALLOWED"));
+            call(post(URI.create(path)).contentType(MediaType.APPLICATION_JSON).content("{}"), key)
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("API_KEY_PATH_NOT_ALLOWED"));
         }
         call(post(URI.create("/api/v1/devices/../api-keys/" + other.id() + "/revoke")), key)
                 .andExpect(result -> assertThat(result.getResponse().getStatus()).isIn(400, 403));

@@ -113,14 +113,9 @@ class ApiKeyAuthEnforceIT extends IntegrationTestBase {
         mvc.perform(get("/api/v1/devices/{k}", deviceKeys.get(1)).header(HttpHeaders.AUTHORIZATION, key))
                 .andExpect(status().isNotFound());
 
+        // 空绑定不回落到旧角色：没有任何 device.read，集合入口 403、单个设备 404（权限网关的既有规则）
         bind(operator, "[]");
-        int status = mvc.perform(get("/api/v1/devices").header(HttpHeaders.AUTHORIZATION, key))
-                .andReturn().getResponse().getStatus();
-        if (status == 200) {
-            assertThat(listedKeys(key)).isEmpty();
-        } else {
-            assertThat(status).isEqualTo(403);
-        }
+        mvc.perform(get("/api/v1/devices").header(HttpHeaders.AUTHORIZATION, key)).andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/devices/{k}", deviceKeys.get(0)).header(HttpHeaders.AUTHORIZATION, key))
                 .andExpect(status().isNotFound());
     }

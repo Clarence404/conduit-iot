@@ -31,6 +31,8 @@ import java.util.List;
  * enforce 下的权限网关与 SQL 范围过滤全部照常执行：密钥的权限 = 用户当前权限 ∩ 访问级别 ∩ 开放清单。本过滤器在调用业务之前
  * 依次检查开放清单（403 {@code API_KEY_PATH_NOT_ALLOWED}，文档地址单独放行）与访问级别（只读密钥对写请求 403
  * {@code API_KEY_READ_ONLY}，读写判定同 {@link PermissionGateFilter#isRead}，另允许 {@code POST /api/v1/batch-jobs/preview}）。
+ * 两项都通过后才限流（{@link ApiKeyRateLimiter}，403 不消耗额度）：超限 429 {@code RATE_LIMITED} + {@code Retry-After: 1}；
+ * 限流头 {@code X-RateLimit-Limit} / {@code X-RateLimit-Remaining} 在调用业务前写入，限流不可用时放行且不带头。
  * <p>不注册为 Spring Bean（避免 Servlet 容器再注册一次、执行两遍），由 {@code SecurityConfig} 构造并挂进 Security 过滤链。
  */
 public class ApiKeyAuthFilter extends OncePerRequestFilter {
@@ -50,16 +52,19 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private final ThrottledWarn warn;
     private final Counter ok;
     private final Counter forbidden;
+    private final Counter rateLimited;
+    private final ApiKeyRateLimiter limiter;
 
     public ApiKeyAuthFilter(ApiKeyAuthenticator authenticator, ObjectMapper objectMapper, MeterRegistry meters,
-                            Clock clock) {
+                            Clock clock, ApiKeyRateLimiter limiter) {
+        this.limiter = limiter;
         this.authenticator = authenticator;
         this.objectMapper = objectMapper;
         this.clock = clock;
         this.warn = new ThrottledWarn(clock);
         this.ok = requests(meters, "ok");
         this.forbidden = requests(meters, "forbidden");
-        requests(meters, "rate_limited");
+        this.rateLimited = requests(meters, "rate_limited");
     }
 
     private static Counter requests(MeterRegistry meters, String result) {
@@ -118,6 +123,18 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                 forbidden.increment();
                 SecurityConfig.writeProblem(response, objectMapper, HttpStatus.FORBIDDEN,
                         "只读 API 密钥不能执行写操作", "API_KEY_READ_ONLY");
+                return;
+            }
+            ApiKeyRateLimiter.Decision decision = limiter.check(caller);
+            if (decision.limit() >= 0) {
+                response.setHeader("X-RateLimit-Limit", Integer.toString(decision.limit()));
+                response.setHeader("X-RateLimit-Remaining", Integer.toString(decision.remaining()));
+            }
+            if (!decision.allowed()) {
+                rateLimited.increment();
+                response.setHeader(HttpHeaders.RETRY_AFTER, "1");
+                SecurityConfig.writeProblem(response, objectMapper, HttpStatus.TOO_MANY_REQUESTS,
+                        "请求过于频繁", "RATE_LIMITED");
                 return;
             }
             ok.increment();

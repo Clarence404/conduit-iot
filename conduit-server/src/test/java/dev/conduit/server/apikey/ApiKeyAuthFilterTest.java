@@ -37,7 +37,7 @@ class ApiKeyAuthFilterTest {
         ApiKeyAuthenticator authenticator = mock(ApiKeyAuthenticator.class);
         when(authenticator.authenticate(anyString(), any())).thenThrow(thrown);
         ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, Jackson2ObjectMapperBuilder.json().build(), new SimpleMeterRegistry(),
-                Clock.systemUTC());
+                Clock.systemUTC(), mock(ApiKeyRateLimiter.class));
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/devices");
         request.addHeader("Authorization", "Bearer " + TOKEN);
         MockHttpServletResponse response = new MockHttpServletResponse();

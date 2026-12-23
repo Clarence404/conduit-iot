@@ -3,6 +3,7 @@
  * 界面只用这里的结果，不在组件里散落文案。
  */
 import type { DeviceView, NodeType } from '@/api/types'
+import { t } from '@/i18n'
 
 /** 每台网关最多绑定的子设备数（与服务端 TOO_MANY_SUB_DEVICES 一致） */
 export const MAX_SUB_DEVICES = 200
@@ -26,9 +27,9 @@ export function isOnlineViaGateway(onlineVia: string | null | undefined): boolea
   return onlineVia === 'gateway' || onlineViaGateway(onlineVia) !== null
 }
 
-/** 产品节点类型的中文 */
+/** 产品节点类型的名称（按当前语言） */
 export function nodeTypeLabel(nodeType: NodeType | string | null | undefined): string {
-  return nodeType === 'GATEWAY' ? '网关' : '直连设备'
+  return t(nodeType === 'GATEWAY' ? 'product.enums.nodeType.GATEWAY' : 'product.enums.nodeType.DIRECT')
 }
 
 /** 设备接入方式：已绑定网关为 sub（经网关）；网关产品的设备为 gateway；其余为 direct */

@@ -5,6 +5,7 @@ import ElementPlus, { ElMessage } from 'element-plus'
 import ProductsView from './ProductsView.vue'
 import { productApi } from '@/api/products'
 import { codecApi } from '@/api/codecs'
+import { setLocale } from '@/i18n'
 import type { ProductView, Role } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 
@@ -192,6 +193,16 @@ describe('ProductsView', () => {
 
     const radios = [...document.body.querySelectorAll<HTMLInputElement>('[data-test="node-type-radio"] input')]
     expect(radios.some((r) => r.disabled)).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('renders the page header and the column titles in English', async () => {
+    setLocale('en', { persist: false })
+    const { wrapper } = await mountView()
+
+    expect(wrapper.find('.page-header h2').text()).toBe('Products')
+    expect(wrapper.find('.el-table__header').text()).toContain('Node type')
+    expect(wrapper.findAll('[data-test="node-type"]')[0]!.text()).toBe('Direct device')
     wrapper.unmount()
   })
 })

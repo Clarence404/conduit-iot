@@ -15,6 +15,7 @@ import { codecApi } from '@/api/codecs'
 import { thingModelApi } from '@/api/thingModel'
 import { serviceApi } from '@/api/services'
 import { deviceApi } from '@/api/devices'
+import { setLocale } from '@/i18n'
 import type { ProductView, PropertyView, UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 
@@ -385,5 +386,15 @@ describe('ProductDetailView', () => {
       expect(empty!.findAll('button').map((b) => b.text())).toContain('新增服务')
       wrapper.unmount()
     })
+  })
+
+  it('labels the tabs and header counts in English', async () => {
+    setLocale('en', { persist: false })
+    const { wrapper } = await mountAt('/products/pk1?tab=model')
+
+    const tabs = wrapper.findAll('.el-tabs__item').map((t) => t.text())
+    expect(tabs).toEqual(expect.arrayContaining(['Basic info', 'Thing model', 'Devices', 'Firmware', 'Rules', 'Properties', 'Services']))
+    expect(wrapper.find('.page-header').text()).toContain('5 devices (4 online)')
+    wrapper.unmount()
   })
 })

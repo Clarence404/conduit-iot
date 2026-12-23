@@ -1,6 +1,6 @@
 /**
  * ota 纯函数的单元测试（V0.4-C spec 7）：字节数格式化的边界、升级状态与步骤的中文、记录状态标签、结束原因、
- * 版本号与校验值的前端规则、SHA-256 缩写、接口错误码中文。
+ * 版本号与校验值的前端规则、SHA-256 缩写、需要额外说明的接口错误码。
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -117,14 +117,14 @@ describe('validation and display helpers', () => {
     expect(shortSha('0123456789abcdef'.repeat(4))).toBe('0123456789ab')
   })
 
-  it('translates OTA error codes, returning null for unmapped codes', () => {
-    expect(otaErrorText('CHECKSUM_MISMATCH')).toContain('SHA-256 与填写的校验值不一致')
+  it('adds context only for some codes and returns null for those the server detail already covers', () => {
+    expect(otaErrorText('CHECKSUM_MISMATCH')).toBeNull()
     expect(otaErrorText('PACKAGE_VERSION_EXISTS')).toContain('已有同版本的固件包')
     expect(otaErrorText('PACKAGE_IN_USE')).toContain('进行中的升级')
-    expect(otaErrorText('ALREADY_AT_VERSION')).toContain('已是此版本')
+    expect(otaErrorText('ALREADY_AT_VERSION')).toBeNull()
     expect(otaErrorText('OTA_NOT_CONFIGURED')).toContain('未配置固件下载地址')
-    expect(otaErrorText('OTA_DISPATCH_FAILED')).toContain('请重新发起')
-    expect(otaErrorText('FILE_TOO_LARGE')).toContain('64 MiB')
+    expect(otaErrorText('OTA_DISPATCH_FAILED')).toBeNull()
+    expect(otaErrorText('FILE_TOO_LARGE')).toBeNull()
     expect(otaErrorText('UNMAPPED')).toBeNull()
     expect(otaErrorText(null)).toBeNull()
   })

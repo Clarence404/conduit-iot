@@ -11,13 +11,14 @@
  *   漏删的由服务端清扫在 24 小时后删除）。
  * - 「保存」只提交版本、校验值、签名、说明与暂存 id，服务端改一行即完成；文件未上传完成、版本为空或字段标红时
  *   按钮置灰，并在按钮旁说明原因。填写的 SHA-256 与上传结果不一致时就地提示（服务端仍会校验）。
- * - 成功后发出 uploaded（包视图）并关闭；失败按错误码显示中文（PACKAGE_VERSION_EXISTS、STAGING_NOT_FOUND 等），保留已填内容。
+ * - 成功后发出 uploaded（包视图）并关闭；失败显示原因（需额外说明的错误码见 otaErrorText，PACKAGE_VERSION_EXISTS、STAGING_NOT_FOUND 等），保留已填内容。
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { firmwareApi } from '@/api/ota'
 import { problemCode, problemMessage } from '@/api/errors'
 import type { FirmwarePackageView, FirmwareStagingView } from '@/api/types'
-import { formatBytes, MAX_PACKAGE_BYTES, otaErrorText, validSha256, validVersion, VERSION_HINT } from '@/utils/ota'
+import { formatBytes, MAX_PACKAGE_BYTES, otaErrorText, validSha256, validVersion, versionHint } from '@/utils/ota'
+import { t } from '@/i18n'
 
 const props = defineProps<{ productKey: string }>()
 const visible = defineModel<boolean>({ required: true })
@@ -46,22 +47,22 @@ const error = ref('')
 /** 已保存的暂存 id：关闭对话框时不再删除 */
 let savedId: number | null = null
 
-const versionError = computed(() => (form.version.trim() && !validVersion(form.version.trim()) ? VERSION_HINT : ''))
+const versionError = computed(() => (form.version.trim() && !validVersion(form.version.trim()) ? versionHint() : ''))
 const fileError = computed(() => {
   if (!file.value) return ''
-  if (file.value.size === 0) return '固件文件不能为空'
-  if (file.value.size > MAX_PACKAGE_BYTES) return `固件文件不能超过 64 MiB（所选文件 ${formatBytes(file.value.size)}）`
+  if (file.value.size === 0) return t('firmware.upload.empty')
+  if (file.value.size > MAX_PACKAGE_BYTES) return t('firmware.upload.tooLarge', { size: formatBytes(file.value.size) })
   return ''
 })
 const shaError = computed(() => {
   const sha = form.sha256.trim()
   if (!sha) return ''
-  if (!validSha256(sha)) return 'SHA-256 应为 64 位十六进制'
+  if (!validSha256(sha)) return t('firmware.upload.shaFormat')
   const actual = upload.value?.result?.sha256
-  if (actual && actual !== sha.toLowerCase()) return '与上传文件的 SHA-256 不一致，请确认选择的文件或校验值'
+  if (actual && actual !== sha.toLowerCase()) return t('firmware.upload.shaMismatch')
   return ''
 })
-const signAlgError = computed(() => (form.sign.trim() && !form.signAlg.trim() ? '填写了签名时必须填写签名算法' : ''))
+const signAlgError = computed(() => (form.sign.trim() && !form.signAlg.trim() ? t('firmware.upload.signAlgRequired') : ''))
 
 /** 文件已发完、在等服务端写库与校验 */
 const verifying = computed(() => upload.value?.status === 'uploading' && upload.value.progress >= 100)
@@ -72,13 +73,13 @@ const uploadText = computed(() => {
   const u = upload.value
   if (!u) return ''
   if (u.status === 'done' && u.result) {
-    return `已上传 · ${formatBytes(u.result.size)} · SHA-256 ${u.result.sha256.slice(0, 12)}…`
+    return t('firmware.upload.done', { size: formatBytes(u.result.size), sha: u.result.sha256.slice(0, 12) })
   }
-  if (u.status === 'error') return `上传失败：${u.error}`
-  if (verifying.value) return `文件已发送（${formatBytes(u.file.size)}），服务器校验中…`
-  if (preparing.value) return `正在准备上传（${formatBytes(u.file.size)}）…`
+  if (u.status === 'error') return t('firmware.upload.failed', { error: u.error })
+  if (verifying.value) return t('firmware.upload.verifying', { size: formatBytes(u.file.size) })
+  if (preparing.value) return t('firmware.upload.preparing', { size: formatBytes(u.file.size) })
   const sent = Math.round((u.file.size * u.progress) / 100)
-  return `正在上传：已传 ${formatBytes(sent)} / ${formatBytes(u.file.size)}`
+  return t('firmware.upload.uploading', { sent: formatBytes(sent), total: formatBytes(u.file.size) })
 })
 
 /** 可以保存：文件已上传完成、版本已填且全部校验通过 */
@@ -94,12 +95,12 @@ const canSave = computed(
 /** 「保存」不可用的原因（字段错误已在字段下提示，这里只补「缺什么」） */
 const saveHint = computed(() => {
   if (saving.value) return ''
-  if (!file.value) return '请先选择固件文件'
+  if (!file.value) return t('firmware.upload.chooseFirst')
   if (fileError.value) return ''
-  if (upload.value?.status === 'uploading') return '文件上传完成后才能保存'
-  if (upload.value?.status === 'error') return '文件上传失败，请重试或重新选择'
-  if (!form.version.trim()) return '请先填写版本号'
-  if (versionError.value || shaError.value || signAlgError.value) return '请先修正上面标红的字段'
+  if (upload.value?.status === 'uploading') return t('firmware.upload.waitUpload')
+  if (upload.value?.status === 'error') return t('firmware.upload.uploadFailed')
+  if (!form.version.trim()) return t('firmware.upload.versionFirst')
+  if (versionError.value || shaError.value || signAlgError.value) return t('firmware.upload.fixFields')
   return ''
 })
 
@@ -180,7 +181,7 @@ watch(
   { immediate: true },
 )
 
-/** 保存：只提交元数据；成功发出 uploaded 并关闭，失败显示中文原因 */
+/** 保存：只提交元数据；成功发出 uploaded 并关闭，失败显示原因 */
 async function save() {
   const staged = upload.value?.result
   if (!canSave.value || !staged) return
@@ -214,13 +215,13 @@ function beforeClose(done: () => void) {
 <template>
   <el-dialog
     v-model="visible"
-    title="上传固件"
+    :title="$t('firmware.packages.upload')"
     width="min(560px, 94vw)"
     :close-on-click-modal="false"
     :before-close="beforeClose"
   >
     <el-form label-width="96px" @submit.prevent>
-      <el-form-item label="固件文件" required>
+      <el-form-item :label="$t('firmware.upload.file')" required>
         <input ref="fileInput" type="file" :disabled="saving" @change="onFileChange" />
         <div v-if="fileError" data-test="file-error" class="field-error">{{ fileError }}</div>
         <div v-if="upload" data-test="file-upload" class="file-upload">
@@ -239,41 +240,41 @@ function beforeClose(done: () => void) {
           >
             {{ uploadText }}
             <el-button v-if="upload.status === 'error'" data-test="upload-retry" link type="primary" @click="retry">
-              重试
+              {{ $t('common.retry') }}
             </el-button>
             <el-button data-test="upload-remove" link type="danger" :disabled="saving" @click="removeFile">
-              {{ upload.status === 'uploading' ? '取消上传' : '移除' }}
+              {{ upload.status === 'uploading' ? $t('firmware.upload.cancelUpload') : $t('firmware.upload.remove') }}
             </el-button>
           </div>
         </div>
       </el-form-item>
-      <el-form-item label="版本号" required>
-        <el-input v-model="form.version" maxlength="32" placeholder="如 1.1.0" :disabled="saving" />
+      <el-form-item :label="$t('firmware.upload.version')" required>
+        <el-input v-model="form.version" maxlength="32" :placeholder="$t('firmware.upload.versionPlaceholder')" :disabled="saving" />
         <div v-if="versionError" data-test="version-error" class="field-error">{{ versionError }}</div>
       </el-form-item>
       <el-form-item label="SHA-256">
-        <el-input v-model="form.sha256" maxlength="64" placeholder="可选；填写后平台核对，防止传错文件" :disabled="saving" />
+        <el-input v-model="form.sha256" maxlength="64" :placeholder="$t('firmware.upload.shaPlaceholder')" :disabled="saving" />
         <div v-if="shaError" data-test="sha-error" class="field-error">{{ shaError }}</div>
       </el-form-item>
-      <el-form-item label="厂商签名">
-        <el-input v-model="form.sign" type="textarea" :rows="2" maxlength="1024" placeholder="可选；平台只保存并原样下发，由设备验签" :disabled="saving" />
+      <el-form-item :label="$t('firmware.upload.sign')">
+        <el-input v-model="form.sign" type="textarea" :rows="2" maxlength="1024" :placeholder="$t('firmware.upload.signPlaceholder')" :disabled="saving" />
       </el-form-item>
-      <el-form-item label="签名算法">
-        <el-input v-model="form.signAlg" maxlength="32" placeholder="如 ECDSA-SHA256；填写签名时必填" :disabled="saving" />
+      <el-form-item :label="$t('firmware.upload.signAlg')">
+        <el-input v-model="form.signAlg" maxlength="32" :placeholder="$t('firmware.upload.signAlgPlaceholder')" :disabled="saving" />
         <div v-if="signAlgError" data-test="sign-alg-error" class="field-error">{{ signAlgError }}</div>
       </el-form-item>
-      <el-form-item label="说明">
+      <el-form-item :label="$t('firmware.upload.note')">
         <el-input v-model="form.description" maxlength="256" show-word-limit :disabled="saving" />
       </el-form-item>
     </el-form>
-    <p class="cd-muted note">选中文件即开始上传，可同时填写版本号；文件不超过 64 MiB，平台计算并保存 SHA-256，随升级通知下发给设备校验。</p>
+    <p class="cd-muted note">{{ $t('firmware.upload.footnote') }}</p>
     <el-alert v-if="error" data-test="upload-error" type="error" show-icon :closable="false" :title="error" />
 
     <template #footer>
       <span v-if="saveHint" data-test="submit-hint" class="cd-muted submit-hint">{{ saveHint }}</span>
-      <el-button :disabled="saving" @click="visible = false">取消</el-button>
+      <el-button :disabled="saving" @click="visible = false">{{ $t('common.cancel') }}</el-button>
       <el-button data-test="upload-submit" type="primary" :loading="saving" :disabled="!canSave" @click="save">
-        保存
+        {{ $t('common.save') }}
       </el-button>
     </template>
   </el-dialog>

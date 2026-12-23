@@ -21,28 +21,28 @@ function removeEnumItem(index: number) {
 </script>
 
 <template>
-  <el-form-item label="单位">
+  <el-form-item :label="$t('product.constraint.unit')">
     <el-input v-model="form.unit" maxlength="16" />
   </el-form-item>
   <template v-if="visibility.range">
-    <el-form-item label="最小值">
-      <el-input v-model="form.minValue" placeholder="不限" />
+    <el-form-item :label="$t('product.constraint.min')">
+      <el-input v-model="form.minValue" :placeholder="$t('product.constraint.unlimited')" />
     </el-form-item>
-    <el-form-item label="最大值">
-      <el-input v-model="form.maxValue" placeholder="不限" />
+    <el-form-item :label="$t('product.constraint.max')">
+      <el-input v-model="form.maxValue" :placeholder="$t('product.constraint.unlimited')" />
     </el-form-item>
   </template>
-  <el-form-item v-if="visibility.decimals && props.decimals" label="小数位数">
-    <el-input v-model="form.decimals" placeholder="0～6，不填则不格式化" />
+  <el-form-item v-if="visibility.decimals && props.decimals" :label="$t('product.constraint.decimals')">
+    <el-input v-model="form.decimals" :placeholder="$t('product.constraint.decimalsPlaceholder')" />
   </el-form-item>
-  <el-form-item v-if="visibility.enumItems" label="枚举项" required>
+  <el-form-item v-if="visibility.enumItems" :label="$t('product.constraint.enumItems')" required>
     <div class="enum-items">
       <div v-for="(item, index) in form.enumItems" :key="index" class="enum-row">
-        <el-input v-model="item.value" placeholder="值（整数）" class="enum-value" />
-        <el-input v-model="item.label" placeholder="名称" />
-        <el-button link type="danger" @click="removeEnumItem(index)">删除</el-button>
+        <el-input v-model="item.value" :placeholder="$t('product.constraint.enumValue')" class="enum-value" />
+        <el-input v-model="item.label" :placeholder="$t('product.constraint.enumName')" />
+        <el-button link type="danger" @click="removeEnumItem(index)">{{ $t('common.delete') }}</el-button>
       </div>
-      <el-button link type="primary" @click="addEnumItem">添加枚举项</el-button>
+      <el-button link type="primary" @click="addEnumItem">{{ $t('product.constraint.addEnumItem') }}</el-button>
     </div>
   </el-form-item>
 </template>

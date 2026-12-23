@@ -11,7 +11,7 @@ import { serviceApi } from '@/api/services'
 import { problemMessage } from '@/api/errors'
 import type { ServiceRequest, ServiceView } from '@/api/types'
 import {
-  DATA_TYPES,
+  dataTypeOptions,
   MAX_SERVICE_PARAMS,
   SERVICE_TIMEOUT,
   emptyParamForm,
@@ -20,6 +20,7 @@ import {
   toServiceRequest,
   type ServiceForm,
 } from '@/utils/thingModel'
+import { t } from '@/i18n'
 import ConstraintFields from './ConstraintFields.vue'
 
 const props = defineProps<{ productKey: string; service: ServiceView | null }>()
@@ -68,7 +69,7 @@ async function save() {
       await serviceApi.create(props.productKey, request)
     }
     visible.value = false
-    ElMessage.success('已保存')
+    ElMessage.success(t('common.saved'))
     emit('saved')
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -79,53 +80,53 @@ async function save() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="editing ? '编辑服务' : '新增服务'" width="min(720px, 94vw)" :close-on-click-modal="false">
+  <el-dialog v-model="visible" :title="editing ? $t('product.service.edit') : $t('product.service.add')" width="min(720px, 94vw)" :close-on-click-modal="false">
     <el-form label-width="96px" @submit.prevent="save">
-      <el-form-item label="标识" required>
-        <el-input v-model="form.identifier" :disabled="editing" maxlength="64" placeholder="字母开头，如 setValve" />
+      <el-form-item :label="$t('product.property.identifier')" required>
+        <el-input v-model="form.identifier" :disabled="editing" maxlength="64" :placeholder="$t('product.service.identifierPlaceholder')" />
       </el-form-item>
-      <el-form-item label="名称" required>
+      <el-form-item :label="$t('common.name')" required>
         <el-input v-model="form.name" maxlength="64" />
       </el-form-item>
-      <el-form-item label="超时（秒）" required>
+      <el-form-item :label="$t('product.service.timeoutSeconds')" required>
         <el-input-number v-model="form.timeoutSeconds" :min="SERVICE_TIMEOUT.min" :max="SERVICE_TIMEOUT.max" :step="1" step-strictly />
-        <span class="cd-muted field-hint">设备须在此时间内回执，否则记为「结果未知」</span>
+        <span class="cd-muted field-hint">{{ $t('product.service.timeoutHint') }}</span>
       </el-form-item>
-      <el-form-item label="描述">
+      <el-form-item :label="$t('common.description')">
         <el-input v-model="form.description" type="textarea" maxlength="256" />
       </el-form-item>
 
       <div class="params-head">
-        <strong>输入参数</strong>
-        <span class="cd-muted">{{ form.inputParams.length }} / {{ MAX_SERVICE_PARAMS }}<template v-if="full">，最多 16 个参数</template></span>
-        <el-button data-test="add-param" link type="primary" :disabled="full" @click="addParam">添加参数</el-button>
+        <strong>{{ $t('product.service.inputParams') }}</strong>
+        <span class="cd-muted">{{ form.inputParams.length }} / {{ MAX_SERVICE_PARAMS }}<template v-if="full">{{ $t('product.service.maxParams', { max: MAX_SERVICE_PARAMS }) }}</template></span>
+        <el-button data-test="add-param" link type="primary" :disabled="full" @click="addParam">{{ $t('product.service.addParam') }}</el-button>
       </div>
       <div v-for="(param, index) in form.inputParams" :key="index" class="param">
         <div class="param-title">
-          <span>参数 {{ index + 1 }}</span>
-          <el-button link type="danger" @click="removeParam(index)">删除</el-button>
+          <span>{{ $t('product.service.paramTitle', { n: index + 1 }) }}</span>
+          <el-button link type="danger" @click="removeParam(index)">{{ $t('common.delete') }}</el-button>
         </div>
-        <el-form-item label="标识" required>
-          <el-input v-model="param.identifier" maxlength="64" placeholder="字母开头，如 open" />
+        <el-form-item :label="$t('product.property.identifier')" required>
+          <el-input v-model="param.identifier" maxlength="64" :placeholder="$t('product.service.paramIdentifierPlaceholder')" />
         </el-form-item>
-        <el-form-item label="名称" required>
+        <el-form-item :label="$t('common.name')" required>
           <el-input v-model="param.name" maxlength="64" />
         </el-form-item>
-        <el-form-item label="数据类型" required>
+        <el-form-item :label="$t('product.property.dataType')" required>
           <el-select v-model="param.dataType">
-            <el-option v-for="t in DATA_TYPES" :key="t.value" :label="t.label" :value="t.value" />
+            <el-option v-for="o in dataTypeOptions()" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="必填">
+        <el-form-item :label="$t('product.service.required')">
           <el-switch v-model="param.required" />
         </el-form-item>
         <ConstraintFields v-model="form.inputParams[index]" :decimals="param.dataType === 'DOUBLE'" />
       </div>
-      <p v-if="form.inputParams.length === 0" class="cd-muted no-params">无参数：下发时参数为空对象</p>
+      <p v-if="form.inputParams.length === 0" class="cd-muted no-params">{{ $t('product.service.noParams') }}</p>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      <el-button @click="visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="saving" @click="save">{{ $t('common.save') }}</el-button>
     </template>
   </el-dialog>
 </template>

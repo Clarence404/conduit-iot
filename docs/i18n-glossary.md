@@ -62,6 +62,22 @@
 | 数据重放 | Data replay | |
 | 接入中心 | Access center | |
 
+## 产品、物模型与固件
+
+| 中文 | English | 说明 |
+|---|---|---|
+| 节点类型 | Node type | Direct device / Gateway |
+| 直连设备（节点类型） | Direct device | |
+| 标识（属性 / 服务 / 参数） | Identifier | |
+| 数据类型 | Data type | Float / Integer / Boolean / Text / Enum |
+| 枚举项 | Enum item | |
+| 小数位数 | Decimals | |
+| 可写 | Writable | |
+| 输入参数 | Input parameters | |
+| 厂商签名 | Vendor signature | |
+| 固件版本 | Version | 固件包列表与上传表单中 |
+| 结果未知 | Result unknown | |
+
 ## 身份与权限
 
 | 中文 | English |

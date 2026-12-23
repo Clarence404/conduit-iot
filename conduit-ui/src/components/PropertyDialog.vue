@@ -12,14 +12,15 @@ import { problemMessage } from '@/api/errors'
 import type { PropertyRequest, PropertyView } from '@/api/types'
 import ConstraintFields from './ConstraintFields.vue'
 import {
-  DATA_TYPES,
-  INT_ENUM_HINT,
+  dataTypeOptions,
+  intEnumHint,
   emptyForm,
   fieldVisibility,
   formFromProperty,
   toPropertyRequest,
   type PropertyForm,
 } from '@/utils/thingModel'
+import { t } from '@/i18n'
 
 const props = defineProps<{ productKey: string; property: PropertyView | null }>()
 const visible = defineModel<boolean>({ required: true })
@@ -58,7 +59,7 @@ async function save() {
       await thingModelApi.create(props.productKey, request)
     }
     visible.value = false
-    ElMessage.success('已保存')
+    ElMessage.success(t('common.saved'))
     emit('saved')
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -69,39 +70,39 @@ async function save() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="editing ? '编辑属性' : '新增属性'" width="560px" :close-on-click-modal="false">
+  <el-dialog v-model="visible" :title="editing ? $t('product.property.edit') : $t('product.property.add')" width="560px" :close-on-click-modal="false">
     <el-form label-width="96px" @submit.prevent="save">
-      <el-form-item label="标识" required>
-        <el-input v-model="form.identifier" :disabled="editing" maxlength="64" placeholder="字母开头，如 Ua" />
+      <el-form-item :label="$t('product.property.identifier')" required>
+        <el-input v-model="form.identifier" :disabled="editing" maxlength="64" :placeholder="$t('product.property.identifierPlaceholder')" />
       </el-form-item>
-      <el-form-item label="名称" required>
+      <el-form-item :label="$t('common.name')" required>
         <el-input v-model="form.name" maxlength="64" />
       </el-form-item>
-      <el-form-item label="数据类型" required>
+      <el-form-item :label="$t('product.property.dataType')" required>
         <el-select v-model="form.dataType" :disabled="editing">
-          <el-option v-for="t in DATA_TYPES" :key="t.value" :label="t.label" :value="t.value" />
+          <el-option v-for="o in dataTypeOptions()" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
       </el-form-item>
       <el-alert
         v-if="!editing && visibility.intHint"
-        :title="INT_ENUM_HINT"
+        :title="intEnumHint()"
         type="warning"
         :closable="false"
         show-icon
         class="hint"
       />
       <ConstraintFields v-model="form" />
-      <el-form-item label="可写">
+      <el-form-item :label="$t('product.property.writable')">
         <el-switch v-model="form.writable" data-test="writable-switch" />
-        <span class="cd-muted writable-hint">开启后可在设备「影子」标签设置期望值</span>
+        <span class="cd-muted writable-hint">{{ $t('product.property.writableHint') }}</span>
       </el-form-item>
-      <el-form-item label="说明">
+      <el-form-item :label="$t('product.property.note')">
         <el-input v-model="form.description" type="textarea" maxlength="256" />
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      <el-button @click="visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="saving" @click="save">{{ $t('common.save') }}</el-button>
     </template>
   </el-dialog>
 </template>

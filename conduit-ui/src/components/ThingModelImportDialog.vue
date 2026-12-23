@@ -6,10 +6,12 @@
  */
 
 import { ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { thingModelApi } from '@/api/thingModel'
 import { problemErrors, problemMessage, type ProblemFieldError } from '@/api/errors'
 import type { ImportMode } from '@/api/types'
+import { t } from '@/i18n'
+import { confirmAction } from '@/utils/confirm'
 
 const props = defineProps<{ productKey: string }>()
 const visible = defineModel<boolean>({ required: true })
@@ -40,7 +42,7 @@ async function onFileChange(event: Event) {
   try {
     parsed.value = JSON.parse(await file.text())
   } catch {
-    ElMessage.error('文件不是合法的 JSON')
+    ElMessage.error(t('product.import.invalidJson'))
   }
 }
 
@@ -52,7 +54,7 @@ async function confirmImport() {
   if (importing.value || parsed.value === null) return
   if (mode.value === 'replace') {
     try {
-      await ElMessageBox.confirm('替换模式会删除文件中没有的属性，确定继续？', '导入物模型', { type: 'warning' })
+      await confirmAction(t('product.import.replaceConfirm'), t('product.import.title'), { type: 'warning' })
     } catch {
       return
     }
@@ -61,7 +63,7 @@ async function confirmImport() {
   try {
     await thingModelApi.importModel(props.productKey, parsed.value, mode.value)
     visible.value = false
-    ElMessage.success('导入成功')
+    ElMessage.success(t('product.import.success'))
     emit('imported')
   } catch (e) {
     errors.value = problemErrors(e)
@@ -73,26 +75,26 @@ async function confirmImport() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="导入物模型" width="600px" :close-on-click-modal="false">
+  <el-dialog v-model="visible" :title="$t('product.import.title')" width="600px" :close-on-click-modal="false">
     <el-form label-width="80px">
-      <el-form-item label="文件">
+      <el-form-item :label="$t('product.import.file')">
         <input ref="fileInput" type="file" accept=".json,application/json" @change="onFileChange" />
       </el-form-item>
-      <el-form-item label="方式">
+      <el-form-item :label="$t('product.import.mode')">
         <el-radio-group v-model="mode">
-          <el-radio value="merge">合并：新增或更新文件中的属性，保留其他属性</el-radio>
-          <el-radio value="replace">替换：以文件为准，删除文件中没有的属性</el-radio>
+          <el-radio value="merge">{{ $t('product.import.merge') }}</el-radio>
+          <el-radio value="replace">{{ $t('product.import.replace') }}</el-radio>
         </el-radio-group>
       </el-form-item>
     </el-form>
-    <el-alert v-if="errors.length" type="error" :closable="false" title="导入未生效，请修正以下错误">
+    <el-alert v-if="errors.length" type="error" :closable="false" :title="$t('product.import.failedTitle')">
       <ul class="errors">
-        <li v-for="(err, i) in errors" :key="i">{{ err.identifier ? `${err.identifier}：` : '' }}{{ err.message }}</li>
+        <li v-for="(err, i) in errors" :key="i">{{ err.identifier ? $t('product.import.errorPrefix', { identifier: err.identifier }) : '' }}{{ err.message }}</li>
       </ul>
     </el-alert>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="importing" :disabled="parsed === null" @click="confirmImport">导入</el-button>
+      <el-button @click="visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="importing" :disabled="parsed === null" @click="confirmImport">{{ $t('product.import.submit') }}</el-button>
     </template>
   </el-dialog>
 </template>

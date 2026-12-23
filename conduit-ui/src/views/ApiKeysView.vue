@@ -6,13 +6,14 @@
  * 表格列：名称、密钥（cdk_<keyId>_… 等宽）、访问级别（只读 / 同用户权限）、限流（次/秒）、最后使用（相对时间 + IP）、
  * 过期时间（已过期红色）、状态（有效 / 已吊销）、操作（调用记录、吊销；已吊销的行不显示吊销）；「全部密钥」多「所属用户」列与
  * 名称 / 用户名 / 状态筛选、没有创建入口（创建永远是本人）。两个表格各用 useTable，默认每页 10 条。
- * 页头：「接入说明」（展开 curl 示例与要点）、「下载 OpenAPI 文档」（axios Blob，保存为 conduit-openapi.json）、「在线文档」（跳到接口文档页 /api-docs）、「创建密钥」（只在我的密钥）。
+ * 页头：「接入说明」（接入中心「系统接入」标签）、「调用示例」（展开 curl 示例与要点）、「下载 OpenAPI 文档」（axios Blob，保存为 conduit-openapi.json）、
+ * 「在线文档」（接入中心「接口文档」标签）、「创建密钥」（只在我的密钥）。
  * 加载、吊销、下载的每条失败路径都提示按错误码映射的中文文案（apiKeyErrorMessage），从不显示后端原始 detail、从不静默。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Document, Download, Plus, Refresh, Reading } from '@element-plus/icons-vue'
+import { Document, Download, Guide, Plus, Refresh, Reading } from '@element-plus/icons-vue'
 import {
   downloadOpenApi,
   listMyApiKeys,
@@ -210,9 +211,10 @@ defineExpose({ allFilters, searchAll })
   <div>
     <PageHeader title="API 密钥" subtitle="供第三方系统以你的身份调用开放接口；密钥的权限不超过你本人，可设为只读。">
       <template #actions>
-        <el-button data-test="show-guide" :icon="Reading" @click="guideVisible = !guideVisible">接入说明</el-button>
+        <el-button data-test="open-access-guide" :icon="Guide" @click="router.push({ path: '/access', query: { tab: 'api' } })">接入说明</el-button>
+        <el-button data-test="show-guide" :icon="Reading" @click="guideVisible = !guideVisible">调用示例</el-button>
         <el-button data-test="download-openapi" :icon="Download" :loading="downloading" @click="download">下载 OpenAPI 文档</el-button>
-        <el-button data-test="open-api-docs" :icon="Document" @click="router.push('/api-docs')">在线文档</el-button>
+        <el-button data-test="open-api-docs" :icon="Document" @click="router.push({ path: '/access', query: { tab: 'docs' } })">在线文档</el-button>
         <el-button :icon="Refresh" @click="current().load()">刷新</el-button>
         <el-button v-if="activeTab === 'mine'" data-test="create" type="primary" :icon="Plus" @click="createVisible = true">创建密钥</el-button>
       </template>

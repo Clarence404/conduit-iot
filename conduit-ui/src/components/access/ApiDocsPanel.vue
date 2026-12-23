@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 接口文档页（V0.7-A 补充，`/api-docs`，菜单「系统管理 → 接口文档」，平台管理员、租户用户、代入身份都可进）。
+ * 接入中心「接口文档」标签（V0.7-A 补充；原独立页 /api-docs 已并入接入中心，旧地址重定向到 /access?tab=docs）。所有登录身份可见。
  * 经共用的 axios 实例取 /api/v1/openapi.json（与「下载 OpenAPI 文档」同一份按开放清单过滤的文档，带当前令牌），
  * 同时按需加载 swagger-ui（独立 chunk），以 spec 渲染，不让 swagger-ui 自己按 URL 拉文档（它带不上内存中的令牌）。
  * 在线试调：requestInterceptor 在请求没有 Authorization 时补当前登录令牌；Authorize 里填了 cdk_… 密钥时不覆盖。
@@ -16,7 +16,6 @@ import { useAuthStore } from '@/stores/auth'
 import { apiKeyErrorMessage } from '@/utils/apiKeyErrors'
 import { withLoginToken } from '@/utils/swaggerAuth'
 import { loadSwaggerUI } from '@/utils/swaggerLoader'
-import PageHeader from '@/components/PageHeader.vue'
 
 /** 页头下方的说明文字 */
 const INTRO =
@@ -110,14 +109,12 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <PageHeader title="接口文档">
-      <template #subtitle><span data-test="intro">{{ INTRO }}</span></template>
-      <template #actions>
-        <el-button data-test="download-openapi" :icon="Download" :loading="downloading" @click="download">下载 OpenAPI 文档</el-button>
-      </template>
-    </PageHeader>
+    <div class="toolbar">
+      <p class="intro" data-test="intro">{{ INTRO }}</p>
+      <el-button data-test="download-openapi" :icon="Download" :loading="downloading" @click="download">下载 OpenAPI 文档</el-button>
+    </div>
 
-    <el-card shadow="never">
+    <div class="panel-body">
       <el-skeleton v-if="state === 'loading'" :rows="8" animated />
       <el-result v-else-if="state === 'error'" data-test="load-error" icon="error" :title="errorText">
         <template #extra>
@@ -127,11 +124,27 @@ onBeforeUnmount(() => {
       <div v-show="state === 'ready'" class="api-docs-card">
         <div ref="container" data-test="swagger" />
       </div>
-    </el-card>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cd-space-3);
+  margin-bottom: var(--cd-space-3);
+}
+.intro {
+  flex: 1;
+  min-width: 280px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--el-text-color-secondary);
+}
 /*
  * 唯一的固定颜色例外：swagger-ui 只有浅色样式（文字、代码块、方法色块都按白底设计），
  * 深色主题下若跟随 --el-bg-color 会出现深底深字，故渲染区固定白底。

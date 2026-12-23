@@ -1,6 +1,6 @@
 /** menuGroupsFor 单元测试：平台管理员、租户管理员（含代入）、只读用户各自的菜单分组与菜单项 */
 import { describe, expect, it } from 'vitest'
-import { Document } from '@element-plus/icons-vue'
+import { Guide } from '@element-plus/icons-vue'
 import { menuGroupsFor } from './menu'
 import type { Permissions } from '@/utils/permissions'
 
@@ -12,7 +12,7 @@ describe('menuGroupsFor', () => {
   it('gives the platform admin the overview and the tenant list', () => {
     expect(layout({ isPlatformAdmin: true, isImpersonating: false, canWrite: false, canManageUsers: false })).toEqual([
       '概览:/home',
-      '系统管理:/tenants,/telemetry-replay,/rules-runtime,/api-docs',
+      '系统管理:/tenants,/telemetry-replay,/rules-runtime,/access',
     ])
     expect(menuGroupsFor({ isPlatformAdmin: true, isImpersonating: false, canWrite: false, canManageUsers: false })[1].items[0].label).toBe('租户管理')
   })
@@ -22,7 +22,7 @@ describe('menuGroupsFor', () => {
       '概览:/home',
       '组织管理:/organization',
       '设备接入:/products,/devices',
-      '系统管理:/users,/api-docs',
+      '系统管理:/users,/access',
     ])
   })
 
@@ -37,14 +37,14 @@ describe('menuGroupsFor', () => {
       '概览:/home',
       '组织管理:/organization',
       '设备接入:/products,/devices',
-      '系统管理:/api-keys,/api-docs',
+      '系统管理:/api-keys,/access',
     ])
   })
 
   it('gives non-impersonating tenant admins 用户 and API 密钥 under 系统管理 (V0.7-A)', () => {
     const groups = menuGroupsFor({ isPlatformAdmin: false, isImpersonating: false, canWrite: true, canManageUsers: true })
     const system = groups.find((g) => g.title === '系统管理')
-    expect(system?.items.map((i) => i.label)).toEqual(['用户', 'API 密钥', '接口文档'])
+    expect(system?.items.map((i) => i.label)).toEqual(['用户', 'API 密钥', '接入中心'])
     expect(system?.items[1].path).toBe('/api-keys')
   })
 
@@ -53,7 +53,7 @@ describe('menuGroupsFor', () => {
     expect(groups.flatMap((g) => g.items.map((i) => i.path))).not.toContain('/api-keys')
   })
 
-  it('puts 接口文档 last under 系统管理 for every identity (V0.7-A 接口文档)', () => {
+  it('puts 接入中心 last under 系统管理 for every identity (V0.7-A 接入中心)', () => {
     const identities = [
       { isPlatformAdmin: true, isImpersonating: false, canWrite: false, canManageUsers: false },
       { isPlatformAdmin: false, isImpersonating: false, canWrite: true, canManageUsers: true },
@@ -63,9 +63,9 @@ describe('menuGroupsFor', () => {
     for (const p of identities) {
       const system = menuGroupsFor(p).find((g) => g.title === '系统管理')
       const last = system?.items.at(-1)
-      expect(last?.path).toBe('/api-docs')
-      expect(last?.label).toBe('接口文档')
-      expect(last?.icon).toBe(Document)
+      expect(last?.path).toBe('/access')
+      expect(last?.label).toBe('接入中心')
+      expect(last?.icon).toBe(Guide)
     }
   })
 

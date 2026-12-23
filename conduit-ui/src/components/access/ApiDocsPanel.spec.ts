@@ -1,15 +1,15 @@
 /**
- * ApiDocsView 组件测试（V0.7-A 补充：内置接口文档页）：以拉到的 OpenAPI 文档调用 SwaggerUI（选项固定、不让它自己按 URL 拉取、不持久化令牌），
+ * ApiDocsPanel 组件测试（接入中心「接口文档」标签）：以拉到的 OpenAPI 文档调用 SwaggerUI（选项固定、不让它自己按 URL 拉取、不持久化令牌），
  * 拦截器补当前登录令牌；文档加载失败显示按错误码映射的中文文案并可重试，组件加载失败显示固定文案；渲染卡片为浅色；页头说明与下载按钮；卸载时清空渲染节点。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus, { ElMessage } from 'element-plus'
-import ApiDocsView from './ApiDocsView.vue'
+import ApiDocsPanel from './ApiDocsPanel.vue'
 import { downloadOpenApi, fetchOpenApi } from '@/api/apiKeys'
 import { loadSwaggerUI } from '@/utils/swaggerLoader'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
-import { httpError } from './apiKeyTestData'
+import { httpError } from '@/views/apiKeyTestData'
 
 vi.mock('@/api/apiKeys', () => ({
   fetchOpenApi: vi.fn(),
@@ -31,9 +31,9 @@ const mounted: VueWrapper[] = []
 
 async function mountView() {
   const router = createTestRouter()
-  await router.push('/api-docs')
+  await router.push('/access?tab=docs')
   await router.isReady()
-  const wrapper = mount(ApiDocsView, { global: { plugins: [createTestPinia(), router, ElementPlus] }, attachTo: document.body })
+  const wrapper = mount(ApiDocsPanel, { global: { plugins: [createTestPinia(), router, ElementPlus] }, attachTo: document.body })
   mounted.push(wrapper)
   await settle()
   return wrapper
@@ -44,7 +44,7 @@ function lastOptions(): Record<string, unknown> {
   return swaggerUI.mock.calls.at(-1)![0] as unknown as Record<string, unknown>
 }
 
-describe('ApiDocsView', () => {
+describe('ApiDocsPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
@@ -125,7 +125,6 @@ describe('ApiDocsView', () => {
 
   it('intro text', async () => {
     const wrapper = await mountView()
-    expect(wrapper.text()).toContain('接口文档')
     expect(wrapper.find('[data-test="intro"]').text()).toBe(INTRO)
   })
 

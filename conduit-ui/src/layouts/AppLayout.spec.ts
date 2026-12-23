@@ -52,7 +52,7 @@ describe('AppLayout', () => {
 
     expect(wrapper.text()).toContain('设备接入')
     expect(wrapper.text()).toContain('系统管理')
-    expect(menuLabels(wrapper)).toEqual(['首页', '仪表盘', '报表', '资产', '组织', '产品', '设备', '批量任务', '告警中心', '规则管理', '用户', 'API 密钥', '接口文档'])
+    expect(menuLabels(wrapper)).toEqual(['首页', '仪表盘', '报表', '资产', '组织', '产品', '设备', '批量任务', '告警中心', '规则管理', '用户', 'API 密钥', '接入中心'])
     expect(wrapper.find('.el-menu-item.is-active').text()).toBe('设备')
     wrapper.unmount()
   })
@@ -67,7 +67,7 @@ describe('AppLayout', () => {
   it('gives a viewer the overview, devices and the read-only batch job list', async () => {
     const { wrapper } = await mountAt('/devices', { role: 'TENANT_VIEWER' })
 
-    expect(menuLabels(wrapper)).toEqual(['首页', '仪表盘', '报表', '资产', '组织', '产品', '设备', '批量任务', '告警中心', '规则管理', 'API 密钥', '接口文档'])
+    expect(menuLabels(wrapper)).toEqual(['首页', '仪表盘', '报表', '资产', '组织', '产品', '设备', '批量任务', '告警中心', '规则管理', 'API 密钥', '接入中心'])
     expect(wrapper.text()).toContain('系统管理')
     wrapper.unmount()
   })
@@ -75,7 +75,7 @@ describe('AppLayout', () => {
   it('gives the platform admin the overview, the tenant list, the data replay and the rules runtime pages', async () => {
     const { wrapper } = await mountAt('/tenants', PLATFORM)
 
-    expect(menuLabels(wrapper)).toEqual(['首页', '租户管理', '数据重放', '规则运行时', '接口文档'])
+    expect(menuLabels(wrapper)).toEqual(['首页', '租户管理', '数据重放', '规则运行时', '接入中心'])
     expect(wrapper.find('.el-menu-item.is-active').text()).toBe('租户管理')
     expect(wrapper.text()).not.toContain('设备接入')
     expect(wrapper.find('.tenant').exists()).toBe(false)

@@ -191,11 +191,22 @@ describe('ApiKeysView', () => {
     expect(downloadOpenApi).toHaveBeenCalled()
   })
 
-  it('opens the in-app API docs page from 在线文档', async () => {
+  it('opens the 接口文档 tab of the access center from 在线文档', async () => {
     const { wrapper, router } = await mountView()
     await wrapper.find('[data-test="open-api-docs"]').trigger('click')
     await settle()
-    expect(router.currentRoute.value.path).toBe('/api-docs')
+    expect(router.currentRoute.value.path).toBe('/access')
+    expect(router.currentRoute.value.query).toEqual({ tab: 'docs' })
+  })
+
+  it('opens the 系统接入 tab of the access center from 接入说明', async () => {
+    const { wrapper, router } = await mountView()
+    expect(wrapper.find('[data-test="open-access-guide"]').text()).toBe('接入说明')
+    expect(wrapper.find('[data-test="show-guide"]').text()).toBe('调用示例')
+    await wrapper.find('[data-test="open-access-guide"]').trigger('click')
+    await settle()
+    expect(router.currentRoute.value.path).toBe('/access')
+    expect(router.currentRoute.value.query).toEqual({ tab: 'api' })
   })
 
   it('shows the curl example in the integration guide', async () => {

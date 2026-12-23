@@ -110,9 +110,9 @@ public class SecurityConfig {
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint((req, res, ex) ->
-                                writeProblem(res, objectMapper, HttpStatus.UNAUTHORIZED, "未认证或登录已过期", null))
+                                writeProblem(res, objectMapper, HttpStatus.UNAUTHORIZED, "未认证或登录已过期", "UNAUTHENTICATED"))
                         .accessDeniedHandler((req, res, ex) ->
-                                writeProblem(res, objectMapper, HttpStatus.FORBIDDEN, "无权限", null)))
+                                writeProblem(res, objectMapper, HttpStatus.FORBIDDEN, "无权限", "FORBIDDEN")))
                 .addFilterBefore(new JwtAuthFilter(jwt, registry), UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(new ApiKeyAuthFilter(apiKeys, objectMapper, meters, clock, apiKeyLimiter, apiAudit), JwtAuthFilter.class)
                 .addFilterAfter(new PasswordChangeGateFilter(objectMapper), JwtAuthFilter.class)

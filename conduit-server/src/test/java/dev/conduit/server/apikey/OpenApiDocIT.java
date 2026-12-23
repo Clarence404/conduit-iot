@@ -81,6 +81,38 @@ class OpenApiDocIT extends IntegrationTestBase {
         assertThat(fetch(OpenApiCatalog.DOC_PATH, null).getStatus()).isEqualTo(401);
     }
 
+    /**
+     * springdoc 自带的 YAML 变体 {@code /api/v1/openapi.json.yaml}（V0.7-A 终审核对实际行为）：shadow 下租户用户 JWT 得到同样经过
+     * 过滤的内容；不在开放清单内，密钥 403 {@code API_KEY_PATH_NOT_ALLOWED}；不享受文档地址的单独放行，平台管理员 403；未认证 401。
+     */
+    @Test
+    void yamlVariant() throws Exception {
+        String body = mvc.perform(post("/api/v1/me/api-keys").header(HttpHeaders.AUTHORIZATION, adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"%s\",\"access\":\"READ_ONLY\"}".formatted(unique("k"))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String key = bearer(json.readTree(body).path("token").asText());
+        String yamlPath = OpenApiCatalog.DOC_PATH + ".yaml";
+
+        MockHttpServletResponse yaml = fetch(yamlPath, adminJwt);
+        assertThat(yaml.getStatus()).isEqualTo(200);
+        assertThat(yaml.getContentAsString(StandardCharsets.UTF_8)).contains("/api/v1/devices")
+                .doesNotContain("/api/v1/platform", "/api/v1/users", "/api/v1/api-keys");
+        MockHttpServletResponse byKey = fetch(yamlPath, key);
+        assertThat(byKey.getStatus()).isEqualTo(403);
+        assertThat(json.readTree(byKey.getContentAsString(StandardCharsets.UTF_8)).path("code").asText())
+                .isEqualTo("API_KEY_PATH_NOT_ALLOWED");
+        // Security 层的 403 / 401 也带稳定错误码（终审）
+        MockHttpServletResponse platform = fetch(yamlPath, bearer(loginAsPlatformAdmin()));
+        assertThat(platform.getStatus()).isEqualTo(403);
+        assertThat(json.readTree(platform.getContentAsString(StandardCharsets.UTF_8)).path("code").asText())
+                .isEqualTo("FORBIDDEN");
+        MockHttpServletResponse anonymous = fetch(yamlPath, null);
+        assertThat(anonymous.getStatus()).isEqualTo(401);
+        assertThat(json.readTree(anonymous.getContentAsString(StandardCharsets.UTF_8)).path("code").asText())
+                .isEqualTo("UNAUTHENTICATED");
+    }
+
     @Test
     void pathsSubsetOfCatalog() throws Exception {
         assertThat(paths(doc())).allSatisfy(path -> assertThat(OpenApiCatalog.allows(path)).as(path).isTrue());

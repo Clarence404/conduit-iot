@@ -38,7 +38,8 @@ public class ApiKeyAuthenticator {
             select k.id, k.user_id, k.tenant_id, k.status as key_status,
                    (k.expires_at is null or k.expires_at > now()) as unexpired,
                    u.status as user_status, u.username, u.role, u.must_change_password, u.authz_version,
-                   t.status as tenant_status, k.secret_hash, k.access, k.rate_limit
+                   t.status as tenant_status, k.secret_hash, k.access, k.rate_limit,
+                   (k.last_used_at is not null and k.last_used_at >= now() - interval '60 seconds') as recently_used
             from api_key k
             join app_user u on u.id = k.user_id and u.tenant_id = k.tenant_id
             join tenant t on t.id = k.tenant_id
@@ -57,10 +58,17 @@ public class ApiKeyAuthenticator {
     /**
      * 校验通过。
      *
-     * @param principal 密钥所属用户的身份（无会话 id、无代入，改密码标记与授权版本取库中值）
-     * @param caller    密钥本身的信息
+     * @param principal    密钥所属用户的身份（无会话 id、无代入，改密码标记与授权版本取库中值）
+     * @param caller       密钥本身的信息
+     * @param recentlyUsed 认证查询读到的 {@code last_used_at} 距今不足 60 秒（数据库时间）：调用方据此跳过 {@link #touch}，
+     *                     高频调用的密钥不再每次多一条 UPDATE
      */
-    public record Ok(AuthPrincipal principal, ApiKeyCaller caller) implements Result {
+    public record Ok(AuthPrincipal principal, ApiKeyCaller caller, boolean recentlyUsed) implements Result {
+
+        /** 未记录近期使用（测试与需要强制更新时用）。 */
+        public Ok(AuthPrincipal principal, ApiKeyCaller caller) {
+            this(principal, caller, false);
+        }
     }
 
     /**
@@ -73,7 +81,8 @@ public class ApiKeyAuthenticator {
 
     private record Row(long id, long userId, long tenantId, String keyStatus, boolean unexpired, String userStatus,
                        String username, String role, boolean mustChangePassword, long authzVersion,
-                       String tenantStatus, String secretHash, String access, int rateLimit) {
+                       String tenantStatus, String secretHash, String access, int rateLimit,
+                       boolean recentlyUsed) {
     }
 
     private final JdbcTemplate jdbc;
@@ -105,7 +114,8 @@ public class ApiKeyAuthenticator {
                 rs.getLong("tenant_id"), rs.getString("key_status"), rs.getBoolean("unexpired"),
                 rs.getString("user_status"), rs.getString("username"), rs.getString("role"),
                 rs.getBoolean("must_change_password"), rs.getLong("authz_version"), rs.getString("tenant_status"),
-                rs.getString("secret_hash"), rs.getString("access"), rs.getInt("rate_limit")), keyId);
+                rs.getString("secret_hash"), rs.getString("access"), rs.getInt("rate_limit"),
+                rs.getBoolean("recently_used")), keyId);
         if (rows.isEmpty()) {
             return fail("not_found", keyId, clientIp);
         }
@@ -129,11 +139,12 @@ public class ApiKeyAuthenticator {
         AuthPrincipal principal = new AuthPrincipal(row.userId(), row.tenantId(), row.username(), row.role(), null,
                 row.mustChangePassword(), null, row.authzVersion());
         return new Ok(principal, new ApiKeyCaller(row.id(), keyId, row.tenantId(),
-                ApiKeyAccess.valueOf(row.access()), row.rateLimit()));
+                ApiKeyAccess.valueOf(row.access()), row.rateLimit()), row.recentlyUsed());
     }
 
     /**
-     * 记录最后使用时间与来源 IP：距上次记录不足 60 秒（数据库时间）时不写。同步执行，失败只记 WARN（每分钟一条），不影响请求。
+     * 记录最后使用时间与来源 IP：距上次记录不足 60 秒（数据库时间）时不写。调用方先按 {@link Ok#recentlyUsed()} 跳过
+     * 大多数调用，带条件的 UPDATE 只作多实例并发时的兜底。同步执行，失败只记 WARN（每分钟一条），不影响请求。
      */
     public void touch(long apiKeyId, String ip) {
         try {

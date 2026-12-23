@@ -84,9 +84,22 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         } catch(ApiException e) {
             if(!authorization.enforcing()) { chain.doFilter(request,response);return; }
             var problem=org.springframework.http.ProblemDetail.forStatusAndDetail(e.status(),e.getMessage());
+            // 每个错误都带稳定错误码（V0.7-A 终审）：异常自带的码原样透传，否则 403 → FORBIDDEN、404 → NOT_FOUND
+            String code=problemCode(e);
+            if(code!=null) problem.setProperty("code",code);
+            e.properties().forEach(problem::setProperty);
             response.setStatus(e.status().value());response.setContentType("application/problem+json");json.writeValue(response.getOutputStream(),problem);return;
         }
         try { chain.doFilter(request,response); } finally { AuthorizationContext.clear(); }
+    }
+    /** 网关拒绝时写入 problem 的错误码：异常自带的码优先，否则按状态取通用码（403 FORBIDDEN、404 NOT_FOUND），其他状态不补。 */
+    static String problemCode(ApiException e) {
+        if(e.code()!=null) return e.code();
+        return switch(e.status()) {
+            case FORBIDDEN -> "FORBIDDEN";
+            case NOT_FOUND -> "NOT_FOUND";
+            default -> null;
+        };
     }
     /**
      * 请求是否按读处理（V0.7-A 抽出，与 API 密钥的只读判定共用）：GET / HEAD 为读，但单条告警候选人与报表收件人候选两个 GET

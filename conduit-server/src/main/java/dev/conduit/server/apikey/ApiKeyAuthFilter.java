@@ -79,7 +79,8 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
 
     /**
      * 认证密钥并检查开放清单与访问级别（规则见类注释）。认证失败 401 {@code API_KEY_INVALID} 不区分原因；
-     * 认证回源出错（数据库不可用等）503 {@code API_KEY_AUTH_UNAVAILABLE}（WARN 每分钟一条）；请求结束（含异常）在 finally 中清理 TenantContext。
+     * 认证回源出错（数据库不可用等）503 {@code API_KEY_AUTH_UNAVAILABLE}（WARN 每分钟一条）；认证通过后绑定租户起的每一步都在 try 内，
+     * 请求结束（含业务异常、审计异常）在 finally 中无条件清理 TenantContext。
      */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -104,19 +105,19 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                     "认证服务暂时不可用，请稍后重试", "API_KEY_AUTH_UNAVAILABLE");
             return;
         }
-        if (!(result instanceof ApiKeyAuthenticator.Ok(var principal, var caller))) {
+        if (!(result instanceof ApiKeyAuthenticator.Ok(var principal, var caller, var recentlyUsed))) {
             SecurityConfig.writeProblem(response, objectMapper, HttpStatus.UNAUTHORIZED,
                     "API 密钥无效、已吊销或已过期", "API_KEY_INVALID");
             return;
         }
-        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(principal, null,
-                List.of(new SimpleGrantedAuthority("ROLE_" + principal.role()))));
-        TenantContext.set(caller.tenantId());
-        request.setAttribute(ATTRIBUTE, caller);
-        authenticator.touch(caller.apiKeyId(), request.getRemoteAddr());
 
         boolean escaped = false;
         try {
+            // 绑定租户与身份放在 try 内：之后任何一步抛出，finally 都会清理 TenantContext
+            SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(principal,
+                    null, List.of(new SimpleGrantedAuthority("ROLE_" + principal.role()))));
+            TenantContext.set(caller.tenantId());
+            request.setAttribute(ATTRIBUTE, caller);
             if (!OpenApiCatalog.DOC_PATH.equals(path) && !OpenApiCatalog.allows(path)) {
                 forbidden.increment();
                 SecurityConfig.writeProblem(response, objectMapper, HttpStatus.FORBIDDEN,
@@ -142,13 +143,31 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                         "请求过于频繁", "RATE_LIMITED");
                 return;
             }
+            // 只有真正放行的请求才记最后使用；认证时读到 60 秒内已记过的直接跳过，不多一条 UPDATE
+            if (!recentlyUsed) {
+                authenticator.touch(caller.apiKeyId(), request.getRemoteAddr());
+            }
             ok.increment();
             chain.doFilter(request, response);
         } catch (IOException | ServletException | RuntimeException | Error e) {
             escaped = true;
             throw e;
         } finally {
-            // 异常逃出业务链时 response.getStatus() 可能仍是 200，按 500 记
+            try {
+                record(request, response, caller, path, startedAt, escaped);
+            } finally {
+                TenantContext.clear();
+            }
+        }
+    }
+
+    /**
+     * 提交一条调用记录。审计是旁路：构造或入队抛出的运行时异常只记 WARN（每分钟一条），不改变请求结果、不掩盖业务异常。
+     * 异常逃出业务链时 {@code response.getStatus()} 可能仍是 200，按 500 记。
+     */
+    private void record(HttpServletRequest request, HttpServletResponse response, ApiKeyCaller caller, String path,
+                        Instant startedAt, boolean escaped) {
+        try {
             int status = escaped ? 500 : response.getStatus();
             int durationMs = (int) Math.min(Integer.MAX_VALUE, Math.max(0, clock.millis() - startedAt.toEpochMilli()));
             if (log.isDebugEnabled()) {
@@ -158,7 +177,10 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             audit.offer(new ApiCallRecord(caller.tenantId(), caller.apiKeyId(), request.getMethod(),
                     ApiCallRecord.sanitizePath(path), status, durationMs, request.getRemoteAddr(),
                     Instant.ofEpochMilli(startedAt.toEpochMilli())));
-            TenantContext.clear();
+        } catch (RuntimeException e) {
+            if (warn.tryAcquire("audit")) {
+                log.warn("API key call audit failed: keyId={} error={}", caller.keyId(), e.getClass().getSimpleName());
+            }
         }
     }
 }

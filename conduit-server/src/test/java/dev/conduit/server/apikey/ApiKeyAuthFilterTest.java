@@ -25,12 +25,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** API 密钥认证过滤器：认证阶段异常返回 503 且不放行、不触碰租户上下文；已认证请求提交审计（异常记 500），401 / 503 不审计。 */
+/**
+ * API 密钥认证过滤器：认证阶段异常返回 503 且不放行、不触碰租户上下文；已认证请求提交审计（异常记 500），401 / 503 不审计；
+ * 审计入队抛出时仍清理租户上下文且不掩盖业务异常；最后使用时间只在放行且非近期使用时更新。
+ */
 class ApiKeyAuthFilterTest {
 
     private static final String TOKEN = "cdk_abcdefghijkl_" + "A".repeat(43);
@@ -149,5 +155,91 @@ class ApiKeyAuthFilterTest {
         runAuthenticated((req, res) -> inside[0] = TenantContext.get());
         assertThat(inside[0]).isEqualTo(42L);
         assertThat(TenantContext.get()).isNull();
+    }
+
+    /** 可定制的已认证调用：返回过滤器用到的 mock 以便核对。 */
+    private record Setup(ApiKeyAuthenticator authenticator, MockHttpServletResponse response) {
+    }
+
+    private Setup runWith(boolean recentlyUsed, ApiKeyRateLimiter.Decision decision, String method, String path,
+                          ApiKeyAccess access, FilterChain chain) throws Exception {
+        ApiKeyAuthenticator authenticator = mock(ApiKeyAuthenticator.class);
+        when(authenticator.authenticate(anyString(), any())).thenReturn(new ApiKeyAuthenticator.Ok(
+                new AuthPrincipal(1, 42L, "u", Roles.TENANT_ADMIN),
+                new ApiKeyCaller(7, "abcdefghijkl", 42, access, 5), recentlyUsed));
+        ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
+        when(limiter.check(any())).thenReturn(decision);
+        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, Jackson2ObjectMapperBuilder.json().build(),
+                new SimpleMeterRegistry(), Clock.systemUTC(), limiter, queue);
+        MockHttpServletRequest request = new MockHttpServletRequest(method, path);
+        request.addHeader("Authorization", "Bearer " + TOKEN);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        filter.doFilter(request, response, chain);
+        return new Setup(authenticator, response);
+    }
+
+    private static final ApiKeyRateLimiter.Decision ALLOW = new ApiKeyRateLimiter.Decision(true, 5, 4);
+
+    @Test
+    void auditFailureStillClearsTenantAndKeepsResponse() throws Exception {
+        doThrow(new IllegalStateException("queue broken")).when(queue).offer(any());
+        Setup setup = runWith(false, ALLOW, "GET", "/api/v1/devices", ApiKeyAccess.FULL, mock(FilterChain.class));
+        assertThat(setup.response().getStatus()).isEqualTo(200);
+        assertThat(TenantContext.get()).isNull();
+    }
+
+    @Test
+    void auditFailureDoesNotMaskBusinessException() {
+        doThrow(new IllegalStateException("queue broken")).when(queue).offer(any());
+        FilterChain chain = (req, res) -> {
+            throw new IllegalArgumentException("business");
+        };
+        assertThatThrownBy(() -> runWith(false, ALLOW, "GET", "/api/v1/devices", ApiKeyAccess.FULL, chain))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("business");
+        assertThat(TenantContext.get()).isNull();
+    }
+
+    @Test
+    void touchFailureClearsTenant() {
+        FilterChain chain = mock(FilterChain.class);
+        assertThatThrownBy(() -> {
+            ApiKeyAuthenticator authenticator = mock(ApiKeyAuthenticator.class);
+            when(authenticator.authenticate(anyString(), any())).thenReturn(new ApiKeyAuthenticator.Ok(
+                    new AuthPrincipal(1, 42L, "u", Roles.TENANT_ADMIN),
+                    new ApiKeyCaller(7, "abcdefghijkl", 42, ApiKeyAccess.FULL, 5)));
+            doThrow(new IllegalStateException("touch")).when(authenticator).touch(anyLong(), any());
+            ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
+            when(limiter.check(any())).thenReturn(ALLOW);
+            ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, Jackson2ObjectMapperBuilder.json().build(),
+                    new SimpleMeterRegistry(), Clock.systemUTC(), limiter, queue);
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/devices");
+            request.addHeader("Authorization", "Bearer " + TOKEN);
+            filter.doFilter(request, new MockHttpServletResponse(), chain);
+        }).isInstanceOf(IllegalStateException.class);
+        assertThat(TenantContext.get()).isNull();
+        assertThat(queued().status()).isEqualTo(500);
+    }
+
+    @Test
+    void touchedOnlyWhenAllowedAndNotRecentlyUsed() throws Exception {
+        Setup fresh = runWith(false, ALLOW, "GET", "/api/v1/devices", ApiKeyAccess.FULL, mock(FilterChain.class));
+        verify(fresh.authenticator()).touch(7, "127.0.0.1");
+
+        Setup recent = runWith(true, ALLOW, "GET", "/api/v1/devices", ApiKeyAccess.FULL, mock(FilterChain.class));
+        verify(recent.authenticator(), never()).touch(anyLong(), any());
+
+        Setup limited = runWith(false, new ApiKeyRateLimiter.Decision(false, 5, 0), "GET", "/api/v1/devices",
+                ApiKeyAccess.FULL, mock(FilterChain.class));
+        assertThat(limited.response().getStatus()).isEqualTo(429);
+        verify(limited.authenticator(), never()).touch(anyLong(), any());
+
+        Setup outside = runWith(false, ALLOW, "GET", "/api/v1/users", ApiKeyAccess.FULL, mock(FilterChain.class));
+        assertThat(outside.response().getStatus()).isEqualTo(403);
+        verify(outside.authenticator(), never()).touch(anyLong(), any());
+
+        Setup readOnly = runWith(false, ALLOW, "DELETE", "/api/v1/devices/x", ApiKeyAccess.READ_ONLY,
+                mock(FilterChain.class));
+        assertThat(readOnly.response().getStatus()).isEqualTo(403);
+        verify(readOnly.authenticator(), never()).touch(anyLong(), any());
     }
 }

@@ -90,4 +90,4 @@
 
 | 日期 | 主题 | 设计 | 计划 | 状态 | 测试报告 |
 |---|---|---|---|---|---|
-| 12-23 | V0.7-A 开放 API | [设计](specs/2026-12-23-conduit-v0.7a-open-api-design.md) | [计划](plans/2026-12-23-conduit-v0.7a-open-api.md) | 已实施（2026-12-23），全量回归见测试报告，演示验收待执行 | [v0.7a-open-api](../test-reports/2026-12-23-v0.7a-open-api.md) |
+| 12-23 | V0.7-A 开放 API | [设计](specs/2026-12-23-conduit-v0.7a-open-api-design.md) | [计划](plans/2026-12-23-conduit-v0.7a-open-api.md) | 已实施（2026-12-23），演示验收接口项通过、界面观感项待人工 | [v0.7a-open-api](../test-reports/2026-12-23-v0.7a-open-api.md) |

@@ -80,6 +80,11 @@ def call(base, method, path, token=None, body=None):
     return Response(status, resp_headers, parsed)
 
 
+def pace():
+    """读接口之间间隔 0.3 秒：演示密钥限流每秒 5 次，正常演示步骤不应被自己的限流拒绝（连发 429 只在第 5 步专门演示）。"""
+    time.sleep(0.3)
+
+
 def items(resp, what):
     """分页响应的 items 列表；格式不符抛 DemoFailure。"""
     value = resp.json(what).get('items')
@@ -154,6 +159,7 @@ class Demo:
 
         device_key, prop = None, None
         for d in items(devices, '设备列表'):
+            pace()
             latest = call(self.base, 'GET', f'/devices/{quote(d["deviceKey"], safe="")}/latest', token)
             if latest.status != 200:
                 self.check(False, f'设备 {d["deviceKey"]} 最新值', f'HTTP {latest.status} {latest.code or ""}')
@@ -167,15 +173,18 @@ class Demo:
         if not self.check(device_key is not None, '找到有最新值的设备', '前 10 台设备都没有最新值，请先运行模拟器'):
             return 1
 
+        pace()
         history = call(self.base, 'GET', f'/devices/{quote(device_key, safe="")}/history?properties={quote(prop)}', token)
         self.check(history.status == 200, f'设备 {device_key} 最近 1 小时 {prop} 历史',
                    f'HTTP {history.status} {history.code or ""}')
 
+        pace()
         alarms = call(self.base, 'GET', '/alarms?state=ACTIVE&page=1&size=10', token)
         self.check(alarms.status == 200, f'活跃告警：{(alarms.body or {}).get("total")} 条',
                    f'HTTP {alarms.status} {alarms.code or ""}')
 
         # 4. 只读密钥调用写接口 → 403 API_KEY_READ_ONLY（在调用业务之前拒绝，不会确认任何告警）
+        pace()
         write = call(self.base, 'POST', '/alarms/ack', token, {'ids': [1], 'note': 'api-demo'})
         self.check(write.status == 403 and write.code == 'API_KEY_READ_ONLY',
                    '写接口 POST /alarms/ack 被拒：403 API_KEY_READ_ONLY', f'HTTP {write.status} {write.code}')

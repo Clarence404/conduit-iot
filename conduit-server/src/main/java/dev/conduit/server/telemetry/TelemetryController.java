@@ -5,6 +5,7 @@ import dev.conduit.server.thingmodel.DataType;
 import dev.conduit.server.thingmodel.ProductProfile;
 import dev.conduit.server.thingmodel.PropertySpec;
 import dev.conduit.server.thingmodel.ThingModelCache;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
@@ -16,6 +17,7 @@ import java.util.Map;
  * 设备最新值的 REST 接口（给 UI 的设备详情页用）。
  * 把 Redis 中的最新值与 PostgreSQL 物模型（经缓存）合并，补上名称、单位、小数位和枚举含义。
  */
+@Tag(name = "遥测")
 @RestController
 public class TelemetryController {
 

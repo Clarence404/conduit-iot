@@ -4,6 +4,7 @@ import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.ota.OtaDtos.IssueRequest;
 import dev.conduit.server.ota.OtaDtos.UpgradeView;
 import dev.conduit.server.web.PageView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 发起与取消需要 device.command，查询需要 device.read（由 PermissionGateFilter 按路径段映射）；
  * 设备范围与租户过滤在 {@link OtaUpgradeService} 中经设备查询完成，范围外 404。
  */
+@Tag(name = "设备")
 @RestController
 @RequestMapping("/api/v1/devices/{deviceKey}/ota-upgrades")
 public class OtaUpgradeController {

@@ -1,6 +1,7 @@
 package dev.conduit.server.authorization;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.conduit.server.apikey.OpenApiCatalog;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.web.ApiException;
 import jakarta.servlet.*;
@@ -39,6 +40,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(authentication==null || !(authentication.getPrincipal() instanceof AuthPrincipal actor) || actor.tenantId()==null
                 || !path.startsWith("/api/v1/") || path.startsWith("/api/v1/auth/") || path.equals("/api/v1/me") || path.startsWith("/api/v1/me/")
                 || path.startsWith("/api/v1/platform/") || path.equals("/api/v1/invitations/accept")
+                // OpenAPI 文档（V0.7-A）不对应业务资源，任何已认证身份可下载
+                || path.equals(OpenApiCatalog.DOC_PATH)
                 // 固件下载只凭升级令牌鉴权（OtaDownloadController），即使请求恰好带着有效 JWT 也不按用户权限判断
                 || path.startsWith("/api/v1/ota/download/")) { chain.doFilter(request,response);return; }
         boolean writeGet=writeGet(path);

@@ -6,6 +6,7 @@ import dev.conduit.server.device.gateway.GatewayDtos.BindResult;
 import dev.conduit.server.device.gateway.GatewayDtos.SubDevicesRequest;
 import dev.conduit.server.device.gateway.GatewayDtos.UnbindResult;
 import dev.conduit.server.web.PageView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 网关子设备接口（V0.4-D，/api/v1/devices/{gatewayKey}/sub-devices）：列表需要 device.read，绑定与解绑需要 device.manage
  * （路径登记见 PermissionGateFilter）。每次绑定 / 解绑请求记一行 INFO（网关、台数、操作人），不记请求体。业务逻辑在 {@link GatewayBindingService}。
  */
+@Tag(name = "设备")
 @RestController
 @RequestMapping("/api/v1/devices/{gatewayKey}/sub-devices")
 public class GatewayBindingController {

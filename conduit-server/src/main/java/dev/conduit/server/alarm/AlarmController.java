@@ -18,6 +18,7 @@ import dev.conduit.server.batch.BatchRequestReader;
 import dev.conduit.server.organization.OrganizationScopeResolver;
 import dev.conduit.server.web.ApiException;
 import dev.conduit.server.web.PageView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
@@ -44,6 +45,7 @@ import java.util.List;
  * alarm.ack 且网关按写请求处理（只读模式拒绝，范围外 404）；租户级候选人 {@code GET /assignees} 与我的待处理计数
  * {@code GET /mine/count} 为 alarm.read。
  */
+@Tag(name = "告警")
 @RestController
 @Validated
 @RequestMapping("/api/v1/alarms")

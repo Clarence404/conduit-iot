@@ -8,6 +8,7 @@ import dev.conduit.server.dashboard.DashboardDtos.CreateDashboardRequest;
 import dev.conduit.server.dashboard.DashboardDtos.DashboardView;
 import dev.conduit.server.dashboard.DashboardDtos.UpdateDashboardRequest;
 import dev.conduit.server.web.PageView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 仪表盘范围在 {@link DashboardService} 中显式判断。shadow 授权模式按旧路径矩阵：租户管理员可管理，只读用户只能 GET。
  * <p>请求体经 {@link DashboardRequestReader} 严格读取：顶层与 {@code scope} 内的未知字段 400 {@code UNKNOWN_FIELD}。
  */
+@Tag(name = "仪表盘")
 @RestController
 @Validated
 @RequestMapping("/api/v1/dashboards")

@@ -46,6 +46,11 @@ spring:
           timeout: 5000
           writetimeout: 5000
 
+# OpenAPI 文档（V0.7-A spec 第 10 节）：默认的 /v3/api-docs 不存在；内容按开放清单过滤（apikey.OpenApiConfig）
+springdoc:
+  api-docs:
+    path: /api/v1/openapi.json
+
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true

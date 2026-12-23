@@ -5,6 +5,7 @@ import dev.conduit.server.apikey.ApiAuditQueue;
 import dev.conduit.server.apikey.ApiKeyAuthFilter;
 import dev.conduit.server.apikey.ApiKeyAuthenticator;
 import dev.conduit.server.apikey.ApiKeyRateLimiter;
+import dev.conduit.server.apikey.OpenApiCatalog;
 import dev.conduit.server.authorization.AuthorizationService;
 import dev.conduit.server.authorization.PermissionGateFilter;
 import dev.conduit.server.tenant.TenantMapper;
@@ -43,6 +44,7 @@ import java.time.Clock;
  *       收件人候选 GET /api/v1/report-schedules/recipients 只给租户管理员（enforce 下交给权限网关）。
  *       本租户 API 密钥管理 /api/v1/api-keys/**（V0.7-A）含 GET 在内只给租户管理员（enforce 下交给权限网关的 apikey.manage）；
  *       为自己创建与吊销密钥走 /api/v1/me/api-keys（所有登录用户，平台管理员与代入身份由接口拒绝）。</li>
+ *   <li>GET /api/v1/openapi.json（V0.7-A OpenAPI 文档）：任何已认证身份，含平台管理员；权限网关跳过该路径。</li>
  *   <li>GET /api/v1/ota/download/**（V0.4-C 固件下载）公开：设备没有 JWT，由下载接口凭升级通知里的一次性令牌鉴权，
  *       令牌无效、升级已结束或过期一律 404；权限网关同样放行该路径。</li>
  * </ul>
@@ -77,6 +79,8 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/**").hasRole(Roles.PLATFORM_ADMIN)
                         .requestMatchers("/api/v1/auth/**", "/api/v1/me", "/api/v1/me/**").authenticated()
                         .requestMatchers("/api/v1/platform/**").hasRole(Roles.PLATFORM_ADMIN)
+                        // OpenAPI 文档（V0.7-A）：任何已认证身份（含平台管理员与 API 密钥），须在通用 /api/v1/** 规则之前
+                        .requestMatchers(HttpMethod.GET, OpenApiCatalog.DOC_PATH).authenticated()
                         .requestMatchers("/api/v1/users", "/api/v1/users/**").access((authentication, context) ->
                                 new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()
                                         ? authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN) || a.getAuthority().equals("ROLE_"+Roles.TENANT_VIEWER)) : authentication.get().getAuthorities().stream()

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.batch.BatchRequestReader;
 import dev.conduit.server.telemetry.LatestBatchDtos.LatestBatchRequest;
 import dev.conduit.server.telemetry.LatestBatchDtos.LatestBatchView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 是 POST 但不写数据：网关登记 {@code telemetry.latest.read} 并按读请求处理（read-only 授权模式照常放行），
  * shadow 模式下租户管理员与只读成员都可调用（SecurityConfig 单独一条规则）。业务逻辑见 {@link LatestBatchService}。
  */
+@Tag(name = "遥测")
 @RestController
 public class LatestBatchController {
 

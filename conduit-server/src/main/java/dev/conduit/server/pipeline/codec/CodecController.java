@@ -1,5 +1,6 @@
 package dev.conduit.server.pipeline.codec;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -9,6 +10,7 @@ import java.util.List;
  * 编解码器列表的 REST 入口（GET /api/v1/codecs），供 UI 创建/编辑产品时的 codec 下拉框使用，
  * 数据来自 {@link DecoderRegistry} 中已注册的 PayloadDecoder。
  */
+@Tag(name = "编解码器")
 @RestController
 public class CodecController {
 

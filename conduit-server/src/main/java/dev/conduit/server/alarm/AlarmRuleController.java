@@ -8,6 +8,7 @@ import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.batch.BatchRequestReader;
 import dev.conduit.server.web.ApiException;
 import dev.conduit.server.web.PageView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 租户管理员可管理，只读用户只能 GET。创建与修改的请求体经 {@link BatchRequestReader} 严格读取：未知字段 400 UNKNOWN_FIELD，
  * 不会因拼错范围字段而静默变成全产品规则。
  */
+@Tag(name = "告警规则")
 @RestController
 @Validated
 @RequestMapping("/api/v1/alarm-rules")

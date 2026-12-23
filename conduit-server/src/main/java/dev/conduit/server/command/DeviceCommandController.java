@@ -4,6 +4,7 @@ import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.command.CommandDtos.CommandView;
 import dev.conduit.server.command.CommandDtos.IssueCommandRequest;
 import dev.conduit.server.web.PageView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 设备指令 REST 接口（/api/v1/devices/{deviceKey}/commands）：下发需要 device.command，查询需要 device.read
  * （由 PermissionGateFilter 映射）；设备范围与租户过滤在 {@link CommandService} 中经设备查询完成。
  */
+@Tag(name = "设备")
 @RestController
 @RequestMapping("/api/v1/devices/{deviceKey}/commands")
 public class DeviceCommandController {

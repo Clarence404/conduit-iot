@@ -3,6 +3,7 @@ package dev.conduit.server.product;
 import dev.conduit.server.product.ProductDtos.ProductView;
 import dev.conduit.server.product.ProductDtos.SaveProductRequest;
 import dev.conduit.server.web.PageView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 产品管理 REST 接口（/api/v1/products），给 UI 的产品列表与详情页使用；业务逻辑在 ProductService。
  */
+@Tag(name = "产品")
 @RestController
 @RequestMapping("/api/v1/products")
 public class ProductController {

@@ -15,6 +15,7 @@ import dev.conduit.server.device.DeviceDtos.SecretView;
 import dev.conduit.server.device.DeviceDtos.UpdateDeviceRequest;
 import dev.conduit.server.organization.OrganizationScopeResolver;
 import dev.conduit.server.web.PageView;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -34,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 设备管理 REST 接口（/api/v1/devices），给 UI 的设备列表与详情页使用；业务逻辑在 DeviceService。
  */
+@Tag(name = "设备")
 @RestController
 @RequestMapping("/api/v1/devices")
 public class DeviceController {

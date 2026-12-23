@@ -23,11 +23,12 @@ public final class AuthDtos {
      * @param impersonatedBy     代入的平台管理员用户名；未代入为 null
      * @param email              告警邮件收件地址；未填为 null（代入时为平台管理员本人的值）
      * @param alarmEmailEnabled  是否接收告警邮件
+     * @param locale             账号保存的界面语言 zh-CN / en；未保存为 null（代入时为平台管理员本人的值）
      */
     public record UserView(String username, String displayName, String role, String tenantCode, String tenantName,
                            boolean mustChangePassword, String impersonatedBy, java.util.Set<String> permissions,
                            java.util.Set<String> tenantPermissions, boolean authorizationEnforced, String email,
-                           boolean alarmEmailEnabled) {
+                           boolean alarmEmailEnabled, String locale) {
     }
 
     /**
@@ -41,8 +42,9 @@ public final class AuthDtos {
     }
 
     /**
-     * 修改自己的资料。三个字段都只在请求体里出现时才修改，缺省保持原值（只改一个字段的请求不会清掉其他字段）；
-     * {@code displayName} 与 {@code email} 为 null 或空白表示清除，{@code alarmEmailEnabled} 为 null 表示不改。
+     * 修改自己的资料。各字段都只在请求体里出现时才修改，缺省保持原值（只改一个字段的请求不会清掉其他字段）；
+     * {@code displayName} 与 {@code email} 为 null 或空白表示清除，{@code alarmEmailEnabled} 为 null 表示不改；
+     * {@code locale} 只能是 zh-CN / en，null 表示清除。
      * 用可变类而不是 record：需要区分「字段缺省」与「显式 null」。
      */
     public static final class UpdateMeRequest {
@@ -51,6 +53,8 @@ public final class AuthDtos {
         private String email;
         private boolean emailPresent;
         private Boolean alarmEmailEnabled;
+        private String locale;
+        private boolean localePresent;
 
         public UpdateMeRequest() {
         }
@@ -96,6 +100,21 @@ public final class AuthDtos {
 
         public void setAlarmEmailEnabled(Boolean alarmEmailEnabled) {
             this.alarmEmailEnabled = alarmEmailEnabled;
+        }
+
+        /** 请求里的界面语言；只有 {@link #localePresent()} 为 true 时才有意义。 */
+        public String locale() {
+            return locale;
+        }
+
+        /** 请求体是否带了 locale 字段（含显式 null）。 */
+        public boolean localePresent() {
+            return localePresent;
+        }
+
+        public void setLocale(String locale) {
+            this.locale = locale;
+            this.localePresent = true;
         }
     }
 

@@ -120,7 +120,7 @@ public class TenantAdminService {
         PasswordPolicy.requireValid(account.password());
         String displayName = DisplayNamePolicy.normalize(account.displayName());
         if (tenants.exists(new LambdaQueryWrapper<Tenant>().eq(Tenant::getCode, code))) {
-            throw ApiException.legacyConflict("租户编码已存在: " + code);
+            throw ApiException.conflict("TENANT_CODE_EXISTS", null, code);
         }
         Tenant tenant = new Tenant();
         tenant.setCode(code);
@@ -129,7 +129,7 @@ public class TenantAdminService {
         tenants.insert(tenant);
         organizations.provision(tenant.getId());
         if (users.exists(new LambdaQueryWrapper<AppUser>().eq(AppUser::getUsername, username))) {
-            throw ApiException.legacyConflict("用户名已存在: " + username);
+            throw ApiException.conflict("USERNAME_EXISTS", "named", username);
         }
         AppUser admin = new AppUser();
         admin.setTenantId(tenant.getId());
@@ -171,7 +171,7 @@ public class TenantAdminService {
     public TenantView setStatus(String code, String status) {
         Tenant tenant = require(code);
         if (Tenant.DEFAULT_CODE.equals(tenant.getCode())) {
-            throw ApiException.legacyConflict("默认租户不能停用或启用");
+            throw ApiException.conflict("DEFAULT_TENANT_PROTECTED", "status");
         }
         tenants.update(null, new LambdaUpdateWrapper<Tenant>()
                 .eq(Tenant::getId, tenant.getId())
@@ -192,12 +192,12 @@ public class TenantAdminService {
     public void delete(String code) {
         Tenant tenant = require(code);
         if (Tenant.DEFAULT_CODE.equals(tenant.getCode())) {
-            throw ApiException.legacyConflict("默认租户不能删除");
+            throw ApiException.conflict("DEFAULT_TENANT_PROTECTED", "delete");
         }
         boolean hasData = TenantContext.callAs(tenant.getId(),
                 () -> products.exists(null) || devices.exists(null));
         if (hasData) {
-            throw ApiException.legacyConflict("租户下仍有产品或设备，不能删除");
+            throw ApiException.conflict("TENANT_NOT_EMPTY");
         }
         int removedUsers = users.delete(new LambdaQueryWrapper<AppUser>().eq(AppUser::getTenantId, tenant.getId()));
         tenants.deleteById(tenant.getId());
@@ -230,10 +230,10 @@ public class TenantAdminService {
                 .eq(AppUser::getTenantId, tenant.getId())
                 .eq(AppUser::getUsername, username));
         if (user == null) {
-            throw ApiException.legacyNotFound("用户不存在: " + username);
+            throw ApiException.notFound("USER_NOT_FOUND", "named", username);
         }
         if (!Roles.TENANT_ADMIN.equals(user.getRole())) {
-            throw ApiException.legacyConflict("只能重置租户管理员的密码");
+            throw ApiException.conflict("NOT_TENANT_ADMIN");
         }
         PasswordPolicy.requireValid(request.password());
         users.update(null, new LambdaUpdateWrapper<AppUser>()
@@ -254,7 +254,7 @@ public class TenantAdminService {
     public AuthPrincipal enter(AuthPrincipal actor, String code) {
         Tenant tenant = require(code);
         if (!Tenant.ACTIVE.equals(tenant.getStatus())) {
-            throw ApiException.legacyConflict("租户已停用，不能进入");
+            throw ApiException.conflict("TENANT_DISABLED", "enter");
         }
         AppUser admin = sessions.requireActive(users.selectById(actor.userId()));
         log.info("Platform admin {} entered tenant {}", admin.getUsername(), code);
@@ -265,7 +265,7 @@ public class TenantAdminService {
     public Tenant require(String code) {
         Tenant tenant = tenants.selectOne(new LambdaQueryWrapper<Tenant>().eq(Tenant::getCode, code));
         if (tenant == null) {
-            throw ApiException.legacyNotFound("租户不存在: " + code);
+            throw ApiException.notFound("TENANT_NOT_FOUND", "named", code);
         }
         return tenant;
     }
@@ -292,10 +292,10 @@ public class TenantAdminService {
     static String requireName(String name) {
         String trimmed = name == null ? "" : name.trim();
         if (trimmed.isEmpty()) {
-            throw ApiException.legacyBadRequest("租户名称不能为空");
+            throw ApiException.badRequest("INVALID_TENANT_NAME", "required");
         }
         if (trimmed.length() > NAME_MAX) {
-            throw ApiException.legacyBadRequest("租户名称最多 64 个字符");
+            throw ApiException.badRequest("INVALID_TENANT_NAME", "tooLong");
         }
         return trimmed;
     }
@@ -304,7 +304,7 @@ public class TenantAdminService {
     static String requireStatus(String status) {
         String upper = status.trim().toUpperCase(Locale.ROOT);
         if (!Tenant.ACTIVE.equals(upper) && !Tenant.DISABLED.equals(upper)) {
-            throw ApiException.legacyBadRequest("状态只能是 ACTIVE 或 DISABLED");
+            throw ApiException.badRequest("INVALID_STATUS");
         }
         return upper;
     }

@@ -23,7 +23,6 @@ import dev.conduit.server.web.PageView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -100,18 +99,18 @@ public class ApiKeyService {
         requireTenantUser(actor);
         CreateRequest r = BatchRequestReader.read(json, body, CreateRequest.class);
         if (r == null) {
-            throw invalid("body", "请求体不能为空");
+            throw ApiException.badRequest("INVALID_REQUEST", "bodyEmpty").with("path", "body");
         }
         String name = name(r.name());
         ApiKeyAccess access = access(r.access());
         int max = properties.maxRateLimit();
         int rate = r.rateLimit() == null ? Math.min(properties.defaultRateLimit(), max) : r.rateLimit();
         if (rate < 1 || rate > max) {
-            throw invalid("rateLimit", "每秒请求数须为 1～" + max);
+            throw ApiException.badRequest("INVALID_REQUEST", "rateLimit", max).with("path", "rateLimit");
         }
         Integer days = body.has("expiresInDays") ? r.expiresInDays() : Integer.valueOf(DEFAULT_EXPIRES_DAYS);
         if (days != null && !EXPIRES_DAYS.contains(days)) {
-            throw invalid("expiresInDays", "有效期只能是 30、90、365、730 天或不过期");
+            throw ApiException.badRequest("INVALID_REQUEST", "expiresInDays").with("path", "expiresInDays");
         }
         long tenant = TenantContext.require();
 
@@ -127,15 +126,13 @@ public class ApiKeyService {
         ApiKeyTokens.Generated g = tx.execute(status -> {
             keys.lockTenant(tenant);
             if (keys.countActiveByUser(actor.userId()) >= MAX_PER_USER) {
-                throw ApiException.legacy(HttpStatus.CONFLICT, "每个用户最多 " + MAX_PER_USER + " 把未吊销的密钥",
-                        "TOO_MANY_API_KEYS");
+                throw ApiException.conflict("TOO_MANY_API_KEYS", "perUser", MAX_PER_USER);
             }
             if (keys.countActive() >= MAX_PER_TENANT) {
-                throw ApiException.legacy(HttpStatus.CONFLICT, "本租户的未吊销密钥已达 " + MAX_PER_TENANT + " 把",
-                        "TOO_MANY_API_KEYS");
+                throw ApiException.conflict("TOO_MANY_API_KEYS", "perTenant", MAX_PER_TENANT);
             }
             if (keys.existsActiveName(actor.userId(), name)) {
-                throw ApiException.legacy(HttpStatus.CONFLICT, "已有同名的密钥", "API_KEY_NAME_EXISTS");
+                throw ApiException.conflict("API_KEY_NAME_EXISTS");
             }
             return insertWithRetry(k);
         });
@@ -182,7 +179,7 @@ public class ApiKeyService {
         requireTenantUser(actor);
         ApiKey k = keys.selectById(id);
         if (k == null || k.getUserId() == null || k.getUserId() != actor.userId()) {
-            throw ApiException.legacyNotFound("资源不存在");
+            throw ApiException.notFound("NOT_FOUND");
         }
         return k;
     }
@@ -199,7 +196,7 @@ public class ApiKeyService {
     public KeyPage listTenant(String keyword, String status, String username, int page, int size) {
         String st = status == null || status.isBlank() ? null : status.strip();
         if (st != null && !ACTIVE.equals(st) && !REVOKED.equals(st)) {
-            throw invalid("status", "状态只能是 ACTIVE 或 REVOKED");
+            throw ApiException.badRequest("INVALID_REQUEST", "apiKeyStatus").with("path", "status");
         }
         LambdaQueryWrapper<ApiKey> q = new LambdaQueryWrapper<ApiKey>().eq(st != null, ApiKey::getStatus, st);
         if (keyword != null && !keyword.isBlank()) {
@@ -230,7 +227,7 @@ public class ApiKeyService {
     public ApiKey requireInTenant(long id) {
         ApiKey k = keys.selectById(id);
         if (k == null) {
-            throw ApiException.legacyNotFound("资源不存在");
+            throw ApiException.notFound("NOT_FOUND");
         }
         return k;
     }
@@ -248,7 +245,7 @@ public class ApiKeyService {
             case "2xx" -> 200;
             case "4xx" -> 400;
             case "5xx" -> 500;
-            default -> throw invalid("status", "状态只能是 2xx、4xx 或 5xx");
+            default -> throw ApiException.badRequest("INVALID_REQUEST", "callStatus").with("path", "status");
         };
         LambdaQueryWrapper<ApiCallLog> q = new LambdaQueryWrapper<ApiCallLog>().eq(ApiCallLog::getApiKeyId, key.getId());
         if (from != null) {
@@ -274,7 +271,7 @@ public class ApiKeyService {
                 .eq(ApiKey::getId, k.getId())
                 .eq(ApiKey::getStatus, ACTIVE));
         if (changed == 0) {
-            throw ApiException.legacy(HttpStatus.CONFLICT, "密钥已吊销", "API_KEY_REVOKED");
+            throw ApiException.conflict("API_KEY_REVOKED");
         }
         log.info("API key revoked: keyId={} name={} access={} operator={}", k.getKeyId(), k.getName(), k.getAccess(),
                 actor.username());
@@ -310,7 +307,7 @@ public class ApiKeyService {
     private static void requireTenantUser(AuthPrincipal actor) {
         if (actor == null || Roles.PLATFORM_ADMIN.equals(actor.role()) || actor.impersonating()
                 || actor.tenantId() == null) {
-            throw ApiException.legacy(HttpStatus.FORBIDDEN, "平台管理员与代入身份不能创建 API 密钥", "API_KEY_NOT_ALLOWED");
+            throw ApiException.forbidden("API_KEY_NOT_ALLOWED");
         }
     }
 
@@ -318,10 +315,10 @@ public class ApiKeyService {
         String n = raw == null ? "" : raw.strip();
         int length = n.codePointCount(0, n.length());
         if (length < 1 || length > MAX_NAME) {
-            throw invalid("name", "密钥名称须为 1～" + MAX_NAME + " 个字符");
+            throw ApiException.badRequest("INVALID_REQUEST", "apiKeyNameLength", MAX_NAME).with("path", "name");
         }
         if (n.codePoints().anyMatch(ApiKeyService::isControl)) {
-            throw invalid("name", "密钥名称不能含控制字符");
+            throw ApiException.badRequest("INVALID_REQUEST", "apiKeyNameControl").with("path", "name");
         }
         return n;
     }
@@ -340,16 +337,11 @@ public class ApiKeyService {
                 }
             }
         }
-        throw invalid("access", "访问级别只能是 FULL 或 READ_ONLY");
+        throw ApiException.badRequest("INVALID_REQUEST", "apiKeyAccess").with("path", "access");
     }
 
     /** LIKE 字面匹配：转义 {@code \}、{@code %}、{@code _}（PostgreSQL 缺省转义符为反斜杠）。 */
     static String likeLiteral(String keyword) {
         return keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-    }
-
-    /** 400 {@code INVALID_REQUEST}，带 {@code path}。 */
-    private static ApiException invalid(String path, String detail) {
-        return ApiException.legacy(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST").with("path", path);
     }
 }

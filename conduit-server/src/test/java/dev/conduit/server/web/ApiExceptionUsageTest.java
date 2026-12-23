@@ -39,18 +39,6 @@ class ApiExceptionUsageTest {
             "alarm/AlarmService.java",
             "alarm/AlarmWorkflowService.java",
             "alarm/RuleParams.java",
-            "apikey/ApiKeyService.java",
-            "auth/AuthController.java",
-            "auth/DisplayNamePolicy.java",
-            "auth/EmailPolicy.java",
-            "auth/InvitationService.java",
-            "auth/MeService.java",
-            "auth/PasswordPolicy.java",
-            "auth/SessionService.java",
-            "auth/UserSessionRegistry.java",
-            "auth/UsernamePolicy.java",
-            "authorization/AuthorizationService.java",
-            "authorization/PermissionGateFilter.java",
             "batch/BatchJobService.java",
             "batch/BatchRequestReader.java",
             "batch/BatchTargetResolver.java",
@@ -74,8 +62,6 @@ class ApiExceptionUsageTest {
             "export/ExportGate.java",
             "export/ExportSupport.java",
             "export/HistoryExporter.java",
-            "metrics/InternalMetricsController.java",
-            "mqttauth/MqttAuthController.java",
             "organization/OrganizationScopeResolver.java",
             "organization/OrganizationService.java",
             "organization/OrganizationTreeService.java",
@@ -83,7 +69,6 @@ class ApiExceptionUsageTest {
             "ota/OtaPackageService.java",
             "ota/OtaPackageStore.java",
             "ota/OtaUpgradeService.java",
-            "platform/TenantAdminService.java",
             "product/ProductService.java",
             "replay/ReplayRequest.java",
             "replay/ReplayService.java",
@@ -97,11 +82,9 @@ class ApiExceptionUsageTest {
             "telemetry/HistoryRequest.java",
             "telemetry/HistoryService.java",
             "telemetry/LatestBatchService.java",
-            "tenant/TenantCodePolicy.java",
             "thingmodel/ImportMode.java",
             "thingmodel/ServiceDefinitionService.java",
-            "thingmodel/ThingModelService.java",
-            "user/UserService.java"
+            "thingmodel/ThingModelService.java"
     );
 
     private static final Pattern LEGACY = Pattern.compile("ApiException\\s*\\.\\s*legacy\\w*\\s*\\(");

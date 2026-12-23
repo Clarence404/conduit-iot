@@ -24,7 +24,7 @@ public final class PasswordPolicy {
         if (password == null || password.length() < MIN_LENGTH || password.length() > MAX_LENGTH
                 || password.chars().noneMatch(c -> (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
                 || password.chars().noneMatch(c -> c >= '0' && c <= '9')) {
-            throw ApiException.legacyBadRequest("密码须为 8～64 位，且同时包含字母和数字");
+            throw ApiException.badRequest("INVALID_PASSWORD");
         }
         return password;
     }

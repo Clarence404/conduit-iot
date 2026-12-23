@@ -49,12 +49,12 @@ public class InternalMetricsController {
     public String scrape(@RequestHeader(value = "X-Conduit-Internal-Token", required = false) String token) {
         if (token == null || props.token() == null || props.token().isBlank()
                 || !MqttAuthService.constantEquals(token, props.token())) {
-            throw ApiException.legacyUnauthorized("invalid internal token");
+            throw ApiException.unauthorized("INVALID_INTERNAL_TOKEN");
         }
         PrometheusMeterRegistry meters = registry.getIfAvailable();
         if (meters == null) {
             // 指标导出未启用：明确报错而不是返回空指标，否则 Prometheus 会把空响应当成"一切正常"
-            throw ApiException.legacyUnavailable("metrics registry is not available");
+            throw ApiException.unavailable("METRICS_UNAVAILABLE");
         }
         return meters.scrape();
     }

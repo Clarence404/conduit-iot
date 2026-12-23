@@ -20,7 +20,7 @@ public final class UsernamePolicy {
      */
     public static String requireValid(String username) {
         if (username == null || !PATTERN.matcher(username).matches()) {
-            throw ApiException.legacyBadRequest("用户名须为 3～32 位，字母开头，只能包含字母、数字、_、-、.");
+            throw ApiException.badRequest("INVALID_USERNAME");
         }
         return username;
     }

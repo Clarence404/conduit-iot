@@ -20,6 +20,24 @@ class AccountPoliciesTest {
                 e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
 
+    private static void assertCode(ThrowingCallable call, String code, String messageKey) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class, e -> {
+            assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(e.code()).isEqualTo(code);
+            assertThat(e.messageKey()).isEqualTo(messageKey);
+        });
+    }
+
+    @Test
+    void errorCodes() {
+        assertCode(() -> UsernamePolicy.requireValid("ab"), "INVALID_USERNAME", "error.INVALID_USERNAME");
+        assertCode(() -> PasswordPolicy.requireValid("short"), "INVALID_PASSWORD", "error.INVALID_PASSWORD");
+        assertCode(() -> EmailPolicy.normalize("a@b"), "INVALID_EMAIL", "error.INVALID_EMAIL");
+        assertCode(() -> DisplayNamePolicy.normalize("名".repeat(65)), "INVALID_DISPLAY_NAME",
+                "error.INVALID_DISPLAY_NAME");
+        assertCode(() -> TenantCodePolicy.requireValid("A"), "INVALID_TENANT_CODE", "error.INVALID_TENANT_CODE");
+    }
+
     @Test
     void usernames() {
         for (String ok : List.of("abc", "Admin_01", "zhang.san", "a-b", "a".repeat(32))) {

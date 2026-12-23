@@ -196,6 +196,20 @@ class MyApiKeyApiIT extends IntegrationTestBase {
     }
 
     @Test
+    void nameExistsEnglish() throws Exception {
+        createOk(user, "重名");
+        create(user, body("重名")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("API_KEY_NAME_EXISTS"))
+                .andExpect(jsonPath("$.detail").value("已有同名的密钥"));
+        mvc.perform(post("/api/v1/me/api-keys").header(HttpHeaders.AUTHORIZATION, user)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en")
+                        .contentType(MediaType.APPLICATION_JSON).content(body("重名").toString()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("API_KEY_NAME_EXISTS"))
+                .andExpect(jsonPath("$.detail").value("A key with the same name already exists"));
+    }
+
+    @Test
     void perUserLimit() throws Exception {
         long uid = userId(userName);
         insertKey(tenant, uid, "已过期", "ACTIVE", Instant.now().minus(Duration.ofDays(1)));

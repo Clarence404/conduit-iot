@@ -77,7 +77,7 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                             || (path.equals("/api/v1/alarm-rules") && "POST".equals(request.getMethod()));
                     // 按写处理的 GET 在只读模式下被拒是全局模式所致、与资源存在性无关：403（持有权限时）
                     if(writeGet && scope.any(permission) && !scope.writable()) resource=false;
-                    throw resource ? ApiException.legacyNotFound("资源不存在") : AuthorizationService.forbidden();
+                    throw resource ? ApiException.notFound("NOT_FOUND") : AuthorizationService.forbidden();
                 }
                 AuthorizationContext.set(scope,permission);
             } else if(!allowed) org.slf4j.LoggerFactory.getLogger(getClass()).info("Authorization shadow denied: user={} method={} path={} permission={}",actor.username(),request.getMethod(),path,permission);

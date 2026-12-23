@@ -8,9 +8,11 @@
 - 口令只从环境变量 CONDUIT_DEMO_PASSWORD 读取，不写死、不打印；缺失时退出码 2。
 - 每次运行先吊销本人名为「演示集成（脚本）」的有效密钥，再新建一把（只读、5 次/秒、30 天）。
 - 完整密钥只在内存里使用，屏幕上只打印前缀 cdk_<keyId>_…。
-- 每步打印中文结果；任一预期不满足时退出码 1。只用 Python 3 标准库。
+- 每步打印中文结果；任一预期不满足时退出码 1。网络错误、超时、响应不是预期的 JSON 对象也按失败处理（中文提示、退出码 1），
+  不打印异常堆栈。只用 Python 3 标准库。
 """
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -24,6 +26,10 @@ RATE_LIMIT = 5
 BURST = 15
 
 
+class DemoFailure(Exception):
+    """预期之外、无法继续的情况（网络错误、响应格式不符）；message 为给用户看的中文说明，不含密钥。"""
+
+
 class Response:
     """一次 HTTP 调用的结果：状态码、响应头（小写键）与解析后的 JSON（非 JSON 时为 None）。"""
 
@@ -32,6 +38,12 @@ class Response:
         self.headers = {k.lower(): v for k, v in headers.items()}
         self.body = body
 
+    def json(self, what):
+        """要求响应体是 JSON 对象并返回它；否则抛 DemoFailure（中文说明 what 的响应格式不符）。"""
+        if not isinstance(self.body, dict):
+            raise DemoFailure(f'{what}：响应不是预期的 JSON 对象（HTTP {self.status}）')
+        return self.body
+
     @property
     def code(self):
         """problem+json 中的错误码 code。"""
@@ -39,7 +51,7 @@ class Response:
 
 
 def call(base, method, path, token=None, body=None):
-    """调用 /api/v1 下的接口；HTTP 错误也返回 Response（不抛出），网络错误退出码 1。"""
+    """调用 /api/v1 下的接口；HTTP 错误也返回 Response（不抛出）；连不上、超时等网络错误抛 DemoFailure。"""
     headers = {'Accept': 'application/json'}
     data = None
     if body is not None:
@@ -49,20 +61,31 @@ def call(base, method, path, token=None, body=None):
         headers['Authorization'] = 'Bearer ' + token
     req = Request(base + '/api/v1' + path, data=data, headers=headers, method=method)
     try:
-        with urlopen(req, timeout=20) as resp:
-            raw = resp.read()
-            status, resp_headers = resp.status, dict(resp.headers)
-    except HTTPError as error:
-        raw = error.read()
-        status, resp_headers = error.code, dict(error.headers)
+        try:
+            with urlopen(req, timeout=20) as resp:
+                raw = resp.read()
+                status, resp_headers = resp.status, dict(resp.headers)
+        except HTTPError as error:
+            raw = error.read()
+            status, resp_headers = error.code, dict(error.headers or {})
     except URLError as error:
-        print(f'[失败] 无法连接 {base}：{error.reason}')
-        sys.exit(1)
+        raise DemoFailure(f'无法连接 {base}：{error.reason}') from None
+    except (OSError, http.client.HTTPException) as error:
+        # 超时（TimeoutError / socket.timeout）、连接被重置、响应不完整等；只给异常类型，不带请求内容
+        raise DemoFailure(f'调用 {method} /api/v1{path.split("?")[0]} 失败：{type(error).__name__}') from None
     try:
         parsed = json.loads(raw) if raw else None
     except ValueError:
         parsed = None
     return Response(status, resp_headers, parsed)
+
+
+def items(resp, what):
+    """分页响应的 items 列表；格式不符抛 DemoFailure。"""
+    value = resp.json(what).get('items')
+    if not isinstance(value, list):
+        raise DemoFailure(f'{what}：响应缺少 items 列表（HTTP {resp.status}）')
+    return value
 
 
 class Demo:
@@ -88,17 +111,19 @@ class Demo:
         login = call(self.base, 'POST', '/auth/login', body={'username': self.username, 'password': self.password})
         if not self.check(login.status == 200, f'登录 {self.username}', f'HTTP {login.status} {login.code or ""}'):
             return 1
-        user = login.body.get('user') or {}
+        user = login.json('登录').get('user') or {}
         if not self.check(user.get('tenantCode') is not None, f'租户用户，所属租户 {user.get("tenantCode")}',
                           '平台管理员不能创建 API 密钥，请用租户用户'):
             return 1
-        jwt = login.body['accessToken']
+        jwt = login.json('登录').get('accessToken')
+        if not self.check(isinstance(jwt, str) and jwt != '', '取得访问令牌', '登录响应缺少 accessToken'):
+            return 1
 
         # 1. 吊销旧的演示密钥（幂等）
         mine = call(self.base, 'GET', '/me/api-keys?page=1&size=100', jwt)
         if not self.check(mine.status == 200, '读取我的密钥', f'HTTP {mine.status} {mine.code or ""}'):
             return 1
-        old = [k for k in mine.body['items'] if k['name'] == KEY_NAME and k['status'] == 'ACTIVE']
+        old = [k for k in items(mine, '我的密钥') if k['name'] == KEY_NAME and k['status'] == 'ACTIVE']
         for k in old:
             revoked = call(self.base, 'POST', f'/me/api-keys/{k["id"]}/revoke', jwt)
             self.check(revoked.status == 200, f'吊销旧密钥 cdk_{k["keyId"]}_…', f'HTTP {revoked.status}')
@@ -111,8 +136,11 @@ class Demo:
         if not self.check(created.status == 201, f'新建只读密钥（限流 {RATE_LIMIT} 次/秒，30 天）',
                           f'HTTP {created.status} {created.code or ""}'):
             return 1
-        token = created.body['token']
-        key = created.body['key']
+        token = created.json('新建密钥').get('token')
+        key = created.json('新建密钥').get('key')
+        if not self.check(isinstance(token, str) and isinstance(key, dict), '新建响应含密钥文本与密钥信息',
+                          '响应格式不符'):
+            return 1
         print(f'  密钥 cdk_{key["keyId"]}_…（完整密钥只在创建响应中出现一次，本脚本不打印）')
 
         # 3. 用密钥调用读接口
@@ -125,13 +153,13 @@ class Demo:
                    f'限流头 X-RateLimit-Limit={limit}、X-RateLimit-Remaining={devices.headers.get("x-ratelimit-remaining")}')
 
         device_key, prop = None, None
-        for d in devices.body['items']:
+        for d in items(devices, '设备列表'):
             latest = call(self.base, 'GET', f'/devices/{quote(d["deviceKey"], safe="")}/latest', token)
             if latest.status != 200:
                 self.check(False, f'设备 {d["deviceKey"]} 最新值', f'HTTP {latest.status} {latest.code or ""}')
                 return 1
             # 历史只查数值 / 布尔测点（TEXT 测点历史查询 400）
-            numeric = [v for v in latest.body['values'] if isinstance(v['value'], (int, float))]
+            numeric = [v for v in latest.json('最新值').get('values') or [] if isinstance(v['value'], (int, float))]
             if numeric:
                 device_key, prop = d['deviceKey'], numeric[0]['identifier']
                 print(f'[通过] 设备 {device_key} 最新值：{len(latest.body["values"])} 个测点')
@@ -171,7 +199,7 @@ class Demo:
         if self.check(calls.status == 200, f'调用记录：共 {(calls.body or {}).get("total")} 条',
                       f'HTTP {calls.status} {calls.code or ""}'):
             dist = {}
-            for c in calls.body['items']:
+            for c in items(calls, '调用记录'):
                 dist[c['status']] = dist.get(c['status'], 0) + 1
             print('  状态分布：' + '，'.join(f'{s} × {n}' for s, n in sorted(dist.items())))
             self.check(any(200 <= s < 300 for s in dist) and 403 in dist and 429 in dist,
@@ -195,7 +223,15 @@ def main():
     if not password:
         print('请先设置环境变量 CONDUIT_DEMO_PASSWORD（演示账号口令）', file=sys.stderr)
         return 2
-    return Demo(args.base_url.rstrip('/'), args.username, password).run()
+    try:
+        return Demo(args.base_url.rstrip('/'), args.username, password).run()
+    except DemoFailure as failure:
+        print(f'[失败] {failure}')
+        return 1
+    except (KeyError, TypeError, AttributeError, ValueError) as error:
+        # 响应字段缺失或类型不符：只报类型，不打印堆栈与响应内容（可能含密钥）
+        print(f'[失败] 接口返回的内容不符合预期（{type(error).__name__}），请确认 --base-url 指向 Conduit 的 web 入口')
+        return 1
 
 
 if __name__ == '__main__':

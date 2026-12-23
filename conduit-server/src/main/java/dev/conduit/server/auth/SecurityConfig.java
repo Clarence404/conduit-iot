@@ -1,9 +1,12 @@
 package dev.conduit.server.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.conduit.server.apikey.ApiKeyAuthFilter;
+import dev.conduit.server.apikey.ApiKeyAuthenticator;
 import dev.conduit.server.authorization.AuthorizationService;
 import dev.conduit.server.authorization.PermissionGateFilter;
 import dev.conduit.server.tenant.TenantMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,6 +19,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 import java.io.IOException;
+import java.time.Clock;
 
 /**
  * Spring Security 配置：无状态 JWT 认证与权限矩阵（spec §3.3，后端统一按路径与方法判断，前端只做隐藏）：
@@ -40,7 +44,10 @@ import java.io.IOException;
  *   <li>GET /api/v1/ota/download/**（V0.4-C 固件下载）公开：设备没有 JWT，由下载接口凭升级通知里的一次性令牌鉴权，
  *       令牌无效、升级已结束或过期一律 404；权限网关同样放行该路径。</li>
  * </ul>
- * 未认证 401、无权限 403，均为 problem+json。过滤器顺序：JwtAuthFilter → PasswordChangeGateFilter → ImpersonationLogFilter → 权限判断。
+ * 未认证 401、无权限 403，均为 problem+json。过滤器顺序：ApiKeyAuthFilter → JwtAuthFilter → PasswordChangeGateFilter →
+ * ImpersonationLogFilter → PermissionGateFilter → 路径矩阵。ApiKeyAuthFilter（V0.7-A）只处理 /api/v1/**（跳过固件下载）且
+ * Authorization 为 {@code Bearer cdk_…} 的请求，认证为密钥所属用户后同样经过其后的全部过滤器与路径矩阵；JwtAuthFilter 跳过这类值。
+ * 它不注册为 Bean（避免 Servlet 容器重复注册），在这里构造，协作者经本方法参数注入。
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
@@ -49,7 +56,8 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwt, ObjectMapper objectMapper,
                                             TenantMapper tenants, AuthorizationService authorization,
-                                            UserSessionRegistry registry) throws Exception {
+                                            UserSessionRegistry registry, ApiKeyAuthenticator apiKeys,
+                                            MeterRegistry meters, Clock clock) throws Exception {
         http
                 // 无会话 + refresh Cookie 为 SameSite=Strict 且只发往 /api/v1/auth，关闭 CSRF
                 .csrf(c -> c.disable())
@@ -99,6 +107,7 @@ public class SecurityConfig {
                         .accessDeniedHandler((req, res, ex) ->
                                 writeProblem(res, objectMapper, HttpStatus.FORBIDDEN, "无权限", null)))
                 .addFilterBefore(new JwtAuthFilter(jwt, registry), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new ApiKeyAuthFilter(apiKeys, objectMapper, meters, clock), JwtAuthFilter.class)
                 .addFilterAfter(new PasswordChangeGateFilter(objectMapper), JwtAuthFilter.class)
                 .addFilterAfter(new ImpersonationLogFilter(tenants), PasswordChangeGateFilter.class)
                 .addFilterAfter(new PermissionGateFilter(authorization,objectMapper), ImpersonationLogFilter.class);
@@ -110,7 +119,7 @@ public class SecurityConfig {
      *
      * @param code 非空时写入 ProblemDetail 的 code 属性（如 PASSWORD_CHANGE_REQUIRED）
      */
-    static void writeProblem(HttpServletResponse response, ObjectMapper objectMapper,
+    public static void writeProblem(HttpServletResponse response, ObjectMapper objectMapper,
                              HttpStatus status, String detail, String code) throws IOException {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
         if (code != null) {

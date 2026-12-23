@@ -41,9 +41,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                 || path.startsWith("/api/v1/platform/") || path.equals("/api/v1/invitations/accept")
                 // 固件下载只凭升级令牌鉴权（OtaDownloadController），即使请求恰好带着有效 JWT 也不按用户权限判断
                 || path.startsWith("/api/v1/ota/download/")) { chain.doFilter(request,response);return; }
-        boolean writeGet=path.matches(ALARM_ASSIGNEES) || path.equals(REPORT_RECIPIENTS);
-        boolean read=("GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())) && !writeGet
-                || ("POST".equals(request.getMethod()) && READ_ONLY_POSTS.contains(path));
+        boolean writeGet=writeGet(path);
+        boolean read=isRead(request);
         try {
             var scope=authorization.resolve(actor);
             String permission=permission(path,read);
@@ -85,6 +84,20 @@ public class PermissionGateFilter extends OncePerRequestFilter {
             response.setStatus(e.status().value());response.setContentType("application/problem+json");json.writeValue(response.getOutputStream(),problem);return;
         }
         try { chain.doFilter(request,response); } finally { AuthorizationContext.clear(); }
+    }
+    /**
+     * 请求是否按读处理（V0.7-A 抽出，与 API 密钥的只读判定共用）：GET / HEAD 为读，但单条告警候选人与报表收件人候选两个 GET
+     * 按写处理；{@link #READ_ONLY_POSTS} 里的 POST 为读；其余方法一律为写。路径取 {@code getRequestURI()}。
+     */
+    public static boolean isRead(HttpServletRequest request) {
+        String path=request.getRequestURI();
+        String method=request.getMethod();
+        return ("GET".equals(method) || "HEAD".equals(method)) && !writeGet(path)
+                || ("POST".equals(method) && READ_ONLY_POSTS.contains(path));
+    }
+    /** 虽是 GET、但按写请求处理的入口。 */
+    private static boolean writeGet(String path) {
+        return path.matches(ALARM_ASSIGNEES) || path.equals(REPORT_RECIPIENTS);
     }
     /** 业务资源入口到权限码的集中登记；未知入口返回不可授予的哨兵码。 */
     static String permission(String path,boolean read) {

@@ -142,6 +142,7 @@
 - 以 PostgreSQL 的 `user_session` 与 `app_user.authz_version` 校验：禁用、改权、登出、撤销会话在下一请求即失效。
 - refresh 在同一会话内按哈希比较并轮换；生产环境拒绝旧版无 `sid` 的令牌。
 - `Authorization: Bearer cdk_…` 是 API 密钥（V0.7-A）：`JwtAuthFilter` 一律跳过、不当 JWT 解析，由排在它之前的 `ApiKeyAuthFilter` 处理，见「开放 API」。
+- 未认证 401 problem 带 `code` = `UNAUTHENTICATED`，Security 层拒绝与权限网关 403 带 `FORBIDDEN`、网关 404 带 `NOT_FOUND`（V0.7-A 终审，见「开放 API」错误码）。
 
 *强制改密码*
 - 适用：新用户、首个管理员、被重置密码。
@@ -1171,15 +1172,15 @@
 *认证*（`ApiKeyAuthFilter`，不注册为 Bean，由 `SecurityConfig` 构造挂进 Security 链）
 - 过滤器顺序：`ApiKeyAuthFilter → JwtAuthFilter → PasswordChangeGateFilter → ImpersonationLogFilter → PermissionGateFilter → 路径矩阵`。只处理 `/api/v1/**` 且 `Authorization` 以 `Bearer cdk_` 开头的请求，**完全跳过 `/api/v1/ota/download/**`**（升级令牌也是 Bearer + base64url）；`JwtAuthFilter` 对 `Bearer cdk_` 一律跳过，其他路径上的 `cdk_` 值按未认证处理。路径变形（`..`、编码的分隔符、分号）由 Spring Security 防火墙在过滤链之前 400。
 - 校验（`ApiKeyAuthenticator`，每请求一次 SQL，不缓存，认证例外用 `JdbcTemplate`，另要求 `k.tenant_id = u.tenant_id`）：格式 → 存在 → `ACTIVE` → 未过期（数据库时间）→ 用户启用 → 租户启用 → secret 哈希相等；任一不满足 401 `API_KEY_INVALID`「API 密钥无效、已吊销或已过期」，原因只进指标 `conduit.api.auth{result}`（`ok` / `malformed` / `not_found` / `revoked` / `expired` / `user_disabled` / `tenant_disabled` / `bad_secret`），每原因 WARN 每分钟最多一条，只记清洗过的 keyId 与 IP。回源出错（数据库不可用）503 `API_KEY_AUTH_UNAVAILABLE`「认证服务暂时不可用，请稍后重试」（WARN 每分钟一条），不审计。
-- 通过后以用户身份（`ROLE_<角色>`、绑定租户、无会话 id 与代入、改密码标记与授权版本取库中值）继续：被要求改密码的用户 403 `PASSWORD_CHANGE_REQUIRED`；shadow 路径矩阵、enforce 权限网关与 SQL 范围照常。最后使用时间与 IP 同步更新（距上次不足 60 秒不写，失败只 WARN）。
-- 业务之前依次：开放清单（403 `API_KEY_PATH_NOT_ALLOWED`，`/api/v1/openapi.json` 单独放行）→ 访问级别（只读密钥对写请求 403 `API_KEY_READ_ONLY`，读写判定共用 `PermissionGateFilter.isRead`，另允许 `POST /api/v1/batch-jobs/preview`；导入预览 `dryRun=true` 按写处理；带只读密钥的 `OPTIONS` 按写 403）→ 限流。两种 403 不消耗限流额度。
+- 通过后以用户身份（`ROLE_<角色>`、绑定租户、无会话 id 与代入、改密码标记与授权版本取库中值）继续：被要求改密码的用户 403 `PASSWORD_CHANGE_REQUIRED`；shadow 路径矩阵、enforce 权限网关与 SQL 范围照常。最后使用时间与 IP 在开放清单、访问级别与限流都通过之后同步更新：认证查询已读出 `last_used_at` 是否在 60 秒内（数据库时间），是则不发 UPDATE，带条件的 UPDATE 只作多实例兜底，失败只 WARN。绑定租户之后的每一步都在 `try` 内，`finally` 中审计异常只记 WARN、不掩盖业务异常，`TenantContext` 无条件清理。
+- 业务之前依次：开放清单（403 `API_KEY_PATH_NOT_ALLOWED`，`/api/v1/openapi.json` 单独放行）→ 访问级别（只读密钥对写请求 403 `API_KEY_READ_ONLY`，读写判定共用 `PermissionGateFilter.isRead`，另允许 `POST /api/v1/batch-jobs/preview`；导入预览 `dryRun=true` 按写处理；带只读密钥的 `OPTIONS` 按写 403）→ 限流。两种 403 不消耗限流额度。指标 `conduit.api.requests{result=ok|rate_limited|forbidden}`（forbidden = 清单外或只读拒绝）。
 
 *开放清单*（`OpenApiCatalog`，认证、文档、测试共用）
 - `/api/v1/` 之后等于或以「前缀 + `/`」开头：`products`、`codecs`、`devices`、`device-imports`、`device-stats`、`device-exports`、`telemetry`、`alarms`、`alarm-rules`、`batch-jobs`、`organization`、`customers`、`projects`、`sites`、`assets`、`dashboards`、`report-schedules`、`report-runs`、`overview`；排除 `projects/{code}/members` 及其下。身份、权限、密钥与平台接口（`auth`、`me`、`api-keys`、`platform`、`users`、`roles`、`authorization`、`invitations`）不开放，防泄露的密钥自我扩权或续命。
 
 *限流*（`RedisApiKeyRateLimiter`）
-- 按密钥 `rate_limit` 与按租户 `conduit.api.tenant-rate-limit`（缺省 200，部署变量 `CONDUIT_API_TENANT_RATE_LIMIT`）每秒固定窗口：一段 Lua 对 `conduit:api:rl:k:{keyId}:{秒}`、`conduit:api:rl:t:{tenantId}:{秒}` 各 `INCR`、首次 `EXPIRE 2`，秒取 Redis `TIME`，一次往返。**键名在 Lua 内拼出、不在 KEYS 中，只适用于非 Cluster 的 Redis**（三种部署形态含哨兵都满足；将来上 Redis Cluster 须改成 hash tag 或客户端传键）。
-- 超限 429 `RATE_LIMITED`「请求过于频繁」+ `Retry-After: 1`，被拒也计数；响应头 `X-RateLimit-Limit` / `X-RateLimit-Remaining`（≥ 0，429 时为 0）。Redis 出错放行、不带限流头，计 `conduit.api.ratelimit.errors`、WARN 每分钟一条。秒边界可短时 2 倍。
+- 按密钥 `rate_limit` 与按租户 `conduit.api.tenant-rate-limit`（缺省 200，部署变量 `CONDUIT_API_TENANT_RATE_LIMIT`）每秒固定窗口：一段 Lua（参数为两个键前缀与密钥上限）先对 `conduit:api:rl:k:{keyId}:{秒}` `INCR`，**只有密钥计数不超过它自己的上限时才对 `conduit:api:rl:t:{tenantId}:{秒}` `INCR`**（一把密钥狂刷时它自己的 429 不占租户额度，同租户其他密钥不被饿死；租户之间互不影响），首次 `EXPIRE 2`，秒取 Redis `TIME`，一次往返。**键名在 Lua 内拼出、不在 KEYS 中，只适用于非 Cluster 的 Redis**（三种部署形态含哨兵都满足；将来上 Redis Cluster 须改成 hash tag 或客户端传键）。
+- 超限 429 `RATE_LIMITED`「请求过于频繁」+ `Retry-After: 1`，被拒也计入密钥计数；响应头 `X-RateLimit-Limit` / `X-RateLimit-Remaining`（≥ 0，429 时为 0）。Redis 出错或脚本返回意外结果（任何运行时异常）放行、不带限流头，计 `conduit.api.ratelimit.errors`、WARN 每分钟一条。秒边界可短时 2 倍。限流在认证之后，**挡不住带密钥（含无效密钥）的洪水对 PostgreSQL 的认证查询**（已知限制）。
 
 *调用审计*（`ApiAuditQueue` + `ApiAuditWriter`）
 - 认证通过的每个请求（含 403、429，异常逃出时状态记 500）在 `finally` 中入有界队列（`queue-capacity` 10000，满了丢弃计 `conduit.api.audit.dropped`）：方法、路径（`getRequestURI()`，控制字符换 `_`，截断 256）、状态、耗时、IP（`getRemoteAddr()`，不解析转发头）、调用时刻（应用时钟）；**不记查询串、请求体、响应体与头**；401 / 503 不审计。
@@ -1192,19 +1193,22 @@
 
 *OpenAPI 文档*（`OpenApiConfig`）
 - springdoc `springdoc-openapi-starter-webmvc-api`（不含 UI），`springdoc.api-docs.path=/api/v1/openapi.json`，不分组；`OpenApiCustomizer` 用 `OpenApiCatalog.allows` 删除清单外的路径并清理不再引用的 Tag 与数据结构（`/v3/api-docs` 不存在，没有可取到未过滤全集的地址）。标题「Conduit IoT 开放 API」，版本取 `build-info`（取不到为 `v1`），`servers` 固定 `/`，全局 HTTP Bearer（`cdk_…`）。开放清单内控制器加 `@Tag`，`@Operation` 摘要可选；以 `JsonNode` 严格读取的请求体在文档中是空结构（backlog）。
-- 任何已认证身份可下载（含平台管理员与密钥，密钥访问同样限流、审计），未认证 401；权限网关跳过该路径。
+- 任何已认证身份可下载（含平台管理员与密钥，密钥访问同样限流、审计），未认证 401；权限网关跳过该路径。springdoc 自带的 `/api/v1/openapi.json.yaml` 内容同样经过过滤，但不享受单独放行：shadow 下租户用户 JWT 可取，密钥 403 `API_KEY_PATH_NOT_ALLOWED`，平台管理员 403，enforce 下权限网关失败关闭 403 `FORBIDDEN`。
+
+*错误码*（终审修复，所有者要求每个错误都带稳定的 `code`）
+- 权限网关拒绝的 problem：异常自带的码透传，否则 403 `FORBIDDEN`、404 `NOT_FOUND`（`PermissionGateFilter.problemCode`）；Spring Security 未认证 401 `UNAUTHENTICATED`「未认证或登录已过期」、拒绝 403 `FORBIDDEN`「无权限」。对 JWT 用户是新增字段，中文 `detail` 不变；业务层 `ApiException.notFound` 等不带码的异常仍由全局处理器原样返回（没有码），全系统错误码目录留给国际化子项目。前端 `apiKeyErrorMessage` 不单列这三个通用码，按状态码兜底为中文。
 
 *界面*
-- 「系统管理 → API 密钥」（`/api-keys`，`requires: 'apiKeys'`：所有租户用户，平台管理员与代入身份不显示也不能进入），标签「我的密钥」/「全部密钥」（租户级 `apikey.manage`，与 query `tab` 同步）；创建对话框（访问级别说明、限流上限取 `maxRateLimit`、有效期含不过期）、结果视图只显示一次完整密钥并在关闭前确认、吊销确认、调用记录抽屉（分页 20）、「下载 OpenAPI 文档」（axios Blob，`conduit-openapi.json`）与「接入说明」（curl 示例）。错误按码映射中文（`apiKeyErrorMessage`），不展示后端原始 `detail`。
+- 「系统管理 → API 密钥」（`/api-keys`，`requires: 'apiKeys'`：所有租户用户，平台管理员与代入身份不显示也不能进入），标签「我的密钥」/「全部密钥」（租户级 `apikey.manage`，与 query `tab` 双向同步，前进 / 后退切换标签，无权时去掉残留的 `?tab=all`）；创建对话框（访问级别说明、限流上限取 `maxRateLimit`、有效期含不过期）、结果视图只显示一次完整密钥并在关闭前确认、吊销确认、调用记录抽屉（分页 20）、「下载 OpenAPI 文档」（axios Blob，`conduit-openapi.json`）与「接入说明」（curl 示例）。错误按码映射中文（`apiKeyErrorMessage`），不展示后端原始 `detail`。
 - 平台管理员菜单「租户」同期更名为「租户管理」。
 
 *配置与部署*
 - `conduit.api.*`：`tenant-rate-limit` 200（`${CONDUIT_API_TENANT_RATE_LIMIT:200}`，三个部署包 `.env` 示例）、`default-rate-limit` 20、`audit.queue-capacity` 10000、`audit.flush-interval` 1s、`audit.batch-size` 500、`audit.retention` 30d；非正启动失败，除第一项外只供测试调小。
-- 只改 server 与 web，server 与 web 一起升级；nginx 已透传 `Authorization`，HAProxy 不改。滚动升级期间旧 server 把 `Bearer cdk_…` 当 JWT 401，全部 server 升级完成前不要发放密钥。回滚到 V31 之前：两张表留在库中、已发放的密钥失效；自定义角色里的 `apikey.manage` 行会让旧版编辑该角色 400，须先删（见两个部署包 `UPGRADING.md` 与 `deploy/distributed/README.md`）。**公网暴露须在入口配 TLS**（密钥经请求头明文传输，不做签名）。
+- 只改 server 与 web，server 与 web 一起升级；nginx 已透传 `Authorization`，HAProxy 不改。滚动升级期间旧 server 把 `Bearer cdk_…` 当 JWT 401，全部 server 升级完成前不要发放密钥。之后调小 `CONDUIT_API_TENANT_RATE_LIMIT` 不改写已有密钥存的 `rate_limit`（租户上限照常生效，单把密钥实际不超过租户上限）。回滚到 V31 之前：两张表留在库中、已发放的密钥失效；自定义角色里的 `apikey.manage` 行会让旧版编辑该角色 400，须先删（见两个部署包 `UPGRADING.md` 与 `deploy/distributed/README.md`）。**公网暴露须在入口配 TLS**（密钥经请求头明文传输，不做签名）。
 - 演示：无种子（密钥明文不能入库），`deploy/demo/api-demo.py` 现建只读密钥演示读接口、403、429 与调用记录（`deploy/demo/README.md`「开放 API 演示」）。
 
 *已知限制*
-- 固定窗口秒边界 2 倍，租户合计不区分接口轻重；审计尽力而为；来源 IP 经代理时是代理地址、没有 IP 白名单；每请求一次 PostgreSQL 校验未压测；文档摘要不全、严格读取的请求体为空结构；没有签名、幂等键、OAuth2、细粒度作用域、Swagger UI（roadmap V0.7 / `docs/backlog.md`）；集成账号出现在指派候选人等用户列表中。
+- 固定窗口秒边界 2 倍，租户合计不区分接口轻重；审计尽力而为；来源 IP 经代理时是代理地址、没有 IP 白名单；每请求一次 PostgreSQL 校验未压测，限流挡不住带（无效）密钥的洪水对数据库的查询；文档摘要不全、严格读取的请求体为空结构；没有签名、幂等键、OAuth2、细粒度作用域、Swagger UI（roadmap V0.7 / `docs/backlog.md`）；集成账号出现在指派候选人等用户列表中。
 
 #### 日志与部署
 
@@ -1408,7 +1412,8 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-16 V0.6-A：资产工作台与仪表盘，拓扑不变。组织树一次返回（≤ 2000 节点，计数只查 PostgreSQL）；设备列表 / 统计 / 告警按项目 / 站点 / 资产编码筛选，后代在 Java 展开；批量调整归属全有或全无、不做网关校验；多设备最新值按读请求处理、查不到一律 `missing`、模型外属性返回原值；enforce 下范围判断统一经 `ScopeAccess`；仪表盘布局存 jsonb、保存只校验结构（严格读取、可选 null 删除）、可见性 = 范围上持有 `dashboard.read`、取数按查看者权限（看板可见 ≠ 数据可见）；`PUT` 范围必填；网格自写不引入第三方库；新权限点 `dashboard.read` / `dashboard.manage`；Flyway V26 表结构、V27 演示看板（只取启用设备、不移动设备）；server 与 web 一起升级，e2e 不改（`2026-12-15-conduit-v0.6a-assets-dashboards-design.md`、`docs/test-reports/2026-12-15-v0.6a-assets-dashboards.md`）。
 - 2026-12-16 V0.6-B：告警工作台与 CSV 导出，拓扑不变。指派 / 评论 / 手工关闭 / 重新打开不新增权限点、统一要求 `alarm.ack`；指派邮件为发件箱 `ASSIGNED` 行（`rule_id` 为空），不参与合并、只发被指派人、发送时复核；手工关闭不改规则处理器状态、不发通知，重新打开回到待确认；单条候选人在只读模式 403（唯一例外）；报表计划拆到 V0.6-C。导出同步流式、超上限（5 万 / 历史 20 万）整次 400 不截断、每实例并发 4、告警导出按（开启时刻，id）键集分页、纯数字单元格不加公式前缀、导出路径网关超时 300 秒（nginx，分布式部署另有 HAProxy `set-timeout`）；Flyway V28 只含表结构；server 与 web 一起升级，全部 server 升级完成前不要指派，回滚前把 PENDING 的 ASSIGNED 行标 SENT（`2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md`、`docs/test-reports/2026-12-16-v0.6b-alarm-workbench-export.md`）。
 - 2026-12-22 V0.6-C：报表计划，拓扑不变（server 内一个守护线程、PostgreSQL 三张表、SMTP 多一类邮件）。三类报表（告警汇总、设备状态、遥测）复用 V0.6-B 导出器的列与写行（导出器拆为「校验计数 + `writeRows`」，导出输出不变）；遥测以周期起点为原点查小时桶、周 / 月报在 Java 中按本地日加权归并（spike：InfluxDB 3.12 参数化原点可用）；定时运行以（计划，周期起点，周期终点）唯一保证恰好一次，错过的周期只补最近一个，修改 / 启用先补入已到期的运行，停用期间错过的周期重新启用后不补；生成与发送是两条独立的 `skip locked` 认领（租约 10 / 5 分钟，应用时钟），邮件至少一次，5 次后 FAILED，400 / 500 直接 `QUERY_ERROR`，非致命 Error 直接 `GENERATION_ERROR`；内容 gzip 存 `bytea`、未压缩 20 MiB / 附件 10 MiB 上限，无 SMTP 停在 READY、超过 48 小时不补发；负责人 = 创建 / 修改 / 启用者，失权自动停用计划（范围对象不在 `SCOPE_NOT_FOUND`、负责人看不到范围或缺权限 `OWNER_NO_ACCESS`），只读授权模式照常生成（`ScopeAccess.holds`）；收件人发送时按数据权限过滤、不看告警邮件开关；下载要求 `report.read` + 数据权限（同日最终审查修复：数据权限按运行快照范围判断，`FAILED(SEND_ERROR)` 可下载，自动停用按复核时负责人条件更新，自动停用的计划立即运行 409 `REPORT_SCHEDULE_DISABLED`，生成中断重新认领计次）；新权限点 `report.read` / `report.manage`；`callAsSystemQuietly` 使用者增至九处；`SCOPE_IN_USE` 同时数报表计划；Flyway V29 表结构、V30 演示（三条停用计划）；server 与 web 一起升级（`2026-12-16-conduit-v0.6c-report-schedules-design.md`、`docs/test-reports/2026-12-22-v0.6c-report-schedules.md`）。
-- 2026-12-23 V0.7-A：开放 API，拓扑不变（server 内一个认证过滤器与一个审计线程、PostgreSQL 两张表、Redis 限流键）。API 密钥挂在租户用户名下（不做独立应用账号与 OAuth2，集成用专用「集成账号」用户），权限 = 用户当前权限 ∩ 访问级别（只读 / 同用户权限两档，不做细粒度作用域）∩ 开放清单（白名单，身份、权限、密钥、平台接口不开放）；secret 只存 SHA-256（256 位随机数不用慢哈希），每请求回源不缓存，校验、最后使用、审计写入与清理用 `JdbcTemplate`（认证 / 审计例外，`callAsSystemQuietly` 仍九处），回源失败 503 `API_KEY_AUTH_UNAVAILABLE`；被要求改密码的用户其密钥暂停；平台管理员与代入身份不能创建密钥（代入可吊销）；过滤器在 `JwtAuthFilter` 之前、完全跳过 OTA 下载；只读密钥可调批量任务预览，导入预览按写；限流按密钥与租户自然秒固定窗口（Lua 取 Redis `TIME` 拼键，只适用于非 Cluster Redis），Redis 故障放行，被拒也计数，403 不耗额度，租户上限为部署变量 `CONDUIT_API_TENANT_RATE_LIMIT`；审计异步批量、尽力而为、保留 30 天，不记查询串与请求体，401 不审计；OpenAPI 文档不分组、用 `OpenApiCustomizer` 按同一清单过滤、`servers` 固定 `/`、只强制 `@Tag`；签名、幂等键、Swagger UI、IP 白名单不在本期；新权限点 `apikey.manage`（租户级）；Flyway V31 只含表结构、无演示种子；平台管理员菜单「租户」更名「租户管理」；server 与 web 一起升级（`2026-12-23-conduit-v0.7a-open-api-design.md`、`docs/test-reports/2026-12-23-v0.7a-open-api.md`）。
+- 2026-12-23 V0.7-A：开放 API，拓扑不变（server 内一个认证过滤器与一个审计线程、PostgreSQL 两张表、Redis 限流键）。API 密钥挂在租户用户名下（不做独立应用账号与 OAuth2，集成用专用「集成账号」用户），权限 = 用户当前权限 ∩ 访问级别（只读 / 同用户权限两档，不做细粒度作用域）∩ 开放清单（白名单，身份、权限、密钥、平台接口不开放）；secret 只存 SHA-256（256 位随机数不用慢哈希），每请求回源不缓存，校验、最后使用、审计写入与清理用 `JdbcTemplate`（认证 / 审计例外，`callAsSystemQuietly` 仍九处），回源失败 503 `API_KEY_AUTH_UNAVAILABLE`；被要求改密码的用户其密钥暂停；平台管理员与代入身份不能创建密钥（代入可吊销）；过滤器在 `JwtAuthFilter` 之前、完全跳过 OTA 下载；只读密钥可调批量任务预览，导入预览按写；限流按密钥与租户自然秒固定窗口（Lua 取 Redis `TIME` 拼键，只适用于非 Cluster Redis），Redis 故障放行，被拒也计入密钥计数（超出密钥自身上限的不计入租户），403 不耗额度，租户上限为部署变量 `CONDUIT_API_TENANT_RATE_LIMIT`；审计异步批量、尽力而为、保留 30 天，不记查询串与请求体，401 不审计；OpenAPI 文档不分组、用 `OpenApiCustomizer` 按同一清单过滤、`servers` 固定 `/`、只强制 `@Tag`；签名、幂等键、Swagger UI、IP 白名单不在本期；新权限点 `apikey.manage`（租户级）；Flyway V31 只含表结构、无演示种子；平台管理员菜单「租户」更名「租户管理」；server 与 web 一起升级（`2026-12-23-conduit-v0.7a-open-api-design.md`、`docs/test-reports/2026-12-23-v0.7a-open-api.md`）。
+- 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。
 - 2026-12-23 所有者决定：国际化作为 V0.7-A 之后紧接着的独立子项目——vue-i18n（zh-CN + en）覆盖全部界面文案、后端错误信息按 `code` 翻译、建立全系统错误码目录与统一错误处理；V0.7-A 本身不引入 i18n 基础设施（`roadmap-saas.md` V0.7）。
 
 **租户、组织与身份**

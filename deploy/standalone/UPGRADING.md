@@ -9,7 +9,7 @@
 
 **server 与 web 一起升级**（新页面「系统管理 → API 密钥」依赖新接口），`docker compose up -d --build` 即可。
 
-- 新增可选部署变量 `CONDUIT_API_TENANT_RATE_LIMIT`（同一租户全部 API 密钥合计的每秒请求数上限，缺省 200；单把密钥上限取它与 1000 的较小值），`.env` 不加即用缺省值。其余 `conduit.api.*` 都有缺省值。
+- 新增可选部署变量 `CONDUIT_API_TENANT_RATE_LIMIT`（同一租户全部 API 密钥合计的每秒请求数上限，缺省 200；单把密钥上限取它与 1000 的较小值），`.env` 不加即用缺省值。其余 `conduit.api.*` 都有缺省值。之后调小该值不会改写已有密钥保存的 `rate_limit`（列表里仍显示原值），但租户合计上限立即按新值生效，单把密钥实际也不会超过它；需要时由用户吊销重建。
 - nginx 已原样透传 `Authorization` 头，不改。
 - **公网暴露时必须在入口配置 TLS**：API 密钥经请求头明文传输，部署包默认是 HTTP。
 - 升级窗口内旧 server 把 `Bearer cdk_…` 当 JWT 解析失败、返回 401：**server 升级完成之前不要发放密钥**。

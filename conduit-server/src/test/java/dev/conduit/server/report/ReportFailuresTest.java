@@ -19,7 +19,7 @@ class ReportFailuresTest {
 
     @Test
     void retryable() {
-        assertThat(ReportFailures.classify(ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "时序库暂不可用")))
+        assertThat(ReportFailures.classify(ApiException.unavailable("TIMESERIES_UNAVAILABLE")))
                 .isEqualTo(Kind.RETRYABLE);
         assertThat(ReportFailures.classify(new IOException("broken pipe"))).isEqualTo(Kind.RETRYABLE);
         assertThat(ReportFailures.classify(new SocketTimeoutException("read timed out"))).isEqualTo(Kind.RETRYABLE);
@@ -32,13 +32,13 @@ class ReportFailuresTest {
 
     @Test
     void queryErrors() {
-        assertThat(ReportFailures.classify(ApiException.legacy(HttpStatus.BAD_REQUEST, "扫描上限", "HISTORY_SCAN_LIMIT")))
+        assertThat(ReportFailures.classify(ApiException.badRequest("HISTORY_SCAN_LIMIT")))
                 .isEqualTo(Kind.QUERY_ERROR);
-        assertThat(ReportFailures.classify(ApiException.legacy(HttpStatus.INTERNAL_SERVER_ERROR, "历史查询失败")))
+        assertThat(ReportFailures.classify(ApiException.of(HttpStatus.INTERNAL_SERVER_ERROR, "HISTORY_QUERY_FAILED")))
                 .isEqualTo(Kind.QUERY_ERROR);
         // 包在其他异常里同样识别
         assertThat(ReportFailures.classify(new IllegalStateException("wrap",
-                ApiException.legacy(HttpStatus.BAD_REQUEST, "bad")))).isEqualTo(Kind.QUERY_ERROR);
+                ApiException.badRequest("INVALID_REQUEST")))).isEqualTo(Kind.QUERY_ERROR);
     }
 
     @Test

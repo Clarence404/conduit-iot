@@ -50,7 +50,7 @@ public class ProblemWriter {
         send(res, status, messages.problem(status, code, variant, args, locale(req)));
     }
 
-    /** 写出业务异常：状态、码、参数与附加属性同 MVC 层（迁移期旧文字原样、补状态默认码）。 */
+    /** 写出业务异常：状态、码、参数与附加属性同 MVC 层。 */
     public void write(HttpServletRequest req, HttpServletResponse res, ApiException e) throws IOException {
         send(res, e.status(), messages.problem(e, locale(req)));
     }

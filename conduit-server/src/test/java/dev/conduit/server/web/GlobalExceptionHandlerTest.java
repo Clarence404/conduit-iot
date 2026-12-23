@@ -154,16 +154,6 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void legacyDetailVerbatim() throws Exception {
-        en(get("/demo/legacy")).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("CONFLICT"))
-                .andExpect(jsonPath("$.detail").value("旧的中文说明"));
-        en(get("/demo/legacy-coded")).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("OLD_CODE"))
-                .andExpect(jsonPath("$.detail").value("带码说明"));
-    }
-
-    @Test
     void propertiesKept() throws Exception {
         zh(get("/demo/props")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("DEMO_CODE"))
@@ -355,7 +345,6 @@ class GlobalExceptionHandlerTest {
         assertThat(recoded.code()).isEqualTo("OTHER_CODE");
         assertThat(recoded.messageKey()).isEqualTo("error.DEMO_CODE.withArgs");
         assertThat(recoded.args()).containsExactly("a", 1);
-        assertThat(recoded.legacyDetail()).isNull();
     }
 
     @Test
@@ -406,18 +395,6 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/demo/missing")
         void missing() {
             throw ApiException.notFound("NO_SUCH_CODE");
-        }
-
-        @SuppressWarnings("deprecation")
-        @GetMapping("/demo/legacy")
-        void legacy() {
-            throw ApiException.legacyConflict("旧的中文说明");
-        }
-
-        @SuppressWarnings("deprecation")
-        @GetMapping("/demo/legacy-coded")
-        void legacyCoded() {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "带码说明", "OLD_CODE");
         }
 
         @GetMapping("/demo/props")

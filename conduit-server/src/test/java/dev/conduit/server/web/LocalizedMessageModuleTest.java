@@ -56,9 +56,9 @@ class LocalizedMessageModuleTest {
         assertThat(node.path("identifier").asText()).isEqualTo("Ua");
         assertThat(node.path("message").asText()).isEqualTo("Missing parameter page");
 
-        JsonNode legacy = write(new ItemError(null, LocalizedMessage.of("message.legacy", "标识重复")));
-        assertThat(legacy.path("identifier").isNull()).isTrue();
-        assertThat(legacy.path("message").asText()).isEqualTo("标识重复");
+        JsonNode noIdentifier = write(new ItemError(null, LocalizedMessage.of("message.paramValue.required", "open")));
+        assertThat(noIdentifier.path("identifier").isNull()).isTrue();
+        assertThat(noIdentifier.path("message").asText()).isEqualTo("Parameter open: required");
     }
 
     @Test

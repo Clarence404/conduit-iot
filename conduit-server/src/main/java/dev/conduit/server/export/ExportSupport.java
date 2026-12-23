@@ -5,7 +5,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -49,7 +48,7 @@ public final class ExportSupport {
         try {
             return ZoneId.of(tz.strip());
         } catch (DateTimeException e) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "时区不合法: " + tz, "INVALID_TIMEZONE");
+            throw ApiException.badRequest("INVALID_TIMEZONE", "invalid", tz);
         }
     }
 
@@ -108,8 +107,7 @@ public final class ExportSupport {
      * 行数超过上限：400 {@code EXPORT_TOO_LARGE}，带 {@code total} 与 {@code limit}。须在写出任何字节之前抛出。
      */
     public static ApiException tooLarge(long total, int limit) {
-        return ApiException.legacy(HttpStatus.BAD_REQUEST,
-                "导出行数 " + total + " 超过上限 " + limit + "，请缩小筛选范围", "EXPORT_TOO_LARGE")
+        return ApiException.badRequest("EXPORT_TOO_LARGE", null, total, limit)
                 .with("total", total).with("limit", limit);
     }
 

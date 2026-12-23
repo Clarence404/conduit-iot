@@ -279,9 +279,10 @@ class ReportScheduleEnforceIT extends IntegrationTestBase {
         // 新范围不可管：404 SCOPE_NOT_FOUND
         update(projectAdmin, sPa, projectScope(pb)).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("SCOPE_NOT_FOUND"));
-        // 旧范围不可管：计划本身 404
+        // 旧范围不可管：计划本身 404（与计划不存在同码同句，国际化 A 起 problem 恒带码）
         update(projectAdmin, sPb, projectScope(pa)).andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").doesNotExist());
+                .andExpect(jsonPath("$.code").value("REPORT_NOT_FOUND"))
+                .andExpect(jsonPath("$.detail").value("报表计划不存在: " + sPb));
         // 两端都可管：项目 → 本项目站点
         update(projectAdmin, sPa, "{\"type\":\"SITE\",\"siteCode\":\"%s\"}".formatted(a1)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.scope.type").value("SITE")).andExpect(jsonPath("$.scope.code").value(a1));

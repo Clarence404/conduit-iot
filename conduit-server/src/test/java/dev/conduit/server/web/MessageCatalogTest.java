@@ -86,6 +86,13 @@ class MessageCatalogTest {
         }
     }
 
+    /** 迁移期的临时键 {@code message.legacy}（原样透传现成文字）已随旧工厂删除（国际化 A Task 8）。 */
+    @Test
+    void noLegacyKey() {
+        assertThat(zh).doesNotContainKey("message.legacy");
+        assertThat(en).doesNotContainKey("message.legacy");
+    }
+
     @Test
     void numbersNotGrouped() {
         Object[] args = ErrorMessages.normalizeArgs(new Object[] {10000, 1234567L}, ConduitLocaleResolver.ZH_CN);

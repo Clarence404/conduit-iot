@@ -21,7 +21,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.RedisConnectionFailureException;
-import org.springframework.http.HttpStatus;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.io.StringWriter;
@@ -311,7 +310,7 @@ class ReportGenerationIT extends IntegrationTestBase {
     /** 生成抛 503：attempts 递增、退避 1 / 2 / 4 / 8 分钟后退回 PENDING，第 5 次 FAILED(GENERATION_ERROR)。 */
     @Test
     void retryThenGenerationError() throws Exception {
-        failAlarmCount(ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "时序库暂不可用"));
+        failAlarmCount(ApiException.unavailable("TIMESERIES_UNAVAILABLE"));
         long s = schedule(ReportType.ALARM_SUMMARY, "{}");
         long r = run(s, ReportType.ALARM_SUMMARY, "{}", ScopeSnapshot.tenant());
 
@@ -339,7 +338,7 @@ class ReportGenerationIT extends IntegrationTestBase {
     /** 400 / 500 不重试：直接 FAILED(QUERY_ERROR)。 */
     @Test
     void badRequestIsQueryError() throws Exception {
-        failAlarmCount(ApiException.legacy(HttpStatus.BAD_REQUEST, "bad"));
+        failAlarmCount(ApiException.badRequest("INVALID_REQUEST"));
         long s = schedule(ReportType.ALARM_SUMMARY, "{}");
         long r = run(s, ReportType.ALARM_SUMMARY, "{}", ScopeSnapshot.tenant());
 

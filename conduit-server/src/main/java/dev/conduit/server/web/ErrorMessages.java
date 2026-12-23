@@ -100,20 +100,13 @@ public class ErrorMessages {
     }
 
     /**
-     * 业务异常转 problem：新工厂按目录生成 detail；迁移期 {@code legacy…} 的文字原样返回、没有码时补状态默认码。
-     * 附加属性逐项写入；{@code code} 恒写入。
+     * 业务异常转 problem：detail 按目录与请求语言生成（多条校验说明逐条解析后连接）。附加属性逐项写入；{@code code} 恒写入。
      */
     public ProblemDetail problem(ApiException e, Locale locale) {
-        ProblemDetail problem;
-        if (e.legacyDetail() != null) {
-            problem = ProblemDetail.forStatusAndDetail(e.status(), e.legacyDetail());
-            problem.setProperty("code", e.code() != null ? e.code() : defaultCode(e.status()));
-        } else {
-            problem = ProblemDetail.forStatusAndDetail(e.status(), e.joinedMessages().isEmpty()
-                    ? resolve(e.code(), e.messageKey(), e.args(), locale)
-                    : join(e.joinedMessages(), locale));
-            problem.setProperty("code", e.code());
-        }
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(e.status(), e.joinedMessages().isEmpty()
+                ? resolve(e.code(), e.messageKey(), e.args(), locale)
+                : join(e.joinedMessages(), locale));
+        problem.setProperty("code", e.code());
         e.properties().forEach(problem::setProperty);
         return problem;
     }

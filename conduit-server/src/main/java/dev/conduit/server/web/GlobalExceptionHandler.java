@@ -54,7 +54,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         this.messages = messages;
     }
 
-    /** 业务异常：按异常自带的状态、码与参数生成 problem（迁移期旧文字原样），附加属性逐项写入。 */
+    /** 业务异常：按异常自带的状态、码与参数生成 problem，附加属性逐项写入。 */
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ProblemDetail> handleApi(ApiException e, Locale locale) {
         return ResponseEntity.status(e.status()).body(messages.problem(e, locale));

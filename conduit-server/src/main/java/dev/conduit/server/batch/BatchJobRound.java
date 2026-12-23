@@ -137,11 +137,13 @@ public class BatchJobRound {
             "OTA_NOT_CONFIGURED", "PACKAGE_NOT_FOUND", "UPGRADE_STATE_CONFLICT", "UNKNOWN_FIELD", "INVALID_PAYLOAD");
 
     /**
-     * 按码分支用的码：在 {@link #LEGACY_REASON_CODES} 中才返回，否则返回 null（与基线的无码异常同一分支）。
+     * 按码分支用的码：在 {@link #LEGACY_REASON_CODES} 中才返回，否则返回 null。
+     * <p>国际化 A 之后每个异常都带码；返回 null 的分支等同于基线 dfdb580 中「无码异常」的分支，明细原因因此与基线一致
+     * （{@code BatchJobRoundTest.payloadReasonUnchangedForNewlyCodedErrors} 以基线函数体逐一对照）。
      */
     static String legacyCode(ApiException e) {
         String code = e.code();
-        return code != null && LEGACY_REASON_CODES.contains(code) ? code : null;
+        return LEGACY_REASON_CODES.contains(code) ? code : null;
     }
 
     private final BatchJobMapper jobs;

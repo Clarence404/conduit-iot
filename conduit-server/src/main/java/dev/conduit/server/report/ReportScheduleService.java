@@ -46,7 +46,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -233,7 +232,7 @@ public class ReportScheduleService {
             case SCOPE_TENANT -> new ScopeRequest(SCOPE_TENANT, null, null);
             case SCOPE_PROJECT -> new ScopeRequest(SCOPE_PROJECT, requireCode(code), null);
             case SCOPE_SITE -> new ScopeRequest(SCOPE_SITE, null, requireCode(code));
-            default -> throw invalid("scopeType", "范围类型只能是 TENANT、PROJECT 或 SITE");
+            default -> throw invalid("scopeType", "scopeType");
         };
         Target target = resolveScope(scope, t);
         Long projectId = target.siteId() != null ? access.projectOf(target.siteId()) : target.projectId();
@@ -269,7 +268,7 @@ public class ReportScheduleService {
      */
     public ScheduleView create(AuthPrincipal actor, CreateReportRequest r) {
         if (r == null) {
-            throw invalid("body", "请求体不能为空");
+            throw invalid("body", "bodyEmpty");
         }
         ReportType type = parseType(r.type());
         ReportRequestReader.checkParamFields(type, r.params());
@@ -298,8 +297,7 @@ public class ReportScheduleService {
                     throw nameExists();
                 }
                 if (schedules.countAll() >= MAX_PER_TENANT) {
-                    throw ApiException.legacy(HttpStatus.CONFLICT, "本租户的报表计划已达 " + MAX_PER_TENANT + " 个",
-                            "TOO_MANY_SCHEDULES");
+                    throw ApiException.conflict("TOO_MANY_SCHEDULES", null, MAX_PER_TENANT);
                 }
                 if (enabled) {
                     s.setNextRunAt(odt(ReportCalendar.nextTriggerAfter(f.rule(), schedules.dbNow())));
@@ -325,21 +323,21 @@ public class ReportScheduleService {
      */
     public ScheduleView update(AuthPrincipal actor, long id, UpdateReportRequest r) {
         if (r == null) {
-            throw invalid("body", "请求体不能为空");
+            throw invalid("body", "bodyEmpty");
         }
         ReportType type = parseType(r.type());
         ReportRequestReader.checkParamFields(type, r.params());
         if (r.scope() == null) {
-            throw invalid("scope", "修改报表计划必须给出范围；全租户请写 {\"type\":\"TENANT\"}");
+            throw invalid("scope", "reportScopeRequired", TENANT_SCOPE_JSON);
         }
         Fields f = fields(r.name(), r.description(), type, r.scope(), r.frequency(), r.weekday(), r.sendTime(),
                 r.timezone(), r.recipients(), r.extraEmails());
         if (r.expectedVersion() == null) {
-            throw invalid("expectedVersion", "expectedVersion 不能为空");
+            throw invalid("expectedVersion", "expectedVersionRequired");
         }
         ReportSchedule old = requireManageable(id);
         if (old.getType() != type) {
-            throw invalid("type", "报表类型创建后不能修改");
+            throw invalid("type", "reportTypeImmutable");
         }
         Target target = resolveScope(f.scope(), type);
         ReportParams params = params(type, r.params(), target);
@@ -417,7 +415,7 @@ public class ReportScheduleService {
             try {
                 rule = ReportCalendar.rule(cur);
             } catch (DateTimeException | IllegalArgumentException | NullPointerException e) {
-                throw invalid("timezone", "定时规则无效，请编辑后启用");
+                throw invalid("timezone", "reportRuleInvalidEnable");
             }
             Instant now = schedules.dbNow();
             backfill(cur, now);
@@ -456,18 +454,17 @@ public class ReportScheduleService {
     public RunView runNow(AuthPrincipal actor, long id) {
         ReportSchedule s = requireManageable(id);
         if (s.getOwnerUserId() == null) {
-            throw ApiException.legacy(HttpStatus.CONFLICT, "计划没有负责人，请先启用或编辑保存", "REPORT_OWNER_MISSING");
+            throw ApiException.conflict("REPORT_OWNER_MISSING");
         }
         if (!Boolean.TRUE.equals(s.getEnabled()) && s.getDisabledReason() != null
                 && AUTO_DISABLED_BLOCKING_RUN.contains(s.getDisabledReason())) {
-            throw ApiException.legacy(HttpStatus.CONFLICT, "计划已因负责人或范围失效停用，请编辑保存或重新启用",
-                    "REPORT_SCHEDULE_DISABLED");
+            throw ApiException.conflict("REPORT_SCHEDULE_DISABLED");
         }
         Rule rule;
         try {
             rule = ReportCalendar.rule(s);
         } catch (DateTimeException | IllegalArgumentException | NullPointerException e) {
-            throw invalid("timezone", "定时规则无效，请编辑后再运行");
+            throw invalid("timezone", "reportRuleInvalidRun");
         }
         Period period = ReportCalendar.periodFor(rule, schedules.dbNow());
         ReportRun run = new ReportRun();
@@ -484,7 +481,7 @@ public class ReportScheduleService {
             runs.insert(run);
         } catch (DuplicateKeyException e) {
             if (String.valueOf(e.getMessage()).contains("uk_report_run_manual_active")) {
-                throw ApiException.legacy(HttpStatus.CONFLICT, "该计划已有正在生成的手动运行", "REPORT_RUN_IN_PROGRESS");
+                throw ApiException.conflict("REPORT_RUN_IN_PROGRESS");
             }
             throw e;
         }
@@ -504,23 +501,23 @@ public class ReportScheduleService {
         String n = name(name);
         String desc = description == null || description.isBlank() ? null : description.strip();
         if (desc != null && desc.codePointCount(0, desc.length()) > MAX_DESCRIPTION) {
-            throw invalid("description", "说明不能超过 " + MAX_DESCRIPTION + " 个字符");
+            throw invalid("description", "descriptionTooLong", MAX_DESCRIPTION);
         }
         ReportFrequency freq;
         try {
             freq = ReportFrequency.valueOf(frequency == null ? "" : frequency);
         } catch (IllegalArgumentException e) {
-            throw invalid("frequency", "频率只能是 DAILY、WEEKLY、MONTHLY");
+            throw invalid("frequency", "reportFrequency");
         }
         if (freq == ReportFrequency.WEEKLY) {
             if (weekday == null || weekday < 1 || weekday > 7) {
-                throw invalid("weekday", "周报须指定星期 1～7（1 = 周一）");
+                throw invalid("weekday", "reportWeekdayRequired");
             }
         } else if (weekday != null) {
-            throw invalid("weekday", "只有周报可以指定星期");
+            throw invalid("weekday", "reportWeekdayNotAllowed");
         }
         if (sendTime == null || !SEND_TIME.matcher(sendTime).matches()) {
-            throw invalid("sendTime", "发送时刻格式为 HH:mm");
+            throw invalid("sendTime", "reportSendTime");
         }
         LocalTime time = LocalTime.parse(sendTime, HH_MM);
         ZoneId zone = ReportZones.parse(timezone);
@@ -533,10 +530,10 @@ public class ReportScheduleService {
         String n = raw == null ? "" : raw.strip();
         int length = n.codePointCount(0, n.length());
         if (length < 1 || length > MAX_NAME) {
-            throw invalid("name", "报表名称须为 1～" + MAX_NAME + " 个字符");
+            throw invalid("name", "reportNameLength", MAX_NAME);
         }
         if (n.codePoints().anyMatch(ReportScheduleService::isControl)) {
-            throw invalid("name", "报表名称不能含控制字符");
+            throw invalid("name", "reportNameControl");
         }
         return n;
     }
@@ -550,13 +547,13 @@ public class ReportScheduleService {
     /** 范围必填：{@code {"type":"TENANT"}}、{@code {"projectCode"}} 或 {@code {"siteCode"}}（同仪表盘请求形状）。 */
     private static ScopeRequest scope(ScopeRequest scope) {
         if (scope == null) {
-            throw invalid("scope", "必须给出范围；全租户请写 {\"type\":\"TENANT\"}");
+            throw invalid("scope", "scopeMissing", TENANT_SCOPE_JSON);
         }
         String type = scope.type();
         String projectCode = blankToNull(scope.projectCode());
         String siteCode = blankToNull(scope.siteCode());
         if (projectCode != null && siteCode != null) {
-            throw invalid("scope", "范围只能是项目或站点之一");
+            throw invalid("scope", "scopeBoth");
         }
         if (type == null) {
             if (projectCode != null) {
@@ -565,16 +562,16 @@ public class ReportScheduleService {
             if (siteCode != null) {
                 return new ScopeRequest(SCOPE_SITE, null, siteCode);
             }
-            throw invalid("scope", "必须给出范围；全租户请写 {\"type\":\"TENANT\"}");
+            throw invalid("scope", "scopeMissing", TENANT_SCOPE_JSON);
         }
         boolean consistent = switch (type) {
             case SCOPE_TENANT -> projectCode == null && siteCode == null;
             case SCOPE_PROJECT -> projectCode != null;
             case SCOPE_SITE -> siteCode != null;
-            default -> throw invalid("scope.type", "范围类型只能是 TENANT、PROJECT 或 SITE");
+            default -> throw invalid("scope.type", "scopeType");
         };
         if (!consistent) {
-            throw invalid("scope", "范围类型与编码不一致");
+            throw invalid("scope", "scopeMismatch");
         }
         return new ScopeRequest(type, projectCode, siteCode);
     }
@@ -585,13 +582,13 @@ public class ReportScheduleService {
             return List.of();
         }
         if (raw.size() > MAX_EMAILS) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "另填邮箱最多 " + MAX_EMAILS + " 个", "INVALID_EMAIL");
+            throw ApiException.badRequest("INVALID_EMAIL", "tooMany", MAX_EMAILS);
         }
         Map<String, String> unique = new LinkedHashMap<>();
         for (String e : raw) {
             String v = e == null ? "" : e.strip();
             if (v.isEmpty() || v.length() > MAX_EMAIL_LENGTH || !EMAIL.matcher(v).matches()) {
-                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "邮箱格式不正确", "INVALID_EMAIL");
+                throw ApiException.badRequest("INVALID_EMAIL");
             }
             unique.putIfAbsent(v.toLowerCase(Locale.ROOT), v);
         }
@@ -604,13 +601,13 @@ public class ReportScheduleService {
             return List.of();
         }
         if (raw.size() > MAX_RECIPIENTS) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "收件人最多 " + MAX_RECIPIENTS + " 个", "TOO_MANY_RECIPIENTS");
+            throw ApiException.badRequest("TOO_MANY_RECIPIENTS", null, MAX_RECIPIENTS);
         }
         Set<String> out = new LinkedHashSet<>();
         for (int i = 0; i < raw.size(); i++) {
             String u = raw.get(i);
             if (u == null || u.isBlank()) {
-                throw invalid("recipients[" + i + "]", "收件人不能为空");
+                throw invalid("recipients[" + i + "]", "recipientBlank");
             }
             out.add(u.strip());
         }
@@ -666,7 +663,7 @@ public class ReportScheduleService {
         Product product = ScopeAccess.withPermission(perm, () -> products.selectOne(
                 new LambdaQueryWrapper<Product>().eq(Product::getProductKey, t.productKey())));
         if (product == null) {
-            throw ReportRequestReader.invalid("params.productKey", "产品不存在");
+            throw ReportRequestReader.invalid("params.productKey", "productNotFound");
         }
         List<Device> found = ScopeAccess.withPermission(perm, () -> devices.selectList(new LambdaQueryWrapper<Device>()
                 .in(Device::getDeviceKey, t.deviceKeys())));
@@ -678,8 +675,7 @@ public class ReportScheduleService {
                     && (target.siteId() == null || target.siteId().equals(d.getSiteId()))
                     && (target.projectId() == null || target.projectId().equals(siteProject.get(d.getSiteId())));
             if (!ok) {
-                throw ReportRequestReader.invalid("params.deviceKeys[" + i + "]",
-                        "设备不存在、不属于该产品或不在报表范围内: " + t.deviceKeys().get(i));
+                throw ReportRequestReader.invalid("params.deviceKeys[" + i + "]", "device", t.deviceKeys().get(i));
             }
         }
         Map<String, ProductProperty> model = properties.selectList(new LambdaQueryWrapper<ProductProperty>()
@@ -689,8 +685,7 @@ public class ReportScheduleService {
         for (int i = 0; i < t.properties().size(); i++) {
             ProductProperty p = model.get(t.properties().get(i));
             if (p == null || p.getDataType() == DataType.TEXT) {
-                throw ReportRequestReader.invalid("params.properties[" + i + "]",
-                        "测点不在物模型中或为文本类型: " + t.properties().get(i));
+                throw ReportRequestReader.invalid("params.properties[" + i + "]", "property", t.properties().get(i));
             }
         }
     }
@@ -723,7 +718,7 @@ public class ReportScheduleService {
         for (String u : usernames) {
             Long id = found.get(u);
             if (id == null) {
-                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "收件人不存在或已停用: " + u, "RECIPIENT_NOT_FOUND")
+                throw ApiException.badRequest("RECIPIENT_NOT_FOUND", null, u)
                         .with("username", u);
             }
             ids.add(id);
@@ -870,13 +865,13 @@ public class ReportScheduleService {
         try {
             return ReportType.valueOf(type == null ? "" : type);
         } catch (IllegalArgumentException e) {
-            throw invalid("type", "报表类型只能是 ALARM_SUMMARY、DEVICE_STATUS、TELEMETRY");
+            throw invalid("type", "reportType");
         }
     }
 
     private static String requireCode(String code) {
         if (code == null) {
-            throw invalid("scopeCode", "项目或站点范围须给出编码");
+            throw invalid("scopeCode", "scopeCodeRequired");
         }
         return code;
     }
@@ -894,26 +889,34 @@ public class ReportScheduleService {
         return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
-    /** 400 {@code INVALID_REQUEST}，带 {@code path}。 */
-    static ApiException invalid(String path, String detail) {
-        return ApiException.legacy(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST").with("path", path);
+    /** 全租户范围的请求写法，作为「必须给出范围」句子的参数（花括号不能直接写进 MessageFormat 句子）。 */
+    private static final String TENANT_SCOPE_JSON = "{\"type\":\"TENANT\"}";
+
+    /**
+     * 400 {@code INVALID_REQUEST}，带 {@code path}。
+     *
+     * @param variant 目录变体（{@code error.INVALID_REQUEST.<变体>}）
+     * @param args    句子参数，只放原始值
+     */
+    static ApiException invalid(String path, String variant, Object... args) {
+        return ApiException.badRequest("INVALID_REQUEST", variant, args).with("path", path);
     }
 
+    /** 404：计划不存在与范围外不区分（同码同句）。 */
     private static ApiException notFound(long id) {
-        return ApiException.legacyNotFound("报表计划不存在: " + id);
+        return ApiException.notFound("REPORT_NOT_FOUND", null, id);
     }
 
     private static ApiException scopeNotFound() {
-        return ApiException.legacy(HttpStatus.NOT_FOUND, "范围不存在或无权管理", "SCOPE_NOT_FOUND");
+        return ApiException.notFound("SCOPE_NOT_FOUND", "manage");
     }
 
     private static ApiException nameExists() {
-        return ApiException.legacy(HttpStatus.CONFLICT, "报表名称已存在", "REPORT_NAME_EXISTS");
+        return ApiException.conflict("REPORT_NAME_EXISTS");
     }
 
     private static ApiException versionConflict(ReportSchedule current) {
-        return ApiException.legacy(HttpStatus.CONFLICT, "报表计划已被 " + current.getUpdatedByName() + " 修改，请刷新后重试",
-                "REPORT_VERSION_CONFLICT")
+        return ApiException.conflict("REPORT_VERSION_CONFLICT", null, current.getUpdatedByName())
                 .with("version", current.getVersion())
                 .with("updatedByName", current.getUpdatedByName());
     }

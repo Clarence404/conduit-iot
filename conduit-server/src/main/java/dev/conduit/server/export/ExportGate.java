@@ -28,7 +28,7 @@ public class ExportGate {
      */
     public Permit acquire() {
         if (!permits.tryAcquire()) {
-            throw ApiException.legacy(HttpStatus.TOO_MANY_REQUESTS, "导出任务较多，请稍后重试", "EXPORT_BUSY");
+            throw ApiException.of(HttpStatus.TOO_MANY_REQUESTS, "EXPORT_BUSY");
         }
         AtomicBoolean released = new AtomicBoolean();
         return () -> {

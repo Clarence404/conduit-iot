@@ -140,7 +140,7 @@ class CredentialRotationServiceTest {
 
     @Test
     void issueChecksScopeThenRetiredThenDisabledThenOffline() {
-        when(deviceService.require("nope")).thenThrow(ApiException.legacyNotFound("设备不存在: nope"));
+        when(deviceService.require("nope")).thenThrow(ApiException.notFound("DEVICE_NOT_FOUND", "named", "nope"));
         assertThatThrownBy(() -> service.issue(admin, "nope"))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
 

@@ -21,18 +21,18 @@ public record ReplayRequest(Long from, Long to) {
      */
     public ReplayRequest validated() {
         if (from == null) {
-            throw ApiException.legacyBadRequest("from 必填");
+            throw ApiException.badRequest("INVALID_REQUEST", "fieldRequired", "from");
         }
         if (to == null) {
-            throw ApiException.legacyBadRequest("to 必填");
+            throw ApiException.badRequest("INVALID_REQUEST", "fieldRequired", "to");
         }
         checkBound("from", from);
         checkBound("to", to);
         if (from >= to) {
-            throw ApiException.legacyBadRequest("from 必须小于 to");
+            throw ApiException.badRequest("INVALID_REQUEST", "replayRangeOrder");
         }
         if (to - from > MAX_SPAN_MILLIS) {
-            throw ApiException.legacyBadRequest("时间跨度不能超过 6 小时");
+            throw ApiException.badRequest("INVALID_REQUEST", "replaySpan");
         }
         return this;
     }
@@ -40,7 +40,7 @@ public record ReplayRequest(Long from, Long to) {
     /** 单个毫秒参数必须落在 0～{@link #MAX_MILLIS} 内。 */
     private static void checkBound(String name, long value) {
         if (value < 0 || value > MAX_MILLIS) {
-            throw ApiException.legacyBadRequest(name + " 超出范围（0 到 " + MAX_MILLIS + "）");
+            throw ApiException.badRequest("INVALID_REQUEST", "millisRange", name, MAX_MILLIS);
         }
     }
 }

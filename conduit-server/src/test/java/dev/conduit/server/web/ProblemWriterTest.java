@@ -62,13 +62,11 @@ class ProblemWriterTest {
         assertThat(problem.path("detail").asText()).isEqualTo("Resource already exists");
         assertThat(problem.path("version").asInt()).isEqualTo(3);
 
-        // 迁移期旧文字：任何语言原样，补状态默认码
-        @SuppressWarnings("deprecation")
-        ApiException legacy = ApiException.legacy(HttpStatus.NOT_FOUND, "资源不存在");
-        MockHttpServletResponse old = new MockHttpServletResponse();
-        writer.write(request("en"), old, legacy);
-        assertThat(old.getStatus()).isEqualTo(404);
-        assertThat(body(old).path("detail").asText()).isEqualTo("资源不存在");
-        assertThat(body(old).path("code").asText()).isEqualTo("NOT_FOUND");
+        // 中文：同一异常按请求语言取目录文字
+        MockHttpServletResponse zh = new MockHttpServletResponse();
+        writer.write(request("zh-CN"), zh, ApiException.notFound("NOT_FOUND"));
+        assertThat(zh.getStatus()).isEqualTo(404);
+        assertThat(body(zh).path("detail").asText()).isEqualTo("资源不存在");
+        assertThat(body(zh).path("code").asText()).isEqualTo("NOT_FOUND");
     }
 }

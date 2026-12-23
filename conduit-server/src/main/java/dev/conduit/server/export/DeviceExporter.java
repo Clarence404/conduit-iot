@@ -16,7 +16,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -118,7 +117,7 @@ public class DeviceExporter {
             } catch (DataAccessException e) {
                 if (filter.needsRedis()) {
                     log.warn("Redis unavailable for device export with presence filters", e);
-                    throw ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "在线状态暂不可用");
+                    throw ApiException.unavailable("PRESENCE_UNAVAILABLE");
                 }
                 log.warn("Redis unavailable for device export, presence columns left empty: {}", e.toString());
                 presenceAvailable = false;

@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 源码级检查（国际化 A）：逐文件扫描 {@code src/main/java}，保证 {@link ApiException} 只经带错误码的工厂创建，
- * 码 / 变体字面量合规且在中文目录中有文字；迁移期旧的文字型工厂只允许出现在 {@link #PENDING} 清单内的文件。
+ * 码 / 变体字面量合规且在中文目录中有文字；旧的文字型工厂已删除（{@link #PENDING} 恒为空）。
  */
 class ApiExceptionUsageTest {
 
@@ -28,22 +28,10 @@ class ApiExceptionUsageTest {
     private static final String SELF = "web/ApiException.java";
 
     /**
-     * 仍使用 {@code ApiException.legacy…} 的文件（相对 {@code src/main/java/dev/conduit/server/}）。
-     * 迁移完的文件必须从清单移除；全部迁完时清单为空（Task 8）。
+     * 仍使用旧的文字型工厂 {@code ApiException.legacy…} 的文件（相对 {@code src/main/java/dev/conduit/server/}）。
+     * 国际化 A 全部迁完、旧工厂已删除，清单恒为空；保留清单与扫描是为了防止有人重新引入同名工厂。
      */
-    static final Set<String> PENDING = Set.of(
-            "export/DeviceExporter.java",
-            "export/ExportController.java",
-            "export/ExportGate.java",
-            "export/ExportSupport.java",
-            "export/HistoryExporter.java",
-            "replay/ReplayRequest.java",
-            "replay/ReplayService.java",
-            "report/ReportRequestReader.java",
-            "report/ReportRunController.java",
-            "report/ReportScheduleService.java",
-            "report/ReportZones.java"
-    );
+    static final Set<String> PENDING = Set.of();
 
     private static final Pattern LEGACY = Pattern.compile("ApiException\\s*\\.\\s*legacy\\w*\\s*\\(");
     private static final Pattern NEW_DIRECT = Pattern.compile("new\\s+ApiException\\s*\\(");
@@ -140,6 +128,12 @@ class ApiExceptionUsageTest {
             }
         });
         assertThat(missing).as("目录中缺少这些键").isEmpty();
+    }
+
+    /** 全部抛出点已迁完（国际化 A Task 8）：清单为空，任何文件都不得再用旧的文字型工厂。 */
+    @Test
+    void pendingIsEmpty() {
+        assertThat(PENDING).isEmpty();
     }
 
     @Test

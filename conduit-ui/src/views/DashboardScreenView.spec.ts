@@ -14,6 +14,7 @@ import { ROUTE_META } from '@/router/meta'
 import { createTestPinia } from '@/test/viewTestUtils'
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
 }))
 vi.mock('@/api/dashboards', () => ({ dashboardApi: { get: vi.fn() } }))

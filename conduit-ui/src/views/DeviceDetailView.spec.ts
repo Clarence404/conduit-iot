@@ -43,7 +43,8 @@ vi.mock('@/api/ota', () => ({
   firmwareApi: { list: vi.fn(), upload: vi.fn(), remove: vi.fn() },
   otaUpgradeApi: { issue: vi.fn(), list: vi.fn(), cancel: vi.fn() },
 }))
-vi.mock('@/utils/echarts', () => ({ echarts: { init: vi.fn(), connect: vi.fn(), disconnect: vi.fn() } }))
+vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH', echarts: { init: vi.fn(), connect: vi.fn(), disconnect: vi.fn() } }))
 
 function device(patch: Partial<DeviceView> = {}): DeviceView {
   return {

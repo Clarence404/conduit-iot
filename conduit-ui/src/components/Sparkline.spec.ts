@@ -1,10 +1,11 @@
-/** Sparkline 组件测试：按当前主题创建实例、数据变化时重绘、主题切换时按新主题重建、卸载时销毁 */
+/** Sparkline 组件测试：按当前主题与语言创建实例、数据变化时重绘、主题或语言切换时重建、卸载时销毁 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import Sparkline from './Sparkline.vue'
 import { echarts } from '@/utils/echarts'
 import { applyTheme } from '@/composables/useTheme'
+import { currentLocale, setLocale } from '@/i18n'
 
 /** 代替 ECharts 实例的假对象 */
 interface FakeChart {
@@ -16,8 +17,9 @@ interface FakeChart {
 const fake = vi.hoisted(() => ({ charts: [] as FakeChart[] }))
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => (currentLocale() === 'en' ? 'EN' : 'ZH'),
   echarts: {
-    init: vi.fn(() => {
+    init: vi.fn((_el: HTMLElement, _theme?: string, _opts?: { locale?: string }) => {
       const chart: FakeChart = { setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() }
       fake.charts.push(chart)
       return chart
@@ -58,6 +60,18 @@ describe('Sparkline', () => {
     expect(fake.charts[0].dispose).toHaveBeenCalled()
     expect(vi.mocked(echarts.init).mock.calls[1][1]).toBe('dark')
     expect(fake.charts[1].setOption).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('rebuilds the chart with the ECharts language when the interface language changes', async () => {
+    const wrapper = mount(Sparkline, { props: { points: [[1, 2], [3, 4]] } })
+    expect(vi.mocked(echarts.init).mock.calls[0][2]).toEqual({ locale: 'ZH' })
+
+    setLocale('en', { persist: false })
+    await nextTick()
+
+    expect(fake.charts[0].dispose).toHaveBeenCalled()
+    expect(vi.mocked(echarts.init).mock.calls[1][2]).toEqual({ locale: 'EN' })
     wrapper.unmount()
   })
 })

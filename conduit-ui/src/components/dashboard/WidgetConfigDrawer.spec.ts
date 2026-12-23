@@ -17,6 +17,7 @@ import { createTestPinia, settle } from '@/test/viewTestUtils'
 import { deviceView, page, propertyView } from './dashboardTestData'
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
 }))
 vi.mock('@/api/devices', () => ({ deviceApi: { list: vi.fn(), get: vi.fn() } }))

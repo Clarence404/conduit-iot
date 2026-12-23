@@ -16,10 +16,11 @@ import { deviceApi } from '@/api/devices'
 import { problemMessage } from '@/api/errors'
 import { formatDateTime } from '@/utils/format'
 import type { HistoryView } from '@/api/types'
-import { echarts, type ECharts } from '@/utils/echarts'
+import { chartLocale, echarts, type ECharts } from '@/utils/echarts'
 import { createVisiblePoller } from '@/composables/usePolling'
 import { createRequestSeq } from '@/utils/requestSeq'
 import { chartTheme, useTheme } from '@/composables/useTheme'
+import { useLocaleRef } from '@/i18n'
 import {
   bucketLabel,
   DEFAULT_QUICK_RANGE,
@@ -59,6 +60,7 @@ const charts = new Map<string, ECharts>()
 const seq = createRequestSeq()
 const poller = createVisiblePoller(() => load(currentRange()), REFRESH_MS)
 const { isDark } = useTheme()
+const locale = useLocaleRef()
 
 /** 旧曲线对应范围的可读文案，查询失败时显示，说明屏幕上这批数据到底是哪一段 */
 const shownRangeLabel = computed(() =>
@@ -170,7 +172,7 @@ function renderCharts() {
     }
     let chart = charts.get(s.identifier)
     if (!chart) {
-      chart = echarts.init(el, chartTheme(isDark.value))
+      chart = echarts.init(el, chartTheme(isDark.value), { locale: chartLocale() })
       chart.group = group
       chart.on('datazoom', (params: unknown) => onZoom(params))
       charts.set(s.identifier, chart)
@@ -260,8 +262,8 @@ function openExport() {
   exportVisible.value = true
 }
 
-/** 主题切换：ECharts 不能修改已有实例的主题，销毁全部实例后按新主题重新渲染当前数据 */
-watch(isDark, () => {
+/** 主题或语言切换：ECharts 不能修改已有实例的主题与语言，销毁全部实例后按新主题、新语言重新渲染当前数据 */
+watch([isDark, locale], () => {
   disposeCharts()
   renderCharts()
 })

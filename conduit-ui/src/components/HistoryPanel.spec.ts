@@ -30,6 +30,7 @@ interface FakeChart {
 const fake = vi.hoisted(() => ({ charts: [] as FakeChart[] }))
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: {
     init: vi.fn((el: HTMLElement, _theme?: string) => {
       const chart: FakeChart = {

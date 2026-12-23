@@ -18,6 +18,7 @@
 | [`open-api.md`](open-api.md) | 开放 API 接入说明：API 密钥、开放接口、访问级别、限流、调用记录、OpenAPI 文档、错误码（V0.7-A）。同时在界面「接入中心 → 系统接入」展示，措辞规则同上 |
 | [`identity-governance.md`](identity-governance.md) | 会话、邀请与身份治理（V0.3-B3） |
 | [`telemetry-value-semantics.md`](telemetry-value-semantics.md) | 遥测缺测与零值的全局语义 |
+| [`i18n-glossary.md`](i18n-glossary.md) | 界面英文术语表：前端词条与后端错误目录的英文用词（国际化 A） |
 | [`durability-validation.md`](durability-validation.md) | 基础服务部署与持久性验证 |
 
 ## 子目录

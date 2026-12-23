@@ -1,5 +1,6 @@
 /**
- * 外观偏好（Pinia）：主题（浅色/深色/跟随系统）、侧栏风格（浅色/深色）、侧栏折叠、设备最新值视图（卡片/表格）。
+ * 外观偏好（Pinia）：主题（浅色/深色/跟随系统）、侧栏风格（浅色/深色）、侧栏折叠、设备最新值视图（卡片/表格）、界面语言。
+ * 界面语言由 i18n 的 setLocale 写入（同时更新本 store 的 locale），本 store 不提供修改语言的动作。
  * 存在 localStorage 键 conduit.ui；读写失败（隐私模式、被禁用、配额满）时使用默认值，不报错。
  * 注意：conduit-ui/index.html 里有一段首屏前内联脚本，用同样的规则解析 theme 以避免深色用户白屏闪烁；
  * 修改键名或 theme 的解析规则时要同步修改它（prepaintTheme.spec.ts 会校验两者一致）。
@@ -9,6 +10,8 @@ import { defineStore } from 'pinia'
 export type ThemePref = 'light' | 'dark' | 'system'
 export type SidebarStyle = 'light' | 'dark'
 export type LatestView = 'cards' | 'table'
+/** 界面语言（与 i18n 的 AppLocale 相同；定义在这里避免 store 依赖 i18n） */
+export type UiLocale = 'zh-CN' | 'en'
 
 /** 全部外观偏好 */
 export interface UiPrefs {
@@ -16,22 +19,25 @@ export interface UiPrefs {
   sidebarStyle: SidebarStyle
   sidebarCollapsed: boolean
   latestView: LatestView
+  locale: UiLocale
 }
 
 /** 外观偏好在 localStorage 中的键（index.html 的首屏前脚本也写死了这个键） */
 export const UI_STORAGE_KEY = 'conduit.ui'
 
-/** 默认偏好：跟随系统、深色侧栏、侧栏展开、卡片视图 */
+/** 默认偏好：跟随系统、深色侧栏、侧栏展开、卡片视图、中文 */
 export const DEFAULT_PREFS: Readonly<UiPrefs> = Object.freeze({
   theme: 'system',
   sidebarStyle: 'dark',
   sidebarCollapsed: false,
   latestView: 'cards',
+  locale: 'zh-CN',
 })
 
 const THEMES: readonly ThemePref[] = ['light', 'dark', 'system']
 const SIDEBAR_STYLES: readonly SidebarStyle[] = ['light', 'dark']
 const LATEST_VIEWS: readonly LatestView[] = ['cards', 'table']
+const LOCALES: readonly UiLocale[] = ['zh-CN', 'en']
 
 /** 值在允许范围内则原样返回，否则返回默认值 */
 function pick<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -59,6 +65,7 @@ export function parsePrefs(raw: string | null): UiPrefs {
     sidebarStyle: pick(data.sidebarStyle, SIDEBAR_STYLES, DEFAULT_PREFS.sidebarStyle),
     sidebarCollapsed: typeof data.sidebarCollapsed === 'boolean' ? data.sidebarCollapsed : DEFAULT_PREFS.sidebarCollapsed,
     latestView: pick(data.latestView, LATEST_VIEWS, DEFAULT_PREFS.latestView),
+    locale: pick(data.locale, LOCALES, DEFAULT_PREFS.locale),
   }
 }
 
@@ -118,6 +125,7 @@ export const useUiStore = defineStore('ui', {
         sidebarStyle: this.sidebarStyle,
         sidebarCollapsed: this.sidebarCollapsed,
         latestView: this.latestView,
+        locale: this.locale,
       })
     },
   },

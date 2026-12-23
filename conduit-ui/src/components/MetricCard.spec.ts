@@ -7,6 +7,7 @@ import Sparkline from './Sparkline.vue'
 import type { MetricCardModel } from '@/utils/metricCards'
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
 }))
 

@@ -1,0 +1,106 @@
+# 界面英文术语表（国际化 A）
+
+前端词条 `conduit-ui/src/locales/en.ts` 与后端错误目录 `conduit-server/src/main/resources/i18n/messages_en.properties` 的英文用词以本表为准。新增模块时在对应分组追加本模块术语；与本表冲突的旧译法直接改掉。
+
+约定：
+- 界面名词首字母大写只用于标题、菜单与按钮（如 "Batch jobs"），句中一律小写（"the batch job was cancelled"）。
+- 产品名 `Conduit IoT` 与协议、技术名词（MQTT、OTA、CSV、EMQX、InfluxDB、API）不翻译。
+- 语言名称用自称：「中文」「English」，不随界面语言翻译（`src/i18n/languages.ts`）。
+- 错误句式：「X 不存在」→ "X not found"；「…，请稍后重试」→ "…; please try again later"；分句用分号连接。
+
+## 核心术语
+
+| 中文 | English | 说明 |
+|---|---|---|
+| 产品 | Product | |
+| 物模型 | Thing model | |
+| 属性（物模型） | Property | 不用 attribute |
+| 服务（物模型） | Service | |
+| 设备 | Device | |
+| 设备 Key | Device key | |
+| 网关 | Gateway | |
+| 子设备 | Sub-device | 带连字符 |
+| 直连 | Direct | 接入方式 |
+| 影子 / 设备影子 | Device shadow | 句中可简称 shadow |
+| 期望值 | Desired value | 复数 desired values |
+| 指令 | Command | |
+| 参数 | Parameter | |
+| 租户 | Tenant | |
+| 项目 | Project | |
+| 站点 | Site | |
+| 资产 | Asset | |
+| 客户 | Customer | |
+| 告警 | Alarm | 不用 alert |
+| 规则 | Rule | |
+| 批量任务 | Batch job | 同一上下文内可简称 job |
+| 来源任务 | Source job | |
+| 目标设备 | Target devices | |
+| 固件 | Firmware | |
+| 固件包 | Firmware package | |
+| 固件文件 | Firmware file | |
+| OTA 升级 | OTA upgrade | |
+| 校验值 | Checksum | |
+| 签名算法 | Signature algorithm | |
+| 轮换密钥 | Rotate secret | 名词 secret rotation，简称 rotation |
+| 密钥（设备） | Secret | |
+| 退役 | Retire | 状态「已退役」为 Retired |
+| 在线状态 | Online status | |
+| 调整归属 | Reassign | |
+| 仪表盘 | Dashboard | |
+| 组件（仪表盘） | Widget | |
+| 布局 | Layout | |
+| 报表 | Report | |
+| 报表计划 | Report schedule | |
+| 报表运行 | Report run | |
+| 另填邮箱 | Extra email addresses | |
+| 发送时间 | Send time | |
+| API 密钥 | API key | |
+| 死信 | Dead letter | |
+| 代入租户 | Enter tenant | 代入身份 = entered-tenant session / identity，不用 impersonate |
+| 退出租户 | Exit tenant | |
+| 规则运行时 | Rules runtime | |
+| 数据重放 | Data replay | |
+| 接入中心 | Access center | |
+
+## 身份与权限
+
+| 中文 | English |
+|---|---|
+| 用户 | User |
+| 角色 | Role |
+| 平台管理员 | Platform admin |
+| 租户管理员 | Tenant admin |
+| 租户所有者 | Tenant owner |
+| 授权 / 绑定 | Binding |
+| 范围 | Scope |
+| 邀请 | Invitation |
+| 显示名 | Display name |
+| 兼容账号 | Legacy account |
+| 默认租户 | Default tenant |
+| 刷新令牌 | Refresh token |
+
+## 遥测与规则运行时
+
+| 中文 | English |
+|---|---|
+| 解码器 | Codec |
+| 时序库 | Time-series database |
+| 指派人 | Assignee |
+| 自检计数 | Self-check count |
+| 总线布局 | Bus layout |
+| 布局切换 | Layout switch |
+| 流 | Stream |
+| 存档 | Checkpoint |
+| 保留窗口 | Retention window |
+
+## 界面通用
+
+| 中文 | English |
+|---|---|
+| 确定 | OK |
+| 取消 | Cancel |
+| 保存 | Save |
+| 关闭 | Close |
+| 重试 | Retry |
+| 暂无数据 | No data |
+| 语言 | Language |

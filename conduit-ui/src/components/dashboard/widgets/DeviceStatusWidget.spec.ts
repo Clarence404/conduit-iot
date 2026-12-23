@@ -12,6 +12,7 @@ import { deviceStatsApi } from '@/api/deviceStats'
 import type { WidgetScope } from '@/api/dashboards'
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
 }))
 vi.mock('@/api/deviceStats', () => ({ deviceStatsApi: { get: vi.fn() } }))

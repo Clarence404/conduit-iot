@@ -16,6 +16,7 @@ import { settle } from '@/test/viewTestUtils'
 
 vi.mock('@/api/history', () => ({ historyApi: { query: vi.fn() } }))
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
 }))
 

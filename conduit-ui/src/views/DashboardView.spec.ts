@@ -18,6 +18,7 @@ import type { UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
 }))
 vi.mock('@/api/dashboards', () => ({ dashboardApi: { get: vi.fn(), update: vi.fn(), copy: vi.fn(), remove: vi.fn(), create: vi.fn() } }))

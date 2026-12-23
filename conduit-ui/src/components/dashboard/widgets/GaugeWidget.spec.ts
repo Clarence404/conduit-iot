@@ -10,6 +10,7 @@ import WidgetChart from '../WidgetChart.vue'
 import type { LatestBatchDevice } from '@/api/types'
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
 }))
 

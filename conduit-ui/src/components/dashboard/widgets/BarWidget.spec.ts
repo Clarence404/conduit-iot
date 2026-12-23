@@ -12,6 +12,7 @@ import type { LatestBatchDevice } from '@/api/types'
 import type { LatestEntry } from '@/composables/useDashboardData'
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
 }))
 

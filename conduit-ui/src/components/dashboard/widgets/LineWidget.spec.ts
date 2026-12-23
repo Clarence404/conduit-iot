@@ -13,6 +13,7 @@ import type { LineSeries } from '@/api/dashboards'
 import type { HistoryView, SeriesView } from '@/api/types'
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
 }))
 vi.mock('@/api/history', () => ({ historyApi: { query: vi.fn() } }))

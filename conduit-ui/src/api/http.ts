@@ -1,6 +1,7 @@
 /**
  * Axios 实例工厂：统一附带 access token、401 时自动刷新并重试、识别「需要先修改密码」的 403。
  * 不直接依赖 store 与路由，token 的读写、刷新结果与登录失效处理由调用方通过 TokenHolder 注入。
+ * 另维护全部实例共用的默认请求头 Accept-Language（界面语言），由 i18n 的 setLocale 调用 setAcceptLanguage 更新。
  */
 
 import axios, { isAxiosError, type AxiosError, type AxiosInstance } from 'axios'
@@ -36,6 +37,22 @@ export const PASSWORD_CHANGE_REQUIRED = 'PASSWORD_CHANGE_REQUIRED'
 /** 公开的认证接口：不带 token，也不触发自动刷新（退出租户等其他 /api/v1/auth/ 接口需要 token） */
 const PUBLIC_AUTH_URLS = new Set(['/api/v1/auth/login', REFRESH_URL, '/api/v1/auth/logout'])
 
+/** 当前界面语言（Accept-Language 默认头的值）；新建实例时带上，切换语言时更新全部已建实例 */
+let acceptLanguage = 'zh-CN'
+/** 已创建的实例，切换语言时逐个更新默认头 */
+const instances = new Set<AxiosInstance>()
+
+/**
+ * 设置全部实例（含之后新建的）默认请求头 Accept-Language。服务端据此本地化错误 detail（en 或 zh-CN）。
+ * @param language 界面语言标签，如 zh-CN、en
+ */
+export function setAcceptLanguage(language: string): void {
+  acceptLanguage = language
+  instances.forEach((instance) => {
+    instance.defaults.headers.common['Accept-Language'] = language
+  })
+}
+
 /** 是否为公开的认证接口 */
 function isPublicAuth(url: string | undefined): boolean {
   return url !== undefined && PUBLIC_AUTH_URLS.has(url)
@@ -65,6 +82,8 @@ function isAuthRejection(error: unknown): boolean {
  */
 export function createHttp(holder: TokenHolder): AxiosInstance {
   const http = axios.create({ withCredentials: true })
+  http.defaults.headers.common['Accept-Language'] = acceptLanguage
+  instances.add(http)
   let refreshing: Promise<string> | null = null
 
   function refreshToken(): Promise<string> {

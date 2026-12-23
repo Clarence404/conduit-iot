@@ -88,14 +88,14 @@ onBeforeUnmount(() => {
 <template>
   <div class="latest">
     <div class="bar">
-      <span class="cd-muted">每 5 秒刷新 · {{ formatDateTime(lastRefreshed) }}</span>
+      <span class="cd-muted">{{ $t('latest.refreshed', { time: formatDateTime(lastRefreshed) }) }}</span>
       <el-radio-group :model-value="ui.latestView" size="small" @change="onViewChange">
-        <el-radio-button value="cards">卡片</el-radio-button>
-        <el-radio-button value="table">表格</el-radio-button>
+        <el-radio-button value="cards">{{ $t('latest.cards') }}</el-radio-button>
+        <el-radio-button value="table">{{ $t('latest.table') }}</el-radio-button>
       </el-radio-group>
     </div>
 
-    <el-empty v-if="values.length === 0" description="暂无数据：设备上报后在这里显示最新值" />
+    <el-empty v-if="values.length === 0" :description="$t('latest.empty')" />
     <div v-else-if="ui.latestView === 'cards'" class="cards">
       <MetricCard
         v-for="c in cards"
@@ -106,13 +106,13 @@ onBeforeUnmount(() => {
       />
     </div>
     <el-table v-else :data="values">
-      <el-table-column label="测点" min-width="200">
+      <el-table-column :label="$t('latest.property')" min-width="200">
         <template #default="{ row }">{{ pointLabel(row) }}</template>
       </el-table-column>
-      <el-table-column label="值" min-width="140">
+      <el-table-column :label="$t('latest.value')" min-width="140">
         <template #default="{ row }">{{ formatPointValue(row) }}</template>
       </el-table-column>
-      <el-table-column label="采样时间" width="200">
+      <el-table-column :label="$t('latest.sampledAt')" width="200">
         <template #default="{ row }">{{ formatDateTime(row.ts) }}</template>
       </el-table-column>
     </el-table>

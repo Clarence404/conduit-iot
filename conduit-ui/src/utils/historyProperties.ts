@@ -1,5 +1,6 @@
 /** 历史页的测点候选、默认选中与初始选中（来自 ?props=） */
 import type { PointView, PropertyView } from '@/api/types'
+import { t } from '@/i18n'
 
 /** 可选测点：numeric 为 true 的画折线，否则画状态阶梯线 */
 export interface PropertyCandidate {
@@ -23,7 +24,10 @@ export function propertyCandidates(model: PropertyView[], latest: PointView[]): 
     .filter((p) => p.dataType !== 'TEXT')
     .map((p) => ({
       identifier: p.identifier,
-      label: `${p.name}（${p.identifier}）`,
+      // 取值器：候选列表在挂载时生成一次，读取时按当前语言取名称格式
+      get label() {
+        return t('history.named', { name: p.name, identifier: p.identifier })
+      },
       numeric: p.dataType === 'DOUBLE' || p.dataType === 'INT',
     }))
   const defined = new Set(model.map((p) => p.identifier))

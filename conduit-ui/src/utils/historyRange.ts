@@ -1,4 +1,5 @@
-/** 历史页的时间范围：快捷范围、框选缩放范围、自定义范围校验与聚合桶文案 */
+/** 历史页的时间范围：快捷范围、框选缩放范围、自定义范围校验与聚合桶文案（文字经词条 history.* 在读取时取得） */
+import { t } from '@/i18n'
 
 /** 半开区间 [from, to)，毫秒 */
 export interface TimeRange {
@@ -11,13 +12,24 @@ export type QuickRangeKey = '1h' | '6h' | '24h' | '7d' | '30d'
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 
+/** 生成一个快捷范围；label 是取值器，读取时按当前语言取词条 */
+function quickItem(key: QuickRangeKey, ms: number) {
+  return {
+    key,
+    ms,
+    get label() {
+      return t(`history.quick.${key}`)
+    },
+  }
+}
+
 /** 快捷范围，顺序即按钮顺序 */
 export const QUICK_RANGES: readonly { key: QuickRangeKey; label: string; ms: number }[] = [
-  { key: '1h', label: '最近 1 小时', ms: HOUR },
-  { key: '6h', label: '最近 6 小时', ms: 6 * HOUR },
-  { key: '24h', label: '最近 24 小时', ms: DAY },
-  { key: '7d', label: '最近 7 天', ms: 7 * DAY },
-  { key: '30d', label: '最近 30 天', ms: 30 * DAY },
+  quickItem('1h', HOUR),
+  quickItem('6h', 6 * HOUR),
+  quickItem('24h', DAY),
+  quickItem('7d', 7 * DAY),
+  quickItem('30d', 30 * DAY),
 ]
 
 export const DEFAULT_QUICK_RANGE: QuickRangeKey = '1h'
@@ -44,24 +56,24 @@ export function zoomTo(start: number, end: number): TimeRange {
 /** 自定义范围的校验：返回给用户看的错误文案，合法时返回 null */
 export function rangeError(range: TimeRange): string | null {
   if (range.from >= range.to) {
-    return '开始时间须早于结束时间'
+    return t('history.startBeforeEnd')
   }
   if (range.to - range.from < MIN_SPAN_MS) {
-    return '时间跨度至少 1 分钟'
+    return t('history.spanTooShort')
   }
   if (range.to - range.from > MAX_SPAN_MS) {
-    return '时间跨度不能超过 30 天'
+    return t('history.spanTooLong')
   }
   return null
 }
 
-/** 聚合桶宽的中文文案，取能整除的最大单位，如 60000 →「1 分钟」 */
+/** 聚合桶宽的文案，取能整除的最大单位，如 60000 →「1 分钟」 */
 export function bucketLabel(ms: number): string {
   if (ms % HOUR === 0) {
-    return `${ms / HOUR} 小时`
+    return t('history.hours', { n: ms / HOUR })
   }
   if (ms % 60_000 === 0) {
-    return `${ms / 60_000} 分钟`
+    return t('history.minutes', { n: ms / 60_000 })
   }
-  return `${ms / 1000} 秒`
+  return t('history.seconds', { n: ms / 1000 })
 }

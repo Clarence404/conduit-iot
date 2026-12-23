@@ -4,6 +4,7 @@
  * 产品没有服务时显示跳到物模型「服务」标签的引导按钮；下发未返回时卸载不再插行与轮询；接口离线提示 10 秒后解除；
  * 浮点参数按小数位取步长与精度。
  */
+import { setLocale } from '@/i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElInputNumber } from 'element-plus'
@@ -360,6 +361,40 @@ describe('CommandPanel', () => {
     expect(input('dn').props('step')).toBe(0.1)
     expect(input('dn').props('precision')).toBeUndefined()
     expect(input('percent').props()).toMatchObject({ step: 1, precision: 0 })
+    wrapper.unmount()
+  })
+
+  it('renders in English, including command states', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(commandApi.list).mockResolvedValue({
+      items: [
+        command({ id: 'c-1', status: 'TIMED_OUT', failureReason: 'NO_DISPATCH_REPORT', serviceName: 'Valve' }),
+        command({ id: 'c-2', status: 'NOT_SENT', failureReason: 'NO_SUBSCRIBER', serviceName: null, impersonated: true }),
+      ],
+      total: 2,
+      page: 1,
+      size: 10,
+    })
+    const { wrapper } = await mountPanel({ online: false })
+
+    const text = wrapper.text()
+    for (const s of ['Service', 'Command history', 'Send', 'Device is offline; commands cannot be sent', 'Timeout 10 s',
+      'Result unknown', 'Not sent: Device not subscribed to commands', 'No send report received', '(service deleted)', 'admin (via platform)']) {
+      expect(text).toContain(s)
+    }
+    expect(wrapper.find('[data-test="param-open"]').text()).toContain('Yes (true)')
+    wrapper.unmount()
+  })
+
+  it('relabels command states after the language is switched', async () => {
+    const { wrapper } = await mountPanel({ canCommand: false })
+    expect(wrapper.text()).toContain('成功')
+
+    setLocale('en', { persist: false })
+    await settle()
+
+    expect(wrapper.text()).toContain('Succeeded')
+    expect(wrapper.text()).not.toContain('成功')
     wrapper.unmount()
   })
 })

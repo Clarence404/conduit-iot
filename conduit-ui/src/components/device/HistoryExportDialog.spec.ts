@@ -3,6 +3,7 @@
  * 聚合粒度按与服务端同一公式预估行数；选 1 天时注明按 UTC 日对齐；没有测点时禁用；确定后以 Blob 保存并关闭；
  * 导出中按钮「导出中…」；服务端 EXPORT_TOO_LARGE 提示行数与上限。
  */
+import { setLocale } from '@/i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage, ElRadioGroup, ElSelect } from 'element-plus'
@@ -121,5 +122,19 @@ describe('HistoryExportDialog', () => {
     expect(error).toHaveBeenCalledWith('超过导出上限（共 250,000 行，上限 200,000 行），请缩小范围')
     expect(w.emitted('update:modelValue')).toBeUndefined()
     expect(q('[data-test="history-export-submit"]').textContent).toContain('确定')
+  })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    const w = mountDialog()
+    await settle()
+    for (const s of ['Export history data', 'Granularity', 'Raw', '1 minute', '1 day', 'Properties', 'Time range', 'Row count cannot be estimated', 'Cancel', 'OK']) {
+      expect(document.body.textContent).toContain(s)
+    }
+    w.findComponent(ElRadioGroup).vm.$emit('update:modelValue', '1d')
+    await settle()
+    expect(q('[data-test="estimate"]').textContent).toContain('Estimated rows: 1')
+    expect(q('[data-test="utc-note"]').textContent).toContain('UTC')
+    expect(document.body.textContent).not.toMatch(/粒度|原始|预计/)
   })
 })

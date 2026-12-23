@@ -132,3 +132,19 @@
 | 连接参数 | Connection parameters | |
 | 绑定 / 解绑（子设备） | Bind / Unbind | |
 
+
+## 设备详情
+
+| 中文 | English | 说明 |
+|---|---|---|
+| 最新值 | Latest values | 标签页 |
+| 凭据 | Credentials | 标签页 |
+| 测点 | Property | 与物模型属性同词 |
+| 采样时间 | Sampled at | |
+| 指令记录 | Command history | |
+| 回执（指令 / 设备） | Reply / Device reply | |
+| 重新下发 | Resend | 影子 |
+| 待同步 / 已同步 | Pending sync / Synced | 影子 |
+| 在线轮换 | Rotate online | 按钮 |
+| 组织归属 | Organization assignment | |
+| 聚合粒度 | Granularity | 历史导出 |

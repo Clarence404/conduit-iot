@@ -2,10 +2,11 @@
 
 import type { PointView } from '@/api/types'
 import { formatValue } from './connection'
+import { t } from '@/i18n'
 
-/** 「名称（标识）」；物模型中未定义时只显示标识 */
+/** 「名称（标识）」（括号样式按当前语言）；物模型中未定义时只显示标识 */
 export function pointLabel(p: PointView): string {
-  return p.name ? `${p.name}（${p.identifier}）` : p.identifier
+  return p.name ? t('history.named', { name: p.name, identifier: p.identifier }) : p.identifier
 }
 
 /** 枚举显示标签；数值按小数位数格式化；有单位时追加单位 */

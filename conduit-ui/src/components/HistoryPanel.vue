@@ -20,7 +20,7 @@ import { chartLocale, echarts, type ECharts } from '@/utils/echarts'
 import { createVisiblePoller } from '@/composables/usePolling'
 import { createRequestSeq } from '@/utils/requestSeq'
 import { chartTheme, useTheme } from '@/composables/useTheme'
-import { useLocaleRef } from '@/i18n'
+import { t, useLocaleRef } from '@/i18n'
 import {
   bucketLabel,
   DEFAULT_QUICK_RANGE,
@@ -64,20 +64,20 @@ const locale = useLocaleRef()
 
 /** 旧曲线对应范围的可读文案，查询失败时显示，说明屏幕上这批数据到底是哪一段 */
 const shownRangeLabel = computed(() =>
-  shownRange.value ? `${formatDateTime(shownRange.value.from)} ～ ${formatDateTime(shownRange.value.to)}` : '')
+  shownRange.value ? t('history.range', { from: formatDateTime(shownRange.value.from), to: formatDateTime(shownRange.value.to) }) : '')
 
 const modeLabel = computed(() => {
   if (!data.value) {
     return ''
   }
-  return data.value.bucketMs ? `已按 ${bucketLabel(data.value.bucketMs)}聚合（平均/最小/最大）` : '原始数据'
+  return data.value.bucketMs ? t('history.aggregated', { bucket: bucketLabel(data.value.bucketMs) }) : t('history.raw')
 })
 
 const refreshHint = computed(() => {
   if (zoom.value) {
-    return '已缩放，自动刷新已暂停'
+    return t('history.zoomed')
   }
-  return rangeKey.value === 'custom' ? '自定义范围不自动刷新' : '每 30 秒自动刷新'
+  return rangeKey.value === 'custom' ? t('history.customNoRefresh') : t('history.autoRefresh')
 })
 
 /** 当前要查询的范围：缩放范围优先，其次自定义范围，否则为以当前时间为终点的快捷范围 */
@@ -300,9 +300,9 @@ onBeforeUnmount(() => {
         v-model="customValue"
         type="datetimerange"
         size="small"
-        range-separator="至"
-        start-placeholder="开始时间"
-        end-placeholder="结束时间"
+        :range-separator="$t('history.rangeSeparator')"
+        :start-placeholder="$t('history.startTime')"
+        :end-placeholder="$t('history.endTime')"
         @change="onCustomChange"
       />
       <el-select
@@ -312,14 +312,14 @@ onBeforeUnmount(() => {
         collapse-tags-tooltip
         :multiple-limit="MAX_SELECTED"
         size="small"
-        placeholder="选择测点（最多 8 个）"
+        :placeholder="$t('history.selectProperties')"
         class="properties"
       >
         <el-option v-for="c in candidates" :key="c.identifier" :label="c.label" :value="c.identifier" />
       </el-select>
-      <el-button size="small" :disabled="!zoom" @click="resetZoom">重置缩放</el-button>
-      <el-button size="small" @click="schedule">刷新</el-button>
-      <el-button v-if="canExport" size="small" data-test="history-export" @click="openExport">导出</el-button>
+      <el-button size="small" :disabled="!zoom" @click="resetZoom">{{ $t('history.resetZoom') }}</el-button>
+      <el-button size="small" @click="schedule">{{ $t('history.refresh') }}</el-button>
+      <el-button v-if="canExport" size="small" data-test="history-export" @click="openExport">{{ $t('history.export') }}</el-button>
     </div>
     <div class="status">
       <span class="mode">{{ modeLabel }}</span>
@@ -331,19 +331,19 @@ onBeforeUnmount(() => {
       type="warning"
       show-icon
       :closable="false"
-      :title="`本次查询失败：${failure}`"
-      :description="`下方仍是上次成功查询的结果（${shownRangeLabel}）`"
+      :title="$t('history.queryFailed', { error: failure })"
+      :description="$t('history.staleRange', { range: shownRangeLabel })"
     />
     <div v-loading="loading" class="charts">
-      <el-empty v-if="selected.length === 0" description="请选择测点" />
+      <el-empty v-if="selected.length === 0" :description="$t('history.choose')" />
       <!-- 首次加载就失败：没有可保留的旧曲线，给出可重试的空状态 -->
       <el-empty v-else-if="failure && !data" :description="failure">
-        <el-button type="primary" @click="schedule">重试</el-button>
+        <el-button type="primary" @click="schedule">{{ $t('common.retry') }}</el-button>
       </el-empty>
       <template v-else-if="data">
         <div v-for="s in data.series" :key="s.identifier" class="chart-row">
           <div class="chart-title">{{ seriesLabel(s) }}</div>
-          <div v-if="!s.points.some(p => p[1] != null)" class="empty">该时段没有数据</div>
+          <div v-if="!s.points.some(p => p[1] != null)" class="empty">{{ $t('history.noDataInRange') }}</div>
           <div v-else :ref="(el) => setChartEl(s.identifier, el as HTMLElement | null)" class="chart" />
         </div>
       </template>

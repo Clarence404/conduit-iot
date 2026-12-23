@@ -42,6 +42,7 @@ import SubDevicesPanel from '@/components/device/SubDevicesPanel.vue'
 import DeviceAlarmsPanel from '@/components/device/DeviceAlarmsPanel.vue'
 import RetireDeviceDialog from '@/components/RetireDeviceDialog.vue'
 import { ArrowDown } from '@element-plus/icons-vue'
+import { t } from '@/i18n'
 
 // 不能叫 key：key 是 Vue 保留属性，不会作为 prop 传入
 const props = defineProps<{ deviceKey: string }>()
@@ -159,11 +160,11 @@ function openAssignment() {
 }
 
 async function saveAssignment() {
-  if (!assignmentForm.siteCode) return ElMessage.warning('请选择站点')
+  if (!assignmentForm.siteCode) return ElMessage.warning(t('deviceDetail.siteRequired'))
   assignmentSaving.value = true
   try {
     assignment.value = await deviceApi.assign(props.deviceKey, assignmentForm.siteCode, assignmentForm.assetCode || null)
-    assignmentVisible.value = false; ElMessage.success('组织归属已更新')
+    assignmentVisible.value = false; ElMessage.success(t('deviceDetail.assignmentSaved'))
   } catch (e) { ElMessage.error(problemMessage(e)) } finally { assignmentSaving.value = false }
 }
 
@@ -210,7 +211,7 @@ async function saveEdit() {
   }
   const name = editForm.name.trim()
   if (!name) {
-    ElMessage.warning('请输入设备名称')
+    ElMessage.warning(t('deviceDetail.nameRequired'))
     return
   }
   const key = device.value.deviceKey
@@ -224,7 +225,7 @@ async function saveEdit() {
     device.value = updated
     setName(updated.name)
     editVisible.value = false
-    ElMessage.success('已保存')
+    ElMessage.success(t('common.saved'))
   } catch (e) {
     if (key === props.deviceKey) {
       ElMessage.error(problemMessage(e))
@@ -290,7 +291,7 @@ usePolling(loadLatest, 5000)
       type="info"
       show-icon
       :closable="false"
-      title="该设备已退役：不能再接入平台，也不能启用、下发或轮换密钥；记录与历史数据保留，可查看或删除。"
+      :title="$t('deviceDetail.retiredBanner')"
     />
     <DeviceInfoCard
       :device="device"
@@ -301,10 +302,10 @@ usePolling(loadLatest, 5000)
     >
       <template #actions-extra>
         <el-dropdown v-if="canWrite" data-test="device-more" trigger="click" @command="onMore">
-          <el-button>更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+          <el-button>{{ $t('deviceDetail.more') }}<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="retire">退役</el-dropdown-item>
+              <el-dropdown-item command="retire">{{ $t('deviceDetail.retire') }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -312,13 +313,13 @@ usePolling(loadLatest, 5000)
     </DeviceInfoCard>
 
     <div class="cd-panel assignment-panel">
-      <div><strong>组织归属</strong><div class="cd-muted">站点：{{ assignment?.siteCode ?? '加载中' }} · 资产：{{ assignment?.assetCode ?? '未分配' }}</div></div>
-      <el-button v-if="canWrite" @click="openAssignment">调整归属</el-button>
+      <div><strong>{{ $t('deviceDetail.assignment') }}</strong><div class="cd-muted">{{ $t('deviceDetail.assignmentLine', { site: assignment?.siteCode ?? $t('common.loading'), asset: assignment?.assetCode ?? $t('deviceDetail.unassigned') }) }}</div></div>
+      <el-button v-if="canWrite" @click="openAssignment">{{ $t('deviceDetail.reassign') }}</el-button>
     </div>
 
     <div class="cd-panel">
       <el-tabs v-model="activeTab">
-        <el-tab-pane label="最新值" name="latest">
+        <el-tab-pane :label="$t('deviceDetail.tabs.latest')" name="latest">
           <LatestValuesPanel
             v-if="activeTab === 'latest'"
             :device-key="device.deviceKey"
@@ -329,7 +330,7 @@ usePolling(loadLatest, 5000)
             @open-history="openHistory"
           />
         </el-tab-pane>
-        <el-tab-pane label="历史" name="history">
+        <el-tab-pane :label="$t('deviceDetail.tabs.history')" name="history">
           <HistoryPanel
             v-if="activeTab === 'history'"
             :device-key="device.deviceKey"
@@ -338,7 +339,7 @@ usePolling(loadLatest, 5000)
             :can-export="canExportHistory"
           />
         </el-tab-pane>
-        <el-tab-pane label="控制" name="control">
+        <el-tab-pane :label="$t('deviceDetail.tabs.control')" name="control">
           <CommandPanel
             v-if="activeTab === 'control'"
             :device-key="device.deviceKey"
@@ -347,7 +348,7 @@ usePolling(loadLatest, 5000)
             :can-command="canCommand"
           />
         </el-tab-pane>
-        <el-tab-pane label="影子" name="shadow">
+        <el-tab-pane :label="$t('deviceDetail.tabs.shadow')" name="shadow">
           <ShadowPanel
             v-if="activeTab === 'shadow'"
             :device-key="device.deviceKey"
@@ -355,7 +356,7 @@ usePolling(loadLatest, 5000)
             :can-command="canCommand"
           />
         </el-tab-pane>
-        <el-tab-pane label="凭据" name="credential">
+        <el-tab-pane :label="$t('deviceDetail.tabs.credential')" name="credential">
           <CredentialPanel
             v-if="activeTab === 'credential'"
             :device="device"
@@ -363,10 +364,10 @@ usePolling(loadLatest, 5000)
             @updated="onPanelUpdated"
           />
         </el-tab-pane>
-        <el-tab-pane v-if="isGateway" label="子设备" name="subdevices">
+        <el-tab-pane v-if="isGateway" :label="$t('deviceDetail.tabs.subdevices')" name="subdevices">
           <SubDevicesPanel v-if="activeTab === 'subdevices'" :device="device" :can-manage="canWrite" />
         </el-tab-pane>
-        <el-tab-pane label="固件" name="firmware">
+        <el-tab-pane :label="$t('deviceDetail.tabs.firmware')" name="firmware">
           <DeviceFirmwarePanel
             v-if="activeTab === 'firmware'"
             :device="device"
@@ -374,7 +375,7 @@ usePolling(loadLatest, 5000)
             @updated="onPanelUpdated"
           />
         </el-tab-pane>
-        <el-tab-pane v-if="canReadAlarm" label="告警" name="alarms">
+        <el-tab-pane v-if="canReadAlarm" :label="$t('deviceDetail.tabs.alarms')" name="alarms">
           <DeviceAlarmsPanel v-if="activeTab === 'alarms'" :device-key="device.deviceKey" />
         </el-tab-pane>
       </el-tabs>
@@ -383,31 +384,31 @@ usePolling(loadLatest, 5000)
     <ConnectionDialog v-model="connectionVisible" :product-key="device.productKey" :device-key="device.deviceKey" />
     <RetireDeviceDialog v-model="retireVisible" :device-key="device.deviceKey" :device-name="device.name" @retired="onRetired" />
 
-    <el-dialog v-model="editVisible" title="编辑设备" width="min(440px, 92vw)" :close-on-click-modal="false">
+    <el-dialog v-model="editVisible" :title="$t('deviceDetail.editTitle')" width="min(440px, 92vw)" :close-on-click-modal="false">
       <el-form label-width="80px" class="edit-form" @submit.prevent="saveEdit">
-        <el-form-item label="名称" required>
+        <el-form-item :label="$t('common.name')" required>
           <el-input v-model="editForm.name" maxlength="128" />
         </el-form-item>
-        <el-form-item label="启用">
+        <el-form-item :label="$t('deviceDetail.enabled')">
           <el-switch v-model="editForm.enabled" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="editVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveEdit">保存</el-button>
+        <el-button @click="editVisible = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="saveEdit">{{ $t('common.save') }}</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="assignmentVisible" title="调整组织归属" width="min(440px, 92vw)">
+    <el-dialog v-model="assignmentVisible" :title="$t('deviceDetail.assignmentTitle')" width="min(440px, 92vw)">
       <el-form label-width="70px">
-        <el-form-item label="站点" required><el-select v-model="assignmentForm.siteCode" @change="assignmentForm.assetCode = ''"><el-option v-for="x in sites" :key="x.code" :label="x.name" :value="x.code"/></el-select></el-form-item>
-        <el-form-item label="资产"><el-select v-model="assignmentForm.assetCode" clearable placeholder="不分配资产"><el-option v-for="x in assets.filter(a => a.siteCode === assignmentForm.siteCode)" :key="x.code" :label="x.name" :value="x.code"/></el-select></el-form-item>
+        <el-form-item :label="$t('deviceDetail.site')" required><el-select v-model="assignmentForm.siteCode" @change="assignmentForm.assetCode = ''"><el-option v-for="x in sites" :key="x.code" :label="x.name" :value="x.code"/></el-select></el-form-item>
+        <el-form-item :label="$t('deviceDetail.asset')"><el-select v-model="assignmentForm.assetCode" clearable :placeholder="$t('deviceDetail.noAsset')"><el-option v-for="x in assets.filter(a => a.siteCode === assignmentForm.siteCode)" :key="x.code" :label="x.name" :value="x.code"/></el-select></el-form-item>
       </el-form>
-      <template #footer><el-button @click="assignmentVisible = false">取消</el-button><el-button type="primary" :loading="assignmentSaving" @click="saveAssignment">保存</el-button></template>
+      <template #footer><el-button @click="assignmentVisible = false">{{ $t('common.cancel') }}</el-button><el-button type="primary" :loading="assignmentSaving" @click="saveAssignment">{{ $t('common.save') }}</el-button></template>
     </el-dialog>
   </div>
-  <el-result v-else-if="failed" icon="warning" title="无法加载设备" sub-title="设备可能已被删除，或不属于当前租户。">
+  <el-result v-else-if="failed" icon="warning" :title="$t('deviceDetail.loadFailedTitle')" :sub-title="$t('deviceDetail.loadFailedSub')">
     <template #extra>
-      <el-button type="primary" @click="router.push({ name: 'devices' })">返回设备列表</el-button>
+      <el-button type="primary" @click="router.push({ name: 'devices' })">{{ $t('deviceDetail.backToList') }}</el-button>
     </template>
   </el-result>
   <el-skeleton v-else :rows="6" animated />

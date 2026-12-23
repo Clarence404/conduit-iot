@@ -40,18 +40,18 @@ const hint = computed(() => {
 <template>
   <span class="param-field">
     <el-radio-group v-if="def.dataType === 'BOOL'" :model-value="modelValue as boolean | undefined" @update:model-value="(v: unknown) => emit('update:modelValue', v)">
-      <el-radio :value="true">是（true）</el-radio>
-      <el-radio :value="false">否（false）</el-radio>
+      <el-radio :value="true">{{ $t('param.boolTrue') }}</el-radio>
+      <el-radio :value="false">{{ $t('param.boolFalse') }}</el-radio>
     </el-radio-group>
     <el-select
       v-else-if="def.dataType === 'ENUM'"
       :model-value="modelValue as number | undefined"
       clearable
-      placeholder="请选择"
+      :placeholder="$t('param.choose')"
       class="field-input"
       @update:model-value="(v: unknown) => emit('update:modelValue', v === '' ? undefined : v)"
     >
-      <el-option v-for="item in def.enumItems ?? []" :key="item.value" :label="`${item.label}（${item.value}）`" :value="item.value" />
+      <el-option v-for="item in def.enumItems ?? []" :key="item.value" :label="$t('history.named', { name: item.label, identifier: item.value })" :value="item.value" />
     </el-select>
     <template v-else-if="def.dataType === 'INT' || def.dataType === 'DOUBLE'">
       <el-input-number

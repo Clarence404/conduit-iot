@@ -1,14 +1,15 @@
 <script setup lang="ts">
 /**
  * API 密钥页（V0.7-A spec 11，菜单「系统管理 → API 密钥」，所有租户用户可进；平台管理员与代入身份由路由规则挡在外面）。
- * 标签「我的密钥」（缺省）与「全部密钥」（租户级 apikey.manage 才显示），与 query tab 同步（?tab=all；无权时回落到我的密钥）。
+ * 标签「我的密钥」（缺省）与「全部密钥」（租户级 apikey.manage 才显示），与 query tab 双向同步：当前标签由 ?tab 推出
+ * （浏览器前进 / 后退改了 query 即切换标签），点标签以 replace 写回；无权时回落到我的密钥，并把残留的 ?tab=all 从地址中去掉。
  * 表格列：名称、密钥（cdk_<keyId>_… 等宽）、访问级别（只读 / 同用户权限）、限流（次/秒）、最后使用（相对时间 + IP）、
  * 过期时间（已过期红色）、状态（有效 / 已吊销）、操作（调用记录、吊销；已吊销的行不显示吊销）；「全部密钥」多「所属用户」列与
  * 名称 / 用户名 / 状态筛选、没有创建入口（创建永远是本人）。两个表格各用 useTable，默认每页 10 条。
  * 页头：「接入说明」（展开 curl 示例与要点）、「下载 OpenAPI 文档」（axios Blob，保存为 conduit-openapi.json）、「创建密钥」（只在我的密钥）。
  * 加载、吊销、下载的每条失败路径都提示按错误码映射的中文文案（apiKeyErrorMessage），从不显示后端原始 detail、从不静默。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Plus, Refresh, Reading } from '@element-plus/icons-vue'
@@ -43,8 +44,19 @@ const { can } = usePermission()
 /** 能否查看本租户全部密钥：租户级 apikey.manage（shadow 下为租户管理员） */
 const canManageAll = computed(() => can('apikey.manage', true))
 
-/** 当前标签：query tab=all 且有权限时为全部密钥，否则我的密钥 */
-const activeTab = ref<Tab>(route.query.tab === 'all' && canManageAll.value ? 'all' : 'mine')
+/**
+ * 当前标签：由 query 推出（tab=all 且有权限时为全部密钥，否则我的密钥）；设置时以 replace 写回 query（我的密钥不带 tab），
+ * 不产生历史记录（同设备详情）。
+ */
+const activeTab = computed<Tab>({
+  get: () => (route.query.tab === 'all' && canManageAll.value ? 'all' : 'mine'),
+  set: (tab) => {
+    const query = { ...route.query }
+    if (tab === 'all') query.tab = 'all'
+    else delete query.tab
+    void router.replace({ query })
+  },
+})
 
 /** 单把密钥可设的每秒请求数上限（取最近一次列表响应，创建对话框用） */
 const maxRateLimit = ref(1000)
@@ -100,16 +112,23 @@ function current() {
   return activeTab.value === 'all' ? all : mine
 }
 
-/** 切换标签：写回 query（我的密钥不带 tab），首次进入全部密钥时加载 */
-function onTabChange(name: string | number): void {
-  const tab: Tab = name === 'all' ? 'all' : 'mine'
-  const query = { ...route.query }
-  if (tab === 'all') query.tab = 'all'
-  else delete query.tab
-  void router.replace({ query })
+/** 标签变化（点击或前进 / 后退改了 query）：首次进入该标签时加载 */
+watch(activeTab, () => {
   const table = current()
   if (!table.loaded.value) void table.load()
-}
+})
+
+/** 没有查看全部密钥的权限却带着 ?tab=all（旧链接、权限被收回）：从地址中去掉，避免地址与显示的标签不一致 */
+watch(
+  () => route.query.tab === 'all' && !canManageAll.value,
+  (stale) => {
+    if (!stale) return
+    const query = { ...route.query }
+    delete query.tab
+    void router.replace({ query })
+  },
+  { immediate: true },
+)
 
 /* ---------- 行操作 ---------- */
 
@@ -209,7 +228,7 @@ defineExpose({ allFilters, searchAll })
     </div>
 
     <div class="cd-panel">
-      <el-tabs v-model="activeTab" @tab-change="onTabChange">
+      <el-tabs v-model="activeTab">
         <el-tab-pane label="我的密钥" name="mine">
           <el-skeleton v-if="!mineLoaded" :rows="5" animated />
           <template v-else>

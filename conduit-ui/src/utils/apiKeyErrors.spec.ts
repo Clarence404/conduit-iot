@@ -52,6 +52,15 @@ describe('apiKeyErrorMessage', () => {
     expect(apiKeyErrorMessage('weird')).toBe('操作失败，请稍后重试')
   })
 
+  it('maps the generic codes UNAUTHENTICATED / FORBIDDEN / NOT_FOUND to the status fallbacks', () => {
+    expect(apiKeyErrorMessage(coded(401, 'UNAUTHENTICATED'))).toBe('登录已过期，请重新登录')
+    expect(apiKeyErrorMessage(coded(403, 'FORBIDDEN'))).toBe('没有权限执行此操作')
+    expect(apiKeyErrorMessage(coded(404, 'NOT_FOUND'))).toBe('密钥不存在或已被删除')
+    for (const code of ['UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND']) {
+      expect(apiKeyErrorMessage(coded(403, code))).not.toContain(code)
+    }
+  })
+
   it('never shows the backend detail for unknown codes', () => {
     const message = apiKeyErrorMessage(coded(409, 'SOMETHING_NEW'))
     expect(message).not.toContain('raw english')

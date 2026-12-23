@@ -94,6 +94,41 @@ describe('ApiKeysView', () => {
     expect(wrapper.find('[data-test="create"]').exists()).toBe(true)
   })
 
+  it('follows query changes from back / forward navigation', async () => {
+    const { wrapper, router } = await mountView()
+    await router.push('/api-keys?tab=all')
+    await settle()
+    expect(wrapper.find('.el-tabs__item.is-active').text()).toBe('全部密钥')
+    expect(listTenantApiKeys).toHaveBeenCalledTimes(1)
+
+    router.back()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await settle()
+    expect(router.currentRoute.value.query.tab).toBeUndefined()
+    expect(wrapper.find('.el-tabs__item.is-active').text()).toBe('我的密钥')
+
+    router.forward()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await settle()
+    expect(wrapper.find('.el-tabs__item.is-active').text()).toBe('全部密钥')
+    // 已加载过的标签不重复加载
+    expect(listTenantApiKeys).toHaveBeenCalledTimes(1)
+  })
+
+  it('switching back to 我的密钥 removes tab from the query', async () => {
+    const { wrapper, router } = await mountView('/api-keys?tab=all')
+    await wrapper.find('#tab-mine').trigger('click')
+    await settle()
+    expect(router.currentRoute.value.query.tab).toBeUndefined()
+    expect(wrapper.find('.el-tabs__item.is-active').text()).toBe('我的密钥')
+  })
+
+  it('drops a leftover ?tab=all when 全部密钥 is not allowed', async () => {
+    const { router } = await mountView('/api-keys?tab=all&x=1', VIEWER)
+    expect(router.currentRoute.value.query.tab).toBeUndefined()
+    expect(router.currentRoute.value.query.x).toBe('1')
+  })
+
   it('shows the key columns', async () => {
     const { wrapper } = await mountView()
     const rows = wrapper.findAll('.el-table__body tr')

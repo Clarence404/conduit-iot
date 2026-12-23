@@ -21,6 +21,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -33,6 +34,8 @@ import java.util.List;
  * {@code API_KEY_READ_ONLY}，读写判定同 {@link PermissionGateFilter#isRead}，另允许 {@code POST /api/v1/batch-jobs/preview}）。
  * 两项都通过后才限流（{@link ApiKeyRateLimiter}，403 不消耗额度）：超限 429 {@code RATE_LIMITED} + {@code Retry-After: 1}；
  * 限流头 {@code X-RateLimit-Limit} / {@code X-RateLimit-Remaining} 在调用业务前写入，限流不可用时放行且不带头。
+ * <p>认证通过的每个请求（含清单外 / 只读的 403、429 与异常，异常记 500）结束时向 {@link ApiAuditQueue} 提交一条调用记录；
+ * 认证失败的 401 与认证不可用的 503 没有可信身份，不审计。
  * <p>不注册为 Spring Bean（避免 Servlet 容器再注册一次、执行两遍），由 {@code SecurityConfig} 构造并挂进 Security 过滤链。
  */
 public class ApiKeyAuthFilter extends OncePerRequestFilter {
@@ -54,9 +57,11 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private final Counter forbidden;
     private final Counter rateLimited;
     private final ApiKeyRateLimiter limiter;
+    private final ApiAuditQueue audit;
 
     public ApiKeyAuthFilter(ApiKeyAuthenticator authenticator, ObjectMapper objectMapper, MeterRegistry meters,
-                            Clock clock, ApiKeyRateLimiter limiter) {
+                            Clock clock, ApiKeyRateLimiter limiter, ApiAuditQueue audit) {
+        this.audit = audit;
         this.limiter = limiter;
         this.authenticator = authenticator;
         this.objectMapper = objectMapper;
@@ -86,7 +91,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        long startedAt = clock.millis();
+        Instant startedAt = clock.instant();
         ApiKeyAuthenticator.Result result;
         try {
             result = authenticator.authenticate(header.substring("Bearer ".length()), request.getRemoteAddr());
@@ -145,10 +150,14 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         } finally {
             // 异常逃出业务链时 response.getStatus() 可能仍是 200，按 500 记
             int status = escaped ? 500 : response.getStatus();
+            int durationMs = (int) Math.min(Integer.MAX_VALUE, Math.max(0, clock.millis() - startedAt.toEpochMilli()));
             if (log.isDebugEnabled()) {
                 log.debug("API key call: keyId={} method={} status={} durationMs={}", caller.keyId(),
-                        request.getMethod(), status, clock.millis() - startedAt);
+                        request.getMethod(), status, durationMs);
             }
+            audit.offer(new ApiCallRecord(caller.tenantId(), caller.apiKeyId(), request.getMethod(),
+                    ApiCallRecord.sanitizePath(path), status, durationMs, request.getRemoteAddr(),
+                    Instant.ofEpochMilli(startedAt.toEpochMilli())));
             TenantContext.clear();
         }
     }

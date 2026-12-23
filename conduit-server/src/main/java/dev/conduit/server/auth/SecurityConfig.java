@@ -1,6 +1,7 @@
 package dev.conduit.server.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.conduit.server.apikey.ApiAuditQueue;
 import dev.conduit.server.apikey.ApiKeyAuthFilter;
 import dev.conduit.server.apikey.ApiKeyAuthenticator;
 import dev.conduit.server.apikey.ApiKeyRateLimiter;
@@ -59,7 +60,7 @@ public class SecurityConfig {
                                             TenantMapper tenants, AuthorizationService authorization,
                                             UserSessionRegistry registry, ApiKeyAuthenticator apiKeys,
                                             MeterRegistry meters, Clock clock,
-                                            ApiKeyRateLimiter apiKeyLimiter) throws Exception {
+                                            ApiKeyRateLimiter apiKeyLimiter, ApiAuditQueue apiAudit) throws Exception {
         http
                 // 无会话 + refresh Cookie 为 SameSite=Strict 且只发往 /api/v1/auth，关闭 CSRF
                 .csrf(c -> c.disable())
@@ -109,7 +110,7 @@ public class SecurityConfig {
                         .accessDeniedHandler((req, res, ex) ->
                                 writeProblem(res, objectMapper, HttpStatus.FORBIDDEN, "无权限", null)))
                 .addFilterBefore(new JwtAuthFilter(jwt, registry), UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(new ApiKeyAuthFilter(apiKeys, objectMapper, meters, clock, apiKeyLimiter), JwtAuthFilter.class)
+                .addFilterBefore(new ApiKeyAuthFilter(apiKeys, objectMapper, meters, clock, apiKeyLimiter, apiAudit), JwtAuthFilter.class)
                 .addFilterAfter(new PasswordChangeGateFilter(objectMapper), JwtAuthFilter.class)
                 .addFilterAfter(new ImpersonationLogFilter(tenants), PasswordChangeGateFilter.class)
                 .addFilterAfter(new PermissionGateFilter(authorization,objectMapper), ImpersonationLogFilter.class);

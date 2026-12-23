@@ -1,10 +1,12 @@
 package dev.conduit.server.apikey;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import dev.conduit.server.apikey.ApiCallDtos.CallView;
 import dev.conduit.server.apikey.ApiKeyDtos.CreatedView;
 import dev.conduit.server.apikey.ApiKeyDtos.KeyPage;
 import dev.conduit.server.apikey.ApiKeyDtos.KeyView;
 import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.web.PageView;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
@@ -54,5 +56,14 @@ public class MyApiKeyController {
     @PostMapping("/{id}/revoke")
     public KeyView revoke(@AuthenticationPrincipal AuthPrincipal actor, @PathVariable long id) {
         return service.revokeMine(actor, id);
+    }
+
+    /** 本人密钥的调用记录，按时间倒序，缺省每页 20 条；{@code status} = 2xx / 4xx / 5xx。 */
+    @GetMapping("/{id}/calls")
+    public PageView<CallView> calls(@AuthenticationPrincipal AuthPrincipal actor, @PathVariable long id,
+                                    @RequestParam(required = false) String status,
+                                    @RequestParam(defaultValue = "1") @Min(1) int page,
+                                    @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return service.calls(service.requireMine(actor, id), status, page, size);
     }
 }

@@ -1,8 +1,10 @@
 package dev.conduit.server.apikey;
 
+import dev.conduit.server.apikey.ApiCallDtos.CallView;
 import dev.conduit.server.apikey.ApiKeyDtos.KeyPage;
 import dev.conduit.server.apikey.ApiKeyDtos.KeyView;
 import dev.conduit.server.auth.AuthPrincipal;
+import dev.conduit.server.web.PageView;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -44,5 +46,14 @@ public class TenantApiKeyController {
     @PostMapping("/{id}/revoke")
     public KeyView revoke(@AuthenticationPrincipal AuthPrincipal actor, @PathVariable long id) {
         return service.revokeAny(actor, id);
+    }
+
+    /** 本租户任一密钥的调用记录，按时间倒序，缺省每页 20 条；{@code status} = 2xx / 4xx / 5xx。 */
+    @GetMapping("/{id}/calls")
+    public PageView<CallView> calls(@PathVariable long id,
+                                    @RequestParam(required = false) String status,
+                                    @RequestParam(defaultValue = "1") @Min(1) int page,
+                                    @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return service.calls(service.requireInTenant(id), status, page, size);
     }
 }

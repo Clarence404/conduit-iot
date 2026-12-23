@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.conduit.server.apikey.ApiCallDtos.CallView;
 import dev.conduit.server.apikey.ApiKeyDtos.CreateRequest;
 import dev.conduit.server.apikey.ApiKeyDtos.CreatedView;
 import dev.conduit.server.apikey.ApiKeyDtos.KeyPage;
@@ -18,6 +19,7 @@ import dev.conduit.server.auth.Roles;
 import dev.conduit.server.batch.BatchRequestReader;
 import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.PageView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -37,7 +39,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * API 密钥的创建、列表与吊销（V0.7-A spec 9.1、9.2）。
+ * API 密钥的创建、列表、吊销与调用记录查询（V0.7-A spec 第 8 节、9.1、9.2）。
  * <p>创建永远是本人：平台管理员与代入身份 403 {@code API_KEY_NOT_ALLOWED}（代入是临时的支持操作，不应留下长期凭据）。
  * 上限（每用户 10 把、每租户 200 把未吊销，含已过期未吊销）与本人未吊销密钥中名称唯一，在锁住租户行后计数判断，
  * 并发创建串行化。完整密钥文本只在创建响应中出现一次，库中只存 keyId 与 secret 的 SHA-256。
@@ -65,6 +67,7 @@ public class ApiKeyService {
     private static final String REVOKED = "REVOKED";
 
     private final ApiKeyMapper keys;
+    private final ApiCallLogMapper callLogs;
     private final AppUserMapper users;
     private final ApiKeyProperties properties;
     private final ObjectMapper json;
@@ -72,9 +75,10 @@ public class ApiKeyService {
     private final TransactionTemplate nested;
     private final SecureRandom random = new SecureRandom();
 
-    public ApiKeyService(ApiKeyMapper keys, AppUserMapper users, ApiKeyProperties properties, ObjectMapper json,
+    public ApiKeyService(ApiKeyMapper keys, ApiCallLogMapper callLogs, AppUserMapper users, ApiKeyProperties properties, ObjectMapper json,
                          PlatformTransactionManager transactionManager) {
         this.keys = keys;
+        this.callLogs = callLogs;
         this.users = users;
         this.properties = properties;
         this.json = json;
@@ -170,12 +174,12 @@ public class ApiKeyService {
      * @throws ApiException 403 {@code API_KEY_NOT_ALLOWED}；404 不是本人的；409 {@code API_KEY_REVOKED}
      */
     public KeyView revokeMine(AuthPrincipal actor, long id) {
-        requireTenantUser(actor);
         return revoke(actor, requireMine(actor, id));
     }
 
-    /** 本人的密钥；不存在、他租户或不是本人的 404。 */
+    /** 本人的密钥；平台管理员与代入身份 403 {@code API_KEY_NOT_ALLOWED}，不存在、他租户或不是本人的 404。 */
     public ApiKey requireMine(AuthPrincipal actor, long id) {
+        requireTenantUser(actor);
         ApiKey k = keys.selectById(id);
         if (k == null || k.getUserId() == null || k.getUserId() != actor.userId()) {
             throw ApiException.notFound("资源不存在");
@@ -229,6 +233,34 @@ public class ApiKeyService {
             throw ApiException.notFound("资源不存在");
         }
         return k;
+    }
+
+    // ------------------------------------------------------------------ 调用记录
+
+    /**
+     * 一把密钥的调用记录，按调用时刻倒序。
+     *
+     * @param key         已经过归属校验的密钥（{@link #requireMine} / {@link #requireInTenant}）
+     * @param statusClass {@code 2xx} / {@code 4xx} / {@code 5xx} 或空（不筛选），其他 400 {@code INVALID_REQUEST}
+     */
+    public PageView<CallView> calls(ApiKey key, String statusClass, int page, int size) {
+        Integer from = statusClass == null || statusClass.isBlank() ? null : switch (statusClass) {
+            case "2xx" -> 200;
+            case "4xx" -> 400;
+            case "5xx" -> 500;
+            default -> throw invalid("status", "状态只能是 2xx、4xx 或 5xx");
+        };
+        LambdaQueryWrapper<ApiCallLog> q = new LambdaQueryWrapper<ApiCallLog>().eq(ApiCallLog::getApiKeyId, key.getId());
+        if (from != null) {
+            q.ge(ApiCallLog::getStatus, from).lt(ApiCallLog::getStatus, from + 100);
+        }
+        q.orderByDesc(ApiCallLog::getCalledAt).orderByDesc(ApiCallLog::getId);
+        IPage<ApiCallLog> result = callLogs.selectPage(new Page<>(page, size), q);
+        List<CallView> items = result.getRecords().stream()
+                .map(c -> new CallView(c.getId(), c.getMethod(), c.getPath(), c.getStatus(), c.getDurationMs(),
+                        c.getClientIp(), c.getCalledAt()))
+                .toList();
+        return new PageView<>(items, result.getTotal(), page, size);
     }
 
     // ------------------------------------------------------------------ 内部

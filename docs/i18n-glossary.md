@@ -179,3 +179,21 @@
 | 恢复持续 | Recovery duration | 规则参数 |
 | 通知记录 | Notifications | |
 | 合并通知 | Digest notification | |
+
+## 批量任务、报表与导出
+
+| 中文 | English | 说明 |
+|---|---|---|
+| 灰度首批 | First batch (canary) | 状态原因中简称 canary |
+| 失败率阈值 | Failure threshold | |
+| 执行速率 | Execution rate | |
+| 单台有效期 | Per-device validity | |
+| 明细原因 | Item reason | 原因码不变，界面渲染时翻译 |
+| 负责人（报表） | Owner | |
+| 收件人 | Recipients | |
+| 周期（报表） | Period | |
+| 运行记录 | Run history | |
+| 立即运行 | Run now | |
+| 日报 / 周报 / 月报 | Daily / Weekly / Monthly | |
+| 待发送 | Pending delivery | 运行状态 |
+| 导出上限 | Export limit | |

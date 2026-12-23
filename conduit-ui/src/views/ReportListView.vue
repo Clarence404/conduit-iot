@@ -9,7 +9,8 @@
  */
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import {
   deleteReportSchedule,
@@ -25,6 +26,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useTable } from '@/composables/useTable'
 import { canManage } from '@/utils/permissions'
 import { PAGE_SIZES } from '@/utils/pagination'
+import { confirmAction } from '@/utils/confirm'
 import {
   REPORT_TYPE_LABELS,
   disabledReasonText,
@@ -43,11 +45,9 @@ import ReportScheduleDialog from '@/components/report/ReportScheduleDialog.vue'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const { t, locale } = useI18n()
 
-/** 启用确认与编辑保存的共同提示（spec 6.1） */
-const OWNER_HINT = '启用后报表将以你的权限生成（你将成为负责人）。'
-
-const TYPE_OPTIONS = (Object.keys(REPORT_TYPE_LABELS) as ReportType[]).map((value) => ({ value, label: REPORT_TYPE_LABELS[value] }))
+const TYPE_VALUES = Object.keys(REPORT_TYPE_LABELS) as ReportType[]
 
 /** query 中的字符串参数 */
 function queryText(key: string): string {
@@ -58,7 +58,7 @@ function queryText(key: string): string {
 /** 筛选栏正在编辑的条件；点「查询」才生效。enabled 为 '' / 'true' / 'false' */
 const filters = reactive<{ keyword: string; type: ReportType | ''; enabled: '' | 'true' | 'false' }>({
   keyword: queryText('keyword'),
-  type: (TYPE_OPTIONS.some((o) => o.value === queryText('type')) ? queryText('type') : '') as ReportType | '',
+  type: (TYPE_VALUES.includes(queryText('type') as ReportType) ? queryText('type') : '') as ReportType | '',
   enabled: (['true', 'false'].includes(queryText('enabled')) ? queryText('enabled') : '') as '' | 'true' | 'false',
 })
 /** 已应用的条件：翻页、刷新沿用它 */
@@ -126,10 +126,10 @@ async function onSaved(saved: ReportSchedule) {
 
 /* ---------- 行操作 ---------- */
 
-/** 用户点了确认框的「确定」；取消或关闭返回 false */
+/** 用户点了确认框的确认按钮；取消或关闭返回 false */
 async function confirmed(message: string, title: string, confirmButtonText: string): Promise<boolean> {
   try {
-    await ElMessageBox.confirm(message, title, { type: 'warning', confirmButtonText, cancelButtonText: '取消' })
+    await confirmAction(message, title, { type: 'warning', confirmButtonText })
     return true
   } catch {
     return false
@@ -141,10 +141,11 @@ async function confirmed(message: string, title: string, confirmButtonText: stri
  * @param on 目标状态
  */
 async function toggle(row: ReportSchedule, on: boolean): Promise<void> {
-  if (on && !(await confirmed(`启用报表「${row.name}」？${OWNER_HINT}`, '启用报表', '启用'))) return
+  // 启用确认写明将以你的权限生成（spec 6.1）
+  if (on && !(await confirmed(t('report.confirm.enableText', { name: row.name }), t('report.confirm.enableTitle'), t('report.action.enable')))) return
   try {
     await (on ? enableReportSchedule(row.id) : disableReportSchedule(row.id))
-    ElMessage.success(on ? '已启用' : '已停用')
+    ElMessage.success(on ? t('report.msg.enabled') : t('report.msg.disabled'))
   } catch (e) {
     ElMessage.error(reportErrorMessage(e))
   }
@@ -153,10 +154,10 @@ async function toggle(row: ReportSchedule, on: boolean): Promise<void> {
 
 /** 立即运行（确认后）：生成最近一个完整周期并发邮件给全部收件人 */
 async function runNow(row: ReportSchedule): Promise<void> {
-  if (!(await confirmed(`立即生成「${row.name}」最近一个完整周期的报表，并发送邮件给全部收件人。`, '立即运行', '立即运行'))) return
+  if (!(await confirmed(t('report.confirm.runText', { name: row.name }), t('report.action.run'), t('report.action.run')))) return
   try {
     await runReportNow(row.id)
-    ElMessage.success('已开始生成，可在详情页查看运行记录')
+    ElMessage.success(t('report.msg.startedHint'))
     await load()
   } catch (e) {
     ElMessage.error(reportErrorMessage(e))
@@ -165,10 +166,10 @@ async function runNow(row: ReportSchedule): Promise<void> {
 
 /** 删除（确认后） */
 async function remove(row: ReportSchedule): Promise<void> {
-  if (!(await confirmed(`删除报表计划「${row.name}」？运行记录与文件一并删除，不可恢复。`, '删除报表', '删除'))) return
+  if (!(await confirmed(t('report.confirm.deleteText', { name: row.name }), t('report.confirm.deleteTitle'), t('report.action.delete')))) return
   try {
     await deleteReportSchedule(row.id)
-    ElMessage.success('已删除')
+    ElMessage.success(t('common.deleted'))
     await load()
   } catch (e) {
     ElMessage.error(reportErrorMessage(e))
@@ -182,27 +183,27 @@ defineExpose({ filters, search, toggle })
 
 <template>
   <div>
-    <PageHeader title="报表" subtitle="按日、周、月定时生成告警、设备状态与遥测报表，以 CSV 附件发送给收件人。">
+    <PageHeader :title="$t('report.list.title')" :subtitle="$t('report.list.subtitle')">
       <template #actions>
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        <el-button v-if="canCreate()" data-test="create" type="primary" :icon="Plus" @click="openCreate">新建报表</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="load">{{ $t('common.refresh') }}</el-button>
+        <el-button v-if="canCreate()" data-test="create" type="primary" :icon="Plus" @click="openCreate">{{ $t('report.list.create') }}</el-button>
       </template>
     </PageHeader>
 
     <div class="cd-panel">
       <FilterBar @search="search" @reset="reset">
-        <el-form-item label="名称">
-          <el-input v-model="filters.keyword" clearable placeholder="按名称搜索" class="filter-input" />
+        <el-form-item :label="$t('common.name')">
+          <el-input v-model="filters.keyword" clearable :placeholder="$t('report.list.searchPlaceholder')" class="filter-input" />
         </el-form-item>
-        <el-form-item label="类型">
-          <el-select v-model="filters.type" clearable placeholder="全部" class="filter-select">
-            <el-option v-for="o in TYPE_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+        <el-form-item :label="$t('report.list.type')">
+          <el-select v-model="filters.type" clearable :placeholder="$t('common.all')" class="filter-select">
+            <el-option v-for="value in TYPE_VALUES" :key="value" :label="REPORT_TYPE_LABELS[value]" :value="value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="状态">
-          <el-select v-model="filters.enabled" clearable placeholder="全部" class="filter-select">
-            <el-option label="已启用" value="true" />
-            <el-option label="已停用" value="false" />
+        <el-form-item :label="$t('common.status')">
+          <el-select v-model="filters.enabled" clearable :placeholder="$t('common.all')" class="filter-select">
+            <el-option :label="$t('report.status.enabled')" value="true" />
+            <el-option :label="$t('report.status.disabled')" value="false" />
           </el-select>
         </el-form-item>
       </FilterBar>
@@ -210,25 +211,25 @@ defineExpose({ filters, search, toggle })
       <el-skeleton v-if="!loaded" :rows="5" animated />
       <template v-else>
         <el-table v-loading="loading" :data="items" row-key="id">
-          <el-table-column label="名称" min-width="180">
+          <el-table-column :label="$t('common.name')" min-width="180">
             <template #default="{ row }">
               <router-link :to="{ name: 'report-detail', params: { id: row.id } }">{{ row.name }}</router-link>
               <div v-if="row.description" class="cd-muted desc">{{ row.description }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="类型" width="100">
+          <el-table-column :label="$t('report.list.type')" :width="locale === 'en' ? 140 : 100">
             <template #default="{ row }">{{ REPORT_TYPE_LABELS[row.type as ReportType] ?? row.type }}</template>
           </el-table-column>
-          <el-table-column label="范围" min-width="130">
+          <el-table-column :label="$t('report.list.scope')" min-width="130">
             <template #default="{ row }">{{ scopeText(row.scope) }}</template>
           </el-table-column>
-          <el-table-column label="频率" min-width="200">
+          <el-table-column :label="$t('report.list.frequency')" min-width="200">
             <template #default="{ row }">{{ frequencyText(row) }}</template>
           </el-table-column>
-          <el-table-column label="下次运行" width="110">
+          <el-table-column :label="$t('report.list.nextRun')" width="110">
             <template #default="{ row }"><span data-test="next-run"><RelativeTime :value="row.nextRunAt" /></span></template>
           </el-table-column>
-          <el-table-column label="上次运行" min-width="150">
+          <el-table-column :label="$t('report.list.lastRun')" min-width="150">
             <template #default="{ row }">
               <template v-if="row.lastRun">
                 <el-tag :type="runStateType(row.lastRun.state)" size="small" disable-transitions>{{ runStateText(row.lastRun.state) }}</el-tag>
@@ -237,38 +238,38 @@ defineExpose({ filters, search, toggle })
               <span v-else class="cd-muted">—</span>
             </template>
           </el-table-column>
-          <el-table-column label="启用" width="150">
+          <el-table-column :label="$t('report.list.enabled')" width="150">
             <template #default="{ row }">
               <el-switch
                 v-if="row.permissions.manage"
                 :model-value="row.enabled"
-                :aria-label="`启用 ${row.name}`"
+                :aria-label="$t('report.list.enableAria', { name: row.name })"
                 @change="(v: string | number | boolean) => toggle(row, Boolean(v))"
               />
               <el-tag v-else data-test="enabled-tag" :type="row.enabled ? 'success' : 'info'" size="small" disable-transitions>
-                {{ row.enabled ? '已启用' : '已停用' }}
+                {{ row.enabled ? $t('report.status.enabled') : $t('report.status.disabled') }}
               </el-tag>
               <div v-if="row.disabledReason" data-test="disabled-reason" class="disabled-reason">
                 {{ disabledReasonText(row.disabledReason) }}
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="190">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 250 : 190">
             <template #default="{ row }">
-              <router-link :to="{ name: 'report-detail', params: { id: row.id } }" class="op-link">详情</router-link>
+              <router-link :to="{ name: 'report-detail', params: { id: row.id } }" class="op-link">{{ $t('common.detail') }}</router-link>
               <template v-if="row.permissions.manage">
-                <el-button data-test="edit" link type="primary" @click="openEdit(row)">编辑</el-button>
-                <el-button data-test="run" link type="primary" @click="runNow(row)">立即运行</el-button>
-                <el-button data-test="delete" link type="danger" @click="remove(row)">删除</el-button>
+                <el-button data-test="edit" link type="primary" @click="openEdit(row)">{{ $t('report.action.edit') }}</el-button>
+                <el-button data-test="run" link type="primary" @click="runNow(row)">{{ $t('report.action.run') }}</el-button>
+                <el-button data-test="delete" link type="danger" @click="remove(row)">{{ $t('report.action.delete') }}</el-button>
               </template>
             </template>
           </el-table-column>
           <template #empty>
-            <el-empty v-if="failed" description="加载失败，点击重试">
-              <el-button type="primary" @click="load">重试</el-button>
+            <el-empty v-if="failed" :description="$t('common.loadFailed')">
+              <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
             </el-empty>
-            <el-empty v-else description="还没有报表">
-              <el-button v-if="canCreate()" data-test="empty-create" type="primary" @click="openCreate">新建报表</el-button>
+            <el-empty v-else :description="$t('report.list.empty')">
+              <el-button v-if="canCreate()" data-test="empty-create" type="primary" @click="openCreate">{{ $t('report.list.create') }}</el-button>
             </el-empty>
           </template>
         </el-table>

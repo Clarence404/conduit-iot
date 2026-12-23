@@ -23,15 +23,15 @@ const finished = computed(() => finishedCount(props.counts) + props.counts.skipp
         :data-test="`seg-${s.key}`"
         :class="['seg', s.key]"
         :style="{ width: `${s.percent}%` }"
-        :title="`${s.label} ${s.count} 台`"
+        :title="$t('batch.progress.segmentTitle', { label: s.label, count: s.count })"
       />
     </div>
     <div v-if="showLegend" class="legend">
       <span v-for="s in segments" :key="s.key" class="legend-item">
         <i :class="['dot', s.key]" />{{ s.label }} {{ s.count }}
       </span>
-      <span class="legend-item"><i class="dot rest" />待执行 {{ counts.pending }}</span>
-      <span class="legend-item"><i class="dot running" />执行中 {{ counts.running }}</span>
+      <span class="legend-item"><i class="dot rest" />{{ $t('batch.itemState.PENDING') }} {{ counts.pending }}</span>
+      <span class="legend-item"><i class="dot running" />{{ $t('batch.itemState.RUNNING') }} {{ counts.running }}</span>
     </div>
     <div v-else class="summary cd-muted">{{ finished }} / {{ counts.total }}</div>
   </div>

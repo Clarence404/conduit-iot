@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import ReportDetailView from './ReportDetailView.vue'
+import { setLocale } from '@/i18n'
 import {
   deleteReportSchedule,
   downloadReportRun,
@@ -197,4 +198,20 @@ describe('ReportDetailView', () => {
     }
     expect(wrapper.find('[data-test="definition"]').text()).toContain('负责人已停用')
   })
+
+  it('renders the definition and runs in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(getReportSchedule).mockResolvedValue(schedule({ params: { severities: ['CRITICAL', 'MINOR'] } }))
+    vi.mocked(listReportRuns).mockResolvedValue(page([
+      run({ id: 1, state: 'READY' }),
+      run({ id: 2, state: 'FAILED', reason: 'QUERY_ERROR', trigger: 'MANUAL', triggeredByName: '李四', canDownload: false }),
+    ], false))
+    const { wrapper } = await mountDetail()
+    const text = wrapper.text()
+    for (const s of ['Critical, Minor', 'Weekly on Monday', 'Recipients', 'Run history', 'Pending delivery', 'Failed', 'The query was rejected',
+      'Scheduled', 'Manual · 李四', 'Download', 'The mail channel is not configured', 'Disable', 'Edit']) {
+      expect(text).toContain(s)
+    }
+  })
+
 })

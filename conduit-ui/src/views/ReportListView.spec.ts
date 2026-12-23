@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import ReportListView from './ReportListView.vue'
+import { setLocale } from '@/i18n'
 import {
   deleteReportSchedule,
   disableReportSchedule,
@@ -183,4 +184,26 @@ describe('ReportListView', () => {
     expect(empty.text()).toContain('还没有报表')
     expect(empty.find('[data-test="empty-create"]').exists()).toBe(true)
   })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(listReportSchedules).mockResolvedValue({
+      items: [
+        schedule({ lastRun: { id: 5, state: 'SENT', reason: 'NO_RECIPIENTS', periodLabel: '2026-12-15', createdAt: '2026-12-16T00:00:00Z' } }),
+        schedule({ id: 2, frequency: 'DAILY', weekday: null, enabled: false, disabledReason: 'OWNER_DISABLED' }),
+      ],
+      total: 2, page: 1, size: 10,
+    })
+    const { wrapper } = await mountList()
+    const text = wrapper.text()
+    for (const s of ['Reports', 'New report', 'Alarm summary', 'Entire tenant', 'Weekly on Monday 08:00 · Asia/Shanghai', 'Daily 08:00 · Asia/Shanghai',
+      'Sent', 'No recipients', 'The owner is disabled', 'Run now', 'Delete']) {
+      expect(text).toContain(s)
+    }
+    await wrapper.find('[data-test="run"]').trigger('click')
+    await settle()
+    expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.stringContaining('all recipients'), 'Run now',
+      expect.objectContaining({ confirmButtonText: 'Run now', cancelButtonText: 'Cancel' }))
+  })
+
 })

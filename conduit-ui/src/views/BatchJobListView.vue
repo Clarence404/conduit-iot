@@ -6,6 +6,7 @@
  */
 import { onMounted, reactive } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { batchJobApi, type BatchJobFilter } from '@/api/batchJobs'
 import type { BatchJobState, BatchJobType, BatchJobView } from '@/api/types'
@@ -21,6 +22,7 @@ import RelativeTime from '@/components/RelativeTime.vue'
 import BatchProgress from '@/components/BatchProgress.vue'
 
 const router = useRouter()
+const { locale } = useI18n()
 const auth = useAuthStore()
 const { canControl, pause, resume, cancel } = useBatchJobActions()
 
@@ -65,22 +67,22 @@ defineExpose({ filters, search })
 
 <template>
   <div>
-    <PageHeader title="批量任务" subtitle="对一批设备统一设置期望值或调用服务：分批执行，可灰度、可暂停，失败率超阈值自动暂停。">
+    <PageHeader :title="$t('batch.list.title')" :subtitle="$t('batch.list.subtitle')">
       <template #actions>
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        <el-button v-if="canManageBatch(auth.user)" data-test="create" type="primary" :icon="Plus" @click="openCreate">新建批量任务</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="load">{{ $t('common.refresh') }}</el-button>
+        <el-button v-if="canManageBatch(auth.user)" data-test="create" type="primary" :icon="Plus" @click="openCreate">{{ $t('batch.list.create') }}</el-button>
       </template>
     </PageHeader>
 
     <div class="cd-panel">
       <FilterBar @search="search" @reset="reset">
-        <el-form-item label="状态">
-          <el-select v-model="filters.state" clearable placeholder="全部" class="filter-select">
+        <el-form-item :label="$t('common.status')">
+          <el-select v-model="filters.state" clearable :placeholder="$t('common.all')" class="filter-select">
             <el-option v-for="o in JOB_STATE_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="类型">
-          <el-select v-model="filters.type" clearable placeholder="全部" class="filter-select">
+        <el-form-item :label="$t('batch.list.type')">
+          <el-select v-model="filters.type" clearable :placeholder="$t('common.all')" class="filter-select">
             <el-option v-for="(label, value) in JOB_TYPE_LABELS" :key="value" :label="label" :value="value" />
           </el-select>
         </el-form-item>
@@ -89,50 +91,50 @@ defineExpose({ filters, search })
       <el-skeleton v-if="!loaded" :rows="5" animated />
       <template v-else>
         <el-table v-loading="loading" :data="items" row-key="id">
-          <el-table-column label="名称" min-width="220">
+          <el-table-column :label="$t('common.name')" min-width="220">
             <template #default="{ row }">
               <router-link :to="{ name: 'batch-job-detail', params: { id: row.id } }">{{ row.name }}</router-link>
-              <div v-if="row.impersonated" class="cd-muted">平台管理员代入创建</div>
+              <div v-if="row.impersonated" class="cd-muted">{{ $t('batch.list.impersonated') }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="类型" width="100">
+          <el-table-column :label="$t('batch.list.type')" :width="locale === 'en' ? 150 : 100">
             <template #default="{ row }">{{ JOB_TYPE_LABELS[row.type as BatchJobType] ?? row.type }}</template>
           </el-table-column>
-          <el-table-column label="产品" min-width="130">
+          <el-table-column :label="$t('batch.list.product')" min-width="130">
             <template #default="{ row }">{{ row.productName ?? row.productKey }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="170">
+          <el-table-column :label="$t('common.status')" :width="locale === 'en' ? 250 : 170">
             <template #default="{ row }">
               <el-tag data-test="state-tag" :type="jobStateMeta(row.state, row.pauseReason).tagType" disable-transitions>
                 {{ jobStateMeta(row.state, row.pauseReason).label }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="进度" min-width="170">
+          <el-table-column :label="$t('batch.list.progress')" min-width="170">
             <template #default="{ row }"><BatchProgress :counts="row.counts" /></template>
           </el-table-column>
-          <el-table-column label="创建人" width="110">
+          <el-table-column :label="$t('batch.list.createdBy')" width="110">
             <template #default="{ row }">{{ row.createdByName ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="创建时间" width="120">
+          <el-table-column :label="$t('common.createdAt')" width="120">
             <template #default="{ row }"><RelativeTime :value="row.createdAt" /></template>
           </el-table-column>
-          <el-table-column label="操作" width="210">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 230 : 210">
             <template #default="{ row }">
               <template v-if="canControl(row)">
-                <el-button v-if="row.state === 'RUNNING'" data-test="pause" link type="primary" @click="control(pause, row)">暂停</el-button>
-                <el-button v-if="canResume(row)" data-test="resume" link type="primary" @click="control(resume, row)">继续</el-button>
-                <el-button v-if="row.state === 'RUNNING' || row.state === 'PAUSED'" data-test="cancel" link type="danger" @click="control(cancel, row)">取消</el-button>
+                <el-button v-if="row.state === 'RUNNING'" data-test="pause" link type="primary" @click="control(pause, row)">{{ $t('batch.action.pause') }}</el-button>
+                <el-button v-if="canResume(row)" data-test="resume" link type="primary" @click="control(resume, row)">{{ $t('batch.action.resume') }}</el-button>
+                <el-button v-if="row.state === 'RUNNING' || row.state === 'PAUSED'" data-test="cancel" link type="danger" @click="control(cancel, row)">{{ $t('batch.action.cancel') }}</el-button>
               </template>
-              <el-button data-test="detail" link type="primary" @click="router.push({ name: 'batch-job-detail', params: { id: row.id } })">详情</el-button>
+              <el-button data-test="detail" link type="primary" @click="router.push({ name: 'batch-job-detail', params: { id: row.id } })">{{ $t('common.detail') }}</el-button>
             </template>
           </el-table-column>
           <template #empty>
-            <el-empty v-if="failed" description="加载失败，点击重试">
-              <el-button type="primary" @click="load">重试</el-button>
+            <el-empty v-if="failed" :description="$t('common.loadFailed')">
+              <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
             </el-empty>
-            <el-empty v-else description="还没有批量任务">
-              <el-button v-if="canManageBatch(auth.user)" data-test="empty-create" type="primary" @click="openCreate">新建批量任务</el-button>
+            <el-empty v-else :description="$t('batch.list.empty')">
+              <el-button v-if="canManageBatch(auth.user)" data-test="empty-create" type="primary" @click="openCreate">{{ $t('batch.list.create') }}</el-button>
             </el-empty>
           </template>
         </el-table>

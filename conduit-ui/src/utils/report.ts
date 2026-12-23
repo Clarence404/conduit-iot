@@ -1,35 +1,38 @@
 /**
- * 报表计划的显示与判断工具（V0.6-C spec 4、9.3、11）：类型 / 级别 / 星期的中文、频率文案（如「每周一 08:00 · Asia/Shanghai」）、
- * 范围文案、运行状态与原因中文、计划停用原因中文、有文件 / 未结束的运行判断、计划可选的 IANA 时区列表，以及错误码中文提示与版本冲突读取。
+ * 报表计划的显示与判断工具（V0.6-C spec 4、9.3、11）：类型 / 级别 / 星期的名称、频率文案（如「每周一 08:00 · Asia/Shanghai」）、
+ * 范围文案、运行状态与原因、计划停用原因、有文件 / 未结束的运行判断、计划可选的 IANA 时区列表，以及错误码提示与版本冲突读取；
+ * 文字均在调用时按当前语言取词条。
  */
 import { problemBody, problemCode, problemMessage } from '@/api/errors'
+import { t } from '@/i18n'
+import { lazyLabels } from '@/i18n/lazyLabels'
 import type { AlarmSeverity } from '@/api/alarms'
 import type { DashboardScopeView } from '@/api/dashboards'
 import type { ReportFrequency, ReportSchedule, ReportType, RunReason, RunState } from '@/api/reports'
 
-/** 报表类型中文，顺序即界面顺序 */
-export const REPORT_TYPE_LABELS: Record<ReportType, string> = {
-  ALARM_SUMMARY: '告警汇总',
-  DEVICE_STATUS: '设备状态',
-  TELEMETRY: '遥测',
+/** 按当前语言取 label 的下拉选项 */
+function lazyOptions<V extends string>(values: readonly V[], prefix: string): { value: V; label: string }[] {
+  return values.map((value) => ({
+    value,
+    get label() {
+      return t(`${prefix}.${value}`)
+    },
+  }))
 }
 
+/** 报表类型名称，顺序即界面顺序 */
+export const REPORT_TYPE_LABELS: Record<ReportType, string> = lazyLabels(['ALARM_SUMMARY', 'DEVICE_STATUS', 'TELEMETRY'], 'report.type')
+
 /** 告警级别选项（告警汇总参数） */
-export const SEVERITY_OPTIONS: { value: AlarmSeverity; label: string }[] = [
-  { value: 'CRITICAL', label: '紧急' },
-  { value: 'MAJOR', label: '重要' },
-  { value: 'MINOR', label: '次要' },
-]
+export const SEVERITY_OPTIONS: { value: AlarmSeverity; label: string }[] = lazyOptions(['CRITICAL', 'MAJOR', 'MINOR'], 'alarm.severity')
 
 /** 频率选项 */
-export const FREQUENCY_OPTIONS: { value: ReportFrequency; label: string }[] = [
-  { value: 'DAILY', label: '日报' },
-  { value: 'WEEKLY', label: '周报' },
-  { value: 'MONTHLY', label: '月报' },
-]
+export const FREQUENCY_OPTIONS: { value: ReportFrequency; label: string }[] = lazyOptions(['DAILY', 'WEEKLY', 'MONTHLY'], 'report.frequency')
 
-/** ISO 星期（1 = 周一）的中文 */
-export const WEEKDAY_LABELS = ['', '一', '二', '三', '四', '五', '六', '日'] as const
+/** ISO 星期（1 = 周一）的名称，不含「周」字；下标 0 与越界为空串 */
+export function weekdayLabel(weekday: number): string {
+  return weekday >= 1 && weekday <= 7 ? t(`report.weekday.${weekday}`) : ''
+}
 
 /** 计划的缺省时区 */
 export const DEFAULT_TIMEZONE = 'Asia/Shanghai'
@@ -44,13 +47,13 @@ export function frequencyText(s: Pick<ReportSchedule, 'frequency' | 'weekday' | 
   let day: string
   switch (s.frequency) {
     case 'DAILY':
-      day = '每天'
+      day = t('report.every.daily')
       break
     case 'WEEKLY':
-      day = `每周${WEEKDAY_LABELS[s.weekday ?? 0] ?? ''}`
+      day = t('report.every.weekly', { day: weekdayLabel(s.weekday ?? 0) })
       break
     case 'MONTHLY':
-      day = '每月 1 日'
+      day = t('report.every.monthly')
       break
   }
   return `${day} ${s.sendTime} · ${s.timezone}`
@@ -58,41 +61,44 @@ export function frequencyText(s: Pick<ReportSchedule, 'frequency' | 'weekday' | 
 
 /** 范围文案：全租户 / 项目：名称 / 站点：名称（名称缺失时用编码） */
 export function scopeText(s: DashboardScopeView): string {
-  if (s.type === 'TENANT') return '全租户'
-  return `${s.type === 'PROJECT' ? '项目' : '站点'}：${s.name ?? s.code ?? ''}`
+  if (s.type === 'TENANT') return t('org.tenantWide')
+  return t(s.type === 'PROJECT' ? 'report.scope.project' : 'report.scope.site', { name: s.name ?? s.code ?? '' })
 }
 
-const RUN_STATE_META: Record<RunState, { label: string; type: 'primary' | 'success' | 'warning' | 'danger' | 'info' }> = {
-  PENDING: { label: '等待生成', type: 'info' },
-  GENERATING: { label: '生成中', type: 'primary' },
-  READY: { label: '待发送', type: 'warning' },
-  SENT: { label: '已发送', type: 'success' },
-  FAILED: { label: '失败', type: 'danger' },
-  SKIPPED: { label: '已跳过', type: 'info' },
+const RUN_STATE_TYPES: Record<RunState, 'primary' | 'success' | 'warning' | 'danger' | 'info'> = {
+  PENDING: 'info',
+  GENERATING: 'primary',
+  READY: 'warning',
+  SENT: 'success',
+  FAILED: 'danger',
+  SKIPPED: 'info',
 }
 
 /** 运行状态中文 */
 export function runStateText(state: RunState): string {
-  return RUN_STATE_META[state]?.label ?? state
+  return RUN_STATE_TYPES[state] ? t(`report.runState.${state}`) : state
 }
 
 /** 运行状态标签颜色（el-tag type） */
 export function runStateType(state: RunState): 'primary' | 'success' | 'warning' | 'danger' | 'info' {
-  return RUN_STATE_META[state]?.type ?? 'info'
+  return RUN_STATE_TYPES[state] ?? 'info'
 }
 
-const RUN_REASON_LABELS: Record<RunReason, string> = {
-  NO_RECIPIENTS: '没有收件人',
-  TOO_LARGE: '数据超过上限，未生成文件',
-  OWNER_DISABLED: '负责人已停用',
-  OWNER_NO_ACCESS: '负责人已无权限',
-  TENANT_DISABLED: '租户已停用',
-  SCOPE_NOT_FOUND: '范围已不存在',
-  GENERATION_ERROR: '生成失败',
-  QUERY_ERROR: '查询被拒绝',
-  SEND_ERROR: '发送失败',
-  MAIL_EXPIRED: '超过发送时限，未发送',
-}
+const RUN_REASON_LABELS: Record<RunReason, string> = lazyLabels(
+  [
+    'NO_RECIPIENTS',
+    'TOO_LARGE',
+    'OWNER_DISABLED',
+    'OWNER_NO_ACCESS',
+    'TENANT_DISABLED',
+    'SCOPE_NOT_FOUND',
+    'GENERATION_ERROR',
+    'QUERY_ERROR',
+    'SEND_ERROR',
+    'MAIL_EXPIRED',
+  ],
+  'report.runReason',
+)
 
 /** 运行原因中文；没有为空串，未知原因原样显示 */
 export function runReasonText(reason: string | null | undefined): string {
@@ -100,13 +106,10 @@ export function runReasonText(reason: string | null | undefined): string {
   return RUN_REASON_LABELS[reason as RunReason] ?? reason
 }
 
-const DISABLED_REASON_LABELS: Record<string, string> = {
-  NO_OWNER: '演示计划，启用后以启用者为负责人',
-  OWNER_DISABLED: '负责人已停用',
-  OWNER_NO_ACCESS: '负责人已无权限',
-  SCOPE_NOT_FOUND: '范围已不存在',
-  INVALID_RULE: '定时规则无效，请编辑后启用',
-}
+const DISABLED_REASON_LABELS: Record<string, string> = lazyLabels(
+  ['NO_OWNER', 'OWNER_DISABLED', 'OWNER_NO_ACCESS', 'SCOPE_NOT_FOUND', 'INVALID_RULE'],
+  'report.disabledReason',
+)
 
 /** 计划自动停用原因中文；没有为空串，未知原因原样显示 */
 export function disabledReasonText(reason: string | null | undefined): string {
@@ -141,28 +144,24 @@ export function reportTimeZones(): string[] {
   return [...new Set(zones)]
 }
 
-/** 报表接口错误的中文提示：按错误码给出，其余用服务端 detail（INVALID_REPORT_PARAMS、SCOPE_IN_USE 等的 detail 已是中文） */
+const ERROR_LABELS: Record<string, string> = lazyLabels(
+  [
+    'TOO_MANY_SCHEDULES',
+    'REPORT_RUN_IN_PROGRESS',
+    'REPORT_OWNER_MISSING',
+    'REPORT_SCHEDULE_DISABLED',
+    'INVALID_TIMEZONE',
+    'REPORT_NAME_EXISTS',
+    'SCOPE_NOT_FOUND',
+    'REPORT_FILE_UNAVAILABLE',
+  ],
+  'report.error',
+)
+
+/** 报表接口错误的提示：按错误码给出本模块说明，其余用服务端 detail（INVALID_REPORT_PARAMS、SCOPE_IN_USE 等已按语言本地化） */
 export function reportErrorMessage(error: unknown): string {
-  switch (problemCode(error)) {
-    case 'TOO_MANY_SCHEDULES':
-      return '本租户最多 50 个报表计划，请先删除不用的计划'
-    case 'REPORT_RUN_IN_PROGRESS':
-      return '已有正在生成的手动运行，请稍后再试'
-    case 'REPORT_OWNER_MISSING':
-      return '计划还没有负责人，请先启用或编辑保存'
-    case 'REPORT_SCHEDULE_DISABLED':
-      return '计划已因负责人或范围失效停用，请编辑保存或重新启用'
-    case 'INVALID_TIMEZONE':
-      return '时区无效，请从列表中选择'
-    case 'REPORT_NAME_EXISTS':
-      return '报表名称已存在'
-    case 'SCOPE_NOT_FOUND':
-      return '范围不存在或无权管理'
-    case 'REPORT_FILE_UNAVAILABLE':
-      return '该运行没有可下载的文件'
-    default:
-      return problemMessage(error)
-  }
+  const code = problemCode(error)
+  return (code && Object.hasOwn(ERROR_LABELS, code) ? ERROR_LABELS[code] : null) ?? problemMessage(error)
 }
 
 /** 409 REPORT_VERSION_CONFLICT 的当前版本与更新人；其他错误返回 null */

@@ -1,8 +1,9 @@
 /** batchJob 纯函数与批量任务权限判断的单元测试：灰度换算、失败率、状态文案、原因与错误码中文、查看 / 管理权限。 */
 import { describe, expect, it } from 'vitest'
+import { setLocale } from '@/i18n'
 import type { UserView } from '@/api/types'
 import { counts } from '@/views/batchTestData'
-import { batchErrorText, canResume, canarySizeFor, deviceTabForJob, failureRate, itemReasonText, JOB_TYPE_LABELS, jobStateMeta, pauseExplain, payloadSummary, progressSegments, refColumnLabel } from './batchJob'
+import { batchErrorText, ITEM_STATE_OPTIONS, JOB_STATE_OPTIONS, canResume, canarySizeFor, deviceTabForJob, failureRate, itemReasonText, JOB_TYPE_LABELS, jobStateMeta, pauseExplain, payloadSummary, progressSegments, refColumnLabel } from './batchJob'
 import { job } from '@/views/batchTestData'
 import { canManageBatch, canReadBatch } from './permissions'
 
@@ -139,5 +140,18 @@ describe('batch permissions', () => {
 describe('gateway reasons (V0.4-D)', () => {
   it('explains SUB_DEVICE_VIA_GATEWAY for skipped batch items', () => {
     expect(itemReasonText('SUB_DEVICE_VIA_GATEWAY', null, 'UPGRADE_FIRMWARE')).toContain('网关')
+  })
+})
+
+describe('batch labels and locale', () => {
+  it('labels follow locale after switch', () => {
+    expect(JOB_TYPE_LABELS.SET_DESIRED).toBe('设期望值')
+    setLocale('en', { persist: false })
+    expect(JOB_TYPE_LABELS.SET_DESIRED).toBe('Set desired values')
+    expect(JOB_STATE_OPTIONS[0].label).toBe('Running')
+    expect(ITEM_STATE_OPTIONS[0].label).toBe('Pending')
+    expect(itemReasonText('NO_ACK', null, 'ROTATE_SECRET')).toBe('The device did not acknowledge the new secret')
+    expect(itemReasonText('REJECTED', '1 x', 'ROTATE_SECRET')).toBe('Rejected by the device (1 x)')
+    expect(batchErrorText('NO_TARGET_DEVICES')).toContain('no enabled devices')
   })
 })

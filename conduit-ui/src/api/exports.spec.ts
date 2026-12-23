@@ -4,6 +4,9 @@
  * 错误响应的 Blob 解析为 ProblemDetail 后抛出（problemCode 可用）；错误码中文提示；历史聚合行数预估与服务端同一公式。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { setLocale } from '@/i18n'
+import { ElMessage } from 'element-plus'
+import { useExport } from '@/composables/useExport'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { http } from './client'
 import { problemCode } from './errors'
@@ -129,4 +132,25 @@ describe('api/exports', () => {
     expect(estimateHistoryRows(0, 30 * 24 * 60 * MIN, '1d')).toBe(30)
     expect(estimateHistoryRows(0, 3_600_000, 'raw')).toBeNull()
   })
+
+  it('gives export messages in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(http.get).mockRejectedValue(blobError(400, { detail: 'x', code: 'EXPORT_TOO_LARGE', total: 60000, limit: 50000 }))
+    expect(exportErrorMessage(await exportAlarms({}).catch((e: unknown) => e)))
+      .toBe('Over the export limit (total rows: 60,000, limit: 50,000); narrow the range')
+    vi.mocked(http.get).mockRejectedValue(blobError(400, { detail: 'x', code: 'INVALID_BUCKET' }))
+    expect(exportErrorMessage(await exportAlarms({}).catch((e: unknown) => e))).toBe('Invalid granularity; select it again')
+  })
+
+  it('warns about partial presence columns in the current language', async () => {
+    setLocale('en', { persist: false })
+    const warning = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: () => {} }))
+    URL.createObjectURL = vi.fn(() => 'blob:x')
+    URL.revokeObjectURL = vi.fn()
+    const { run } = useExport()
+    await run(async () => ({ blob: new Blob(['a']), filename: 'a.csv', partial: true }))
+    expect(warning).toHaveBeenCalledWith('Online status is temporarily unavailable; the related columns are empty')
+    warning.mockRestore()
+  })
+
 })

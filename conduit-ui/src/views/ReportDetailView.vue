@@ -6,9 +6,10 @@
  * 有未结束的运行（等待生成、生成中；邮件通道已配置时还有待发送）且页面可见时每 5 秒刷新运行记录，全部结束后停止，页面隐藏时暂停；
  * 邮件通道未配置时表格上方提示「邮件通道未配置，报表只生成、不发送」。面包屑「概览 / 报表 / <名称>」，标题「<名称> · Conduit」。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import {
   deleteReportSchedule,
@@ -26,6 +27,7 @@ import { useExport } from '@/composables/useExport'
 import { useBreadcrumb } from '@/composables/useBreadcrumb'
 import { formatDateTime } from '@/utils/format'
 import { PAGE_SIZES } from '@/utils/pagination'
+import { confirmAction } from '@/utils/confirm'
 import {
   REPORT_TYPE_LABELS,
   SEVERITY_OPTIONS,
@@ -45,6 +47,7 @@ import ReportScheduleDialog from '@/components/report/ReportScheduleDialog.vue'
 const props = defineProps<{ id: string }>()
 
 const router = useRouter()
+const { t, locale } = useI18n()
 const { setName } = useBreadcrumb()
 const { exporting, run: download } = useExport()
 
@@ -53,7 +56,9 @@ const REFRESH_MS = 5_000
 
 const scheduleId = computed(() => Number(props.id))
 const schedule = ref<ReportSchedule | null>(null)
-const loadError = ref('')
+/** 读取计划失败的错误对象；文字在渲染时按当前语言取 */
+const loadFailure = shallowRef<unknown>(null)
+const loadError = computed(() => (loadFailure.value ? reportErrorMessage(loadFailure.value) : ''))
 /** 邮件通道是否已配置（取自运行记录响应） */
 const channelConfigured = ref(true)
 
@@ -61,10 +66,10 @@ const channelConfigured = ref(true)
 async function loadSchedule(): Promise<void> {
   try {
     schedule.value = await getReportSchedule(scheduleId.value)
-    loadError.value = ''
+    loadFailure.value = null
     setName(schedule.value.name)
   } catch (e) {
-    loadError.value = reportErrorMessage(e)
+    loadFailure.value = e
   }
 }
 
@@ -118,18 +123,18 @@ function onVisibility() {
 /** 告警汇总的级别文案；空为全部 */
 function severityText(s: ReportSchedule): string {
   const list = s.params.severities ?? []
-  if (list.length === 0) return '全部级别'
-  return SEVERITY_OPTIONS.filter((o) => list.includes(o.value)).map((o) => o.label).join('、')
+  if (list.length === 0) return t('report.detail.allSeverities')
+  return SEVERITY_OPTIONS.filter((o) => list.includes(o.value)).map((o) => o.label).join(t('common.listSeparator'))
 }
 
 function recipientsText(s: ReportSchedule): string {
-  return s.recipients.length ? s.recipients.map((r) => r.displayName || r.username).join('、') : '—'
+  return s.recipients.length ? s.recipients.map((r) => r.displayName || r.username).join(t('common.listSeparator')) : '—'
 }
 
 /** 触发方式：定时 / 手动 · 操作人 */
 function triggerText(r: ReportRun): string {
-  if (r.trigger === 'SCHEDULED') return '定时'
-  return r.triggeredByName ? `手动 · ${r.triggeredByName}` : '手动'
+  if (r.trigger === 'SCHEDULED') return t('report.detail.scheduled')
+  return r.triggeredByName ? t('report.detail.manualBy', { name: r.triggeredByName }) : t('report.detail.manual')
 }
 
 /** 文件大小：B / KB / MB */
@@ -160,7 +165,7 @@ const dialogVisible = ref(false)
 
 async function confirmed(message: string, title: string, confirmButtonText: string): Promise<boolean> {
   try {
-    await ElMessageBox.confirm(message, title, { type: 'warning', confirmButtonText, cancelButtonText: '取消' })
+    await confirmAction(message, title, { type: 'warning', confirmButtonText })
     return true
   } catch {
     return false
@@ -171,10 +176,10 @@ async function confirmed(message: string, title: string, confirmButtonText: stri
 async function toggle(): Promise<void> {
   const s = schedule.value
   if (!s) return
-  if (!s.enabled && !(await confirmed(`启用报表「${s.name}」？启用后报表将以你的权限生成（你将成为负责人）。`, '启用报表', '启用'))) return
+  if (!s.enabled && !(await confirmed(t('report.confirm.enableText', { name: s.name }), t('report.confirm.enableTitle'), t('report.action.enable')))) return
   try {
     schedule.value = await (s.enabled ? disableReportSchedule(s.id) : enableReportSchedule(s.id))
-    ElMessage.success(schedule.value.enabled ? '已启用' : '已停用')
+    ElMessage.success(schedule.value.enabled ? t('report.msg.enabled') : t('report.msg.disabled'))
   } catch (e) {
     ElMessage.error(reportErrorMessage(e))
   }
@@ -184,10 +189,10 @@ async function toggle(): Promise<void> {
 async function runNow(): Promise<void> {
   const s = schedule.value
   if (!s) return
-  if (!(await confirmed(`立即生成「${s.name}」最近一个完整周期的报表，并发送邮件给全部收件人。`, '立即运行', '立即运行'))) return
+  if (!(await confirmed(t('report.confirm.runText', { name: s.name }), t('report.action.run'), t('report.action.run')))) return
   try {
     await runReportNow(s.id)
-    ElMessage.success('已开始生成')
+    ElMessage.success(t('report.msg.started'))
     page.value = 1
     await loadRuns()
   } catch (e) {
@@ -199,10 +204,10 @@ async function runNow(): Promise<void> {
 async function remove(): Promise<void> {
   const s = schedule.value
   if (!s) return
-  if (!(await confirmed(`删除报表计划「${s.name}」？运行记录与文件一并删除，不可恢复。`, '删除报表', '删除'))) return
+  if (!(await confirmed(t('report.confirm.deleteText', { name: s.name }), t('report.confirm.deleteTitle'), t('report.action.delete')))) return
   try {
     await deleteReportSchedule(s.id)
-    ElMessage.success('已删除')
+    ElMessage.success(t('common.deleted'))
     await router.push({ name: 'reports' })
   } catch (e) {
     ElMessage.error(reportErrorMessage(e))
@@ -235,14 +240,14 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <PageHeader :title="schedule?.name ?? '报表'" :subtitle="schedule?.description ?? undefined">
+    <PageHeader :title="schedule?.name ?? $t('report.list.title')" :subtitle="schedule?.description ?? undefined">
       <template #actions>
-        <el-button :icon="Refresh" :loading="loading" @click="loadRuns">刷新</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="loadRuns">{{ $t('common.refresh') }}</el-button>
         <template v-if="schedule?.permissions.manage">
-          <el-button data-test="edit" @click="dialogVisible = true">编辑</el-button>
-          <el-button data-test="toggle" @click="toggle">{{ schedule.enabled ? '停用' : '启用' }}</el-button>
-          <el-button data-test="run" type="primary" @click="runNow">立即运行</el-button>
-          <el-button data-test="delete" type="danger" plain @click="remove">删除</el-button>
+          <el-button data-test="edit" @click="dialogVisible = true">{{ $t('report.action.edit') }}</el-button>
+          <el-button data-test="toggle" @click="toggle">{{ schedule.enabled ? $t('report.action.disable') : $t('report.action.enable') }}</el-button>
+          <el-button data-test="run" type="primary" @click="runNow">{{ $t('report.action.run') }}</el-button>
+          <el-button data-test="delete" type="danger" plain @click="remove">{{ $t('report.action.delete') }}</el-button>
         </template>
       </template>
     </PageHeader>
@@ -251,33 +256,33 @@ onBeforeUnmount(() => {
 
     <div v-if="schedule" class="cd-panel block" data-test="definition">
       <el-descriptions :column="2" border>
-        <el-descriptions-item label="类型">{{ REPORT_TYPE_LABELS[schedule.type] ?? schedule.type }}</el-descriptions-item>
-        <el-descriptions-item label="范围">{{ scopeText(schedule.scope) }}</el-descriptions-item>
-        <el-descriptions-item label="频率">{{ frequencyText(schedule) }}</el-descriptions-item>
-        <el-descriptions-item label="下次运行"><RelativeTime :value="schedule.nextRunAt" /></el-descriptions-item>
-        <el-descriptions-item label="内容">
+        <el-descriptions-item :label="$t('report.list.type')">{{ REPORT_TYPE_LABELS[schedule.type] ?? schedule.type }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('report.list.scope')">{{ scopeText(schedule.scope) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('report.list.frequency')">{{ frequencyText(schedule) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('report.list.nextRun')"><RelativeTime :value="schedule.nextRunAt" /></el-descriptions-item>
+        <el-descriptions-item :label="$t('report.detail.content')">
           <template v-if="schedule.type === 'ALARM_SUMMARY'">{{ severityText(schedule) }}</template>
-          <template v-else-if="schedule.type === 'DEVICE_STATUS'">生成时刻的设备状态快照</template>
+          <template v-else-if="schedule.type === 'DEVICE_STATUS'">{{ $t('report.detail.deviceSnapshot') }}</template>
           <template v-else>
-            产品 {{ schedule.params.productKey }} · {{ schedule.params.deviceKeys?.length ?? 0 }} 台设备 · 测点 {{ (schedule.params.properties ?? []).join('、') }}
+            {{ $t('report.detail.telemetrySummary', { product: schedule.params.productKey, devices: schedule.params.deviceKeys?.length ?? 0, properties: (schedule.params.properties ?? []).join($t('common.listSeparator')) }) }}
           </template>
         </el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <el-tag :type="schedule.enabled ? 'success' : 'info'" size="small" disable-transitions>{{ schedule.enabled ? '已启用' : '已停用' }}</el-tag>
+        <el-descriptions-item :label="$t('common.status')">
+          <el-tag :type="schedule.enabled ? 'success' : 'info'" size="small" disable-transitions>{{ schedule.enabled ? $t('report.status.enabled') : $t('report.status.disabled') }}</el-tag>
           <span v-if="schedule.disabledReason" class="disabled-reason">{{ disabledReasonText(schedule.disabledReason) }}</span>
         </el-descriptions-item>
-        <el-descriptions-item label="收件人">{{ recipientsText(schedule) }}</el-descriptions-item>
-        <el-descriptions-item label="另填邮箱">{{ schedule.extraEmails.length ? schedule.extraEmails.join('、') : '—' }}</el-descriptions-item>
-        <el-descriptions-item label="负责人">{{ schedule.ownerName ?? '—' }}</el-descriptions-item>
-        <el-descriptions-item label="更新">{{ schedule.updatedByName ?? '—' }} · <RelativeTime :value="schedule.updatedAt" /></el-descriptions-item>
+        <el-descriptions-item :label="$t('report.detail.recipients')">{{ recipientsText(schedule) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('report.detail.extraEmails')">{{ schedule.extraEmails.length ? schedule.extraEmails.join($t('common.listSeparator')) : '—' }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('report.detail.owner')">{{ schedule.ownerName ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('report.detail.updated')">{{ schedule.updatedByName ?? '—' }} · <RelativeTime :value="schedule.updatedAt" /></el-descriptions-item>
       </el-descriptions>
     </div>
 
     <div class="cd-panel" data-test="runs">
-      <h3 class="section-title">运行记录</h3>
+      <h3 class="section-title">{{ $t('report.detail.runs') }}</h3>
       <el-alert
         v-if="!channelConfigured"
-        title="邮件通道未配置，报表只生成、不发送"
+        :title="$t('report.detail.noChannel')"
         type="warning"
         :closable="false"
         show-icon
@@ -286,38 +291,38 @@ onBeforeUnmount(() => {
       <el-skeleton v-if="!loaded" :rows="4" animated />
       <template v-else>
         <el-table v-loading="loading" :data="items" row-key="id">
-          <el-table-column label="周期" prop="periodLabel" min-width="170" />
-          <el-table-column label="触发" min-width="110">
+          <el-table-column :label="$t('report.detail.period')" prop="periodLabel" min-width="170" />
+          <el-table-column :label="$t('report.detail.trigger')" min-width="110">
             <template #default="{ row }">{{ triggerText(row) }}</template>
           </el-table-column>
-          <el-table-column label="状态" min-width="170">
+          <el-table-column :label="$t('common.status')" min-width="170">
             <template #default="{ row }">
               <el-tag :type="runStateType(row.state)" size="small" disable-transitions>{{ runStateText(row.state) }}</el-tag>
               <span v-if="row.reason" class="cd-muted reason">{{ runReasonText(row.reason) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="行数" width="80">
+          <el-table-column :label="$t('report.detail.rows')" width="80">
             <template #default="{ row }">{{ countText(row.rowCount) }}</template>
           </el-table-column>
-          <el-table-column label="大小" width="90">
+          <el-table-column :label="$t('report.detail.size')" width="90">
             <template #default="{ row }">{{ sizeText(row.sizeBytes) }}</template>
           </el-table-column>
-          <el-table-column label="收件人数" width="90">
+          <el-table-column :label="$t('report.detail.recipientCount')" :width="locale === 'en' ? 110 : 90">
             <template #default="{ row }">{{ countText(row.recipientCount) }}</template>
           </el-table-column>
-          <el-table-column label="时刻" width="170">
+          <el-table-column :label="$t('report.detail.time')" width="170">
             <template #default="{ row }">{{ runTime(row) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="90">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 110 : 90">
             <template #default="{ row }">
-              <el-button v-if="downloadable(row)" data-test="download" link type="primary" :disabled="exporting" @click="downloadRun(row)">下载</el-button>
+              <el-button v-if="downloadable(row)" data-test="download" link type="primary" :disabled="exporting" @click="downloadRun(row)">{{ $t('report.action.download') }}</el-button>
             </template>
           </el-table-column>
           <template #empty>
-            <el-empty v-if="failed" description="加载失败，点击重试">
-              <el-button type="primary" @click="loadRuns">重试</el-button>
+            <el-empty v-if="failed" :description="$t('common.loadFailed')">
+              <el-button type="primary" @click="loadRuns">{{ $t('common.retry') }}</el-button>
             </el-empty>
-            <el-empty v-else description="还没有运行记录，到点后自动生成，也可「立即运行」" />
+            <el-empty v-else :description="$t('report.detail.empty')" />
           </template>
         </el-table>
 

@@ -7,6 +7,7 @@ import { mount } from '@vue/test-utils'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import BatchJobListView from './BatchJobListView.vue'
 import { batchJobApi } from '@/api/batchJobs'
+import { setLocale } from '@/i18n'
 import type { Role, UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { counts, job } from './batchTestData'
@@ -150,4 +151,24 @@ describe('BatchJobListView', () => {
     expect(wrapper.find('.el-empty').exists()).toBe(true)
     expect(wrapper.find('[data-test="empty-create"]').exists()).toBe(true)
   })
+
+  it('renders in English and keeps server-stored job names as they are', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(batchJobApi.list).mockResolvedValue(
+      page([job({ id: 1, name: '逆变器限值（批量 #3）', state: 'PAUSED', pauseReason: 'THRESHOLD' }), job({ id: 2, state: 'RUNNING' })]),
+    )
+    const { wrapper } = await mountView()
+    const text = wrapper.text()
+    for (const s of ['Batch Jobs', 'New batch job', 'Refresh', 'Set desired values', 'Progress', 'Created by', 'Pause', 'Details']) {
+      expect(text).toContain(s)
+    }
+    expect(text).toContain('逆变器限值（批量 #3）')
+    expect(wrapper.findAll('[data-test="state-tag"]').map((t) => t.text())).toEqual(['Paused (failure threshold)', 'Running'])
+    await wrapper.find('[data-test="cancel"]').trigger('click')
+    await settle()
+    const [message, title] = vi.mocked(ElMessageBox.confirm).mock.calls[0]
+    expect(message).toContain('will not be recalled')
+    expect(title).toBe('Cancel job "逆变器限值（批量 #3）"')
+  })
+
 })

@@ -4,8 +4,12 @@
  */
 import { describe, expect, it } from 'vitest'
 import { AxiosError, AxiosHeaders } from 'axios'
+import { setLocale } from '@/i18n'
 import {
   disabledReasonText,
+  FREQUENCY_OPTIONS,
+  REPORT_TYPE_LABELS,
+  SEVERITY_OPTIONS,
   frequencyText,
   reportErrorMessage,
   reportTimeZones,
@@ -90,3 +94,18 @@ describe('utils/report', () => {
     expect(reportVersionConflict(apiError(409, { code: 'REPORT_NAME_EXISTS' }))).toBeNull()
   })
 })
+
+describe('report labels and locale', () => {
+  it('labels follow locale after switch', () => {
+    expect(REPORT_TYPE_LABELS.TELEMETRY).toBe('遥测')
+    setLocale('en', { persist: false })
+    expect(REPORT_TYPE_LABELS.TELEMETRY).toBe('Telemetry')
+    expect(SEVERITY_OPTIONS[0].label).toBe('Critical')
+    expect(FREQUENCY_OPTIONS[1].label).toBe('Weekly')
+    expect(frequencyText({ frequency: 'MONTHLY', weekday: null, sendTime: '07:05', timezone: 'UTC' })).toBe('Monthly on day 1 07:05 · UTC')
+    expect(scopeText({ type: 'SITE', code: 's1', name: '东区' })).toBe('Site: 东区')
+    expect(runStateText('SKIPPED')).toBe('Skipped')
+    expect(reportErrorMessage(apiError(409, { code: 'REPORT_OWNER_MISSING', detail: 'x' }))).toContain('no owner')
+  })
+})
+

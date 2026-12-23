@@ -8,6 +8,7 @@ import { mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage, ElSelect } from 'element-plus'
 import { AxiosError, AxiosHeaders } from 'axios'
 import ReportScheduleDialog from './ReportScheduleDialog.vue'
+import { setLocale } from '@/i18n'
 import {
   createReportSchedule,
   getReportSchedule,
@@ -255,4 +256,22 @@ describe('ReportScheduleDialog', () => {
     expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('张三'))
     expect(vm.form.name).toBe('告警周报（新）')
   })
+
+  it('renders the dialog in English', async () => {
+    setLocale('en', { persist: false })
+    const { vm } = await mountDialog()
+    for (const x of ['New report', 'Name', 'Description', 'Type', 'Scope', 'Frequency', 'Time zone', 'Severity', 'Recipients', 'Extra emails', 'Alarm summary', 'Weekly', 'Cancel', 'Save']) {
+      expect(text()).toContain(x)
+    }
+    vm.form.type = 'TELEMETRY'
+    await settle()
+    expect(text()).toContain('Properties')
+    expect(vm.recipientOptions[0].label).toBe('张三 (zhang)')
+    vm.form.name = ''
+    await vm.save()
+    expect(vm.formError).toBe('The name must be 1 to 64 characters')
+    setLocale('zh-CN', { persist: false })
+    expect(vm.formError).toBe('名称须为 1～64 字')
+  }, 30_000)
+
 })

@@ -1,21 +1,19 @@
 /**
  * 批量任务的暂停 / 继续 / 取消操作（列表与详情共用）：取消与继续先弹确认框，请求成功后提示并返回最新任务视图，
- * 失败时按错误码显示中文（JOB_STATE_CONFLICT 等，没有映射则显示服务端说明）并返回 null，调用方据此决定是否刷新。
+ * 失败时按错误码显示说明（JOB_STATE_CONFLICT 等，没有映射则显示服务端说明）并返回 null，调用方据此决定是否刷新。
  */
 import { ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { batchJobApi } from '@/api/batchJobs'
 import { problemCode, problemMessage } from '@/api/errors'
 import type { BatchJobView } from '@/api/types'
 import { batchErrorText } from '@/utils/batchJob'
+import { confirmAction } from '@/utils/confirm'
+import { t } from '@/i18n'
 import { canManageBatch } from '@/utils/permissions'
 import { useAuthStore } from '@/stores/auth'
 
-/** 取消确认框的文案：说明未执行的设备被跳过、已下发的不撤回（spec 6.3） */
-export const CANCEL_CONFIRM_TEXT =
-  '取消后尚未执行的设备将被跳过，已下发的设备不会撤回，其结果仍会继续跟踪直到截止时间。确定取消？'
-
-/** 错误提示：优先错误码的中文，其次服务端 detail */
+/** 错误提示：优先错误码的专属说明，其次服务端 detail */
 export function batchErrorMessage(e: unknown): string {
   return batchErrorText(problemCode(e)) ?? problemMessage(e)
 }
@@ -51,26 +49,27 @@ export function useBatchJobActions() {
   }
 
   /** 暂停（仅 RUNNING）：不需要确认，随时可继续 */
-  const pause = (job: BatchJobView) => run(() => batchJobApi.pause(job.id), '已暂停')
+  const pause = (job: BatchJobView) => run(() => batchJobApi.pause(job.id), t('batch.msg.paused'))
 
   /** 继续（仅 PAUSED）：确认后继续；阈值暂停后继续只看此后新结束的设备 */
   async function resume(job: BatchJobView): Promise<BatchJobView | null> {
     try {
-      await ElMessageBox.confirm(`确定继续任务「${job.name}」？`, '继续任务', { type: 'warning' })
+      await confirmAction(t('batch.confirm.resumeText', { name: job.name }), t('batch.confirm.resumeTitle'), { type: 'warning' })
     } catch {
       return null
     }
-    return run(() => batchJobApi.resume(job.id), '已继续')
+    return run(() => batchJobApi.resume(job.id), t('batch.msg.resumed'))
   }
 
   /** 取消（RUNNING / PAUSED）：确认框写明已下发的设备不会撤回 */
   async function cancel(job: BatchJobView): Promise<BatchJobView | null> {
     try {
-      await ElMessageBox.confirm(CANCEL_CONFIRM_TEXT, `取消任务「${job.name}」`, { type: 'warning' })
+      // 取消确认框写明：未执行的设备被跳过、已下发的不撤回（spec 6.3）
+      await confirmAction(t('batch.confirm.cancelText'), t('batch.confirm.cancelTitle', { name: job.name }), { type: 'warning' })
     } catch {
       return null
     }
-    return run(() => batchJobApi.cancel(job.id), '已取消')
+    return run(() => batchJobApi.cancel(job.id), t('batch.msg.cancelled'))
   }
 
   return { busy, canControl, pause, resume, cancel }

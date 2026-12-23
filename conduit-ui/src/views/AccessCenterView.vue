@@ -4,7 +4,8 @@
  * 四个标签：快速开始（缺省）/ 设备接入（渲染 docs/device-integration.md）/ 系统接入（渲染 docs/open-api.md，页首「API 密钥」入口）/
  * 接口文档（ApiDocsPanel，swagger-ui）。当前标签由 query tab 推出（非法值回落快速开始，前进 / 后退即切换），点标签以 replace 写回，
  * 快速开始不带 tab。两份文档在构建时以原文导入（?raw），与仓库文档是同一份；标签内容首次打开时才渲染（接口文档标签此时才加载 swagger-ui）。
- * 快速开始与文档内链接跳到其他标签时可带锚点，切换后滚动到该标题。
+ * 快速开始与文档内链接跳到其他标签时可带锚点：先等 query 改完（标签切换），文档在标签可见后才滚动到该标题；
+ * 每次跳转带新的 nonce，同一锚点再次跳转也会再滚动。
  */
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -40,13 +41,20 @@ const activeTab = computed<Tab>({
   },
 })
 
-/** 各文档标签待滚动到的锚点（跳转时设置） */
-const anchors = ref<Partial<Record<Tab, string>>>({})
+/** 各文档标签待滚动到的锚点（跳转时设置，nonce 每次跳转递增） */
+const anchors = ref<Partial<Record<Tab, { id: string; nonce: number }>>>({})
+let nonce = 0
 
-/** 跳到某个标签，可带锚点（来自快速开始或文档内链接） */
-function navigate(target: { tab: Tab; hash?: string }): void {
-  anchors.value = { ...anchors.value, [target.tab]: target.hash }
-  activeTab.value = target.tab
+/**
+ * 跳到某个标签，可带锚点（来自快速开始或文档内链接）。先以 replace 改 query 并等导航完成，再登记锚点：
+ * 文档组件在自己的标签可见（active）后才滚动，避免对仍隐藏的面板调用 scrollIntoView。
+ */
+async function navigate(target: { tab: Tab; hash?: string }): Promise<void> {
+  const query = { ...route.query }
+  if (target.tab === 'quick') delete query.tab
+  else query.tab = target.tab
+  await router.replace({ query })
+  if (target.hash) anchors.value = { ...anchors.value, [target.tab]: { id: target.hash, nonce: ++nonce } }
 }
 
 /** 系统接入页首的「API 密钥」入口：当前身份能进入 API 密钥页才显示（平台管理员与代入身份不能） */
@@ -62,13 +70,13 @@ const canOpenApiKeys = computed(() => accessRedirect({ meta: ROUTE_META['api-key
           <QuickStart @navigate="navigate" />
         </el-tab-pane>
         <el-tab-pane label="设备接入" name="device" lazy>
-          <MarkdownDoc :source="deviceDoc" :anchor="anchors.device" @navigate="navigate" />
+          <MarkdownDoc :source="deviceDoc" :anchor="anchors.device" :active="activeTab === 'device'" @navigate="navigate" />
         </el-tab-pane>
         <el-tab-pane label="系统接入" name="api" lazy>
           <div v-if="canOpenApiKeys" class="api-entry">
             <el-button data-test="open-api-keys" type="primary" :icon="Key" @click="router.push({ name: 'api-keys' })">前往「API 密钥」创建密钥</el-button>
           </div>
-          <MarkdownDoc :source="apiDoc" :anchor="anchors.api" @navigate="navigate" />
+          <MarkdownDoc :source="apiDoc" :anchor="anchors.api" :active="activeTab === 'api'" @navigate="navigate" />
         </el-tab-pane>
         <el-tab-pane label="接口文档" name="docs" lazy>
           <ApiDocsPanel />

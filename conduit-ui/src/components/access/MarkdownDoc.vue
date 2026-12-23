@@ -3,18 +3,22 @@
  * 接入中心的文档渲染（V0.7-A 补充：接入中心）：用 markdown-it 把构建时导入的 Markdown 原文渲染为 HTML。
  * 安全：html 关闭，文档里的原始 HTML（<script>、<img onerror> 等）原样显示为文本；链接只保留两份接入文档（改为跳标签）、
  * 打包图片与 http(s) 外链（新窗口、noopener noreferrer），其余相对链接渲染为纯文本（规则见 utils/docLinks）。
- * h2 / h3 生成与 GitHub 一致的锚点 id（同名追加 -1、-2），宽屏右侧显示只含 h2 的目录，点击滚动到对应标题；anchor 属性变化时滚动到该标题。
+ * h2 / h3 生成与 GitHub 一致的锚点 id（同名追加 -1、-2，且不与已有 id 撞车），宽屏右侧显示只含 h2 的目录，点击滚动到对应标题。
+ * 跳转锚点 anchor 带 nonce：只在文档处于可见标签（active）时滚动，每个 nonce 只滚动一次——标签切换前收到的锚点等可见后再滚，
+ * 同一锚点再次跳转（新 nonce）会再滚一次。
  * 点击跳标签的链接发出 navigate（{ tab, hash }），由接入中心切换标签。渲染异常时显示「说明加载失败，请刷新页面」。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import MarkdownIt, { type Token } from 'markdown-it'
-import { headingSlug, rewriteDocLink, type DocTab } from '@/utils/docLinks'
+import { createSlugger, rewriteDocLink, type DocTab } from '@/utils/docLinks'
 
 const props = defineProps<{
   /** Markdown 原文 */
   source: string
-  /** 需要滚动到的标题锚点 id；变化时滚动 */
-  anchor?: string
+  /** 需要滚动到的标题：id 与本次跳转的 nonce（同一 id 再次跳转时 nonce 不同） */
+  anchor?: { id: string; nonce: number }
+  /** 文档所在标签当前是否可见；缺省 true */
+  active?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -43,14 +47,11 @@ function inlineText(token: Token | undefined): string {
  * 纯文本链接标记 meta.drop，渲染时去掉 <a> 只留文字；未知图片换成其替代文字。
  */
 function transform(tokens: Token[], toc: TocItem[]): void {
-  const used = new Map<string, number>()
+  const slug = createSlugger()
   tokens.forEach((token, i) => {
     if (token.type === 'heading_open' && (token.tag === 'h2' || token.tag === 'h3')) {
       const text = inlineText(tokens[i + 1])
-      const base = headingSlug(text)
-      const count = used.get(base) ?? 0
-      used.set(base, count + 1)
-      const id = count === 0 ? base : `${base}-${count}`
+      const id = slug(text)
       token.attrSet('id', id)
       if (token.tag === 'h2') toc.push({ id, text })
     }
@@ -121,15 +122,19 @@ function onBodyClick(event: MouseEvent): void {
   emit('navigate', { tab: link.dataset.tab as DocTab, hash: link.dataset.hash })
 }
 
-onMounted(() => {
-  void nextTick(() => scrollTo(props.anchor))
-})
-watch(
-  () => props.anchor,
-  (id) => {
-    void nextTick(() => scrollTo(id))
-  },
-)
+/** 已滚动过的锚点 nonce：每次跳转只滚动一次 */
+let scrolledNonce: number | null = null
+
+/** 有未处理的锚点且文档可见时，等本轮渲染（标签显示）完成后滚动 */
+function scrollToPendingAnchor(): void {
+  const anchor = props.anchor
+  if (!anchor || props.active === false || anchor.nonce === scrolledNonce) return
+  scrolledNonce = anchor.nonce
+  void nextTick(() => scrollTo(anchor.id))
+}
+
+onMounted(scrollToPendingAnchor)
+watch(() => [props.anchor, props.active], scrollToPendingAnchor)
 </script>
 
 <template>

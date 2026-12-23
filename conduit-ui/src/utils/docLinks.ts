@@ -58,7 +58,7 @@ export function rewriteDocLink(href: string, assets: Readonly<Record<string, str
 
 /**
  * 标题文字 → 锚点 id（GitHub 规则）：转小写，去掉字母、数字、空格、下划线与连字符之外的字符（含中英文标点），空格换成连字符。
- * 同名标题的序号（-1、-2…）由调用方追加。
+ * 同名标题的序号由 createSlugger 追加。
  */
 export function headingSlug(text: string): string {
   return text
@@ -66,4 +66,23 @@ export function headingSlug(text: string): string {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s_-]/gu, '')
     .replace(/\s/g, '-')
+}
+
+/**
+ * 生成一篇文档内唯一的锚点 id（与 GitHub 相同）：第一次出现用 headingSlug 原样；已被占用（同名标题，或某个真实标题本身就叫
+ * 「foo-1」）时依次试 -1、-2…，直到没有被占用为止，生成过的 id 都记为已占用。
+ * @returns 每篇文档新建一个；调用时传标题文字，返回该标题的 id
+ */
+export function createSlugger(): (text: string) => string {
+  const used = new Set<string>()
+  const next = new Map<string, number>()
+  return (text) => {
+    const base = headingSlug(text)
+    let id = base
+    let n = next.get(base) ?? 0
+    while (used.has(id)) id = `${base}-${++n}`
+    next.set(base, n)
+    used.add(id)
+    return id
+  }
 }

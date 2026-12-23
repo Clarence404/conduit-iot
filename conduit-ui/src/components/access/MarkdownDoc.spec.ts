@@ -3,15 +3,15 @@
  * 两份接入文档之间的链接发出 navigate、仓库内链接成为纯文本、外链新窗口、图片换成构建资源、anchor 变化时滚动；接入中心实际渲染的两份文档能渲染出各自的标题。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import MarkdownDoc from './MarkdownDoc.vue'
 import deviceDoc from '../../../../docs/device-integration.md?raw'
 import apiDoc from '../../../../docs/open-api.md?raw'
 import { DOC_ASSETS, headingSlug } from '@/utils/docLinks'
 
 const mounted: VueWrapper[] = []
-function render(source: string, anchor?: string) {
-  const wrapper = mount(MarkdownDoc, { props: { source, anchor }, attachTo: document.body })
+function render(source: string, anchor?: { id: string; nonce: number }, active = true) {
+  const wrapper = mount(MarkdownDoc, { props: { source, anchor, active }, attachTo: document.body })
   mounted.push(wrapper)
   return wrapper
 }
@@ -101,12 +101,41 @@ describe('MarkdownDoc', () => {
   it('scrolls to the anchor given on mount and when it changes', async () => {
     const scroll = vi.fn()
     Element.prototype.scrollIntoView = scroll
-    const wrapper = render(SAMPLE, '2-第二节')
-    await wrapper.vm.$nextTick()
+    const wrapper = render(SAMPLE, { id: '2-第二节', nonce: 1 })
+    await flushPromises()
     expect((scroll.mock.contexts.at(-1) as HTMLElement).id).toBe('2-第二节')
-    await wrapper.setProps({ anchor: '1-第一节' })
-    await wrapper.vm.$nextTick()
+    await wrapper.setProps({ anchor: { id: '1-第一节', nonce: 2 } })
+    await flushPromises()
     expect((scroll.mock.contexts.at(-1) as HTMLElement).id).toBe('1-第一节')
+  })
+
+  it('waits until the document is active before scrolling to a pending anchor', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    const wrapper = render(SAMPLE, undefined, false)
+    await wrapper.setProps({ anchor: { id: '2-第二节', nonce: 1 } })
+    await flushPromises()
+    expect(scroll).not.toHaveBeenCalled()
+    await wrapper.setProps({ active: true })
+    await flushPromises()
+    expect(scroll).toHaveBeenCalledTimes(1)
+    expect((scroll.mock.contexts[0] as HTMLElement).id).toBe('2-第二节')
+  })
+
+  it('scrolls again when the same anchor comes with a new nonce, but not for the same nonce', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    const wrapper = render(SAMPLE, { id: '2-第二节', nonce: 1 })
+    await flushPromises()
+    expect(scroll).toHaveBeenCalledTimes(1)
+    await wrapper.setProps({ active: false })
+    await wrapper.setProps({ active: true })
+    await flushPromises()
+    expect(scroll).toHaveBeenCalledTimes(1)
+    await wrapper.setProps({ anchor: { id: '2-第二节', nonce: 2 } })
+    await flushPromises()
+    expect(scroll).toHaveBeenCalledTimes(2)
+    expect((scroll.mock.contexts[1] as HTMLElement).id).toBe('2-第二节')
   })
 
   it('renders both integration docs with their sections, and the image of the device doc', () => {

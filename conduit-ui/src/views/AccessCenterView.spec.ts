@@ -95,6 +95,29 @@ describe('AccessCenterView', () => {
     expect((scroll.mock.contexts.at(-1) as HTMLElement).id).toBe('4-上报格式')
   })
 
+  it('scrolls to §4 only once 设备接入 is the active tab, also when that tab was rendered before, and again on repeat', async () => {
+    const { wrapper, router } = await mountView()
+    // 先渲染一次设备接入标签，再回到快速开始：设备接入面板此时已存在但被隐藏
+    await wrapper.find('#tab-device').trigger('click')
+    await settle()
+    await wrapper.find('#tab-quick').trigger('click')
+    await settle()
+    const seen: { id: string; tab: unknown; visible: boolean }[] = []
+    Element.prototype.scrollIntoView = vi.fn(function (this: HTMLElement) {
+      const pane = this.closest('.el-tab-pane') as HTMLElement | null
+      seen.push({ id: this.id, tab: router.currentRoute.value.query.tab, visible: pane?.style.display !== 'none' })
+    })
+    await wrapper.findAll('[data-test="go-tab"]')[1].trigger('click')
+    await settle()
+    expect(seen).toEqual([{ id: '4-上报格式', tab: 'device', visible: true }])
+    await wrapper.find('#tab-quick').trigger('click')
+    await settle()
+    await wrapper.findAll('[data-test="go-tab"]')[1].trigger('click')
+    await settle()
+    expect(seen).toHaveLength(2)
+    expect(seen[1]).toEqual({ id: '4-上报格式', tab: 'device', visible: true })
+  })
+
   it('shows the API 密钥 entry on 系统接入 only to identities that may open it', async () => {
     const { wrapper, router } = await mountView('/access?tab=api')
     await wrapper.find('[data-test="open-api-keys"]').trigger('click')

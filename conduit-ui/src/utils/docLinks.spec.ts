@@ -1,6 +1,6 @@
 /** docLinks 单元测试：接入中心渲染文档时的链接改写（两份接入文档 → 标签、已知图片 → 资源、http(s) → 外链、其余仓库内链接 → 纯文本）与标题锚点 */
 import { describe, expect, it } from 'vitest'
-import { headingSlug, rewriteDocLink } from './docLinks'
+import { createSlugger, headingSlug, rewriteDocLink } from './docLinks'
 
 const ASSETS = { 'images/reliable-uplink.svg': '/assets/reliable-uplink-abc.svg' }
 
@@ -35,6 +35,17 @@ describe('rewriteDocLink', () => {
     ]) {
       expect(rewriteDocLink(href, ASSETS)).toEqual({ kind: 'text' })
     }
+  })
+})
+
+describe('createSlugger', () => {
+  it('numbers duplicates without colliding with headings that already end in -N', () => {
+    const slug = createSlugger()
+    expect(['foo', 'foo-1', 'foo'].map(slug)).toEqual(['foo', 'foo-1', 'foo-2'])
+    const other = createSlugger()
+    expect(['foo', 'foo', 'foo-1'].map(other)).toEqual(['foo', 'foo-1', 'foo-1-1'])
+    const third = createSlugger()
+    expect(['2. 第二节', '2. 第二节', '2. 第二节'].map(third)).toEqual(['2-第二节', '2-第二节-1', '2-第二节-2'])
   })
 })
 

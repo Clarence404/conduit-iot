@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.support.IntegrationTestBase;
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,7 @@ import java.util.Map;
 import static dev.conduit.server.organization.OrganizationTreeIT.childCodes;
 import static dev.conduit.server.organization.OrganizationTreeIT.node;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -195,5 +197,39 @@ class OrganizationTreeEnforceIT extends IntegrationTestBase {
         assertThat(node(tree, "SITE", a2)).isNull();
         assertThat(node(tree, "ASSET", assetY)).isNull();
         assertThat(tree.get("nodeCount")).isEqualTo(3);
+    }
+
+    /** 范围外与不存在的站点：写操作与按编码筛选的 code、detail（编码除外）两两相同，中英文都不泄露存在性（国际化 A）。 */
+    @Test
+    void outOfScopeAndMissingIdentical() throws Exception {
+        // 项目甲上持有站点读写与 device.read：请求走到服务层，范围外的站点由 SQL 范围过滤后按「不存在」处理
+        customRole("CUSTOM_SITE_ADMIN", "站点管理", "\"site.read\",\"site.manage\",\"project.read\",\"device.read\"");
+        String manager = member("[{\"roleKey\":\"CUSTOM_SITE_ADMIN\",\"scopeType\":\"PROJECT\",\"projectCode\":\"%s\"}]"
+                .formatted(pa));
+        String missing = unique("s");
+        for (String lang : List.of("zh-CN", "en")) {
+            for (String kind : List.of("delete", "put", "stats")) {
+                String first = errorBody(manager, b1, lang, kind);
+                String second = errorBody(manager, missing, lang, kind);
+                assertThat((String) JsonPath.read(first, "$.code"))
+                        .isEqualTo("stats".equals(kind) ? "ORGANIZATION_NOT_FOUND" : "SITE_NOT_FOUND")
+                        .isEqualTo(JsonPath.read(second, "$.code"));
+                assertThat(((String) JsonPath.read(first, "$.detail")).replace(b1, "{code}"))
+                        .isEqualTo(((String) JsonPath.read(second, "$.detail")).replace(missing, "{code}"));
+            }
+        }
+    }
+
+    private String errorBody(String token, String siteCode, String lang, String kind) throws Exception {
+        var req = switch (kind) {
+            case "delete" -> delete("/api/v1/sites/{c}", siteCode);
+            case "put" -> put("/api/v1/sites/{c}", siteCode).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"code\":\"%s\",\"name\":\"改名\",\"projectCode\":\"%s\",\"timezone\":\"UTC\",\"status\":\"ACTIVE\"}"
+                            .formatted(siteCode, pa));
+            default -> get("/api/v1/device-stats").param("siteCode", siteCode);
+        };
+        return mvc.perform(req.header(HttpHeaders.AUTHORIZATION, token).header(HttpHeaders.ACCEPT_LANGUAGE, lang))
+                .andExpect(status().is4xxClientError()).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
     }
 }

@@ -5,6 +5,7 @@ import org.springframework.http.HttpStatus;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -34,6 +35,8 @@ public class ApiException extends RuntimeException {
     private final Object[] args;
     /** 旧工厂传入的现成文字（迁移期）；新工厂为 null。 */
     private final String legacyDetail;
+    /** 多条校验说明（{@link #badRequestJoined}）：detail 为各条按请求语言解析后以分号连接；其他工厂为空。 */
+    private List<LocalizedMessage> joined = List.of();
     /** 附加到 ProblemDetail 的额外属性（如冲突时的当前版本号），按加入顺序。 */
     private final Map<String, Object> properties = new LinkedHashMap<>();
 
@@ -86,6 +89,7 @@ public class ApiException extends RuntimeException {
         requireCode(code);
         ApiException e = new ApiException(status, code, source.messageKey, source.args, source.legacyDetail);
         e.properties.putAll(source.properties);
+        e.joined = source.joined;
         return e;
     }
 
@@ -97,6 +101,23 @@ public class ApiException extends RuntimeException {
     /** 400，带变体与参数。 */
     public static ApiException badRequest(String code, String variant, Object... args) {
         return of(HttpStatus.BAD_REQUEST, code, variant, args);
+    }
+
+    /**
+     * 400，detail 由多条校验说明组成：各条按请求语言解析后用分号连接（中文「；」，英文「; 」）。用于一次返回全部字段错误
+     * （属性、服务定义校验）；说明是目录键 + 原始参数，不是文字。
+     *
+     * @param messages 至少一条
+     */
+    public static ApiException badRequestJoined(String code, List<LocalizedMessage> messages) {
+        requireCode(code);
+        if (messages == null || messages.isEmpty()) {
+            throw new IllegalArgumentException("校验说明不能为空");
+        }
+        String keys = messages.stream().map(m -> m.key() + " " + m.args()).collect(java.util.stream.Collectors.joining("; "));
+        ApiException e = new ApiException(HttpStatus.BAD_REQUEST, code, "error." + code, new Object[] {keys}, null);
+        e.joined = List.copyOf(messages);
+        return e;
     }
 
     /** 404。 */
@@ -211,6 +232,11 @@ public class ApiException extends RuntimeException {
     /** 目录参数（拷贝）；没有时为空数组。 */
     public Object[] args() {
         return args.clone();
+    }
+
+    /** {@link #badRequestJoined} 的各条说明；其他为空列表。 */
+    public List<LocalizedMessage> joinedMessages() {
+        return joined;
     }
 
     /** 迁移期旧工厂传入的现成文字；新工厂为 null。 */

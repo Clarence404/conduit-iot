@@ -2,7 +2,6 @@ package dev.conduit.server.organization;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import dev.conduit.server.web.ApiException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -16,11 +15,6 @@ import java.util.List;
  */
 @Component
 public class OrganizationScopeResolver {
-
-    /** 同时给了多个范围参数。 */
-    public static final String INVALID_FILTER = "INVALID_FILTER";
-    /** 范围参数指向的组织对象不存在或不可见。 */
-    public static final String ORGANIZATION_NOT_FOUND = "ORGANIZATION_NOT_FOUND";
 
     private final ProjectMapper projects;
     private final SiteMapper sites;
@@ -45,7 +39,7 @@ public class OrganizationScopeResolver {
         String asset = blankToNull(assetCode);
         int given = (project != null ? 1 : 0) + (site != null ? 1 : 0) + (asset != null ? 1 : 0);
         if (given > 1) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "项目、站点、资产筛选至多选一个", INVALID_FILTER);
+            throw ApiException.badRequest("INVALID_FILTER", "scope");
         }
         if (project != null) {
             return projectScope(project);
@@ -62,7 +56,7 @@ public class OrganizationScopeResolver {
     private OrganizationScope projectScope(String code) {
         Project p = projects.selectOne(new LambdaQueryWrapper<Project>().eq(Project::getCode, code));
         if (p == null) {
-            throw notFound("项目");
+            throw ApiException.badRequest("ORGANIZATION_NOT_FOUND", "project");
         }
         // 项目下调用者可见的站点；设备本身另由拦截器按权限过滤
         List<Long> siteIds = sites.selectList(new LambdaQueryWrapper<Site>().select(Site::getId)
@@ -73,7 +67,7 @@ public class OrganizationScopeResolver {
     private OrganizationScope siteScope(String code) {
         Site s = sites.selectOne(new LambdaQueryWrapper<Site>().eq(Site::getCode, code));
         if (s == null) {
-            throw notFound("站点");
+            throw ApiException.badRequest("ORGANIZATION_NOT_FOUND", "site");
         }
         return new OrganizationScope(OrganizationScope.Kind.SITE, s.getProjectId(), s.getId(), null,
                 List.of(s.getId()), null);
@@ -83,7 +77,7 @@ public class OrganizationScopeResolver {
         Asset a = assets.selectOne(new LambdaQueryWrapper<Asset>().eq(Asset::getCode, code));
         Site s = a == null ? null : sites.selectById(a.getSiteId());
         if (s == null) {
-            throw notFound("资产");
+            throw ApiException.badRequest("ORGANIZATION_NOT_FOUND", "asset");
         }
         List<Long> assetIds;
         if (includeDescendants) {
@@ -96,10 +90,6 @@ public class OrganizationScopeResolver {
         }
         return new OrganizationScope(OrganizationScope.Kind.ASSET, s.getProjectId(), s.getId(), a.getId(),
                 List.of(s.getId()), assetIds);
-    }
-
-    private static ApiException notFound(String what) {
-        return ApiException.legacy(HttpStatus.BAD_REQUEST, what + "不存在或无权限", ORGANIZATION_NOT_FOUND);
     }
 
     private static String blankToNull(String s) {

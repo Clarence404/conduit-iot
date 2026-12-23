@@ -9,6 +9,7 @@ import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.web.ApiException;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import dev.conduit.server.web.TestErrorMessages;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -67,7 +68,7 @@ class OrganizationServiceTest {
         assertThatThrownBy(() -> service.deleteProject("p-race")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
             assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
-            assertThat(e.getMessage()).isEqualTo("有 1 个仪表盘或报表计划以此为范围，请先修改或删除");
+            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 1 个仪表盘或报表计划以此为范围，请先修改或删除");
         });
     }
 
@@ -84,7 +85,7 @@ class OrganizationServiceTest {
 
         assertThatThrownBy(() -> service.deleteSite("s-race")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
-            assertThat(e.getMessage()).isEqualTo("有 3 个仪表盘或报表计划以此为范围，请先修改或删除");
+            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 3 个仪表盘或报表计划以此为范围，请先修改或删除");
         });
     }
 
@@ -102,7 +103,7 @@ class OrganizationServiceTest {
 
         assertThatThrownBy(() -> service.deleteSite("s-report")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
-            assertThat(e.getMessage()).isEqualTo("有 3 个仪表盘或报表计划以此为范围，请先修改或删除");
+            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 3 个仪表盘或报表计划以此为范围，请先修改或删除");
         });
     }
 
@@ -117,7 +118,7 @@ class OrganizationServiceTest {
 
         assertThatThrownBy(() -> service.deleteProject("p-report")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
-            assertThat(e.getMessage()).isEqualTo("有 2 个仪表盘或报表计划以此为范围，请先修改或删除");
+            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 2 个仪表盘或报表计划以此为范围，请先修改或删除");
         });
     }
 

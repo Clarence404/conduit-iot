@@ -203,4 +203,25 @@ class ProductApiIT extends IntegrationTestBase {
                 tenantId, productId, tenantId, deviceKey, secretHasher.hash("secret-" + deviceKey, salt), salt, status);
         return deviceKey;
     }
+
+    /** 有设备后改节点类型：稳定码 NODE_TYPE_LOCKED，中英文 detail（国际化 A）。 */
+    @Test
+    void nodeTypeLockedEnglish() throws Exception {
+        String pk = createProduct("Locked");
+        mvc.perform(post("/api/v1/devices").header(HttpHeaders.AUTHORIZATION, auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"productKey\":\"" + pk + "\",\"name\":\"d1\"}"))
+                .andExpect(status().isCreated());
+        for (String[] expected : new String[][]{
+                {"zh-CN", "产品下已有设备，不能修改节点类型"},
+                {"en", "The product already has devices; its node type cannot be changed"}}) {
+            mvc.perform(put("/api/v1/products/{pk}", pk).header(HttpHeaders.AUTHORIZATION, auth)
+                            .header(HttpHeaders.ACCEPT_LANGUAGE, expected[0])
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"Locked\",\"nodeType\":\"GATEWAY\"}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("NODE_TYPE_LOCKED"))
+                    .andExpect(jsonPath("$.detail").value(expected[1]));
+        }
+    }
 }

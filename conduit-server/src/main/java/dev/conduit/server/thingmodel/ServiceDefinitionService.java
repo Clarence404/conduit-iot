@@ -7,6 +7,7 @@ import dev.conduit.server.product.ProductService;
 import dev.conduit.server.thingmodel.ThingModelDtos.ServiceRequest;
 import dev.conduit.server.thingmodel.ThingModelDtos.ServiceView;
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.LocalizedMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -55,7 +56,7 @@ public class ServiceDefinitionService {
         ServiceDefinition created = tx.execute(status -> {
             productMapper.lockById(product.getId());
             if (findRow(product.getId(), request.identifier()) != null) {
-                throw ApiException.legacyConflict("服务标识已存在: " + request.identifier());
+                throw ApiException.conflict("SERVICE_EXISTS", null, request.identifier());
             }
             ServiceDefinition row = new ServiceDefinition();
             row.setProductId(product.getId());
@@ -93,11 +94,11 @@ public class ServiceDefinitionService {
         return Optional.ofNullable(findRow(products.require(productKey).getId(), identifier));
     }
 
-    /** 校验不通过时把全部错误用「；」拼成一条 400。 */
+    /** 校验不通过时把全部错误合成一条 400 {@code INVALID_SERVICE}（按请求语言用分号连接）。 */
     private static void requireValid(ServiceRequest request) {
-        List<String> errors = ServiceRules.check(request);
+        List<LocalizedMessage> errors = ServiceRules.check(request);
         if (!errors.isEmpty()) {
-            throw ApiException.legacyBadRequest(String.join("；", errors));
+            throw ApiException.badRequestJoined("INVALID_SERVICE", errors);
         }
     }
 
@@ -114,7 +115,7 @@ public class ServiceDefinitionService {
     private ServiceDefinition requireRow(long productId, String identifier) {
         ServiceDefinition row = findRow(productId, identifier);
         if (row == null) {
-            throw ApiException.legacyNotFound("服务不存在: " + identifier);
+            throw ApiException.notFound("SERVICE_NOT_FOUND", "named", identifier);
         }
         return row;
     }

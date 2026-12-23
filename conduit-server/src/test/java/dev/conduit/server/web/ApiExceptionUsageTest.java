@@ -44,21 +44,15 @@ class ApiExceptionUsageTest {
             "batch/BatchTargetResolver.java",
             "command/CommandParamValidator.java",
             "command/CommandService.java",
-            "dashboard/DashboardService.java",
-            "dashboard/LayoutValidator.java",
             "export/DeviceExporter.java",
             "export/ExportController.java",
             "export/ExportGate.java",
             "export/ExportSupport.java",
             "export/HistoryExporter.java",
-            "organization/OrganizationScopeResolver.java",
-            "organization/OrganizationService.java",
-            "organization/OrganizationTreeService.java",
             "ota/OtaDownloadController.java",
             "ota/OtaPackageService.java",
             "ota/OtaPackageStore.java",
             "ota/OtaUpgradeService.java",
-            "product/ProductService.java",
             "replay/ReplayRequest.java",
             "replay/ReplayService.java",
             "report/ReportRequestReader.java",
@@ -67,13 +61,7 @@ class ApiExceptionUsageTest {
             "report/ReportZones.java",
             "rules/runtime/RulesRuntimeController.java",
             "rules/runtime/RulesRuntimeService.java",
-            "shadow/ShadowService.java",
-            "telemetry/HistoryRequest.java",
-            "telemetry/HistoryService.java",
-            "telemetry/LatestBatchService.java",
-            "thingmodel/ImportMode.java",
-            "thingmodel/ServiceDefinitionService.java",
-            "thingmodel/ThingModelService.java"
+            "shadow/ShadowService.java"
     );
 
     private static final Pattern LEGACY = Pattern.compile("ApiException\\s*\\.\\s*legacy\\w*\\s*\\(");
@@ -89,6 +77,8 @@ class ApiExceptionUsageTest {
     /** {@code ApiException.recode(source, HttpStatus.X, "CODE")}：只校验码的格式（键沿用 source）。 */
     private static final Pattern RECODE = Pattern.compile(
             "ApiException\\s*\\.\\s*recode\\s*\\([^;]*?HttpStatus\\s*\\.\\s*\\w+\\s*,\\s*" + STR);
+    /** {@code ApiException.badRequestJoined("CODE", …)}：只校验码的格式（文字由各条说明给出）。 */
+    private static final Pattern JOINED = Pattern.compile("ApiException\\s*\\.\\s*badRequestJoined\\s*\\(\\s*" + STR);
     private static final Pattern CODE_FORMAT = Pattern.compile("^[A-Z][A-Z0-9_]*$");
     private static final Pattern VARIANT_FORMAT = Pattern.compile("^[a-z][A-Za-z0-9]*$");
 
@@ -144,6 +134,14 @@ class ApiExceptionUsageTest {
             while (m.find()) {
                 if (!CODE_FORMAT.matcher(m.group(1)).matches()) {
                     offenders.add(file + ": recode \"" + m.group(1) + "\"");
+                }
+            }
+        });
+        sources.forEach((file, text) -> {
+            Matcher m = JOINED.matcher(text);
+            while (m.find()) {
+                if (!CODE_FORMAT.matcher(m.group(1)).matches()) {
+                    offenders.add(file + ": joined \"" + m.group(1) + "\"");
                 }
             }
         });

@@ -9,6 +9,7 @@ import dev.conduit.server.thingmodel.DataType;
 import dev.conduit.server.thingmodel.EnumItem;
 import dev.conduit.server.thingmodel.PropertySpec;
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.TestErrorMessages;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
@@ -193,7 +194,7 @@ class HistoryServiceTest {
     private static void assertBadRequest(Runnable call) {
         assertThatThrownBy(call::run).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
-            assertThat(e.getMessage()).contains("文本测点不支持历史曲线");
+            assertThat(TestErrorMessages.zh(e)).contains("文本测点不支持历史曲线");
         });
     }
 
@@ -203,7 +204,7 @@ class HistoryServiceTest {
 
         assertThatThrownBy(() -> query(Map.of(), "Ua")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-            assertThat(e.getMessage()).isEqualTo("时序库暂不可用");
+            assertThat(TestErrorMessages.zh(e)).isEqualTo("时序库暂不可用");
         });
     }
 
@@ -230,7 +231,7 @@ class HistoryServiceTest {
         assertThatThrownBy(() -> query(Map.of(), "Ua")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
             assertThat(e.code()).isEqualTo("HISTORY_SCAN_LIMIT");
-            assertThat(e.getMessage()).isEqualTo("查询范围超过时序库限制，请缩短时间范围");
+            assertThat(TestErrorMessages.zh(e)).isEqualTo("查询范围超过时序库限制，请缩短时间范围");
         });
     }
 
@@ -242,7 +243,7 @@ class HistoryServiceTest {
 
         assertThatThrownBy(() -> query(Map.of(), "Ua")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.status()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
-            assertThat(e.getMessage()).isEqualTo("历史查询失败").doesNotContain("SELECT");
+            assertThat(TestErrorMessages.zh(e)).isEqualTo("历史查询失败").doesNotContain("SELECT");
         });
     }
 }

@@ -1,6 +1,7 @@
 package dev.conduit.server.telemetry;
 
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.TestErrorMessages;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.springframework.http.HttpStatus;
@@ -20,7 +21,7 @@ class HistoryRequestTest {
     private static void assertBadRequest(Executable call, String detail) {
         assertThatThrownBy(call::execute).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
-            assertThat(e.getMessage()).contains(detail);
+            assertThat(TestErrorMessages.zh(e)).contains(detail);
         });
     }
 

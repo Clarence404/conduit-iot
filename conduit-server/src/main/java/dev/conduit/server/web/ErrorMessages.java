@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -108,12 +109,22 @@ public class ErrorMessages {
             problem = ProblemDetail.forStatusAndDetail(e.status(), e.legacyDetail());
             problem.setProperty("code", e.code() != null ? e.code() : defaultCode(e.status()));
         } else {
-            problem = ProblemDetail.forStatusAndDetail(e.status(),
-                    resolve(e.code(), e.messageKey(), e.args(), locale));
+            problem = ProblemDetail.forStatusAndDetail(e.status(), e.joinedMessages().isEmpty()
+                    ? resolve(e.code(), e.messageKey(), e.args(), locale)
+                    : join(e.joinedMessages(), locale));
             problem.setProperty("code", e.code());
         }
         e.properties().forEach(problem::setProperty);
         return problem;
+    }
+
+    /** 多条校验说明逐条解析后连接：中文「；」，英文「; 」。 */
+    private String join(List<LocalizedMessage> items, Locale locale) {
+        String separator = ConduitLocaleResolver.EN.getLanguage().equals(locale == null ? null : locale.getLanguage())
+                ? "; " : "；";
+        return items.stream()
+                .map(m -> resolve(m.key(), m.key(), m.args().toArray(), locale))
+                .collect(Collectors.joining(separator));
     }
 
     /**

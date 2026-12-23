@@ -22,6 +22,16 @@ public final class TestErrorMessages {
         return new ErrorMessages(catalog(), Clock.systemUTC());
     }
 
+    /** 业务异常在中文下返回给调用方的 detail。 */
+    public static String zh(ApiException e) {
+        return create().problem(e, ConduitLocaleResolver.ZH_CN).getDetail();
+    }
+
+    /** 行 / 逐项说明的中文文字。 */
+    public static String zh(LocalizedMessage m) {
+        return create().resolve(m.key(), m.key(), m.args().toArray(), ConduitLocaleResolver.ZH_CN);
+    }
+
     /** 基于正式目录的异常处理器。 */
     public static GlobalExceptionHandler handler() {
         return new GlobalExceptionHandler(create());

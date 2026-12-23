@@ -15,7 +15,6 @@ import dev.conduit.server.organization.OrganizationDtos.SaveSiteRequest;
 import dev.conduit.server.organization.OrganizationDtos.SiteView;
 import dev.conduit.server.web.ApiException;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -89,7 +88,7 @@ public class OrganizationService {
     public void deleteCustomer(String code) {
         Customer value = requireCustomer(code);
         if (projects.exists(new LambdaQueryWrapper<Project>().eq(Project::getCustomerId, value.getId()))) {
-            throw ApiException.legacyConflict("客户下仍有项目，不能删除");
+            throw ApiException.conflict("CUSTOMER_IN_USE");
         }
         customers.deleteById(value.getId());
     }
@@ -130,12 +129,12 @@ public class OrganizationService {
 
     public void deleteProject(String code) {
         Project value = requireProject(code);
-        if(authorizations.projectBindings(value.getId())>0) throw ApiException.legacyConflict("项目仍有成员授权，不能删除");
+        if(authorizations.projectBindings(value.getId())>0) throw ApiException.conflict("PROJECT_IN_USE", "members");
         if (Boolean.TRUE.equals(value.getIsDefault())) {
-            throw ApiException.legacyConflict("默认项目不能删除");
+            throw ApiException.conflict("DEFAULT_PROJECT_PROTECTED");
         }
         if (sites.exists(new LambdaQueryWrapper<Site>().eq(Site::getProjectId, value.getId()))) {
-            throw ApiException.legacyConflict("项目下仍有站点，不能删除");
+            throw ApiException.conflict("PROJECT_IN_USE", "sites");
         }
         requireUnreferenced(projectReferences(value.getId()));
         try {
@@ -176,11 +175,11 @@ public class OrganizationService {
         Site value = requireSite(code);
         Project project = requireProject(request.projectCode());
         if(!project.getId().equals(value.getProjectId()) && authorizations.siteBindings(value.getId())>0)
-            throw ApiException.legacyConflict("站点仍有成员授权，不能移动");
+            throw ApiException.conflict("SITE_IN_USE", "membersMove");
         if (!project.getId().equals(value.getProjectId())
                 && (assets.exists(new LambdaQueryWrapper<Asset>().eq(Asset::getSiteId, value.getId()))
                 || devices.exists(new LambdaQueryWrapper<Device>().eq(Device::getSiteId, value.getId())))) {
-            throw ApiException.legacyConflict("站点下仍有资产或设备，不能移动到其他项目");
+            throw ApiException.conflict("SITE_IN_USE", "childrenMove");
         }
         requireTimezone(request.timezone());
         value.setProjectId(project.getId());
@@ -194,13 +193,13 @@ public class OrganizationService {
 
     public void deleteSite(String code) {
         Site value = requireSite(code);
-        if(authorizations.siteBindings(value.getId())>0) throw ApiException.legacyConflict("站点仍有成员授权，不能删除");
+        if(authorizations.siteBindings(value.getId())>0) throw ApiException.conflict("SITE_IN_USE", "members");
         if (Boolean.TRUE.equals(value.getIsDefault())) {
-            throw ApiException.legacyConflict("默认站点不能删除");
+            throw ApiException.conflict("DEFAULT_SITE_PROTECTED");
         }
         if (assets.exists(new LambdaQueryWrapper<Asset>().eq(Asset::getSiteId, value.getId()))
                 || devices.exists(new LambdaQueryWrapper<Device>().eq(Device::getSiteId, value.getId()))) {
-            throw ApiException.legacyConflict("站点下仍有资产或设备，不能删除");
+            throw ApiException.conflict("SITE_IN_USE", "children");
         }
         requireUnreferenced(siteReferences(value.getId()));
         try {
@@ -234,8 +233,7 @@ public class OrganizationService {
 
     /** 409 {@code SCOPE_IN_USE}：「有 N 个仪表盘或报表计划以此为范围，请先修改或删除」（兜底路径上 N 至少记为 1）。 */
     private static ApiException scopeInUse(long references) {
-        return ApiException.legacy(HttpStatus.CONFLICT,
-                "有 " + Math.max(references, 1) + " 个仪表盘或报表计划以此为范围，请先修改或删除", "SCOPE_IN_USE");
+        return ApiException.conflict("SCOPE_IN_USE", null, Math.max(references, 1));
     }
 
     public List<AssetView> assets() {
@@ -270,7 +268,7 @@ public class OrganizationService {
         Asset value = requireAsset(code);
         Site site = requireSite(request.siteCode());
         if (!site.getId().equals(value.getSiteId())) {
-            throw ApiException.legacyConflict("资产不能移动到其他站点");
+            throw ApiException.conflict("ASSET_SITE_IMMUTABLE");
         }
         Asset parent = optionalAsset(request.parentCode());
         requireParentInSite(parent, site);
@@ -287,10 +285,10 @@ public class OrganizationService {
     public void deleteAsset(String code) {
         Asset value = requireAsset(code);
         if (assets.exists(new LambdaQueryWrapper<Asset>().eq(Asset::getParentId, value.getId()))) {
-            throw ApiException.legacyConflict("资产下仍有子资产，不能删除");
+            throw ApiException.conflict("ASSET_IN_USE", "children");
         }
         if (devices.exists(new LambdaQueryWrapper<Device>().eq(Device::getAssetId, value.getId()))) {
-            throw ApiException.legacyConflict("资产下仍有设备，不能删除");
+            throw ApiException.conflict("ASSET_IN_USE", "devices");
         }
         assets.deleteById(value.getId());
     }
@@ -298,7 +296,7 @@ public class OrganizationService {
     public Site requireSite(String code) {
         Site value = sites.selectOne(new LambdaQueryWrapper<Site>().eq(Site::getCode, code));
         if (value == null) {
-            throw ApiException.legacyNotFound("站点不存在: " + code);
+            throw ApiException.notFound("SITE_NOT_FOUND", "named", code);
         }
         return value;
     }
@@ -317,7 +315,7 @@ public class OrganizationService {
 
     private Customer requireCustomer(String code) {
         Customer value = customers.selectOne(new LambdaQueryWrapper<Customer>().eq(Customer::getCode, code));
-        if (value == null) throw ApiException.legacyNotFound("客户不存在: " + code);
+        if (value == null) throw ApiException.notFound("CUSTOMER_NOT_FOUND", "named", code);
         return value;
     }
 
@@ -327,19 +325,19 @@ public class OrganizationService {
 
     private Project requireProject(String code) {
         Project value = projects.selectOne(new LambdaQueryWrapper<Project>().eq(Project::getCode, code));
-        if (value == null) throw ApiException.legacyNotFound("项目不存在: " + code);
+        if (value == null) throw ApiException.notFound("PROJECT_NOT_FOUND", "named", code);
         return value;
     }
 
     private Asset requireAsset(String code) {
         Asset value = assets.selectOne(new LambdaQueryWrapper<Asset>().eq(Asset::getCode, code));
-        if (value == null) throw ApiException.legacyNotFound("资产不存在: " + code);
+        if (value == null) throw ApiException.notFound("ASSET_NOT_FOUND", "named", code);
         return value;
     }
 
     private void requireParentInSite(Asset parent, Site site) {
         if (parent != null && !parent.getSiteId().equals(site.getId())) {
-            throw ApiException.legacyBadRequest("父资产必须属于同一站点");
+            throw ApiException.badRequest("ASSET_PARENT_SITE_MISMATCH");
         }
     }
 
@@ -348,10 +346,10 @@ public class OrganizationService {
         Asset current = parent;
         while (current != null) {
             if (current.getId().equals(movingId)) {
-                throw ApiException.legacyConflict("资产层级不能形成环");
+                throw ApiException.conflict("ASSET_HIERARCHY_CYCLE");
             }
             if (++depth > MAX_ASSET_DEPTH) {
-                throw ApiException.legacyConflict("资产层级最多 " + MAX_ASSET_DEPTH + " 层");
+                throw ApiException.conflict("ASSET_TOO_DEEP", null, MAX_ASSET_DEPTH);
             }
             current = current.getParentId() == null ? null : assets.selectById(current.getParentId());
         }
@@ -360,34 +358,30 @@ public class OrganizationService {
     private void ensureCustomerCodeAvailable(String code, Long excludingId) {
         LambdaQueryWrapper<Customer> query = new LambdaQueryWrapper<Customer>().eq(Customer::getCode, code);
         if (excludingId != null) query.ne(Customer::getId, excludingId);
-        ensureAvailable(customers.selectOne(query), "客户编码已存在: " + code);
+        if (customers.selectOne(query) != null) throw ApiException.conflict("CUSTOMER_CODE_EXISTS", null, code);
     }
 
     private void ensureProjectCodeAvailable(String code, Long excludingId) {
         LambdaQueryWrapper<Project> query = new LambdaQueryWrapper<Project>().eq(Project::getCode, code);
         if (excludingId != null) query.ne(Project::getId, excludingId);
-        ensureAvailable(projects.selectOne(query), "项目编码已存在: " + code);
+        if (projects.selectOne(query) != null) throw ApiException.conflict("PROJECT_CODE_EXISTS", null, code);
     }
 
     private void ensureSiteCodeAvailable(String code, Long excludingId) {
         LambdaQueryWrapper<Site> query = new LambdaQueryWrapper<Site>().eq(Site::getCode, code);
         if (excludingId != null) query.ne(Site::getId, excludingId);
-        ensureAvailable(sites.selectOne(query), "站点编码已存在: " + code);
+        if (sites.selectOne(query) != null) throw ApiException.conflict("SITE_CODE_EXISTS", null, code);
     }
 
     private void ensureAssetCodeAvailable(String code, Long excludingId) {
         LambdaQueryWrapper<Asset> query = new LambdaQueryWrapper<Asset>().eq(Asset::getCode, code);
         if (excludingId != null) query.ne(Asset::getId, excludingId);
-        ensureAvailable(assets.selectOne(query), "资产编码已存在: " + code);
-    }
-
-    private static void ensureAvailable(Object existing, String message) {
-        if (existing != null) throw ApiException.legacyConflict(message);
+        if (assets.selectOne(query) != null) throw ApiException.conflict("ASSET_CODE_EXISTS", null, code);
     }
 
     private static void requireSameCode(String pathCode, String bodyCode) {
         if (!pathCode.equals(bodyCode)) {
-            throw ApiException.legacyBadRequest("编码创建后不可修改");
+            throw ApiException.badRequest("CODE_IMMUTABLE");
         }
     }
 
@@ -395,7 +389,7 @@ public class OrganizationService {
         try {
             ZoneId.of(timezone);
         } catch (ZoneRulesException e) {
-            throw ApiException.legacyBadRequest("时区不存在: " + timezone);
+            throw ApiException.badRequest("INVALID_TIMEZONE", "notFound", timezone);
         }
     }
 

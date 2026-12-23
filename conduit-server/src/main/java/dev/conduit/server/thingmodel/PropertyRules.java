@@ -3,6 +3,8 @@ package dev.conduit.server.thingmodel;
 import dev.conduit.server.thingmodel.ThingModelDtos.EnumItemRequest;
 import dev.conduit.server.thingmodel.ThingModelDtos.PropertyRequest;
 
+import dev.conduit.server.web.LocalizedMessage;
+
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -22,7 +24,15 @@ final class PropertyRules {
     static final int MAX_UNIT = 16;
     static final int MAX_DESCRIPTION = 256;
 
+    /** 属性校验说明的目录键前缀。 */
+    static final String MESSAGE_PREFIX = "message.thingModel.";
+
     private PropertyRules() {
+    }
+
+    /** 一条校验说明（{@code message.thingModel.<变体>}）。 */
+    static LocalizedMessage message(String variant, Object... args) {
+        return LocalizedMessage.of(MESSAGE_PREFIX + variant, args);
     }
 
     /**
@@ -40,28 +50,28 @@ final class PropertyRules {
     }
 
     /** 返回全部错误，为空表示合法。 */
-    static List<String> check(PropertyRequest r) {
-        List<String> errors = new ArrayList<>();
+    static List<LocalizedMessage> check(PropertyRequest r) {
+        List<LocalizedMessage> errors = new ArrayList<>();
         String id = r.identifier();
         if (id == null || !IDENTIFIER.matcher(id).matches()) {
-            errors.add("标识须以字母开头，只含字母、数字、下划线，最长 64 个字符");
+            errors.add(message("identifierFormat"));
         } else if (RESERVED_IDENTIFIERS.contains(id)) {
-            errors.add("标识 " + id + " 为保留字");
+            errors.add(message("identifierReserved", id));
         }
         if (r.name() == null || r.name().isBlank()) {
-            errors.add("名称不能为空");
+            errors.add(message("nameRequired"));
         } else if (r.name().length() > MAX_NAME) {
-            errors.add("名称最长 64 个字符");
+            errors.add(message("nameTooLong"));
         }
         DataType type = parseType(r.dataType());
         if (type == null) {
-            errors.add("数据类型必须是 DOUBLE、INT、BOOL、TEXT、ENUM 之一");
+            errors.add(message("dataType"));
         }
         if (r.unit() != null && r.unit().length() > MAX_UNIT) {
-            errors.add("单位最长 16 个字符");
+            errors.add(message("unitTooLong"));
         }
         if (r.description() != null && r.description().length() > MAX_DESCRIPTION) {
-            errors.add("说明最长 256 个字符");
+            errors.add(message("descriptionTooLong"));
         }
         errors.addAll(checkConstraints(type, r.minValue(), r.maxValue(), r.decimals(), r.enumItems()));
         return errors;
@@ -72,25 +82,25 @@ final class PropertyRules {
      * 枚举类型须有合法枚举项，其他类型不得带枚举项。type 为 null（类型本身非法）时只检查与类型无关的部分。
      * 返回错误列表，为空表示合法。
      */
-    static List<String> checkConstraints(DataType type, Double min, Double max, Integer decimals,
+    static List<LocalizedMessage> checkConstraints(DataType type, Double min, Double max, Integer decimals,
                                          List<EnumItemRequest> enumItems) {
-        List<String> errors = new ArrayList<>();
+        List<LocalizedMessage> errors = new ArrayList<>();
         if (decimals != null && (decimals < 0 || decimals > 6)) {
-            errors.add("小数位数须在 0～6 之间");
+            errors.add(message("decimalsRange"));
         }
         if ((min != null || max != null) && type != null && type != DataType.DOUBLE && type != DataType.INT) {
-            errors.add("只有数值类型可以设置范围");
+            errors.add(message("rangeNumericOnly"));
         }
         if ((min != null && !Double.isFinite(min)) || (max != null && !Double.isFinite(max))) {
-            errors.add("范围必须是有限数值");
+            errors.add(message("rangeNotFinite"));
         } else if (min != null && max != null && min > max) {
-            errors.add("最小值不能大于最大值");
+            errors.add(message("rangeMinMax"));
         }
         List<EnumItemRequest> items = enumItems == null ? List.of() : enumItems;
         if (type == DataType.ENUM) {
             errors.addAll(checkEnumItems(items));
         } else if (type != null && !items.isEmpty()) {
-            errors.add("只有枚举类型可以设置枚举项");
+            errors.add(message("enumNotAllowed"));
         }
         return errors;
     }
@@ -98,29 +108,29 @@ final class PropertyRules {
     /**
      * 校验枚举项：至少 1 个、至多 64 个，值必须是整数且不重复，名称非空。
      */
-    private static List<String> checkEnumItems(List<EnumItemRequest> items) {
-        List<String> errors = new ArrayList<>();
+    private static List<LocalizedMessage> checkEnumItems(List<EnumItemRequest> items) {
+        List<LocalizedMessage> errors = new ArrayList<>();
         if (items.isEmpty()) {
-            errors.add("枚举类型至少需要一个枚举项");
+            errors.add(message("enumRequired"));
             return errors;
         }
         if (items.size() > MAX_ENUM_ITEMS) {
-            errors.add("枚举项最多 64 个");
+            errors.add(message("enumTooMany"));
         }
         Set<Long> seen = new HashSet<>();
         for (EnumItemRequest item : items) {
             if (item == null) {
-                errors.add("枚举项不能为空");
+                errors.add(message("enumItemNull"));
                 continue;
             }
             Long value = integerValue(item.value());
             if (value == null) {
-                errors.add("枚举值必须是整数：" + item.value());
+                errors.add(message("enumValueInteger", item.value()));
             } else if (!seen.add(value)) {
-                errors.add("枚举值重复：" + value);
+                errors.add(message("enumValueDuplicate", value));
             }
             if (item.label() == null || item.label().isBlank()) {
-                errors.add("枚举项名称不能为空");
+                errors.add(message("enumLabelRequired"));
             }
         }
         return errors;

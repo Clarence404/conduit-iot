@@ -2,6 +2,27 @@
 
 部署方式见 [`README.md`](README.md)。按时间倒序排列；从旧版本连跳多个版本时由旧到新逐节检查。没有列出的版本只需在应用主机换上新包后 `docker compose up -d --build`，EMQX 主机不动。
 
+## 升级到开放 API（V0.7-A，2026-12-23）
+
+只改 server 与 web，transport 与 EMQX 不变；Flyway V31 只含表结构（`api_key`、`api_call_log`），没有演示种子（密钥明文不能入库，演示用 `deploy/demo/api-demo.py`）。设计见 `docs/superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md` 第 13 节，接入说明见 `docs/open-api.md`。
+
+**server 与 web 一起升级**（新页面「系统管理 → API 密钥」依赖新接口），应用主机换上新包后 `cd deploy/split/app && docker compose up -d --build` 即可，EMQX 主机不动。
+
+- 新增可选部署变量 `CONDUIT_API_TENANT_RATE_LIMIT`（同一租户全部 API 密钥合计的每秒请求数上限，缺省 200；单把密钥上限取它与 1000 的较小值），`.env` 不加即用缺省值。其余 `conduit.api.*` 都有缺省值。
+- nginx 已原样透传 `Authorization` 头，不改。
+- **公网暴露时必须在入口配置 TLS**：API 密钥经请求头明文传输，部署包默认是 HTTP。
+- 升级窗口内旧 server 把 `Bearer cdk_…` 当 JWT 解析失败、返回 401：**server 升级完成之前不要发放密钥**。
+
+**回滚到 V0.7-A 之前的 server**：
+
+1. 回滚 server 与 web（旧包 `docker compose up -d --build`）。两张表与数据留在库中不再使用，已发放的密钥随之失效（旧版 401）；不需要删数据。
+2. 自定义角色若勾选过 `apikey.manage`，这一权限行留在库中：旧版解析授权时不受影响，但在旧版界面编辑这类自定义角色会因权限码不在旧版词汇表中返回 400。要在旧版编辑它们，先在**应用主机**（PostgreSQL 在这台）删除这些行（重新升级后需重新勾选）：
+   ```bash
+   echo "delete from role_permission where permission_code = 'apikey.manage';" \
+     | docker exec -i conduit-postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'
+   ```
+3. 再次升级时 Flyway 不重跑 V31；回滚前发放的密钥（未吊销、未过期的）重新可用。
+
 ## 升级到报表计划（V0.6-C，2026-12-22）
 
 只改 server 与 web，transport 与 EMQX 不变；Flyway V29（只含表结构：`report_schedule`、`report_schedule_recipient`、`report_run`）与 V30（演示租户的三条停用计划）随 server 启动执行。设计见 `docs/superpowers/specs/2026-12-16-conduit-v0.6c-report-schedules-design.md` 第 15 节。

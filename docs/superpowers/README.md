@@ -85,3 +85,9 @@
 | 12-15 | V0.6-A 资产工作台与仪表盘 | [设计](specs/2026-12-15-conduit-v0.6a-assets-dashboards-design.md) | [计划](plans/2026-12-15-conduit-v0.6a-assets-dashboards.md) | 已实施（2026-12-16），演示验收接口项通过、界面项待人工 | [v0.6a-assets-dashboards](../test-reports/2026-12-15-v0.6a-assets-dashboards.md) |
 | 12-16 | V0.6-B 告警工作台与 CSV 导出 | [设计](specs/2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md) | [计划](plans/2026-12-16-conduit-v0.6b-alarm-workbench-export.md) | 已实施（2026-12-16），演示验收接口项通过、界面观感项待人工 | [v0.6b-alarm-workbench-export](../test-reports/2026-12-16-v0.6b-alarm-workbench-export.md) |
 | 12-16 | V0.6-C 报表计划 | [设计](specs/2026-12-16-conduit-v0.6c-report-schedules-design.md) | [计划](plans/2026-12-16-conduit-v0.6c-report-schedules.md) | 已实施（2026-12-22），演示验收接口项通过、界面观感项待人工 | [v0.6c-report-schedules](../test-reports/2026-12-22-v0.6c-report-schedules.md) |
+
+### V0.7：开放平台与集成生态
+
+| 日期 | 主题 | 设计 | 计划 | 状态 | 测试报告 |
+|---|---|---|---|---|---|
+| 12-23 | V0.7-A 开放 API | [设计](specs/2026-12-23-conduit-v0.7a-open-api-design.md) | [计划](plans/2026-12-23-conduit-v0.7a-open-api.md) | 已实施（2026-12-23），全量回归见测试报告，演示验收待执行 | [v0.7a-open-api](../test-reports/2026-12-23-v0.7a-open-api.md) |

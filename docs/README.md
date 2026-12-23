@@ -15,6 +15,7 @@
 |---|---|
 | [`device-integration.md`](device-integration.md) | 设备接入指南：鉴权、上报、可靠上报、指令、影子、凭据轮换、OTA |
 | [`authorization.md`](authorization.md) | 项目 / 站点授权模型（V0.3-B2） |
+| [`open-api.md`](open-api.md) | 开放 API 接入说明：API 密钥、开放接口、访问级别、限流、调用记录、OpenAPI 文档、错误码（V0.7-A） |
 | [`identity-governance.md`](identity-governance.md) | 会话、邀请与身份治理（V0.3-B3） |
 | [`telemetry-value-semantics.md`](telemetry-value-semantics.md) | 遥测缺测与零值的全局语义 |
 | [`durability-validation.md`](durability-validation.md) | 基础服务部署与持久性验证 |

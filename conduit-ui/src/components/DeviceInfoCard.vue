@@ -12,7 +12,7 @@ import type { DeviceView } from '@/api/types'
 import { copyText } from '@/utils/clipboard'
 import { deviceStatusMeta } from '@/utils/deviceFilters'
 import { formatDateTime } from '@/utils/format'
-import { HIDDEN_GATEWAY_TEXT, isOnlineViaGateway } from '@/utils/gateway'
+import { hiddenGatewayText, isOnlineViaGateway } from '@/utils/gateway'
 import OnlineDot from './OnlineDot.vue'
 import RelativeTime from './RelativeTime.vue'
 
@@ -60,7 +60,7 @@ async function copyKey() {
           <el-button link type="primary" :icon="DocumentCopy" aria-label="复制设备 Key" @click="copyKey" />
         </span>
         <span data-test="access-info">
-          接入方式：<template v-if="device.gatewayKey">经网关 <router-link :to="{ name: 'device-detail', params: { deviceKey: device.gatewayKey } }">{{ device.gatewayName ?? device.gatewayKey }}</router-link> 接入</template><template v-else-if="device.hasGateway">{{ HIDDEN_GATEWAY_TEXT }}</template><template v-else>直连</template>
+          接入方式：<template v-if="device.gatewayKey">经网关 <router-link :to="{ name: 'device-detail', params: { deviceKey: device.gatewayKey } }">{{ device.gatewayName ?? device.gatewayKey }}</router-link> 接入</template><template v-else-if="device.hasGateway">{{ hiddenGatewayText() }}</template><template v-else>直连</template>
         </span>
         <span>最后上报：<RelativeTime :value="device.lastReportAt" /></span>
         <span>创建日期：{{ createdDate }}</span>

@@ -7,7 +7,7 @@
  * 产品名取产品列表（最多 100 个），失败时静默退回产品 Key。
  */
 import { onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { gatewayApi } from '@/api/gateway'
 import { productApi } from '@/api/products'
@@ -16,6 +16,8 @@ import type { DeviceView } from '@/api/types'
 import { gatewayErrorText } from '@/utils/gateway'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { useTable } from '@/composables/useTable'
+import { t } from '@/i18n'
+import { confirmAction } from '@/utils/confirm'
 import OnlineDot from '../OnlineDot.vue'
 import RelativeTime from '../RelativeTime.vue'
 import BindSubDevicesDialog from './BindSubDevicesDialog.vue'
@@ -39,22 +41,21 @@ async function loadProductNames() {
   }
 }
 
-/** 解绑一台子设备：确认后调用接口并重新加载；失败提示（带错误码中文） */
+/** 解绑一台子设备：确认后调用接口并重新加载；失败提示原因 */
 async function unbind(row: DeviceView) {
   if (busy.value) return
   try {
-    await ElMessageBox.confirm(
-      `确定从网关「${props.device.name}」解绑子设备「${row.name}」？解绑后该设备会从本网关离线，网关再上报它的数据将被丢弃，重新绑定后才能恢复。`,
-      '解绑子设备',
-      { type: 'warning', confirmButtonText: '解绑' },
-    )
+    await confirmAction(t('subDevices.unbindConfirm', { gateway: props.device.name, device: row.name }), t('subDevices.unbindTitle'), {
+      type: 'warning',
+      confirmButtonText: t('subDevices.unbind'),
+    })
   } catch {
     return
   }
   busy.value = true
   try {
     await gatewayApi.unbind(props.device.deviceKey, [row.deviceKey])
-    ElMessage.success('已解绑')
+    ElMessage.success(t('subDevices.unbound'))
     await load()
   } catch (e) {
     ElMessage.error(gatewayErrorText(problemCode(e)) ?? problemMessage(e))
@@ -72,39 +73,39 @@ onMounted(() => {
 <template>
   <div class="sub-devices">
     <div class="toolbar">
-      <span class="cd-muted">本网关下的子设备：经网关上报，不直接连接平台。</span>
-      <el-button v-if="canManage" type="primary" :icon="Plus" @click="bindVisible = true">绑定子设备</el-button>
+      <span class="cd-muted">{{ $t('subDevices.intro') }}</span>
+      <el-button v-if="canManage" type="primary" :icon="Plus" @click="bindVisible = true">{{ $t('subDevices.bindTitle') }}</el-button>
     </div>
 
     <el-skeleton v-if="!loaded" :rows="3" animated />
     <template v-else>
       <el-table v-loading="loading" data-test="sub-device-table" :data="items" size="small">
-        <el-table-column label="名称" min-width="200">
+        <el-table-column :label="$t('common.name')" min-width="200">
           <template #default="{ row }">
             <router-link :to="{ name: 'device-detail', params: { deviceKey: row.deviceKey } }">{{ row.name }}</router-link>
             <div class="cd-muted">{{ row.deviceKey }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="产品" min-width="160">
+        <el-table-column :label="$t('subDevices.product')" min-width="160">
           <template #default="{ row }">{{ productNames.get(row.productKey) ?? row.productKey }}</template>
         </el-table-column>
-        <el-table-column label="在线" width="100">
+        <el-table-column :label="$t('subDevices.online')" width="100">
           <template #default="{ row }"><OnlineDot :online="row.online" /></template>
         </el-table-column>
-        <el-table-column label="最后上报" width="130">
+        <el-table-column :label="$t('subDevices.lastReport')" width="130">
           <template #default="{ row }"><RelativeTime :value="row.lastReportAt" /></template>
         </el-table-column>
-        <el-table-column v-if="canManage" label="操作" width="90">
+        <el-table-column v-if="canManage" :label="$t('common.actions')" width="90">
           <template #default="{ row }">
-            <el-button link type="danger" :disabled="busy" @click="unbind(row)">解绑</el-button>
+            <el-button link type="danger" :disabled="busy" @click="unbind(row)">{{ $t('subDevices.unbind') }}</el-button>
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty v-if="failed" description="加载失败，点击重试" :image-size="64">
-            <el-button type="primary" @click="load">重试</el-button>
+          <el-empty v-if="failed" :description="$t('common.loadFailed')" :image-size="64">
+            <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
           </el-empty>
-          <el-empty v-else description="还没有子设备，绑定后它们将经本网关上报" :image-size="64">
-            <el-button v-if="canManage" type="primary" @click="bindVisible = true">绑定子设备</el-button>
+          <el-empty v-else :description="$t('subDevices.empty')" :image-size="64">
+            <el-button v-if="canManage" type="primary" @click="bindVisible = true">{{ $t('subDevices.bindTitle') }}</el-button>
           </el-empty>
         </template>
       </el-table>

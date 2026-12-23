@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import ConnectionDialog from './ConnectionDialog.vue'
+import { setLocale } from '@/i18n'
 import { settle } from '@/test/viewTestUtils'
 
 describe('ConnectionDialog', () => {
@@ -21,6 +22,23 @@ describe('ConnectionDialog', () => {
     const close = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === '关闭')
     close!.click()
     expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
+    wrapper.unmount()
+  })
+
+  it('renders the dialog in English', async () => {
+    setLocale('en', { persist: false })
+    const wrapper = mount(ConnectionDialog, {
+      props: { modelValue: true, productKey: 'pk1', deviceKey: 'dk1' },
+      global: { plugins: [ElementPlus] },
+      attachTo: document.body,
+    })
+    await settle()
+
+    const text = document.body.textContent ?? ''
+    expect(document.body.querySelector('.el-dialog__title')!.textContent).toBe('Connection parameters')
+    expect(text).toContain('Device secret (shown only on creation or reset)')
+    expect(text).toContain('Publish topic')
+    expect(Array.from(document.body.querySelectorAll('button')).map((b) => b.textContent?.trim())).toContain('Close')
     wrapper.unmount()
   })
 })

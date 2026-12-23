@@ -5,6 +5,7 @@ import ElementPlus from 'element-plus'
 import RetireDeviceDialog from './RetireDeviceDialog.vue'
 import { deviceApi } from '@/api/devices'
 import type { DeviceView } from '@/api/types'
+import { setLocale } from '@/i18n'
 import { settle } from '@/test/viewTestUtils'
 
 vi.mock('@/api/devices', () => ({ deviceApi: { retire: vi.fn() } }))
@@ -62,6 +63,16 @@ describe('RetireDeviceDialog', () => {
     expect(deviceApi.retire).toHaveBeenCalledWith('dk1')
     expect(wrapper.emitted('retired')?.[0]).toEqual([retired])
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+    wrapper.unmount()
+  })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    const wrapper = await mountDialog()
+    expect(document.body.querySelector('.el-dialog__title')!.textContent).toBe('Retire device')
+    expect(document.body.textContent).toContain('This cannot be undone')
+    expect(document.body.textContent).toContain('Type the device key dk1 to confirm')
+    expect(wrapper.find('[data-test="retire-confirm"]').text()).toBe('Retire')
     wrapper.unmount()
   })
 })

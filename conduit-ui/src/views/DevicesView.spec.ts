@@ -13,6 +13,7 @@ import { invalidateOrgTree } from '@/utils/orgScope'
 import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
 import type { DeviceView, Role } from '@/api/types'
+import { setLocale } from '@/i18n'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { exportDevices } from '@/api/exports'
 import { downloadBlob } from '@/utils/download'
@@ -676,5 +677,26 @@ describe('DevicesView', () => {
       expect(wrapper.find('[data-test="device-export"]').exists()).toBe(false)
       wrapper.unmount()
     })
+  })
+
+  it('renders the page header, status filter and access column in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(deviceApi.list).mockResolvedValue({
+      items: [device({ gatewayKey: 'gw1', gatewayName: 'GW 1' })],
+      total: 1,
+      page: 1,
+      size: 10,
+    })
+    const { wrapper } = await mountView()
+
+    expect(wrapper.find('.page-header h2').text()).toBe('Devices')
+    const header = wrapper.find('.el-table__header').text()
+    expect(header).toContain('Firmware version')
+    expect(header).toContain('Last report')
+    expect(wrapper.find('[data-test="access-cell"]').text()).toBe('Via gateway GW 1')
+    const statusSelect = wrapper.findAllComponents({ name: 'ElSelect' }).find((s) => s.attributes('data-test') === 'filter-status')!
+    const labels = statusSelect.findAllComponents({ name: 'ElOption' }).map((o) => o.props('label'))
+    expect(labels).toEqual(['All', 'Enabled', 'Disabled', 'Retired'])
+    wrapper.unmount()
   })
 })

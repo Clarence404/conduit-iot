@@ -75,7 +75,7 @@
 | 可写 | Writable | |
 | 输入参数 | Input parameters | |
 | 厂商签名 | Vendor signature | |
-| 固件版本 | Version | 固件包列表与上传表单中 |
+| 固件版本 | Firmware version | 设备列表列与设备详情；固件包列表与上传表单内单称 Version |
 | 结果未知 | Result unknown | |
 
 ## 身份与权限
@@ -120,3 +120,15 @@
 | 重试 | Retry |
 | 暂无数据 | No data |
 | 语言 | Language |
+
+## 设备列表、导入与连接
+
+| 中文 | English | 说明 |
+|---|---|---|
+| 接入方式 | Access | 设备列表列与筛选；值 Direct / Via gateway / Gateway |
+| 经网关（无权查看） | Via gateway (no access) | |
+| 最后上报 | Last report | |
+| 批量导入 | Bulk import | 对话框标题 Import devices |
+| 连接参数 | Connection parameters | |
+| 绑定 / 解绑（子设备） | Bind / Unbind | |
+

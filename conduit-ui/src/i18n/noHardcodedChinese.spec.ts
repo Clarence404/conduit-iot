@@ -1,6 +1,7 @@
 /**
  * 中文守护测试（国际化 A spec 2.1 第 8 条）：src 下非测试的 .vue / .ts 去掉注释后不得出现中文，界面文字一律放进词条。
- * 豁免：测试文件（*.spec.ts、*TestData.ts、src/test/**）、中文词条 src/locales/zh-CN.ts、语言自称 src/i18n/languages.ts。
+ * 豁免：测试文件（*.spec.ts、*TestData.ts、src/test/**）、中文词条 src/locales/zh-CN.ts、语言自称 src/i18n/languages.ts、
+ * 浏览器内生成 CSV 的中文 src/utils/keysCsvHeaders.ts（国际化 B 处理）。
  * 迁移期间尚未改造的文件列在 PENDING，逐批移出；清单内的文件必须仍含中文（防止迁移完忘了移出）。
  * 另禁止直接调用 ElMessageBox.confirm（含 ElMessageBox['confirm']、解构出的 confirm、全局 $confirm），统一用 utils/confirm.ts 的
  * confirmAction（按当前语言补齐按钮文字等统一选项）；尚未迁移的调用方同样在 PENDING 内。
@@ -20,7 +21,7 @@ const DIRECT_CONFIRM =
   /ElMessageBox\s*(?:\.\s*confirm\b|\[\s*['"`]confirm['"`]\s*\])|\{[^}]*\bconfirm\b[^}]*\}\s*=\s*ElMessageBox\b|\$confirm\b/
 
 /** 永久豁免的非测试文件 */
-const EXEMPT = new Set(['src/locales/zh-CN.ts', 'src/i18n/languages.ts'])
+const EXEMPT = new Set(['src/locales/zh-CN.ts', 'src/i18n/languages.ts', 'src/utils/keysCsvHeaders.ts'])
 
 /** 允许直接调用 ElMessageBox.confirm 的文件（统一封装本身，Task 10 创建） */
 const CONFIRM_ALLOWED = new Set(['src/utils/confirm.ts'])
@@ -32,10 +33,8 @@ const PENDING = new Set<string>([
   'src/components/AuthorizationDialog.vue',
   'src/components/BatchProgress.vue',
   'src/components/CommandPanel.vue',
-  'src/components/ConnectionDialog.vue',
   'src/components/CredentialPanel.vue',
   'src/components/DeviceFirmwarePanel.vue',
-  'src/components/DeviceImportDialog.vue',
   'src/components/DeviceInfoCard.vue',
   'src/components/HistoryPanel.vue',
   'src/components/InvitationManagementDialog.vue',
@@ -43,9 +42,7 @@ const PENDING = new Set<string>([
   'src/components/ParamField.vue',
   'src/components/ProjectMembersDialog.vue',
   'src/components/ResetPasswordDialog.vue',
-  'src/components/RetireDeviceDialog.vue',
   'src/components/RoleManagementDialog.vue',
-  'src/components/SecretDialog.vue',
   'src/components/ShadowPanel.vue',
   'src/components/TenantCreateDialog.vue',
   'src/components/TenantUsersDrawer.vue',
@@ -76,10 +73,8 @@ const PENDING = new Set<string>([
   'src/components/dashboard/widgets/DeviceStatusWidget.vue',
   'src/components/dashboard/widgets/DeviceTableWidget.vue',
   'src/components/dashboard/widgets/LineWidget.vue',
-  'src/components/device/BindSubDevicesDialog.vue',
   'src/components/device/DeviceAlarmsPanel.vue',
   'src/components/device/HistoryExportDialog.vue',
-  'src/components/device/SubDevicesPanel.vue',
   'src/components/org/OrgTreeSelect.vue',
   'src/components/product/ProductRulesPanel.vue',
   'src/components/report/ReportScheduleDialog.vue',
@@ -94,12 +89,9 @@ const PENDING = new Set<string>([
   'src/utils/credential.ts',
   'src/utils/dashboardLayout.ts',
   'src/utils/dashboardValue.ts',
-  'src/utils/deviceFilters.ts',
-  'src/utils/gateway.ts',
   'src/utils/historyChart.ts',
   'src/utils/historyProperties.ts',
   'src/utils/historyRange.ts',
-  'src/utils/keysCsv.ts',
   'src/utils/metricCards.ts',
   'src/utils/orgScope.ts',
   'src/utils/permissions.ts',
@@ -119,7 +111,6 @@ const PENDING = new Set<string>([
   'src/views/DashboardScreenView.vue',
   'src/views/DashboardView.vue',
   'src/views/DeviceDetailView.vue',
-  'src/views/DevicesView.vue',
   'src/views/OrganizationView.vue',
   'src/views/PlatformHomeView.vue',
   'src/views/ReportDetailView.vue',

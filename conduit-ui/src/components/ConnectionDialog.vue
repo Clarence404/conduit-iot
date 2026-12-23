@@ -16,22 +16,22 @@ const info = computed(() => buildConnectionInfo(props.productKey, props.deviceKe
 <template>
   <el-dialog
     :model-value="modelValue"
-    title="连接参数"
+    :title="$t('device.connection.title')"
     width="min(640px, 92vw)"
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
     <el-descriptions :column="1" border>
-      <el-descriptions-item label="地址">{{ info.host }}</el-descriptions-item>
-      <el-descriptions-item label="端口">{{ info.port }}</el-descriptions-item>
+      <el-descriptions-item :label="$t('device.connection.address')">{{ info.host }}</el-descriptions-item>
+      <el-descriptions-item :label="$t('device.connection.port')">{{ info.port }}</el-descriptions-item>
       <el-descriptions-item label="clientId">{{ info.clientId }}</el-descriptions-item>
       <el-descriptions-item label="username">{{ info.username }}</el-descriptions-item>
-      <el-descriptions-item label="password">设备密钥（创建或重置时显示）</el-descriptions-item>
-      <el-descriptions-item label="上报 topic">{{ info.topic }}</el-descriptions-item>
+      <el-descriptions-item label="password">{{ $t('device.connection.passwordHint') }}</el-descriptions-item>
+      <el-descriptions-item :label="$t('device.connection.publishTopic')">{{ info.topic }}</el-descriptions-item>
     </el-descriptions>
-    <p class="label">payload 示例</p>
+    <p class="label">{{ $t('device.connection.payloadExample') }}</p>
     <pre class="payload">{{ info.payloadExample }}</pre>
     <template #footer>
-      <el-button type="primary" @click="emit('update:modelValue', false)">关闭</el-button>
+      <el-button type="primary" @click="emit('update:modelValue', false)">{{ $t('common.close') }}</el-button>
     </template>
   </el-dialog>
 </template>

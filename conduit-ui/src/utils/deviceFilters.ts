@@ -1,32 +1,44 @@
 /**
  * 设备列表筛选条件与路由 query 的互相转换（纯函数）：解析（非法值忽略）、序列化、接口参数、
  * 日期范围与毫秒时间戳互转、「更多筛选」中生效条件计数。
- * query 键：productKey、keyword、online、status、reported、access（V0.4-D）、siteCode / assetCode（V0.6-A，至多一个）、createdFrom、createdTo。另提供设备状态的中文与标签样式（含 V0.4-B 已退役）。
+ * query 键：productKey、keyword、online、status、reported、access（V0.4-D）、siteCode / assetCode（V0.6-A，至多一个）、createdFrom、createdTo。另提供设备状态的名称（按当前语言）与标签样式（含 V0.4-B 已退役）。
  */
 import type { DeviceStatus } from '@/api/types'
 import type { TagType } from './commandStatus'
+import { t } from '@/i18n'
 
-/** 设备状态标签：中文、颜色与样式；已退役为灰色描边标签，与「禁用」区分 */
+/** 设备状态标签：名称、颜色与样式；已退役为灰色描边标签，与「禁用」区分 */
 export interface DeviceStatusMeta {
   label: string
   tagType: TagType
   effect: 'light' | 'plain'
 }
 
-const DEVICE_STATUS: Record<DeviceStatus, DeviceStatusMeta> = {
-  ENABLED: { label: '启用', tagType: 'success', effect: 'light' },
-  DISABLED: { label: '禁用', tagType: 'info', effect: 'light' },
-  RETIRED: { label: '已退役', tagType: 'info', effect: 'plain' },
+const DEVICE_STATUS: Record<DeviceStatus, Omit<DeviceStatusMeta, 'label'>> = {
+  ENABLED: { tagType: 'success', effect: 'light' },
+  DISABLED: { tagType: 'info', effect: 'light' },
+  RETIRED: { tagType: 'info', effect: 'plain' },
+}
+
+/** 设备状态的名称（调用时按当前语言取） */
+function statusLabel(status: DeviceStatus): string {
+  return t(`device.status.${status}`)
 }
 
 /** 设备状态的标签；未知状态原样显示 */
 export function deviceStatusMeta(status: string): DeviceStatusMeta {
-  return DEVICE_STATUS[status as DeviceStatus] ?? { label: status, tagType: 'info', effect: 'light' }
+  const meta = DEVICE_STATUS[status as DeviceStatus]
+  return meta ? { label: statusLabel(status as DeviceStatus), ...meta } : { label: status, tagType: 'info', effect: 'light' }
 }
 
-/** 状态筛选下拉的选项（不含「全部」） */
-export const DEVICE_STATUS_OPTIONS: { value: DeviceStatus; label: string }[] = (['ENABLED', 'DISABLED', 'RETIRED'] as DeviceStatus[]).map(
-  (value) => ({ value, label: DEVICE_STATUS[value].label }),
+/** 状态筛选下拉的选项（不含「全部」）；label 是 getter，读取时才按当前语言取文字 */
+export const DEVICE_STATUS_OPTIONS: { value: DeviceStatus; readonly label: string }[] = (['ENABLED', 'DISABLED', 'RETIRED'] as DeviceStatus[]).map(
+  (value) => ({
+    value,
+    get label() {
+      return statusLabel(value)
+    },
+  }),
 )
 
 export type OnlineFilter = '' | 'true' | 'false'

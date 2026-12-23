@@ -10,6 +10,7 @@ import BindSubDevicesDialog from './BindSubDevicesDialog.vue'
 import { gatewayApi } from '@/api/gateway'
 import { productApi } from '@/api/products'
 import type { DeviceView } from '@/api/types'
+import { setLocale } from '@/i18n'
 import { createTestRouter, settle } from '@/test/viewTestUtils'
 
 vi.mock('@/api/gateway', () => ({ gatewayApi: { list: vi.fn(), bind: vi.fn(), unbind: vi.fn() } }))
@@ -158,6 +159,22 @@ describe('SubDevicesPanel', () => {
     expect(vi.mocked(gatewayApi.list).mock.calls.at(-1)![1]).toBe(1)
     expect(wrapper.find('.el-table__body').text()).toContain('1号楼 电表01')
     expect(vm).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('renders and confirms unbinding in English', async () => {
+    setLocale('en', { persist: false })
+    const wrapper = await mountPanel()
+    expect(wrapper.find('.el-table__header').text()).toContain('Last report')
+    expect(wrapper.text()).toContain('Sub-devices of this gateway')
+
+    await button(wrapper, 'Unbind')!.trigger('click')
+    await settle()
+
+    const [message, title, options] = vi.mocked(ElMessageBox.confirm).mock.calls[0] as unknown as [string, string, { confirmButtonText: string }]
+    expect(message).toContain('Unbind sub-device "1号楼 电表01" from gateway "1号网关"?')
+    expect(title).toBe('Unbind sub-device')
+    expect(options.confirmButtonText).toBe('Unbind')
     wrapper.unmount()
   })
 })

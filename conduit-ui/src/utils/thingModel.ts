@@ -299,5 +299,13 @@ export function formatRange(min: number | null, max: number | null): string {
 
 /** 解码器的显示名称；列表里找不到（如尚未加载）时退回原始名称。 */
 export function codecLabel(codecs: CodecView[], name: string): string {
-  return codecs.find((c) => c.name === name)?.displayName ?? name
+  return codecDisplayName(name, codecs.find((c) => c.name === name)?.displayName)
+}
+
+/** 解码器名称 → 词条键；服务端给的显示名称是中文，内置两种按名称翻译 */
+const CODEC_KEYS: Record<string, string> = { 'standard-json': 'codec.standardJson', 'flat-json': 'codec.flatJson' }
+
+/** 单个解码器的显示名称：内置解码器按名称翻译，其他用服务端的显示名称，没有时用原始名称 */
+export function codecDisplayName(name: string, displayName?: string): string {
+  return CODEC_KEYS[name] ? t(CODEC_KEYS[name]) : (displayName ?? name)
 }

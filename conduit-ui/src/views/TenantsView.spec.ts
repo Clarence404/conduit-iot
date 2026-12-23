@@ -11,6 +11,7 @@ import { platformApi } from '@/api/platform'
 import type { TenantView } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/platform', () => ({
   platformApi: {
@@ -217,6 +218,23 @@ describe('TenantsView', () => {
 
     expect(platformApi.listTenants).toHaveBeenLastCalledWith({ keyword: undefined, status: undefined, page: 1, size: 10 })
     expect(vm.filters).toEqual({ keyword: '', status: '' })
+    wrapper.unmount()
+  })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(platformApi.listTenants).mockResolvedValue({
+      items: [tenant({ name: 'East', code: 'east' }), tenant({ code: 'south', name: 'South', status: 'DISABLED' })], total: 2, page: 1, size: 10,
+    })
+    const { wrapper, vm } = await mountView()
+    expect(wrapper.find('h2').text()).toBe('Tenants')
+    expect(rowButtons(wrapper, 0).map((b) => b.text())).toEqual(['Enter', 'Edit', 'Users', 'Disable', 'Delete'])
+    expect(wrapper.text()).toContain('Devices (online/total)')
+    expect(wrapper.text()).toContain('Disabled')
+    vm.openEdit(tenant({ name: 'East' }))
+    await settle()
+    expect(document.body.textContent).toContain('Edit tenant')
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
     wrapper.unmount()
   })
 })

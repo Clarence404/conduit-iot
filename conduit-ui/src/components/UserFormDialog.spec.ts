@@ -6,6 +6,8 @@ import ElementPlus, { ElRadioGroup } from 'element-plus'
 import UserFormDialog from './UserFormDialog.vue'
 import { userApi } from '@/api/users'
 import type { TenantUserView } from '@/api/types'
+import { setLocale } from '@/i18n'
+import { settle } from '@/test/viewTestUtils'
 
 vi.mock('@/api/users', () => ({ userApi: { create: vi.fn(), update: vi.fn() } }))
 
@@ -141,6 +143,19 @@ describe('UserFormDialog', () => {
 
     expect(vm.form.password).toBe('')
     expect(vm.error).toBe('')
+    wrapper.unmount()
+  })
+
+  it('renders and validates in English', async () => {
+    document.body.innerHTML = ''
+    setLocale('en', { persist: false })
+    const { wrapper, vm } = mountDialog({ ...viewer, username: 'ann', displayName: 'Ann', alarmEmailEnabled: false }, true)
+    await settle()
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('Edit user')
+    expect(text).toContain('You cannot change your own role.')
+    expect(text).toContain('Receive alarm emails')
+    expect(text).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
     wrapper.unmount()
   })
 })

@@ -7,11 +7,14 @@
  * 运行中的状态没有结束时间与错误信息，这两项只在任务结束后出现。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { replayApi } from '@/api/replay'
 import { problemMessage } from '@/api/errors'
 import type { ReplayState, ReplayStatus } from '@/api/types'
 import { startPolling } from '@/composables/usePolling'
+import { intlLocale, t, useLocaleRef } from '@/i18n'
+import { lazyLabels } from '@/i18n/lazyLabels'
+import { confirmAction } from '@/utils/confirm'
 import PageHeader from '@/components/PageHeader.vue'
 
 /** 单次重放允许的最大跨度：6 小时，与服务端一致 */
@@ -21,6 +24,7 @@ const POLL_MS = 2000
 /** 连续失败多少次后显示刷新失败提示 */
 const POLL_FAIL_HINT = 3
 
+const locale = useLocaleRef()
 const range = ref<[Date, Date] | null>(null)
 const status = ref<ReplayStatus | null>(null)
 const submitting = ref(false)
@@ -37,13 +41,7 @@ const running = computed(() => status.value?.state === 'RUNNING')
 /** 从未提交过任务：显示空状态与引导文案 */
 const empty = computed(() => !loadFailed.value && (!status.value || status.value.state === 'NONE'))
 
-const STATE_LABELS: Record<ReplayState, string> = {
-  NONE: '未开始',
-  RUNNING: '进行中',
-  SUCCEEDED: '已完成',
-  FAILED: '已失败',
-  CANCELLED: '已取消',
-}
+const STATE_LABELS = lazyLabels<ReplayState>(['NONE', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED'], 'replay.state')
 
 const STATE_TYPES: Record<ReplayState, 'info' | 'primary' | 'success' | 'danger' | 'warning'> = {
   NONE: 'info',
@@ -55,7 +53,7 @@ const STATE_TYPES: Record<ReplayState, 'info' | 'primary' | 'success' | 'danger'
 
 /** 毫秒时间戳的本地显示；没有值时显示「—」 */
 function formatTime(ms?: number): string {
-  return ms === undefined ? '—' : new Date(ms).toLocaleString('zh-CN', { hour12: false })
+  return ms === undefined ? '—' : new Date(ms).toLocaleString(intlLocale(), { hourCycle: 'h23' })
 }
 
 /** 计数的显示；没有值时显示「—」 */
@@ -70,9 +68,9 @@ const elapsed = computed(() => {
     return '—'
   }
   if (s.finishedAt === undefined) {
-    return '进行中'
+    return t('replay.running')
   }
-  return `${((s.finishedAt - s.startedAt) / 1000).toFixed(1)} 秒`
+  return t('replay.seconds', { seconds: ((s.finishedAt - s.startedAt) / 1000).toFixed(1) })
 })
 
 /** 停止轮询并清除定时器 */
@@ -134,25 +132,24 @@ async function refresh() {
 async function start() {
   const picked = range.value
   if (!picked) {
-    ElMessage.warning('请选择时间范围')
+    ElMessage.warning(t('replay.pickRange'))
     return
   }
   const from = picked[0].getTime()
   const to = picked[1].getTime()
   if (from >= to) {
-    ElMessage.warning('开始时间必须早于结束时间')
+    ElMessage.warning(t('replay.order'))
     return
   }
   if (to - from > MAX_SPAN_MS) {
-    ElMessage.warning('时间跨度不能超过 6 小时')
+    ElMessage.warning(t('replay.span'))
     return
   }
   try {
-    await ElMessageBox.confirm(
-      `将重放 ${formatTime(from)} 到 ${formatTime(to)} 之间的原始报文，重新写入时序库。`,
-      '开始重放',
-      { confirmButtonText: '开始重放', cancelButtonText: '取消', type: 'warning' },
-    )
+    await confirmAction(t('replay.confirm', { from: formatTime(from), to: formatTime(to) }), t('replay.startButton'), {
+      confirmButtonText: t('replay.startButton'),
+      type: 'warning',
+    })
   } catch {
     return
   }
@@ -172,11 +169,11 @@ async function start() {
 /** 请求取消正在运行的任务；服务端只在批次之间检查，最长约 90 秒后才真正停下 */
 async function cancel() {
   try {
-    await ElMessageBox.confirm(
-      '取消请求不会立即生效：服务端只在批次之间检查，最长可能要约 90 秒才会停下。已写入的数据保留，未重放的数据不会写入。',
-      '取消重放',
-      { confirmButtonText: '取消重放', cancelButtonText: '继续运行', type: 'warning' },
-    )
+    await confirmAction(t('replay.cancelConfirm'), t('replay.cancelTitle'), {
+      confirmButtonText: t('replay.cancelTitle'),
+      cancelButtonText: t('replay.keepRunning'),
+      type: 'warning',
+    })
   } catch {
     return
   }
@@ -200,28 +197,25 @@ defineExpose({ range, status, start, cancel })
 
 <template>
   <div class="replay">
-    <PageHeader
-      title="数据重放"
-      subtitle="把总线中保留的原始报文按时间范围重新写入时序库，用于断电后恢复；同设备同时间戳覆盖为相同值，不更新在线状态，也不重复写死信。"
-    />
+    <PageHeader :title="$t('replay.title')" :subtitle="$t('replay.subtitle')" />
 
     <div class="cd-panel form">
-      <el-form label-width="88px" @submit.prevent>
-        <el-form-item label="时间范围">
+      <el-form :label-width="locale === 'en' ? '100px' : '88px'" @submit.prevent>
+        <el-form-item :label="$t('replay.range')">
           <el-date-picker
             v-model="range"
             type="datetimerange"
-            range-separator="至"
-            start-placeholder="开始时间"
-            end-placeholder="结束时间"
+            :range-separator="$t('replay.to')"
+            :start-placeholder="$t('replay.start')"
+            :end-placeholder="$t('replay.end')"
             :disabled="running"
             data-test="range"
           />
-          <span class="hint">单次最多 6 小时，结束时间不含在内。时间范围按总线中消息的记录时刻匹配，与本机时钟可能有秒级偏差，恢复时建议前后各放宽一分钟。</span>
+          <span class="hint">{{ $t('replay.rangeHint') }}</span>
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="submitting" :disabled="running" data-test="start" @click="start">
-            开始重放
+            {{ $t('replay.startButton') }}
           </el-button>
           <el-button
             v-if="running"
@@ -231,37 +225,37 @@ defineExpose({ range, status, start, cancel })
             data-test="cancel"
             @click="cancel"
           >
-            {{ cancelRequested ? '正在取消…' : '取消' }}
+            {{ $t(cancelRequested ? 'replay.cancelling' : 'common.cancel') }}
           </el-button>
-          <span v-if="running && cancelRequested" class="hint">已请求取消，最长约 90 秒后停止。</span>
-          <span v-if="running && pollFailures >= POLL_FAIL_HINT" class="hint" data-test="poll-failed">状态刷新失败，仍在重试。</span>
+          <span v-if="running && cancelRequested" class="hint">{{ $t('replay.cancelRequested') }}</span>
+          <span v-if="running && pollFailures >= POLL_FAIL_HINT" class="hint" data-test="poll-failed">{{ $t('replay.pollFailed') }}</span>
         </el-form-item>
       </el-form>
     </div>
 
     <div class="cd-panel task">
-      <el-empty v-if="loadFailed" description="任务状态加载失败" data-test="load-failed">
-        <el-button type="primary" @click="load">重试</el-button>
+      <el-empty v-if="loadFailed" :description="$t('replay.loadFailed')" data-test="load-failed">
+        <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
       </el-empty>
-      <el-empty v-else-if="empty" description="还没有重放过数据">
-        <span class="hint">选择一段时间范围后点击「开始重放」，恢复该时间段内丢失的时序数据。</span>
+      <el-empty v-else-if="empty" :description="$t('replay.empty')">
+        <span class="hint">{{ $t('replay.emptyHint') }}</span>
       </el-empty>
       <template v-else-if="status">
         <div class="task-head">
-          <span class="task-title">当前任务</span>
+          <span class="task-title">{{ $t('replay.current') }}</span>
           <el-tag :type="STATE_TYPES[status.state]" disable-transitions>{{ STATE_LABELS[status.state] }}</el-tag>
         </div>
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="重放范围开始">{{ formatTime(status.from) }}</el-descriptions-item>
-          <el-descriptions-item label="重放范围结束（不含）">{{ formatTime(status.to) }}</el-descriptions-item>
-          <el-descriptions-item label="提交于">{{ formatTime(status.startedAt) }}</el-descriptions-item>
-          <el-descriptions-item label="耗时">{{ elapsed }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('replay.rangeStart')">{{ formatTime(status.from) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('replay.rangeEnd')">{{ formatTime(status.to) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('replay.submittedAt')">{{ formatTime(status.startedAt) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('replay.elapsed')">{{ elapsed }}</el-descriptions-item>
         </el-descriptions>
         <div class="stats">
-          <div class="stat"><span class="stat-label">读取</span><span class="stat-value">{{ formatCount(status.scanned) }}</span></div>
-          <div class="stat"><span class="stat-label">写入</span><span class="stat-value">{{ formatCount(status.written) }}</span></div>
-          <div class="stat"><span class="stat-label">跳过</span><span class="stat-value">{{ formatCount(status.skipped) }}</span></div>
-          <div class="stat"><span class="stat-label">校验剔除</span><span class="stat-value">{{ formatCount(status.rejected) }}</span></div>
+          <div class="stat"><span class="stat-label">{{ $t('replay.scanned') }}</span><span class="stat-value">{{ formatCount(status.scanned) }}</span></div>
+          <div class="stat"><span class="stat-label">{{ $t('replay.written') }}</span><span class="stat-value">{{ formatCount(status.written) }}</span></div>
+          <div class="stat"><span class="stat-label">{{ $t('replay.skipped') }}</span><span class="stat-value">{{ formatCount(status.skipped) }}</span></div>
+          <div class="stat"><span class="stat-label">{{ $t('replay.rejected') }}</span><span class="stat-value">{{ formatCount(status.rejected) }}</span></div>
         </div>
         <el-alert v-if="status.error" :title="status.error" type="error" :closable="false" show-icon />
       </template>

@@ -22,6 +22,7 @@ import { codecApi } from '@/api/codecs'
 import { thingModelApi } from '@/api/thingModel'
 import { problemMessage } from '@/api/errors'
 import type { CodecView, DeviceView, ProductView, PropertyView } from '@/api/types'
+import { codecDisplayName } from '@/utils/thingModel'
 import { dataTypeLabel, formatRange } from '@/utils/thingModel'
 import { formatCount, formatDateTime } from '@/utils/format'
 import { nodeTypeLabel } from '@/utils/gateway'
@@ -304,7 +305,7 @@ onMounted(() => {
             </el-form-item>
             <el-form-item :label="$t('product.list.codec')">
               <el-select v-model="basic.codec">
-                <el-option v-for="c in codecs" :key="c.name" :label="c.displayName" :value="c.name" />
+                <el-option v-for="c in codecs" :key="c.name" :label="codecDisplayName(c.name, c.displayName)" :value="c.name" />
               </el-select>
             </el-form-item>
             <el-form-item v-if="canWrite">

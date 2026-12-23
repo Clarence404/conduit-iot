@@ -10,7 +10,7 @@ export type SwaggerUIConstructor = (options: Record<string, unknown>) => unknown
 /**
  * 加载 swagger-ui 与 swagger-ui.css。
  * @returns SwaggerUI 构造函数（兼容 CommonJS 产物的默认导出）
- * @throws 动态导入失败（网络中断、部署后旧 chunk 已不存在）时抛出原始错误，由页面显示固定中文文案
+ * @throws 动态导入失败（网络中断、部署后旧 chunk 已不存在）时抛出原始错误，由页面显示固定文案
  */
 export async function loadSwaggerUI(): Promise<SwaggerUIConstructor> {
   const [mod] = await Promise.all([

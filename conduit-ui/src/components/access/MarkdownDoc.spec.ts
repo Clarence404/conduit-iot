@@ -4,14 +4,16 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
 import MarkdownDoc from './MarkdownDoc.vue'
 import deviceDoc from '../../../../docs/device-integration.md?raw'
 import apiDoc from '../../../../docs/open-api.md?raw'
 import { DOC_ASSETS, headingSlug } from '@/utils/docLinks'
+import { setLocale } from '@/i18n'
 
 const mounted: VueWrapper[] = []
 function render(source: string, anchor?: { id: string; nonce: number }, active = true) {
-  const wrapper = mount(MarkdownDoc, { props: { source, anchor, active }, attachTo: document.body })
+  const wrapper = mount(MarkdownDoc, { props: { source, anchor, active }, global: { plugins: [ElementPlus] }, attachTo: document.body })
   mounted.push(wrapper)
   return wrapper
 }
@@ -161,5 +163,12 @@ describe('MarkdownDoc', () => {
       }
     }
     expect(headingSlug('4. 上报格式')).toBe('4-上报格式')
+  })
+
+  it('shows the Chinese-only notice and English outline title in English', () => {
+    setLocale('en', { persist: false })
+    const wrapper = render(SAMPLE)
+    expect(wrapper.find('[data-test="chinese-only"]').text()).toBe('This guide is currently available in Chinese only.')
+    expect(wrapper.find('.toc-title').text()).toBe('On this page')
   })
 })

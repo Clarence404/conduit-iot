@@ -197,3 +197,15 @@
 | 日报 / 周报 / 月报 | Daily / Weekly / Monthly | |
 | 待发送 | Pending delivery | 运行状态 |
 | 导出上限 | Export limit | |
+
+## 平台、用户与接入
+
+| 中文 | English | 说明 |
+|---|---|---|
+| 扩容（流） | Scale out | |
+| 积压 | Lag | |
+| 限流 | Rate limit | 单位 req/s |
+| 吊销 | Revoke | 状态 Revoked |
+| 兼容角色 | Legacy role | |
+| 接入说明 | Integration guide | |
+| 累计死信 | Total dead letters | |

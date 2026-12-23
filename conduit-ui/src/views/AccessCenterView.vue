@@ -63,22 +63,22 @@ const canOpenApiKeys = computed(() => accessRedirect({ meta: ROUTE_META['api-key
 
 <template>
   <div>
-    <PageHeader title="接入中心" subtitle="设备与第三方系统接入平台的步骤、协议说明与开放接口文档。" />
+    <PageHeader :title="$t('access.title')" :subtitle="$t('access.subtitle')" />
     <el-card shadow="never">
       <el-tabs v-model="activeTab">
-        <el-tab-pane label="快速开始" name="quick" lazy>
+        <el-tab-pane :label="$t('access.quick')" name="quick" lazy>
           <QuickStart @navigate="navigate" />
         </el-tab-pane>
-        <el-tab-pane label="设备接入" name="device" lazy>
+        <el-tab-pane :label="$t('access.device')" name="device" lazy>
           <MarkdownDoc :source="deviceDoc" :anchor="anchors.device" :active="activeTab === 'device'" @navigate="navigate" />
         </el-tab-pane>
-        <el-tab-pane label="系统接入" name="api" lazy>
+        <el-tab-pane :label="$t('access.system')" name="api" lazy>
           <div v-if="canOpenApiKeys" class="api-entry">
-            <el-button data-test="open-api-keys" type="primary" :icon="Key" @click="router.push({ name: 'api-keys' })">前往「API 密钥」创建密钥</el-button>
+            <el-button data-test="open-api-keys" type="primary" :icon="Key" @click="router.push({ name: 'api-keys' })">{{ $t('access.toApiKeys') }}</el-button>
           </div>
           <MarkdownDoc :source="apiDoc" :anchor="anchors.api" :active="activeTab === 'api'" @navigate="navigate" />
         </el-tab-pane>
-        <el-tab-pane label="接口文档" name="docs" lazy>
+        <el-tab-pane :label="$t('access.docs')" name="docs" lazy>
           <ApiDocsPanel />
         </el-tab-pane>
       </el-tabs>

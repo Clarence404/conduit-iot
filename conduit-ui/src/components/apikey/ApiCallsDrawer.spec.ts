@@ -9,6 +9,7 @@ import ApiCallsDrawer from './ApiCallsDrawer.vue'
 import { listMyApiKeyCalls, listTenantApiKeyCalls } from '@/api/apiKeys'
 import { settle } from '@/test/viewTestUtils'
 import { apiCall, apiKey, httpError } from '@/views/apiKeyTestData'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/apiKeys', () => ({ listMyApiKeyCalls: vi.fn(), listTenantApiKeyCalls: vi.fn() }))
 
@@ -84,5 +85,13 @@ describe('ApiCallsDrawer', () => {
     await settle()
     expect(listMyApiKeyCalls).toHaveBeenCalledTimes(2)
     expect(wrapper.find('.el-table__body').text()).toContain('/api/v1/devices')
+  })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    await mountDrawer()
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('Call log · ')
+    expect(text).toContain('Duration')
   })
 })

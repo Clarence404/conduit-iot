@@ -6,12 +6,14 @@
  * 自检计数取自存档，最多落后一个存档间隔；404 表示暂无数据，503 表示本实例未运行规则运行时。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { isAxiosError } from 'axios'
 import { rulesRuntimeApi } from '@/api/rulesRuntime'
 import { problemCode, problemMessage } from '@/api/errors'
 import type { DeviceCounter, RulesRuntimeStatus, RuntimeStream } from '@/api/types'
 import { createVisiblePoller } from '@/composables/usePolling'
+import { intlLocale, t } from '@/i18n'
+import { confirmAction } from '@/utils/confirm'
 import PageHeader from '@/components/PageHeader.vue'
 
 /** 刷新间隔 */
@@ -20,13 +22,6 @@ const POLL_MS = 5000
 const STREAM_PAGE_SIZE = 20
 /** 积压比例达到该值标警示色 */
 const LAG_WARN_RATIO = 0.5
-
-/** 扩容错误码对应的中文提示 */
-const SCALE_ERRORS: Record<string, string> = {
-  RUNTIME_NOT_READY: '规则运行时尚未就绪：部分流暂无持有者，请稍后再试',
-  LAYOUT_SWITCH_IN_PROGRESS: '上一次布局切换尚未完成，请等待切换结束后再扩容',
-  LAYOUT_NOT_READY: '总线布局尚未初始化，暂时不能扩容',
-}
 
 const data = ref<RulesRuntimeStatus | null>(null)
 /** 首次加载失败且还没有任何数据 */
@@ -46,7 +41,7 @@ const switching = computed(() => layout.value?.prevEpoch != null)
 
 /** 毫秒时间戳的本地显示；没有值时显示「—」 */
 function formatTime(ms: number | null | undefined): string {
-  return ms == null ? '—' : new Date(ms).toLocaleString('zh-CN', { hour12: false })
+  return ms == null ? '—' : new Date(ms).toLocaleString(intlLocale(), { hourCycle: 'h23' })
 }
 
 /** 积压：秒 + 百分比，如「2.0 秒（2.0%）」；还没有存档时显示「—」 */
@@ -54,7 +49,7 @@ function formatLag(s: RuntimeStream): string {
   if (s.lagMs == null || s.lagRatio == null) {
     return '—'
   }
-  return `${(s.lagMs / 1000).toFixed(1)} 秒（${(s.lagRatio * 100).toFixed(1)}%）`
+  return t('rulesRuntime.lagValue', { seconds: (s.lagMs / 1000).toFixed(1), percent: (s.lagRatio * 100).toFixed(1) })
 }
 
 /** 积压比例是否达到警示线 */
@@ -94,7 +89,7 @@ function retry() {
   void load()
 }
 
-/** 扩容：确认后把流条数翻倍；失败按错误码给中文提示，并重读状态纠正界面 */
+/** 扩容：确认后把流条数翻倍；失败显示后端提示（按界面语言），并重读状态纠正界面 */
 async function scale() {
   const l = layout.value
   if (!l) {
@@ -102,21 +97,19 @@ async function scale() {
   }
   const target = l.streams * 2
   try {
-    await ElMessageBox.confirm(
-      `实例数上限从 ${l.streams} 变为 ${target}；切换期间规则处理延迟约 30～60 秒，入库不受影响`,
-      '扩容',
-      { confirmButtonText: '扩容', cancelButtonText: '取消', type: 'warning' },
-    )
+    await confirmAction(t('rulesRuntime.scaleConfirm', { from: l.streams, to: target }), t('rulesRuntime.scale'), {
+      confirmButtonText: t('rulesRuntime.scale'),
+      type: 'warning',
+    })
   } catch {
     return
   }
   scaling.value = true
   try {
     await rulesRuntimeApi.scale(target)
-    ElMessage.success('已开始切换')
+    ElMessage.success(t('rulesRuntime.scaled'))
   } catch (e) {
-    const code = problemCode(e)
-    ElMessage.error((code && SCALE_ERRORS[code]) || problemMessage(e))
+    ElMessage.error(problemMessage(e))
   } finally {
     scaling.value = false
     await load()
@@ -133,7 +126,7 @@ const looking = ref(false)
 async function lookup() {
   const key = deviceKey.value.trim()
   if (!key) {
-    ElMessage.warning('请输入设备 Key')
+    ElMessage.warning(t('rulesRuntime.enterKey'))
     return
   }
   looking.value = true
@@ -163,53 +156,50 @@ defineExpose({ scale, lookup, deviceKey })
 
 <template>
   <div class="rules-runtime">
-    <PageHeader
-      title="规则运行时"
-      subtitle="按设备分区处理遥测的规则运行时：总线布局、各流积压与持有者、存活实例，以及设备自检计数。"
-    />
+    <PageHeader :title="$t('rulesRuntime.title')" :subtitle="$t('rulesRuntime.subtitle')" />
 
     <el-skeleton v-if="!loaded" :rows="6" animated />
-    <el-empty v-else-if="loadFailed" description="规则运行时状态加载失败" data-test="load-failed">
-      <el-button type="primary" @click="retry">重试</el-button>
+    <el-empty v-else-if="loadFailed" :description="$t('rulesRuntime.loadFailed')" data-test="load-failed">
+      <el-button type="primary" @click="retry">{{ $t('common.retry') }}</el-button>
     </el-empty>
-    <el-empty v-else-if="!layout" description="总线布局尚未初始化" data-test="no-layout" />
+    <el-empty v-else-if="!layout" :description="$t('rulesRuntime.noLayout')" data-test="no-layout" />
     <template v-else>
       <div class="cd-panel block" data-test="layout-card">
         <div class="head">
-          <span class="title">总线布局</span>
-          <el-button v-if="!switching" type="primary" :loading="scaling" data-test="scale" @click="scale">扩容</el-button>
+          <span class="title">{{ $t('rulesRuntime.layout') }}</span>
+          <el-button v-if="!switching" type="primary" :loading="scaling" data-test="scale" @click="scale">{{ $t('rulesRuntime.scale') }}</el-button>
         </div>
         <el-descriptions :column="3" border>
-          <el-descriptions-item label="当前 epoch">{{ layout.epoch }}</el-descriptions-item>
-          <el-descriptions-item label="流条数 S">{{ layout.streams }}</el-descriptions-item>
-          <el-descriptions-item label="切换状态">
-            <template v-if="!switching">无切换</template>
-            <template v-else-if="layout.sealedAt == null">进行中（上一 epoch {{ layout.prevEpoch }}，{{ layout.prevStreams }} 条流）</template>
-            <template v-else>已封口 {{ formatTime(layout.sealedAt) }}</template>
+          <el-descriptions-item :label="$t('rulesRuntime.epoch')">{{ layout.epoch }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('rulesRuntime.streamCount')">{{ layout.streams }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('rulesRuntime.switchState')">
+            <template v-if="!switching">{{ $t('rulesRuntime.noSwitch') }}</template>
+            <template v-else-if="layout.sealedAt == null">{{ $t('rulesRuntime.switching', { epoch: layout.prevEpoch, streams: layout.prevStreams }) }}</template>
+            <template v-else>{{ $t('rulesRuntime.sealed', { time: formatTime(layout.sealedAt) }) }}</template>
           </el-descriptions-item>
-          <el-descriptions-item label="切换时刻">{{ formatTime(layout.switchedAt) }}</el-descriptions-item>
-          <el-descriptions-item v-if="switching" label="旧流最早删除">{{ formatTime(layout.prevDeleteAfter) }}</el-descriptions-item>
-          <el-descriptions-item label="迟到条目（本实例）">{{ layout.lateEpochEntries }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('rulesRuntime.switchedAt')">{{ formatTime(layout.switchedAt) }}</el-descriptions-item>
+          <el-descriptions-item v-if="switching" :label="$t('rulesRuntime.deleteAfter')">{{ formatTime(layout.prevDeleteAfter) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('rulesRuntime.lateEntries')">{{ layout.lateEpochEntries }}</el-descriptions-item>
         </el-descriptions>
       </div>
 
       <div class="cd-panel block">
-        <div class="head"><span class="title">流状态</span></div>
+        <div class="head"><span class="title">{{ $t('rulesRuntime.streams') }}</span></div>
         <el-table :data="pagedStreams" data-test="stream-table">
-          <el-table-column prop="index" label="流" width="70" />
-          <el-table-column label="持有者" min-width="140">
-            <template #default="{ row }">{{ row.owner ?? '无持有者' }}</template>
+          <el-table-column prop="index" :label="$t('rulesRuntime.stream')" width="90" />
+          <el-table-column :label="$t('rulesRuntime.owner')" min-width="140">
+            <template #default="{ row }">{{ row.owner ?? $t('rulesRuntime.noOwner') }}</template>
           </el-table-column>
-          <el-table-column label="积压" min-width="150">
+          <el-table-column :label="$t('rulesRuntime.lag')" min-width="150">
             <template #default="{ row }">
               <span :class="{ 'lag-warn': lagWarn(row) }">{{ formatLag(row) }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="slots" label="状态槽数" width="100" />
-          <el-table-column label="状态大小" width="110">
+          <el-table-column prop="slots" :label="$t('rulesRuntime.slots')" width="100" />
+          <el-table-column :label="$t('rulesRuntime.stateSize')" width="110">
             <template #default="{ row }">{{ formatBytes(row.stateBytes) }}</template>
           </el-table-column>
-          <el-table-column label="最近存档" min-width="160">
+          <el-table-column :label="$t('rulesRuntime.checkpoint')" min-width="180">
             <template #default="{ row }">{{ formatTime(row.checkpointAt) }}</template>
           </el-table-column>
         </el-table>
@@ -224,12 +214,12 @@ defineExpose({ scale, lookup, deviceKey })
       </div>
 
       <div class="cd-panel block">
-        <div class="head"><span class="title">运行时实例</span></div>
+        <div class="head"><span class="title">{{ $t('rulesRuntime.instances') }}</span></div>
         <el-table :data="instances" data-test="instance-table">
-          <template #empty><el-empty description="没有存活的实例" :image-size="60" /></template>
-          <el-table-column prop="instanceId" label="实例" min-width="200" />
-          <el-table-column prop="heldStreams" label="持有流数" width="110" />
-          <el-table-column label="最近心跳" min-width="170">
+          <template #empty><el-empty :description="$t('rulesRuntime.noInstances')" :image-size="60" /></template>
+          <el-table-column prop="instanceId" :label="$t('rulesRuntime.instance')" min-width="200" />
+          <el-table-column prop="heldStreams" :label="$t('rulesRuntime.held')" width="130" />
+          <el-table-column :label="$t('rulesRuntime.heartbeat')" min-width="180">
             <template #default="{ row }">{{ formatTime(row.heartbeatAt) }}</template>
           </el-table-column>
         </el-table>
@@ -237,33 +227,33 @@ defineExpose({ scale, lookup, deviceKey })
     </template>
 
     <div class="cd-panel block">
-      <div class="head"><span class="title">设备自检</span></div>
+      <div class="head"><span class="title">{{ $t('rulesRuntime.selfCheck') }}</span></div>
       <el-form inline @submit.prevent="lookup">
-        <el-form-item label="设备 Key">
-          <el-input v-model="deviceKey" placeholder="输入设备 Key" clearable data-test="device-key" @keyup.enter="lookup" />
+        <el-form-item :label="$t('rulesRuntime.deviceKey')">
+          <el-input v-model="deviceKey" :placeholder="$t('rulesRuntime.deviceKeyPlaceholder')" clearable data-test="device-key" @keyup.enter="lookup" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="looking" data-test="lookup" @click="lookup">查询</el-button>
+          <el-button type="primary" :loading="looking" data-test="lookup" @click="lookup">{{ $t('rulesRuntime.query') }}</el-button>
         </el-form-item>
       </el-form>
       <el-descriptions v-if="counter" :column="3" border data-test="counter">
-        <el-descriptions-item label="去重计数">{{ counter.dedupProperties }}</el-descriptions-item>
-        <el-descriptions-item label="原始条数">{{ counter.rawProperties }}</el-descriptions-item>
-        <el-descriptions-item label="消息数">{{ counter.messages }}</el-descriptions-item>
-        <el-descriptions-item label="最大 ts">{{ formatTime(counter.maxTs) }}</el-descriptions-item>
-        <el-descriptions-item label="上下线次数">上线 {{ counter.connects }} / 下线 {{ counter.disconnects }}</el-descriptions-item>
-        <el-descriptions-item label="存档时间">{{ formatTime(counter.updatedAt) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('rulesRuntime.dedup')">{{ counter.dedupProperties }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('rulesRuntime.raw')">{{ counter.rawProperties }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('rulesRuntime.messages')">{{ counter.messages }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('rulesRuntime.maxTs')">{{ formatTime(counter.maxTs) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('rulesRuntime.presence')">{{ $t('rulesRuntime.presenceValue', { connects: counter.connects, disconnects: counter.disconnects }) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('rulesRuntime.checkpointAt')">{{ formatTime(counter.updatedAt) }}</el-descriptions-item>
       </el-descriptions>
-      <el-empty v-else-if="counterState === 'empty'" description="暂无数据" :image-size="60" data-test="counter-empty" />
+      <el-empty v-else-if="counterState === 'empty'" :description="$t('common.noData')" :image-size="60" data-test="counter-empty" />
       <el-alert
         v-else-if="counterState === 'disabled'"
         type="warning"
         :closable="false"
         show-icon
-        title="本实例未运行规则运行时，无法读取自检计数，请稍后重试"
+        :title="$t('rulesRuntime.disabled')"
         data-test="counter-disabled"
       />
-      <div class="hint">计数取自存档，最多落后一个存档间隔。</div>
+      <div class="hint">{{ $t('rulesRuntime.hint') }}</div>
     </div>
   </div>
 </template>

@@ -1,6 +1,7 @@
 /** accountRules 单元测试：用户名、密码、租户编码的合法与非法取值（与服务端规则一致） */
 import { describe, expect, it } from 'vitest'
-import { passwordProblem, tenantCodeProblem, usernameProblem } from './accountRules'
+import { emailProblem, passwordProblem, tenantCodeProblem, usernameProblem } from './accountRules'
+import { setLocale } from '@/i18n'
 
 describe('accountRules', () => {
   it('checks usernames', () => {
@@ -27,6 +28,14 @@ describe('accountRules', () => {
     }
     for (const bad of ['', 'a', '1abc', 'Abc', 'a_b', '-ab', 'a'.repeat(33), '华东']) {
       expect(tenantCodeProblem(bad)).toContain('租户编码须为 2～32 位')
+    }
+  })
+
+  it('returns English problems', () => {
+    setLocale('en', { persist: false })
+    for (const p of [usernameProblem('1'), passwordProblem('1'), emailProblem('a'), tenantCodeProblem('A')]) {
+      expect(p).toBeTruthy()
+      expect(p).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
     }
   })
 })

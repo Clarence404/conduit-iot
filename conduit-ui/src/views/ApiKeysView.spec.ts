@@ -17,6 +17,7 @@ import {
 import type { UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { apiKey, httpError, keyPage } from './apiKeyTestData'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/apiKeys', () => ({
   listMyApiKeys: vi.fn(),
@@ -234,11 +235,11 @@ describe('ApiKeysView', () => {
   })
 
   it('shows the mapped message when revoking fails', async () => {
-    vi.mocked(revokeMyApiKey).mockRejectedValue(httpError(409, { code: 'API_KEY_REVOKED', detail: 'raw english' }))
+    vi.mocked(revokeMyApiKey).mockRejectedValue(httpError(409, { code: 'API_KEY_REVOKED', detail: '密钥已吊销' }))
     const { wrapper } = await mountView()
     await wrapper.find('[data-test="revoke"]').trigger('click')
     await settle()
-    expect(toast).toHaveBeenCalledWith('该密钥已被吊销')
+    expect(toast).toHaveBeenCalledWith('密钥已吊销')
   })
 
   it('shows the mapped message when the download fails', async () => {
@@ -247,5 +248,24 @@ describe('ApiKeysView', () => {
     await wrapper.find('[data-test="download-openapi"]').trigger('click')
     await settle()
     expect(toast).toHaveBeenCalledWith('无法连接服务器，请检查网络')
+  })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(listMyApiKeys).mockResolvedValue(keyPage([apiKey({ name: 'sync', expired: true })]))
+    const { wrapper } = await mountView()
+    expect(wrapper.find('h2').text()).toBe('API Keys')
+    const text = wrapper.text()
+    for (const s of ['My keys', 'All keys', 'Read-only', '20 req/s', '(expired)', 'Active', 'Call log', 'Revoke']) expect(text).toContain(s)
+    await wrapper.find('[data-test="show-guide"]').trigger('click')
+    await settle()
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+    await wrapper.find('[data-test="revoke"]').trigger('click')
+    await settle()
+    expect(ElMessageBox.confirm).toHaveBeenLastCalledWith(
+      expect.stringContaining('Revoke the key "sync"?'),
+      'Revoke key',
+      expect.objectContaining({ confirmButtonText: 'Revoke' }),
+    )
   })
 })

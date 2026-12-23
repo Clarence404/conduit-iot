@@ -13,7 +13,7 @@ import { codecApi } from '@/api/codecs'
 import { problemMessage } from '@/api/errors'
 import type { CodecView, NodeType, ProductView } from '@/api/types'
 import { formatCount, formatDateTime } from '@/utils/format'
-import { codecLabel } from '@/utils/thingModel'
+import { codecDisplayName, codecLabel } from '@/utils/thingModel'
 import { nodeTypeLabel } from '@/utils/gateway'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { t } from '@/i18n'
@@ -221,7 +221,7 @@ onMounted(() => {
         </el-form-item>
         <el-form-item v-if="!editingKey" :label="$t('product.list.codec')">
           <el-select v-model="form.codec">
-            <el-option v-for="c in codecs" :key="c.name" :label="c.displayName" :value="c.name" />
+            <el-option v-for="c in codecs" :key="c.name" :label="codecDisplayName(c.name, c.displayName)" :value="c.name" />
           </el-select>
         </el-form-item>
       </el-form>

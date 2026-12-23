@@ -1,7 +1,8 @@
 /** permissions 单元测试：各身份的权限（平台管理员、代入、租户管理员、只读用户、未登录）与角色、状态、名称的显示 */
 import { describe, expect, it } from 'vitest'
 import type { UserView } from '@/api/types'
-import { canManage, canRead, canReadBatch, displayNameOf, permissionsOf, hasPermission, roleLabel, statusLabel } from './permissions'
+import { builtinRoleName, canManage, canRead, canReadBatch, displayNameOf, permissionsOf, hasPermission, roleLabel, statusLabel } from './permissions'
+import { setLocale } from '@/i18n'
 
 function user(patch: Partial<UserView>): UserView {
   return {
@@ -85,5 +86,14 @@ describe('canRead / canManage', () => {
     expect(canManage(user({ role: 'PLATFORM_ADMIN', tenantCode: null, tenantName: null }), 'dashboard.manage')).toBe(false)
     expect(canManage(user({ authorizationEnforced: true, permissions: ['dashboard.manage'] }), 'dashboard.manage')).toBe(true)
     expect(canManage(user({ authorizationEnforced: true, permissions: ['dashboard.read'] }), 'dashboard.manage')).toBe(false)
+  })
+
+  it('labels follow the language after import', () => {
+    expect(builtinRoleName({ role_key: 'VIEWER', name: '只读成员', built_in: true })).toBe('只读成员')
+    setLocale('en', { persist: false })
+    expect(roleLabel('PLATFORM_ADMIN')).toBe('Platform admin')
+    expect(statusLabel('DISABLED', 'tenant')).toBe('Disabled')
+    expect(builtinRoleName({ role_key: 'VIEWER', name: '只读成员', built_in: true })).toBe('Read-only member')
+    expect(builtinRoleName({ role_key: 'CUSTOM_X', name: 'Mine', built_in: false })).toBe('Mine')
   })
 })

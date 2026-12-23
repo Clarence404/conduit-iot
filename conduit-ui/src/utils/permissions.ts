@@ -1,9 +1,11 @@
 /**
  * 权限与身份显示：由当前用户算出 isPlatformAdmin（未代入的平台管理员）、isImpersonating（平台管理员代入租户中）、
- * canWrite / canManageUsers（租户管理员，含代入的平台管理员），以及角色、状态与用户名称的中文显示。
+ * canWrite / canManageUsers（租户管理员，含代入的平台管理员），以及角色、状态与用户名称的显示文字（按当前语言）。
  * 前端只用这些结果隐藏入口，真正的权限判断在后端。
  */
 import type { AccountStatus, Role, UserView } from '@/api/types'
+import { t } from '@/i18n'
+import { lazyLabels } from '@/i18n/lazyLabels'
 
 /** 当前用户的权限 */
 export interface Permissions {
@@ -79,26 +81,30 @@ export function canManageRule(user: UserView | null): boolean {
   return canManage(user, 'rule.manage')
 }
 
-const ROLE_LABELS: Record<Role, string> = {
-  PLATFORM_ADMIN: '平台管理员',
-  TENANT_ADMIN: '租户管理员',
-  TENANT_VIEWER: '只读用户',
+const ROLE_LABELS = lazyLabels<Role>(['PLATFORM_ADMIN', 'TENANT_ADMIN', 'TENANT_VIEWER'], 'userRole')
+
+/** 预置角色键（授权目录内置，名称由服务端以中文给出） */
+const BUILTIN_ROLE_LABELS = lazyLabels(['TENANT_OWNER', 'TENANT_ADMIN', 'PROJECT_ADMIN', 'OPERATOR', 'VIEWER'] as const, 'builtinRole')
+
+/** 授权角色的显示名称：预置角色按角色键翻译，自定义角色（与未知预置角色）用服务端给的名称 */
+export function builtinRoleName(role: { role_key: string; name: string; built_in: boolean }): string {
+  return (role.built_in && (BUILTIN_ROLE_LABELS as Record<string, string>)[role.role_key]) || role.name
 }
 
-/** 角色的中文名称 */
+/** 角色的名称 */
 export function roleLabel(role: Role): string {
   return ROLE_LABELS[role] ?? role
 }
 
 /**
- * 状态的中文名称：ACTIVE 为「启用」；DISABLED 对用户是「禁用」、对租户是「停用」。
+ * 状态的名称：ACTIVE 为「启用」；DISABLED 对用户是「禁用」、对租户是「停用」。
  * @param kind 状态的主体，默认用户
  */
 export function statusLabel(status: AccountStatus, kind: 'user' | 'tenant' = 'user'): string {
   if (status === 'ACTIVE') {
-    return '启用'
+    return t('common.enabled')
   }
-  return kind === 'tenant' ? '停用' : '禁用'
+  return t(kind === 'tenant' ? 'tenant.inactive' : 'common.disabled')
 }
 
 /** 显示用的名称：有显示名称用显示名称，否则用用户名；没有用户时为空串 */

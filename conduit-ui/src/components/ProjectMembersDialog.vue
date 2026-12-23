@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 项目成员委派：仅编辑当前项目绑定，服务端禁止修改租户/其他项目权限。 */
 import { ref, watch } from 'vue'
+import { builtinRoleName } from '@/utils/permissions'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { authorizationApi, type Binding, type RoleDefinition } from '@/api/authorization'
@@ -78,7 +79,7 @@ async function save() {
       <template v-else>
         <el-input v-model="username" :disabled="members.some(m => m.username === username)" :placeholder="$t('projectMembers.usernamePlaceholder')" style="margin-bottom:12px" />
         <div v-for="(b, index) in bindings" :key="index" class="binding">
-          <el-select v-model="b.roleKey" :aria-label="$t('projectMembers.role')" @change="b.scopeType = 'PROJECT'; b.siteCode = null"><el-option v-for="r in roles" :key="r.role_key" :value="r.role_key" :label="r.name" /></el-select>
+          <el-select v-model="b.roleKey" :aria-label="$t('projectMembers.role')" @change="b.scopeType = 'PROJECT'; b.siteCode = null"><el-option v-for="r in roles" :key="r.role_key" :value="r.role_key" :label="builtinRoleName(r)" /></el-select>
           <el-select v-model="b.scopeType" :aria-label="$t('projectMembers.scope')" @change="b.siteCode = null"><el-option v-for="s in (roles.find(r => r.role_key === b.roleKey)?.scope_mask.split(',').filter(s => s !== 'TENANT') ?? [])" :key="s" :value="s" :label="s === 'PROJECT' ? $t('projectMembers.wholeProject') : $t('projectMembers.siteScope')" /></el-select>
           <el-select v-if="b.scopeType === 'SITE'" v-model="b.siteCode" :aria-label="$t('projectMembers.site')"><el-option v-for="s in sites" :key="s.code" :value="s.code" :label="s.name" /></el-select>
           <el-button link type="danger" @click="bindings.splice(index,1)">{{ $t('projectMembers.remove') }}</el-button>

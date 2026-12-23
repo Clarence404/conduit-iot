@@ -10,6 +10,7 @@ import RulesRuntimeView from './RulesRuntimeView.vue'
 import { rulesRuntimeApi } from '@/api/rulesRuntime'
 import type { RuntimeLayout, RuntimeStream, RulesRuntimeStatus } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/rulesRuntime', () => ({
   rulesRuntimeApi: { status: vi.fn(), scale: vi.fn(), counter: vi.fn() },
@@ -150,18 +151,6 @@ describe('RulesRuntimeView', () => {
     expect(rulesRuntimeApi.scale).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['RUNTIME_NOT_READY', '规则运行时尚未就绪'],
-    ['LAYOUT_SWITCH_IN_PROGRESS', '上一次布局切换尚未完成'],
-    ['LAYOUT_NOT_READY', '总线布局尚未初始化'],
-  ])('shows a Chinese message for %s', async (code, text) => {
-    const err = vi.spyOn(ElMessage, 'error')
-    vi.mocked(rulesRuntimeApi.scale).mockRejectedValue(httpError(409, code))
-    const { vm } = await mountView()
-    await vm.scale()
-    expect(err).toHaveBeenCalledWith(expect.stringContaining(text))
-  })
-
   it('shows the counter for a device', async () => {
     vi.mocked(rulesRuntimeApi.counter).mockResolvedValue({
       deviceKey: 'dev1', messages: 7, rawProperties: 30, dedupProperties: 25, maxTs: NOW, connects: 2, disconnects: 1, updatedAt: NOW,
@@ -212,5 +201,30 @@ describe('RulesRuntimeView', () => {
     wrapper.unmount()
     await vi.advanceTimersByTimeAsync(20000)
     expect(rulesRuntimeApi.status).toHaveBeenCalledTimes(3)
+  })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    const { wrapper } = await mountView()
+    expect(wrapper.find('h2').text()).toBe('Rules Runtime')
+    expect(wrapper.text()).toContain('Bus layout')
+    expect(wrapper.text()).toContain('No switch')
+    expect(wrapper.find('[data-test="stream-table"]').text()).toContain('2.0 s (2.0%)')
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+    await wrapper.find('[data-test="scale"]').trigger('click')
+    await settle()
+    expect(ElMessageBox.confirm).toHaveBeenLastCalledWith(
+      expect.stringContaining('from 4 to 8'),
+      'Scale out',
+      expect.objectContaining({ confirmButtonText: 'Scale out', cancelButtonText: 'Cancel' }),
+    )
+  })
+
+  it('shows the backend detail when scaling is rejected', async () => {
+    const err = vi.spyOn(ElMessage, 'error')
+    vi.mocked(rulesRuntimeApi.scale).mockRejectedValue(httpError(409, 'RUNTIME_NOT_READY', '流 3 暂无持有者，请稍后再试'))
+    const { vm } = await mountView()
+    await vm.scale()
+    expect(err).toHaveBeenCalledWith('流 3 暂无持有者，请稍后再试')
   })
 })

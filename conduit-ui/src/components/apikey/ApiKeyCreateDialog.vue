@@ -4,14 +4,16 @@
  * 有效期（30 天 / 90 天 / 1 年 / 2 年 / 不过期，缺省 1 年；「不过期」提交 expiresInDays: null）。
  * 成功后切到结果视图：完整密钥只读输入框、复制按钮与「只显示一次」的警告；关闭（按钮、右上角、Esc）前确认。
  * 完整密钥只存在本组件的局部状态里，关闭即清空，不进 store / localStorage。
- * 接口错误停留在表单，按错误码显示中文文案（apiKeyErrorMessage），从不显示后端原始 detail。
+ * 接口错误停留在表单，经 apiKeyErrorMessage 显示原因。
  * 显隐通过 modelValue / update:modelValue 由父组件控制；创建成功发出 created（密钥视图），父组件据此刷新列表。
  */
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { createApiKey, type ApiKey, type ApiKeyAccess } from '@/api/apiKeys'
 import { apiKeyErrorMessage } from '@/utils/apiKeyErrors'
 import { copyText } from '@/utils/clipboard'
+import { t, useLocaleRef } from '@/i18n'
+import { confirmAction } from '@/utils/confirm'
 
 const props = defineProps<{ modelValue: boolean; maxRateLimit: number }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; created: [key: ApiKey] }>()
@@ -22,13 +24,15 @@ const DEFAULT_RATE_LIMIT = 20
 const NAME_MAX = 64
 
 /** 有效期选项：值为天数，'never' 表示不过期 */
-const EXPIRES_OPTIONS: readonly { value: number | 'never'; label: string }[] = [
-  { value: 30, label: '30 天' },
-  { value: 90, label: '90 天' },
-  { value: 365, label: '1 年' },
-  { value: 730, label: '2 年' },
-  { value: 'never', label: '不过期' },
+const EXPIRES_OPTIONS: readonly { value: number | 'never'; key: string }[] = [
+  { value: 30, key: 'apiKey.days30' },
+  { value: 90, key: 'apiKey.days90' },
+  { value: 365, key: 'apiKey.year1' },
+  { value: 730, key: 'apiKey.year2' },
+  { value: 'never', key: 'apiKey.neverExpires' },
 ]
+
+const locale = useLocaleRef()
 
 /** 限流上限：至少 1 */
 const rateMax = computed(() => Math.max(1, props.maxRateLimit))
@@ -39,7 +43,7 @@ function blankForm(): { name: string; access: ApiKeyAccess; rateLimit: number; e
 }
 
 const form = reactive(blankForm())
-/** 表单错误（本地校验或接口错误的中文文案） */
+/** 表单错误（本地校验或接口错误的文案） */
 const error = ref('')
 const submitting = ref(false)
 /** 创建成功后的完整密钥；非空即显示结果视图 */
@@ -59,14 +63,14 @@ watch(
 
 /** 本地校验名称：去首尾空白后 1～64 码点、不含控制字符；通过返回空串 */
 function validateName(name: string): string {
-  if (!name) return '请输入名称'
-  if ([...name].length > NAME_MAX) return `名称最多 ${NAME_MAX} 个字符`
+  if (!name) return t('apiKey.nameRequired')
+  if ([...name].length > NAME_MAX) return t('apiKey.nameTooLong', { max: NAME_MAX })
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(name)) return '名称不能包含控制字符'
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(name)) return t('apiKey.nameControl')
   return ''
 }
 
-/** 校验后提交；成功切到结果视图并发出 created，失败停留在表单显示中文文案 */
+/** 校验后提交；成功切到结果视图并发出 created，失败停留在表单显示原因 */
 async function submit(): Promise<void> {
   const name = form.name.trim()
   error.value = validateName(name)
@@ -91,9 +95,9 @@ async function submit(): Promise<void> {
 /** 复制完整密钥并提示结果 */
 async function copy(): Promise<void> {
   if (await copyText(token.value)) {
-    ElMessage.success('已复制')
+    ElMessage.success(t('common.copied'))
   } else {
-    ElMessage.warning('复制失败，请手动选择复制')
+    ElMessage.warning(t('common.copyFailed'))
   }
 }
 
@@ -107,10 +111,10 @@ function close(): void {
 async function requestClose(): Promise<void> {
   if (token.value) {
     try {
-      await ElMessageBox.confirm('关闭后无法再查看这把密钥，确认已保存到安全位置？', '关闭', {
+      await confirmAction(t('apiKey.closeConfirm'), t('common.close'), {
         type: 'warning',
-        confirmButtonText: '已保存，关闭',
-        cancelButtonText: '返回',
+        confirmButtonText: t('apiKey.closeButton'),
+        cancelButtonText: t('apiKey.back'),
       })
     } catch {
       return
@@ -125,52 +129,52 @@ defineExpose({ form, error, token, submit, requestClose })
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="token ? '密钥已创建' : '创建 API 密钥'"
+    :title="$t(token ? 'apiKey.createdTitle' : 'apiKey.createTitle')"
     width="560px"
     :close-on-click-modal="false"
     :before-close="() => void requestClose()"
   >
     <template v-if="token">
-      <el-alert type="warning" :closable="false" show-icon title="密钥只显示这一次，关闭后无法再查看，请立即保存到安全位置" />
+      <el-alert type="warning" :closable="false" show-icon :title="$t('apiKey.onceWarning')" />
       <div class="token-row">
         <div data-test="token" class="token"><el-input :model-value="token" readonly /></div>
-        <el-button data-test="copy" @click="copy">复制</el-button>
+        <el-button data-test="copy" @click="copy">{{ $t('common.copy') }}</el-button>
       </div>
     </template>
     <template v-else>
       <el-alert v-if="error" data-test="form-error" type="error" :closable="false" show-icon :title="error" class="form-error" />
-      <el-form label-width="88px" @submit.prevent="submit">
-        <el-form-item label="名称" required>
-          <el-input data-test="name" v-model="form.name" :maxlength="NAME_MAX" show-word-limit placeholder="如：数据中台同步" />
+      <el-form :label-width="locale === 'en' ? '110px' : '88px'" @submit.prevent="submit">
+        <el-form-item :label="$t('common.name')" required>
+          <el-input data-test="name" v-model="form.name" :maxlength="NAME_MAX" show-word-limit :placeholder="$t('apiKey.namePlaceholder')" />
         </el-form-item>
-        <el-form-item label="访问级别" required>
+        <el-form-item :label="$t('apiKey.access')" required>
           <el-radio-group v-model="form.access" data-test="access">
-            <el-radio value="READ_ONLY">只读</el-radio>
-            <el-radio value="FULL">同用户权限</el-radio>
+            <el-radio value="READ_ONLY">{{ $t('apiKey.readOnly') }}</el-radio>
+            <el-radio value="FULL">{{ $t('apiKey.full') }}</el-radio>
           </el-radio-group>
           <div class="hint">
-            <div>只读：只能查询</div>
-            <div>同用户权限：可做你在界面上能做的业务操作</div>
+            <div>{{ $t('apiKey.readOnlyHint') }}</div>
+            <div>{{ $t('apiKey.fullHint') }}</div>
           </div>
         </el-form-item>
-        <el-form-item label="限流">
+        <el-form-item :label="$t('apiKey.rateLimit')">
           <el-input-number data-test="rate-limit" v-model="form.rateLimit" :min="1" :max="rateMax" :step="1" step-strictly />
-          <span class="unit">次/秒（上限 {{ rateMax }}）</span>
+          <span class="unit">{{ $t('apiKey.rateUnit', { max: rateMax }) }}</span>
         </el-form-item>
-        <el-form-item label="有效期">
+        <el-form-item :label="$t('apiKey.expiry')">
           <el-radio-group v-model="form.expires" data-test="expires">
-            <el-radio-button v-for="o in EXPIRES_OPTIONS" :key="String(o.value)" :value="o.value">{{ o.label }}</el-radio-button>
+            <el-radio-button v-for="o in EXPIRES_OPTIONS" :key="String(o.value)" :value="o.value">{{ $t(o.key) }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
       </el-form>
     </template>
     <template #footer>
       <template v-if="token">
-        <el-button data-test="close" type="primary" @click="requestClose">我已保存，关闭</el-button>
+        <el-button data-test="close" type="primary" @click="requestClose">{{ $t('apiKey.savedClose') }}</el-button>
       </template>
       <template v-else>
-        <el-button @click="close">取消</el-button>
-        <el-button data-test="submit" type="primary" :loading="submitting" @click="submit">创建</el-button>
+        <el-button @click="close">{{ $t('common.cancel') }}</el-button>
+        <el-button data-test="submit" type="primary" :loading="submitting" @click="submit">{{ $t('apiKey.submit') }}</el-button>
       </template>
     </template>
   </el-dialog>

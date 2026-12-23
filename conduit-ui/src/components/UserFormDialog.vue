@@ -7,9 +7,12 @@ import { computed, reactive, ref, watch } from 'vue'
 import { userApi } from '@/api/users'
 import { problemMessage } from '@/api/errors'
 import type { TenantRole, TenantUserView, UpdateUserRequest } from '@/api/types'
+import { t, useLocaleRef } from '@/i18n'
 import { emailProblem, passwordProblem, usernameProblem } from '@/utils/accountRules'
+import { roleLabel } from '@/utils/permissions'
 
 const visible = defineModel<boolean>({ required: true })
+const locale = useLocaleRef()
 const props = withDefaults(defineProps<{ user: TenantUserView | null; editingSelf?: boolean }>(), { editingSelf: false })
 const emit = defineEmits<{ saved: [user: TenantUserView] }>()
 
@@ -40,8 +43,8 @@ watch(
 
 /** 校验表单，返回第一条错误；编辑时只校验显示名称长度 */
 function validate(): string | null {
-  if (form.displayName.trim().length > 64) return '显示名称最多 64 个字符'
-  if (editing.value) return form.email.trim() && emailProblem(form.email.trim()) ? '邮箱格式不正确' : null
+  if (form.displayName.trim().length > 64) return t('profile.displayNameTooLong')
+  if (editing.value) return form.email.trim() && emailProblem(form.email.trim()) ? t('profile.emailInvalid') : null
   return usernameProblem(form.username.trim()) ?? passwordProblem(form.password)
 }
 
@@ -71,34 +74,34 @@ async function submit() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="editing ? '编辑用户' : '新建用户'" width="min(480px, 92vw)" :close-on-click-modal="false">
-    <el-form label-width="96px" @submit.prevent="submit">
+  <el-dialog v-model="visible" :title="$t(editing ? 'userAdmin.editTitle' : 'userAdmin.create')" width="min(480px, 92vw)" :close-on-click-modal="false">
+    <el-form :label-width="locale === 'en' ? '130px' : '96px'" @submit.prevent="submit">
       <el-alert v-if="error" class="error" type="error" :title="error" show-icon :closable="false" />
-      <el-form-item label="用户名" :required="!editing">
+      <el-form-item :label="$t('userAdmin.username')" :required="!editing">
         <el-input v-model="form.username" :disabled="editing" maxlength="32" autocomplete="off" />
       </el-form-item>
-      <el-form-item label="显示名称">
-        <el-input v-model="form.displayName" maxlength="64" placeholder="不填则显示用户名" />
+      <el-form-item :label="$t('userAdmin.displayName')">
+        <el-input v-model="form.displayName" maxlength="64" :placeholder="$t('userAdmin.displayNamePlaceholder')" />
       </el-form-item>
-      <el-form-item label="角色" required>
+      <el-form-item :label="$t('userAdmin.role')" required>
         <el-radio-group v-model="form.role" :disabled="editingSelf">
-          <el-radio value="TENANT_ADMIN">租户管理员</el-radio>
-          <el-radio value="TENANT_VIEWER">只读用户</el-radio>
+          <el-radio value="TENANT_ADMIN">{{ roleLabel('TENANT_ADMIN') }}</el-radio>
+          <el-radio value="TENANT_VIEWER">{{ roleLabel('TENANT_VIEWER') }}</el-radio>
         </el-radio-group>
-        <div v-if="editingSelf" class="cd-muted hint">不能修改自己的角色。</div>
+        <div v-if="editingSelf" class="cd-muted hint">{{ $t('userAdmin.cannotChangeOwnRole') }}</div>
       </el-form-item>
-      <el-form-item v-if="editing" label="告警邮箱">
-        <el-input v-model="form.email" maxlength="254" placeholder="不填则不会收到告警邮件" />
-        <div v-if="user && user.alarmEmailEnabled === false" class="cd-muted hint">该用户已关闭「接收告警邮件」（本人可在个人设置中打开）。</div>
+      <el-form-item v-if="editing" :label="$t('userAdmin.alarmEmail')">
+        <el-input v-model="form.email" maxlength="254" :placeholder="$t('userAdmin.emailPlaceholder')" />
+        <div v-if="user && user.alarmEmailEnabled === false" class="cd-muted hint">{{ $t('userAdmin.emailOffHint') }}</div>
       </el-form-item>
-      <el-form-item v-if="!editing" label="初始密码" required>
-        <el-input v-model="form.password" type="password" show-password autocomplete="new-password" placeholder="8～64 位，同时包含字母和数字" />
-        <div class="cd-muted hint">用户首次登录时需要修改密码。</div>
+      <el-form-item v-if="!editing" :label="$t('userAdmin.initialPassword')" required>
+        <el-input v-model="form.password" type="password" show-password autocomplete="new-password" :placeholder="$t('account.passwordPlaceholder')" />
+        <div class="cd-muted hint">{{ $t('userAdmin.firstLoginHint') }}</div>
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
+      <el-button @click="visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="saving" @click="submit">{{ $t('common.save') }}</el-button>
     </template>
   </el-dialog>
 </template>

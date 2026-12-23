@@ -52,7 +52,7 @@ describe('OrganizationView', () => {
     setLocale('en', { persist: false })
     vi.mocked(projectApi.list).mockResolvedValue([{ code: 'default', name: 'Default project', customerCode: null, status: 'ACTIVE', systemDefault: true, createdAt: '' }])
     const wrapper = await render()
-    expect(wrapper.find('.page-header').text()).toContain('Organization')
+    expect(wrapper.find('.page-header').text()).toContain('Projects & Sites')
     expect(wrapper.text()).toContain('New project')
     expect(wrapper.text()).toContain('Internal project')
     const create = wrapper.findAll('button').find((b) => b.text() === 'New project')!
@@ -64,4 +64,6 @@ describe('OrganizationView', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('新建项目')
   })
+
+
 })

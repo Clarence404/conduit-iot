@@ -2,9 +2,9 @@
  * 中文守护测试（国际化 A spec 2.1 第 8 条）：src 下非测试的 .vue / .ts 去掉注释后不得出现中文，界面文字一律放进词条。
  * 豁免：测试文件（*.spec.ts、*TestData.ts、src/test/**）、中文词条 src/locales/zh-CN.ts、语言自称 src/i18n/languages.ts、
  * 浏览器内生成 CSV 的中文 src/utils/keysCsvHeaders.ts（国际化 B 处理）。
- * 迁移期间尚未改造的文件列在 PENDING，逐批移出；清单内的文件必须仍含中文（防止迁移完忘了移出）。
+ * 迁移已全部完成，PENDING 保持为空（pendingIsEmpty），不得再把文件加回清单。
  * 另禁止直接调用 ElMessageBox.confirm（含 ElMessageBox['confirm']、解构出的 confirm、全局 $confirm），统一用 utils/confirm.ts 的
- * confirmAction（按当前语言补齐按钮文字等统一选项）；尚未迁移的调用方同样在 PENDING 内。
+ * confirmAction（按当前语言补齐按钮文字等统一选项）。
  * 「中文」按中日韩统一表意文字加全角标点与全角字符计（与 locales.spec 的英文检查同一范围）。
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -26,32 +26,8 @@ const EXEMPT = new Set(['src/locales/zh-CN.ts', 'src/i18n/languages.ts', 'src/ut
 /** 允许直接调用 ElMessageBox.confirm 的文件（统一封装本身，Task 10 创建） */
 const CONFIRM_ALLOWED = new Set(['src/utils/confirm.ts'])
 
-/** 待迁移文件（仍含写死的中文），各后续任务迁移后移出，最后一批完成时清空 */
-const PENDING = new Set<string>([
-  'src/components/AuthorizationDialog.vue',
-  'src/components/InvitationManagementDialog.vue',
-  'src/components/ResetPasswordDialog.vue',
-  'src/components/RoleManagementDialog.vue',
-  'src/components/TenantCreateDialog.vue',
-  'src/components/TenantUsersDrawer.vue',
-  'src/components/UserFormDialog.vue',
-  'src/components/access/ApiDocsPanel.vue',
-  'src/components/access/MarkdownDoc.vue',
-  'src/components/access/QuickStart.vue',
-  'src/components/apikey/ApiCallsDrawer.vue',
-  'src/components/apikey/ApiKeyCreateDialog.vue',
-  'src/utils/accountRules.ts',
-  'src/utils/apiKeyErrors.ts',
-  'src/utils/permissions.ts',
-  'src/views/AcceptInvitationView.vue',
-  'src/views/AccessCenterView.vue',
-  'src/views/ApiKeysView.vue',
-  'src/views/PlatformHomeView.vue',
-  'src/views/RulesRuntimeView.vue',
-  'src/views/TelemetryReplayView.vue',
-  'src/views/TenantsView.vue',
-  'src/views/UsersView.vue',
-])
+/** 待迁移文件（仍含写死的中文）：迁移已全部完成，保持为空（pendingIsEmpty） */
+const PENDING = new Set<string>([])
 
 /** 递归列出 src 下要检查的文件（相对 conduit-ui 的正斜杠路径） */
 function sourceFiles(dir: string): string[] {
@@ -199,5 +175,9 @@ describe('no hard-coded Chinese', () => {
   it('non-pending files do not call ElMessageBox.confirm directly', () => {
     const offenders = files.filter((f) => !PENDING.has(f) && !CONFIRM_ALLOWED.has(f) && DIRECT_CONFIRM.test(stripped.get(f)!))
     expect(offenders).toEqual([])
+  })
+
+  it('pendingIsEmpty', () => {
+    expect([...PENDING]).toEqual([])
   })
 })

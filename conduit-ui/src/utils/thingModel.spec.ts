@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PropertyView } from '@/api/types'
+import { setLocale } from '@/i18n'
 import {
   codecLabel,
   emptyForm,
@@ -105,5 +106,12 @@ describe('codecLabel', () => {
     const codecs = [{ name: 'flat-json', displayName: '扁平 JSON' }]
     expect(codecLabel(codecs, 'flat-json')).toBe('扁平 JSON')
     expect(codecLabel(codecs, 'custom')).toBe('custom')
+  })
+
+  it('translates built-in codec names, even over the backend display name', () => {
+    setLocale('en', { persist: false })
+    expect(codecLabel([{ name: 'flat-json', displayName: '扁平 JSON' }], 'flat-json')).toBe('Flat JSON')
+    expect(codecLabel([], 'standard-json')).toBe('Standard JSON')
+    expect(codecLabel([{ name: 'x', displayName: 'X codec' }], 'x')).toBe('X codec')
   })
 })

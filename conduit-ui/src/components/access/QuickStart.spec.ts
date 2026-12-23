@@ -8,6 +8,7 @@ import ElementPlus from 'element-plus'
 import QuickStart from './QuickStart.vue'
 import type { UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 const mounted: VueWrapper[] = []
 async function mountQuick(user: Partial<UserView> = {}) {
@@ -77,5 +78,15 @@ describe('QuickStart', () => {
     expect(noRead.find('[data-test="go-products"]').exists()).toBe(false)
     expect(noRead.find('[data-test="go-devices"]').exists()).toBe(false)
     expect(noRead.find('[data-test="go-api-keys"]').exists()).toBe(true)
+  })
+
+  it('renders in English and keeps the uplink anchor of the Chinese guide', async () => {
+    setLocale('en', { persist: false })
+    const { wrapper } = await mountQuick()
+    expect(wrapper.text()).toContain('Create a product: ')
+    expect(wrapper.text()).toContain('conduit/{productKey}/{deviceKey}/up/property')
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+    await wrapper.findAll('[data-test="go-tab"]')[1].trigger('click')
+    expect(wrapper.emitted('navigate')).toEqual([[{ tab: 'device', hash: '4-上报格式' }]])
   })
 })

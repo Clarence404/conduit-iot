@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import ResetPasswordDialog from './ResetPasswordDialog.vue'
+import { setLocale } from '@/i18n'
+import { settle } from '@/test/viewTestUtils'
 
 type Vm = { form: { password: string; confirm: string }; error: string; submit(): Promise<void> }
 
@@ -70,6 +72,19 @@ describe('ResetPasswordDialog', () => {
     expect(vm.form.password).toBe('')
     expect(vm.form.confirm).toBe('')
     expect(vm.error).toBe('')
+    wrapper.unmount()
+  })
+
+  it('renders and validates in English', async () => {
+    document.body.innerHTML = ''
+    setLocale('en', { persist: false })
+    const { wrapper } = mountDialog(vi.fn().mockResolvedValue(undefined))
+    await settle()
+    expect(document.body.textContent).toContain('Reset password · east-admin')
+    await wrapper.findAll('button').at(-1)?.trigger('click')
+    const body = document.body.textContent ?? ''
+    expect(body).toContain('New password')
+    expect(body).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
     wrapper.unmount()
   })
 })

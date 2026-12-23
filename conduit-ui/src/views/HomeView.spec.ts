@@ -6,6 +6,7 @@ import HomeView from './HomeView.vue'
 import { overviewApi } from '@/api/overview'
 import type { OverviewView, Role } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/overview', () => ({ overviewApi: { get: vi.fn() } }))
 
@@ -158,5 +159,16 @@ describe('HomeView', () => {
     expect(viewer.wrapper.find('.by-product').text()).toContain('还没有产品')
     expect(viewer.wrapper.find('.by-product').text()).not.toContain('去创建产品')
     viewer.wrapper.unmount()
+  })
+
+  it('englishTitle', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(overviewApi.get).mockResolvedValue(overview())
+    const { wrapper } = await mountView()
+
+    expect(wrapper.find('.page-header .title').text()).toBe('Home')
+    expect(tile(wrapper, 'products')).toContain('Products')
+    expect(tile(wrapper, 'dead')).not.toMatch(/[\u4e00-\u9fff]/)
+    wrapper.unmount()
   })
 })

@@ -1,4 +1,5 @@
-/** 相对时间文案：「刚刚」「N 分钟前」「N 小时前」「N 天前」，超过 30 天显示日期。 */
+/** 相对时间文案：「刚刚」「N 分钟前」「N 小时前」「N 天前」（英文 just now / N minutes ago …，单复数由词条处理），超过 30 天显示日期。 */
+import { t } from '@/i18n'
 import { formatDateTime } from './format'
 
 const MIN = 60_000
@@ -16,22 +17,22 @@ export function relativeTime(value: string | number | null | undefined, now: num
   if (value === null || value === undefined || value === '') {
     return '—'
   }
-  const t = new Date(value).getTime()
-  if (Number.isNaN(t)) {
+  const at = new Date(value).getTime()
+  if (Number.isNaN(at)) {
     return '—'
   }
-  const diff = now - t
+  const diff = now - at
   if (diff < MIN) {
-    return '刚刚'
+    return t('relativeTime.justNow')
   }
   if (diff < HOUR) {
-    return `${Math.floor(diff / MIN)} 分钟前`
+    return t('relativeTime.minutesAgo', Math.floor(diff / MIN))
   }
   if (diff < DAY) {
-    return `${Math.floor(diff / HOUR)} 小时前`
+    return t('relativeTime.hoursAgo', Math.floor(diff / HOUR))
   }
   if (diff < 30 * DAY) {
-    return `${Math.floor(diff / DAY)} 天前`
+    return t('relativeTime.daysAgo', Math.floor(diff / DAY))
   }
-  return formatDateTime(t).slice(0, 10)
+  return formatDateTime(at).slice(0, 10)
 }

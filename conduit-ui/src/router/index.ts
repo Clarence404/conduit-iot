@@ -2,9 +2,12 @@
  * 路由表与守卫。除 meta.public 的登录页外，所有页面都要求已登录；仪表盘大屏（/dashboards/:id/screen）不带侧栏与顶栏，放在 AppLayout 之外，其余页面挂在 AppLayout 下；
  * 每个路由带 meta（页面名称、面包屑、菜单归属、访问范围，见 router/meta.ts）；身份与页面不匹配时按 router/access.ts 改去合适的页面；
  * 未匹配的地址在布局内显示 404 页。
+ * 浏览器标签标题（「页面名或对象名称 · Conduit」）在这里按当前路由与当前语言维护：路由、详情页对象名称或界面语言任一变化都会刷新。
  */
 
+import { watchEffect } from 'vue'
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { documentTitle, objectName, translateMetaKey } from './pageTitle'
 import { useAuthStore } from '@/stores/auth'
 import { ROUTE_META } from './meta'
 import { accessRedirect } from './access'
@@ -209,6 +212,11 @@ router.beforeEach(async (to) => {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
   return accessRedirect(to, auth.user) ?? true
+})
+
+// 浏览器标题：t() 读取当前语言，路由与对象名称都是响应式，三者任一变化都重新计算
+watchEffect(() => {
+  document.title = documentTitle(translateMetaKey(router.currentRoute.value.meta.title), objectName.value)
 })
 
 export default router

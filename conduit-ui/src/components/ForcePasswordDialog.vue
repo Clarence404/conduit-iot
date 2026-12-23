@@ -6,10 +6,12 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { problemMessage } from '@/api/errors'
 import { passwordProblem } from '@/utils/accountRules'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const router = useRouter()
 const form = reactive({ oldPassword: '', newPassword: '', confirm: '' })
@@ -32,7 +34,7 @@ async function submit() {
   if (saving.value) return
   error.value = ''
   if (!form.oldPassword) {
-    error.value = '请输入原密码'
+    error.value = t('account.oldPasswordRequired')
     return
   }
   const problem = passwordProblem(form.newPassword)
@@ -41,7 +43,7 @@ async function submit() {
     return
   }
   if (form.newPassword !== form.confirm) {
-    error.value = '两次输入的新密码不一致'
+    error.value = t('account.passwordMismatch')
     return
   }
   saving.value = true
@@ -50,7 +52,7 @@ async function submit() {
     form.oldPassword = ''
     form.newPassword = ''
     form.confirm = ''
-    ElMessage.success('密码已修改')
+    ElMessage.success(t('account.passwordChanged'))
   } catch (e) {
     error.value = problemMessage(e)
   } finally {
@@ -73,35 +75,35 @@ async function logout() {
 <template>
   <el-dialog
     :model-value="visible"
-    title="请修改密码"
+    :title="t('forcePassword.title')"
     width="min(420px, 92vw)"
     :show-close="false"
     :close-on-click-modal="false"
     :close-on-press-escape="false"
     append-to-body
   >
-    <p class="cd-muted hint">首次登录或密码被重置后，需要先设置新密码才能继续使用。</p>
+    <p class="cd-muted hint">{{ t('forcePassword.hint') }}</p>
     <el-form label-position="top" @submit.prevent="submit">
       <el-alert v-if="error" class="error" type="error" :title="error" show-icon :closable="false" />
-      <el-form-item label="原密码">
+      <el-form-item :label="t('account.oldPassword')">
         <el-input v-model="form.oldPassword" type="password" show-password autocomplete="current-password" />
       </el-form-item>
-      <el-form-item label="新密码">
+      <el-form-item :label="t('account.newPassword')">
         <el-input
           v-model="form.newPassword"
           type="password"
           show-password
           autocomplete="new-password"
-          placeholder="8～64 位，同时包含字母和数字"
+          :placeholder="t('account.passwordPlaceholder')"
         />
       </el-form-item>
-      <el-form-item label="确认新密码">
+      <el-form-item :label="t('account.confirmPassword')">
         <el-input v-model="form.confirm" type="password" show-password autocomplete="new-password" />
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="logout">退出登录</el-button>
-      <el-button type="primary" :loading="saving" @click="submit">修改密码</el-button>
+      <el-button @click="logout">{{ t('account.logout') }}</el-button>
+      <el-button type="primary" :loading="saving" @click="submit">{{ t('account.changePassword') }}</el-button>
     </template>
   </el-dialog>
 </template>

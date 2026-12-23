@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import LoginView from './LoginView.vue'
 import { authApi } from '@/api/auth'
 import { createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/auth', () => ({ authApi: { login: vi.fn(), refresh: vi.fn(), logout: vi.fn() } }))
 
@@ -85,6 +86,16 @@ describe('LoginView', () => {
 
     expect(wrapper.find('.login-error').text()).toContain('请输入用户名和密码')
     expect(authApi.login).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('englishLogin', async () => {
+    setLocale('en', { persist: false })
+    const { wrapper } = await mountAt('/login')
+
+    expect(wrapper.find('.form-box h2').text()).toBe('Sign in')
+    expect(wrapper.find('[data-test="language-trigger"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toMatch(/[\u4e00-\u9fff]/)
     wrapper.unmount()
   })
 })

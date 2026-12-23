@@ -2,17 +2,21 @@
 /**
  * 登录页：左侧深色品牌区（Logo、「Conduit 设备接入平台」、一句说明、底部装饰折线），右侧登录表单；窄屏时上下排列。
  * 登录成功后跳到 redirect 参数指向的站内页面（经 safeRedirect 校验，防止开放重定向），没有则去首页。
+ * 右上角语言菜单（LanguageMenu）：未登录时只切换本机语言；登录后若账号保存了语言则以账号为准（stores/auth）。
  * 输入校验与接口错误显示在表单内。
  */
 
 import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { Lock, User } from '@element-plus/icons-vue'
 import ConduitLogo from '@/components/ConduitLogo.vue'
+import LanguageMenu from '@/components/LanguageMenu.vue'
 import { useAuthStore } from '@/stores/auth'
 import { problemMessage } from '@/api/errors'
 import { safeRedirect } from '@/utils/redirect'
 
+const { t } = useI18n()
 const form = reactive({ username: '', password: '' })
 const loading = ref(false)
 const error = ref('')
@@ -24,7 +28,7 @@ const route = useRoute()
 async function submit() {
   error.value = ''
   if (!form.username || !form.password) {
-    error.value = '请输入用户名和密码'
+    error.value = t('login.required')
     return
   }
   loading.value = true
@@ -47,8 +51,8 @@ async function submit() {
         <span>Conduit</span>
       </div>
       <div class="pitch">
-        <h1>Conduit 设备接入平台</h1>
-        <p>设备经 MQTT 接入，数据按物模型校验后入库；在这里管理产品与设备，查看最新值与历史曲线。</p>
+        <h1>{{ t('login.brandTitle') }}</h1>
+        <p>{{ t('login.brandText') }}</p>
       </div>
       <svg class="decor" viewBox="0 0 400 120" preserveAspectRatio="none" aria-hidden="true">
         <polygon class="area" points="0,120 0,90 40,72 80,80 120,44 160,58 200,30 240,62 280,38 320,52 360,20 400,34 400,120" />
@@ -57,15 +61,16 @@ async function submit() {
     </section>
 
     <section class="form-side">
+      <div class="language"><LanguageMenu /></div>
       <div class="form-box">
-        <h2>登录</h2>
-        <p class="hint">使用平台账号登录</p>
+        <h2>{{ t('login.title') }}</h2>
+        <p class="hint">{{ t('login.hint') }}</p>
         <el-form label-position="top" @submit.prevent="submit">
           <el-alert v-if="error" class="login-error" type="error" :title="error" show-icon :closable="false" />
-          <el-form-item label="用户名">
+          <el-form-item :label="t('login.username')">
             <el-input v-model="form.username" autocomplete="username" :prefix-icon="User" />
           </el-form-item>
-          <el-form-item label="密码">
+          <el-form-item :label="t('login.password')">
             <el-input
               v-model="form.password"
               type="password"
@@ -74,7 +79,7 @@ async function submit() {
               :prefix-icon="Lock"
             />
           </el-form-item>
-          <el-button type="primary" native-type="submit" :loading="loading" class="submit">登录</el-button>
+          <el-button type="primary" native-type="submit" :loading="loading" class="submit">{{ t('login.submit') }}</el-button>
         </el-form>
       </div>
     </section>
@@ -129,11 +134,17 @@ async function submit() {
   opacity: 0.12;
 }
 .form-side {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: var(--cd-space-5);
   background: var(--cd-panel-bg);
+}
+.language {
+  position: absolute;
+  top: var(--cd-space-4);
+  right: var(--cd-space-4);
 }
 .form-box {
   width: 100%;

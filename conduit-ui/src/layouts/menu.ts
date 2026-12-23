@@ -8,6 +8,7 @@
 import type { Component } from 'vue'
 import { Bell, Box, DataBoard, Document, Guide, Setting, Cpu, Grid, House, Key, Operation, OfficeBuilding, RefreshRight, Share, User } from '@element-plus/icons-vue'
 import type { Permissions } from '@/utils/permissions'
+import { t } from '@/i18n'
 
 /** 菜单项；path 同时是 el-menu 的 index 与跳转地址 */
 export interface MenuItem {
@@ -22,18 +23,25 @@ export interface MenuGroup {
   items: MenuItem[]
 }
 
-const OVERVIEW: MenuGroup = { title: '概览', items: [{ path: '/home', label: '首页', icon: House }] }
+/** 「概览」分组的固定项（每次调用时取词条，不在模块加载时求值，切换语言后立即生效） */
+function overviewItems(): MenuItem[] {
+  return [{ path: '/home', label: t('menu.home'), icon: House }]
+}
 
-const DEVICE_ACCESS: MenuGroup = {
-  title: '设备接入',
-  items: [
-    { path: '/products', label: '产品', icon: Box },
-    { path: '/devices', label: '设备', icon: Cpu },
-  ],
+/** 「设备接入」分组 */
+function deviceAccess(): MenuGroup {
+  return {
+    title: t('menu.deviceAccess'),
+    items: [
+      { path: '/products', label: t('menu.products'), icon: Box },
+      { path: '/devices', label: t('menu.devices'), icon: Cpu },
+    ],
+  }
 }
 
 /**
  * 按权限给出侧栏分组（按显示顺序）。菜单项 path 与路由 meta.menu 对应，用来在详情页高亮所属菜单。
+ * 分组标题与菜单名按调用时的界面语言取词条（布局在 computed 中调用，切换语言即重新计算）。
  */
 export function menuGroupsFor(
   p: Permissions,
@@ -45,43 +53,42 @@ export function menuGroupsFor(
 ): MenuGroup[] {
   if (p.isPlatformAdmin) {
     return [
-      OVERVIEW,
+      { title: t('menu.overview'), items: overviewItems() },
       {
-        title: '系统管理',
+        title: t('menu.system'),
         items: [
-          { path: '/tenants', label: '租户管理', icon: OfficeBuilding },
-          { path: '/telemetry-replay', label: '数据重放', icon: RefreshRight },
-          { path: '/rules-runtime', label: '规则运行时', icon: Cpu },
-          { path: '/access', label: '接入中心', icon: Guide },
+          { path: '/tenants', label: t('menu.tenants'), icon: OfficeBuilding },
+          { path: '/telemetry-replay', label: t('menu.telemetryReplay'), icon: RefreshRight },
+          { path: '/rules-runtime', label: t('menu.rulesRuntime'), icon: Cpu },
+          { path: '/access', label: t('menu.access'), icon: Guide },
         ],
       },
     ]
   }
-  const orgItems: MenuItem[] = [{ path: '/organization', label: '组织', icon: Share }]
+  const orgItems: MenuItem[] = [{ path: '/organization', label: t('menu.organization'), icon: Share }]
   if (canReadAsset) {
-    orgItems.unshift({ path: '/assets', label: '资产', icon: Grid })
+    orgItems.unshift({ path: '/assets', label: t('menu.assets'), icon: Grid })
   }
-  const overviewItems: MenuItem[] = [...OVERVIEW.items]
-  if (canReadDashboard) overviewItems.push({ path: '/dashboards', label: '仪表盘', icon: DataBoard })
-  if (canReadReport) overviewItems.push({ path: '/reports', label: '报表', icon: Document })
-  const overview: MenuGroup = { title: OVERVIEW.title, items: overviewItems }
-  const groups = [overview, { title: '组织管理', items: orgItems }, DEVICE_ACCESS]
+  const overview: MenuGroup = { title: t('menu.overview'), items: overviewItems() }
+  if (canReadDashboard) overview.items.push({ path: '/dashboards', label: t('menu.dashboards'), icon: DataBoard })
+  if (canReadReport) overview.items.push({ path: '/reports', label: t('menu.reports'), icon: Document })
+  const groups = [overview, { title: t('menu.orgManagement'), items: orgItems }, deviceAccess()]
   if (canReadBatch) {
-    groups.push({ title: '设备控制', items: [{ path: '/batch-jobs', label: '批量任务', icon: Operation }] })
+    groups.push({ title: t('menu.deviceControl'), items: [{ path: '/batch-jobs', label: t('menu.batchJobs'), icon: Operation }] })
   }
   if (canReadAlarm) {
     groups.push({
-      title: '告警',
+      title: t('menu.alarm'),
       items: [
-        { path: '/alarms', label: '告警中心', icon: Bell },
-        { path: '/alarm-rules', label: '规则管理', icon: Setting },
+        { path: '/alarms', label: t('menu.alarmCenter'), icon: Bell },
+        { path: '/alarm-rules', label: t('menu.alarmRules'), icon: Setting },
       ],
     })
   }
   const systemItems: MenuItem[] = []
-  if (p.canManageUsers) systemItems.push({ path: '/users', label: '用户', icon: User })
-  if (!p.isImpersonating) systemItems.push({ path: '/api-keys', label: 'API 密钥', icon: Key })
-  systemItems.push({ path: '/access', label: '接入中心', icon: Guide })
-  groups.push({ title: '系统管理', items: systemItems })
+  if (p.canManageUsers) systemItems.push({ path: '/users', label: t('menu.users'), icon: User })
+  if (!p.isImpersonating) systemItems.push({ path: '/api-keys', label: t('menu.apiKeys'), icon: Key })
+  systemItems.push({ path: '/access', label: t('menu.access'), icon: Guide })
+  groups.push({ title: t('menu.system'), items: systemItems })
   return groups
 }

@@ -9,6 +9,8 @@ import router from './index'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api/auth'
 import type { TokenResponse, UserView } from '@/api/types'
+import { nextTick } from 'vue'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/auth', () => ({ authApi: { login: vi.fn(), refresh: vi.fn(), logout: vi.fn(), exitTenant: vi.fn() } }))
 vi.mock('@/api/me', () => ({ meApi: { update: vi.fn(), changePassword: vi.fn() } }))
@@ -118,5 +120,16 @@ describe('router guard (real router)', () => {
     // 有 dashboard.read：进入大屏
     await router.push('/login')
     expect(await visit('/dashboards/1/screen', { authorizationEnforced: true, permissions: ['dashboard.read'], tenantPermissions: [] })).toBe('/dashboards/1/screen')
+  })
+
+  it('documentTitleFollowsLocale', async () => {
+    setLocale('en', { persist: false })
+    await visit('/products', {})
+    await nextTick()
+    expect(document.title).toBe('Products · Conduit')
+
+    setLocale('zh-CN', { persist: false })
+    await nextTick()
+    expect(document.title).toBe('产品 · Conduit')
   })
 })

@@ -3,6 +3,7 @@
  * 同时保存当前用户（有效角色、所属租户、代入者、是否需改密码）与「接口要求先改密码」标记，
  * 并提供进入/退出租户、修改密码、修改显示名称；这些操作返回的新会话都经 setSession 写入。
  * 登录、登出 / 清空、进入 / 退出租户时清除组织树缓存（换了身份或租户）；自动刷新 token 不清除。
+ * 账号语言：每次签发会话（登录、用 refresh Cookie 恢复、进入 / 退出租户、改密码）后，user.locale 非空即切换界面语言并写入本机偏好，为空沿用本机。
  */
 
 import { defineStore } from 'pinia'
@@ -11,6 +12,7 @@ import { meApi } from '@/api/me'
 import { platformApi } from '@/api/platform'
 import type { TokenResponse, UpdateMeRequest, UserView } from '@/api/types'
 import { invalidateOrgTree } from '@/utils/orgScope'
+import { isAppLocale, setLocale } from '@/i18n'
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
@@ -28,12 +30,18 @@ export const useAuthStore = defineStore('auth', {
       state.token !== null && (state.passwordChangeRequired || state.user?.mustChangePassword === true),
   },
   actions: {
-    /** 写入一次签发的会话（token 与用户），清除「接口要求先改密码」标记，并递增会话代数使在途的旧刷新作废。 */
+    /**
+     * 写入一次签发的会话（token 与用户），清除「接口要求先改密码」标记，并递增会话代数使在途的旧刷新作废；
+     * 账号保存了界面语言时以它为准（为空沿用本机）。
+     */
     setSession(res: TokenResponse) {
       this.generation++
       this.token = res.accessToken
       this.user = res.user
       this.passwordChangeRequired = false
+      if (isAppLocale(res.user?.locale)) {
+        setLocale(res.user.locale)
+      }
     },
     /** 用户名密码登录，成功后保存会话；失败时抛出接口错误，由调用方提示。 */
     async login(username: string, password: string) {

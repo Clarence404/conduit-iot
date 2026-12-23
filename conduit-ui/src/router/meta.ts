@@ -1,10 +1,11 @@
 /**
  * 路由元信息：页面名称（浏览器标题）、面包屑、侧栏菜单归属，以及访问范围（租户页面 / 平台页面）与额外要求（管理用户）。
+ * 页面名称与面包屑存的是词条键（route.* / breadcrumb.*），不是文字：显示时按当前语言翻译，切换语言立即生效。
  * 真实路由表（router/index.ts）与测试用内存路由（test/viewTestUtils.ts）共用 ROUTE_META，保证两边一致。
  */
 import type { RouteLocationRaw, RouteMeta } from 'vue-router'
 
-/** 面包屑的一级；有 to 时可点击跳转 */
+/** 面包屑的一级；有 to 时可点击跳转。ROUTE_META 中 label 为词条键（breadcrumb.*），由 useCurrentPage 按当前语言翻译 */
 export interface BreadcrumbItem {
   label: string
   to?: RouteLocationRaw
@@ -14,7 +15,7 @@ declare module 'vue-router' {
   interface RouteMeta {
     /** 不需要登录即可访问（登录页） */
     public?: boolean
-    /** 页面名称，用于浏览器标签标题「<页面名> · Conduit」 */
+    /** 页面名称的词条键（route.*），翻译后用于浏览器标签标题「<页面名> · Conduit」 */
     title?: string
     /** 面包屑（详情页的对象名称不在这里，由 useBreadcrumb 追加为最后一级） */
     breadcrumb?: BreadcrumbItem[]
@@ -36,159 +37,159 @@ declare module 'vue-router' {
 
 /** 各路由的元信息，键为路由名称 */
 export const ROUTE_META = {
-  home: { title: '首页', menu: '/home', breadcrumb: [{ label: '概览' }, { label: '首页' }] },
+  home: { title: 'route.home', menu: '/home', breadcrumb: [{ label: 'breadcrumb.overview' }, { label: 'breadcrumb.home' }] },
   dashboards: {
-    title: '仪表盘',
+    title: 'route.dashboards',
     menu: '/dashboards',
     scope: 'tenant',
     requires: 'dashboardRead',
-    breadcrumb: [{ label: '概览' }, { label: '仪表盘' }],
+    breadcrumb: [{ label: 'breadcrumb.overview' }, { label: 'breadcrumb.dashboards' }],
   },
   'dashboard-view': {
-    title: '仪表盘',
+    title: 'route.dashboards',
     menu: '/dashboards',
     scope: 'tenant',
     requires: 'dashboardRead',
-    breadcrumb: [{ label: '概览' }, { label: '仪表盘', to: { name: 'dashboards' } }],
+    breadcrumb: [{ label: 'breadcrumb.overview' }, { label: 'breadcrumb.dashboards', to: { name: 'dashboards' } }],
   },
   'dashboard-screen': {
-    title: '大屏',
+    title: 'route.dashboardScreen',
     menu: '/dashboards',
     scope: 'tenant',
     requires: 'dashboardRead',
-    breadcrumb: [{ label: '概览' }, { label: '仪表盘', to: { name: 'dashboards' } }, { label: '大屏' }],
+    breadcrumb: [{ label: 'breadcrumb.overview' }, { label: 'breadcrumb.dashboards', to: { name: 'dashboards' } }, { label: 'breadcrumb.screen' }],
   },
   reports: {
-    title: '报表',
+    title: 'route.reports',
     menu: '/reports',
     scope: 'tenant',
     requires: 'reportRead',
-    breadcrumb: [{ label: '概览' }, { label: '报表' }],
+    breadcrumb: [{ label: 'breadcrumb.overview' }, { label: 'breadcrumb.reports' }],
   },
   'report-detail': {
-    title: '报表',
+    title: 'route.reports',
     menu: '/reports',
     scope: 'tenant',
     requires: 'reportRead',
-    breadcrumb: [{ label: '概览' }, { label: '报表', to: { name: 'reports' } }],
+    breadcrumb: [{ label: 'breadcrumb.overview' }, { label: 'breadcrumb.reports', to: { name: 'reports' } }],
   },
-  login: { public: true, title: '登录' },
-  'accept-invitation': { public: true, title: '接受邀请' },
+  login: { public: true, title: 'route.login' },
+  'accept-invitation': { public: true, title: 'route.acceptInvitation' },
   products: {
-    title: '产品',
+    title: 'route.products',
     menu: '/products',
     scope: 'tenant',
-    breadcrumb: [{ label: '设备接入' }, { label: '产品' }],
+    breadcrumb: [{ label: 'breadcrumb.deviceAccess' }, { label: 'breadcrumb.products' }],
   },
   'product-detail': {
-    title: '产品详情',
+    title: 'route.productDetail',
     menu: '/products',
     scope: 'tenant',
-    breadcrumb: [{ label: '设备接入' }, { label: '产品', to: { name: 'products' } }],
+    breadcrumb: [{ label: 'breadcrumb.deviceAccess' }, { label: 'breadcrumb.products', to: { name: 'products' } }],
   },
   devices: {
-    title: '设备',
+    title: 'route.devices',
     menu: '/devices',
     scope: 'tenant',
-    breadcrumb: [{ label: '设备接入' }, { label: '设备' }],
+    breadcrumb: [{ label: 'breadcrumb.deviceAccess' }, { label: 'breadcrumb.devices' }],
   },
   assets: {
-    title: '资产',
+    title: 'route.assets',
     menu: '/assets',
     scope: 'tenant',
     requires: 'assetRead',
-    breadcrumb: [{ label: '组织管理' }, { label: '资产' }],
+    breadcrumb: [{ label: 'breadcrumb.orgManagement' }, { label: 'breadcrumb.assets' }],
   },
   organization: {
-    title: '组织',
+    title: 'route.organization',
     menu: '/organization',
     scope: 'tenant',
-    breadcrumb: [{ label: '组织管理' }, { label: '组织' }],
+    breadcrumb: [{ label: 'breadcrumb.orgManagement' }, { label: 'breadcrumb.organization' }],
   },
   'device-detail': {
-    title: '设备详情',
+    title: 'route.deviceDetail',
     menu: '/devices',
     scope: 'tenant',
-    breadcrumb: [{ label: '设备接入' }, { label: '设备', to: { name: 'devices' } }],
+    breadcrumb: [{ label: 'breadcrumb.deviceAccess' }, { label: 'breadcrumb.devices', to: { name: 'devices' } }],
   },
   'batch-jobs': {
-    title: '批量任务',
+    title: 'route.batchJobs',
     menu: '/batch-jobs',
     scope: 'tenant',
     requires: 'batchRead',
-    breadcrumb: [{ label: '设备控制' }, { label: '批量任务' }],
+    breadcrumb: [{ label: 'breadcrumb.deviceControl' }, { label: 'breadcrumb.batchJobs' }],
   },
   'batch-job-create': {
-    title: '新建批量任务',
+    title: 'route.batchJobCreate',
     menu: '/batch-jobs',
     scope: 'tenant',
     requires: 'batchRead',
-    breadcrumb: [{ label: '设备控制' }, { label: '批量任务', to: { name: 'batch-jobs' } }, { label: '新建' }],
+    breadcrumb: [{ label: 'breadcrumb.deviceControl' }, { label: 'breadcrumb.batchJobs', to: { name: 'batch-jobs' } }, { label: 'breadcrumb.create' }],
   },
   'batch-job-detail': {
-    title: '批量任务详情',
+    title: 'route.batchJobDetail',
     menu: '/batch-jobs',
     scope: 'tenant',
     requires: 'batchRead',
-    breadcrumb: [{ label: '设备控制' }, { label: '批量任务', to: { name: 'batch-jobs' } }],
+    breadcrumb: [{ label: 'breadcrumb.deviceControl' }, { label: 'breadcrumb.batchJobs', to: { name: 'batch-jobs' } }],
   },
   alarms: {
-    title: '告警中心',
+    title: 'route.alarms',
     menu: '/alarms',
     scope: 'tenant',
     requires: 'alarmRead',
-    breadcrumb: [{ label: '告警' }, { label: '告警中心' }],
+    breadcrumb: [{ label: 'breadcrumb.alarm' }, { label: 'breadcrumb.alarmCenter' }],
   },
   'alarm-detail': {
-    title: '告警详情',
+    title: 'route.alarmDetail',
     menu: '/alarms',
     scope: 'tenant',
     requires: 'alarmRead',
-    breadcrumb: [{ label: '告警' }, { label: '告警中心', to: { name: 'alarms' } }],
+    breadcrumb: [{ label: 'breadcrumb.alarm' }, { label: 'breadcrumb.alarmCenter', to: { name: 'alarms' } }],
   },
   'alarm-rules': {
-    title: '规则管理',
+    title: 'route.alarmRules',
     menu: '/alarm-rules',
     scope: 'tenant',
     requires: 'alarmRead',
-    breadcrumb: [{ label: '告警' }, { label: '规则管理' }],
+    breadcrumb: [{ label: 'breadcrumb.alarm' }, { label: 'breadcrumb.alarmRules' }],
   },
   tenants: {
-    title: '租户管理',
+    title: 'route.tenants',
     menu: '/tenants',
     scope: 'platform',
-    breadcrumb: [{ label: '系统管理' }, { label: '租户管理' }],
+    breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.tenants' }],
   },
   'telemetry-replay': {
-    title: '数据重放',
+    title: 'route.telemetryReplay',
     menu: '/telemetry-replay',
     scope: 'platform',
-    breadcrumb: [{ label: '系统管理' }, { label: '数据重放' }],
+    breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.telemetryReplay' }],
   },
   'rules-runtime': {
-    title: '规则运行时',
+    title: 'route.rulesRuntime',
     menu: '/rules-runtime',
     scope: 'platform',
-    breadcrumb: [{ label: '系统管理' }, { label: '规则运行时' }],
+    breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.rulesRuntime' }],
   },
   users: {
-    title: '用户',
+    title: 'route.users',
     menu: '/users',
     scope: 'tenant',
     requires: 'manageUsers',
-    breadcrumb: [{ label: '系统管理' }, { label: '用户' }],
+    breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.users' }],
   },
   'api-keys': {
-    title: 'API 密钥',
+    title: 'route.apiKeys',
     menu: '/api-keys',
     scope: 'tenant',
     requires: 'apiKeys',
-    breadcrumb: [{ label: '概览' }, { label: 'API 密钥' }],
+    breadcrumb: [{ label: 'breadcrumb.overview' }, { label: 'breadcrumb.apiKeys' }],
   },
   access: {
-    title: '接入中心',
+    title: 'route.access',
     menu: '/access',
-    breadcrumb: [{ label: '系统管理' }, { label: '接入中心' }],
+    breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.access' }],
   },
-  'not-found': { title: '页面不存在', breadcrumb: [{ label: '页面不存在' }] },
+  'not-found': { title: 'route.notFound', breadcrumb: [{ label: 'breadcrumb.notFound' }] },
 } satisfies Record<string, RouteMeta>

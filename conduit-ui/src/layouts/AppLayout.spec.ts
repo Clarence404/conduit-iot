@@ -17,6 +17,7 @@ import type { UserView } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { UI_STORAGE_KEY, useUiStore } from '@/stores/ui'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/auth', () => ({ authApi: { login: vi.fn(), refresh: vi.fn(), logout: vi.fn(), exitTenant: vi.fn() } }))
 vi.mock('@/api/me', () => ({ meApi: { update: vi.fn(), changePassword: vi.fn() } }))
@@ -163,6 +164,19 @@ describe('AppLayout', () => {
     await nextTick()
 
     expect(vm.profileVisible).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('englishMenuAndBreadcrumb', async () => {
+    const { wrapper } = await mountAt('/home')
+
+    setLocale('en', { persist: false })
+    await settle()
+
+    expect(menuLabels(wrapper)).toContain('Products')
+    expect(menuLabels(wrapper)).toContain('Devices')
+    expect(wrapper.findAll('.breadcrumb .el-breadcrumb__inner').map((c) => c.text()).join(' / ')).toBe('Overview / Home')
+    expect(wrapper.find('[data-test="language-trigger"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

@@ -69,6 +69,7 @@ describe('ApiDocsView', () => {
       defaultModelsExpandDepth: 0,
       tryItOutEnabled: false,
       persistAuthorization: false,
+      showMutatedRequest: false,
     })
     expect(wrapper.find('[data-test="swagger"]').text()).toContain('rendered')
   })

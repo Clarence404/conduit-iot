@@ -4,7 +4,7 @@
  * 经共用的 axios 实例取 /api/v1/openapi.json（与「下载 OpenAPI 文档」同一份按开放清单过滤的文档，带当前令牌），
  * 同时按需加载 swagger-ui（独立 chunk），以 spec 渲染，不让 swagger-ui 自己按 URL 拉文档（它带不上内存中的令牌）。
  * 在线试调：requestInterceptor 在请求没有 Authorization 时补当前登录令牌；Authorize 里填了 cdk_… 密钥时不覆盖。
- * 令牌只在内存中使用：persistAuthorization 关闭，不写 localStorage；卸载页面时清空渲染节点。试调请求不经 axios，401 不自动刷新，说明文字提示刷新页面。
+ * 令牌只在内存中使用：persistAuthorization 关闭，不写 localStorage；showMutatedRequest 关闭，试调后的 curl 片段不含注入的登录令牌；卸载页面时清空渲染节点。试调请求不经 axios，401 不自动刷新，说明文字提示刷新页面。
  * 错误：文档加载失败显示按错误码映射的中文文案（apiKeyErrorMessage），swagger-ui 加载失败显示固定文案，均可重试；从不显示原始英文报错。
  * swagger-ui 只有浅色样式，渲染区放在固定浅色背景的卡片里（深色主题下同样可读）；隐藏顶部栏（不使用 standalone 布局）与 Servers 下拉。
  */
@@ -73,6 +73,8 @@ async function load(): Promise<void> {
       defaultModelsExpandDepth: 0,
       tryItOutEnabled: false,
       persistAuthorization: false,
+      // curl 片段显示拦截前的请求：注入的登录令牌不出现在可复制的命令里
+      showMutatedRequest: false,
       requestInterceptor: withLoginToken(() => auth.token),
     })
   } catch {

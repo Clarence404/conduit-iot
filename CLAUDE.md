@@ -1200,7 +1200,7 @@
 
 *界面*
 - 「系统管理 → API 密钥」（`/api-keys`，`requires: 'apiKeys'`：所有租户用户，平台管理员与代入身份不显示也不能进入），标签「我的密钥」/「全部密钥」（租户级 `apikey.manage`，与 query `tab` 双向同步，前进 / 后退切换标签，无权时去掉残留的 `?tab=all`）；创建对话框（访问级别说明、限流上限取 `maxRateLimit`、有效期含不过期）、结果视图只显示一次完整密钥并在关闭前确认、吊销确认、调用记录抽屉（分页 20）、「下载 OpenAPI 文档」（axios Blob，`conduit-openapi.json`）与「接入说明」（curl 示例）。错误按码映射中文（`apiKeyErrorMessage`），不展示后端原始 `detail`。页头另有「在线文档」跳到接口文档页。
-- 「系统管理 → 接口文档」（`/api-docs`，2026-12-23 补充，`2026-12-23-conduit-v0.7a-api-docs-page-design.md`）：不设 `scope` / `requires`，平台管理员、租户用户、代入身份都显示（总在「系统管理」末尾）；经 axios 取 `/api/v1/openapi.json`，动态加载 `swagger-ui-dist` 5.36.0（ES 打包产物与样式，独立 chunk，不进主包）以 `spec` 渲染（不传 `url`，`deepLinking` / `tryItOutEnabled` / `persistAuthorization` 关闭、全部折叠）；`requestInterceptor`（`utils/swaggerAuth.withLoginToken`）在请求没有 `Authorization` 时补当前登录令牌、不覆盖 Authorize 里填的 `cdk_…` 密钥，令牌只在内存、卸载时清空渲染节点；试调经 fetch 不经 axios，401 不自动续期（说明文字提示刷新页面）。文档加载失败按 `apiKeyErrorMessage`、组件加载失败「接口文档组件加载失败，请刷新页面重试」，均可重试；渲染区固定白底（swagger-ui 只有浅色样式，CSS 变量规则的唯一例外），隐藏 Servers 下拉。纯前端，后端不变。
+- 「系统管理 → 接口文档」（`/api-docs`，2026-12-23 补充，`2026-12-23-conduit-v0.7a-api-docs-page-design.md`）：不设 `scope` / `requires`，平台管理员、租户用户、代入身份都显示（总在「系统管理」末尾）；经 axios 取 `/api/v1/openapi.json`，动态加载 `swagger-ui-dist` 5.36.0（ES 打包产物与样式，独立 chunk，不进主包）以 `spec` 渲染（不传 `url`，`deepLinking` / `tryItOutEnabled` / `persistAuthorization` / `showMutatedRequest` 关闭、全部折叠；后者使试调后的 curl 片段不含注入的登录令牌）；`requestInterceptor`（`utils/swaggerAuth.withLoginToken`）在请求没有 `Authorization` 时补当前登录令牌、不覆盖 Authorize 里填的 `cdk_…` 密钥，令牌只在内存、卸载时清空渲染节点；试调经 fetch 不经 axios，401 不自动续期（说明文字提示刷新页面）。文档加载失败按 `apiKeyErrorMessage`、组件加载失败「接口文档组件加载失败，请刷新页面重试」，均可重试；渲染区固定白底（swagger-ui 只有浅色样式，CSS 变量规则的唯一例外），隐藏 Servers 下拉。纯前端，后端不变。
 - 平台管理员菜单「租户」同期更名为「租户管理」。
 
 *配置与部署*
@@ -1209,7 +1209,7 @@
 - 演示：无种子（密钥明文不能入库），`deploy/demo/api-demo.py` 现建只读密钥演示读接口、403、429 与调用记录（`deploy/demo/README.md`「开放 API 演示」）。
 
 *已知限制*
-- 固定窗口秒边界 2 倍，租户合计不区分接口轻重；审计尽力而为；来源 IP 经代理时是代理地址、没有 IP 白名单；每请求一次 PostgreSQL 校验未压测，限流挡不住带（无效）密钥的洪水对数据库的查询；文档摘要不全、严格读取的请求体为空结构；没有签名、幂等键、OAuth2、细粒度作用域、Swagger UI（roadmap V0.7 / `docs/backlog.md`）；集成账号出现在指派候选人等用户列表中。
+- 固定窗口秒边界 2 倍，租户合计不区分接口轻重；审计尽力而为；来源 IP 经代理时是代理地址、没有 IP 白名单；每请求一次 PostgreSQL 校验未压测，限流挡不住带（无效）密钥的洪水对数据库的查询；文档摘要不全、严格读取的请求体为空结构；没有签名、幂等键、OAuth2、细粒度作用域（roadmap V0.7 / `docs/backlog.md`）；集成账号出现在指派候选人等用户列表中。
 
 #### 日志与部署
 

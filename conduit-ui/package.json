@@ -30,6 +30,9 @@
     "vitest": "3.2.6",
     "vue-tsc": "2.2.8"
   },
+  "scarfSettings": {
+    "enabled": false
+  },
   "overrides": {
     "tinypool": "2.1.2"
   }

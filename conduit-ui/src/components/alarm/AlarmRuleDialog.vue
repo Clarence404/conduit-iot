@@ -6,7 +6,7 @@
  * 离线规则无属性。另填邮箱超过 10 个或格式错误在输入框下就地提示且不提交；其余校验错误与接口错误显示在对话框内。
  * 保存成功后关闭并发出 saved，由父组件刷新列表。每次打开都按当前规则重置表单。
  */
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createAlarmRule, updateAlarmRule, type RuleView, type SaveRuleRequest } from '@/api/alarmRules'
 import type { AlarmRuleType, AlarmSeverity } from '@/api/alarms'
@@ -26,6 +26,7 @@ import {
   parseEmails,
 } from '@/utils/alarmRules'
 import { dataTypeLabel } from '@/utils/thingModel'
+import { t } from '@/i18n'
 
 const visible = defineModel<boolean>({ required: true })
 const props = defineProps<{ rule: RuleView | null; productKey?: string }>()
@@ -48,7 +49,10 @@ function emptyForm() {
   }
 }
 const form = reactive(emptyForm())
-const error = ref('')
+/** 对话框内的错误：保存取文字的函数，渲染时才翻译，切换语言后提示随之变化；接口错误文字原样保存 */
+type Problem = () => string
+const problem = shallowRef<Problem | null>(null)
+const error = computed(() => problem.value?.() ?? '')
 const saving = ref(false)
 const products = ref<ProductView[]>([])
 const projects = ref<ProjectView[]>([])
@@ -77,7 +81,7 @@ const emailError = computed(() => extraEmailsProblem(parseEmails(form.emails)))
 watch(
   visible,
   (open) => {
-    error.value = ''
+    problem.value = null
     if (!open) return
     Object.assign(form, emptyForm())
     const r = props.rule
@@ -145,7 +149,8 @@ async function loadLookups() {
     sites.value = site
     if (!productLocked.value) products.value = (await productApi.list(1, 100)).items
   } catch (e) {
-    error.value = problemMessage(e)
+    const text = problemMessage(e)
+    problem.value = () => text
   }
   await loadProperties()
 }
@@ -166,19 +171,25 @@ async function loadProperties() {
   } catch (e) {
     if (seq !== propertySeq) return
     properties.value = []
-    error.value = problemMessage(e)
+    const text = problemMessage(e)
+    problem.value = () => text
   }
 }
 
-/** 阈值取值转换：BOOL 为布尔，ENUM 为整数，其余为数字；转换失败返回错误文案 */
-function thresholdValue(): number | boolean | string {
+/** 取词条的延迟错误 */
+function fail(key: string): Problem {
+  return () => t(`alarmRule.dialog.${key}`)
+}
+
+/** 阈值取值转换：BOOL 为布尔，ENUM 为整数，其余为数字；转换失败返回错误 */
+function thresholdValue(): number | boolean | Problem {
   const raw = form.threshold.value.trim()
   if (selectedMeta.value?.dataType === 'BOOL') {
-    if (raw !== 'true' && raw !== 'false') return '请选择阈值（真 / 假）'
+    if (raw !== 'true' && raw !== 'false') return fail('boolRequired')
     return raw === 'true'
   }
-  if (raw === '' || !Number.isFinite(Number(raw))) return '请输入数字阈值'
-  if (selectedMeta.value?.dataType === 'ENUM' && !Number.isInteger(Number(raw))) return '请选择枚举值'
+  if (raw === '' || !Number.isFinite(Number(raw))) return fail('numberRequired')
+  if (selectedMeta.value?.dataType === 'ENUM' && !Number.isInteger(Number(raw))) return fail('enumRequired')
   return Number(raw)
 }
 
@@ -187,30 +198,30 @@ function validMinutes(v: number, min: number): boolean {
   return Number.isInteger(v) && v >= min && v <= 1440
 }
 
-/** 校验并组装请求；有问题时返回错误文案 */
-function build(): SaveRuleRequest | string {
+/** 校验并组装请求；有问题时返回错误 */
+function build(): SaveRuleRequest | Problem {
   const name = form.name.trim()
-  if (!name) return '请输入规则名称'
-  if (name.length > 64) return '规则名称最多 64 个字符'
-  if (!form.productKey) return '请选择产品'
-  if (form.scope !== 'ALL' && !form.scopeCode) return form.scope === 'PROJECT' ? '请选择项目' : '请选择站点'
-  if (form.description.trim().length > 256) return '说明最多 256 个字符'
-  if (emailError.value) return emailError.value
+  if (!name) return fail('nameRequired')
+  if (name.length > 64) return fail('nameTooLong')
+  if (!form.productKey) return fail('productRequired')
+  if (form.scope !== 'ALL' && !form.scopeCode) return fail(form.scope === 'PROJECT' ? 'projectRequired' : 'siteRequired')
+  if (form.description.trim().length > 256) return fail('descriptionTooLong')
+  if (emailError.value) return () => emailError.value
   let params: SaveRuleRequest['params']
   if (form.type === 'THRESHOLD') {
-    const t = form.threshold
-    if (!t.property) return '请选择属性'
-    if (!validMinutes(t.durationMinutes, 0) || !validMinutes(t.recoverMinutes, 0)) return '持续时间与恢复时间须是 0～1440 的整数分钟'
+    const th = form.threshold
+    if (!th.property) return fail('propertyRequired')
+    if (!validMinutes(th.durationMinutes, 0) || !validMinutes(th.recoverMinutes, 0)) return fail('minutesRange')
     const value = thresholdValue()
-    if (typeof value === 'string') return value
-    params = { property: t.property, op: t.op as never, value, durationMinutes: t.durationMinutes, recoverMinutes: t.recoverMinutes }
+    if (typeof value === 'function') return value
+    params = { property: th.property, op: th.op as never, value, durationMinutes: th.durationMinutes, recoverMinutes: th.recoverMinutes }
   } else if (form.type === 'OFFLINE') {
-    if (!validMinutes(form.offline.offlineMinutes, 1)) return '离线时长须是 1～1440 的整数分钟'
+    if (!validMinutes(form.offline.offlineMinutes, 1)) return fail('offlineRange')
     params = { offlineMinutes: form.offline.offlineMinutes }
   } else {
     const d = form.daily
-    if (!d.property) return '请选择属性'
-    if (typeof d.limit !== 'number' || !Number.isFinite(d.limit)) return '请输入限值'
+    if (!d.property) return fail('propertyRequired')
+    if (typeof d.limit !== 'number' || !Number.isFinite(d.limit)) return fail('limitRequired')
     params = { property: d.property, method: d.method as never, direction: d.direction as never, limit: d.limit }
   }
   const req: SaveRuleRequest = {
@@ -231,19 +242,20 @@ function build(): SaveRuleRequest | string {
 async function submit() {
   if (saving.value) return
   const req = build()
-  if (typeof req === 'string') {
-    error.value = req
+  if (typeof req === 'function') {
+    problem.value = req
     return
   }
-  error.value = ''
+  problem.value = null
   saving.value = true
   try {
     const saved = props.rule ? await updateAlarmRule(props.rule.id, req) : await createAlarmRule(req)
-    ElMessage.success('已保存')
+    ElMessage.success(t('common.saved'))
     visible.value = false
     emit('saved', saved)
   } catch (e) {
-    error.value = problemMessage(e)
+    const text = problemMessage(e)
+    problem.value = () => text
   } finally {
     saving.value = false
   }
@@ -253,39 +265,39 @@ defineExpose({ form, propertyOptions, opOptions, emailError, typeHint, submit })
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="editing ? '编辑告警规则' : '新建告警规则'" width="min(640px, 94vw)" :close-on-click-modal="false" append-to-body>
+  <el-dialog v-model="visible" :title="$t(editing ? 'alarmRule.dialog.editTitle' : 'alarmRule.dialog.createTitle')" width="min(640px, 94vw)" :close-on-click-modal="false" append-to-body>
     <el-alert v-if="error" class="error" type="error" :title="error" show-icon :closable="false" />
     <el-form label-width="104px" @submit.prevent="submit">
-      <el-form-item label="规则名称" required>
-        <el-input v-model="form.name" maxlength="64" placeholder="如：绕组温度过高" />
+      <el-form-item :label="$t('alarmRule.dialog.name')" required>
+        <el-input v-model="form.name" maxlength="64" :placeholder="$t('alarmRule.dialog.namePlaceholder')" />
       </el-form-item>
-      <el-form-item label="告警级别" required>
+      <el-form-item :label="$t('alarmRule.dialog.severity')" required>
         <el-radio-group v-model="form.severity">
-          <el-radio-button value="CRITICAL">紧急</el-radio-button>
-          <el-radio-button value="MAJOR">重要</el-radio-button>
-          <el-radio-button value="MINOR">次要</el-radio-button>
+          <el-radio-button value="CRITICAL">{{ $t('alarm.severity.CRITICAL') }}</el-radio-button>
+          <el-radio-button value="MAJOR">{{ $t('alarm.severity.MAJOR') }}</el-radio-button>
+          <el-radio-button value="MINOR">{{ $t('alarm.severity.MINOR') }}</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item label="产品" required>
-        <el-select v-model="form.productKey" :disabled="productLocked" filterable placeholder="选择产品" class="w-full">
+      <el-form-item :label="$t('alarmRule.dialog.product')" required>
+        <el-select v-model="form.productKey" :disabled="productLocked" filterable :placeholder="$t('alarmRule.dialog.selectProduct')" class="w-full">
           <el-option v-if="productLocked && form.productKey" :label="rule?.productName ?? form.productKey" :value="form.productKey" />
           <el-option v-for="p in products" :key="p.productKey" :label="p.name" :value="p.productKey" />
         </el-select>
       </el-form-item>
-      <el-form-item label="适用范围">
+      <el-form-item :label="$t('alarmRule.dialog.scope')">
         <el-radio-group v-model="form.scope" @change="form.scopeCode = ''">
-          <el-radio value="ALL">产品全部设备</el-radio>
-          <el-radio value="PROJECT">指定项目</el-radio>
-          <el-radio value="SITE">指定站点</el-radio>
+          <el-radio value="ALL">{{ $t('alarmRule.dialog.scopeAll') }}</el-radio>
+          <el-radio value="PROJECT">{{ $t('alarmRule.dialog.scopeProject') }}</el-radio>
+          <el-radio value="SITE">{{ $t('alarmRule.dialog.scopeSite') }}</el-radio>
         </el-radio-group>
-        <el-select v-if="form.scope === 'PROJECT'" v-model="form.scopeCode" placeholder="选择项目" class="w-full scope">
+        <el-select v-if="form.scope === 'PROJECT'" v-model="form.scopeCode" :placeholder="$t('alarmRule.dialog.selectProject')" class="w-full scope">
           <el-option v-for="p in projects" :key="p.code" :label="p.name" :value="p.code" />
         </el-select>
-        <el-select v-if="form.scope === 'SITE'" v-model="form.scopeCode" placeholder="选择站点" class="w-full scope">
+        <el-select v-if="form.scope === 'SITE'" v-model="form.scopeCode" :placeholder="$t('alarmRule.dialog.selectSite')" class="w-full scope">
           <el-option v-for="s in sites" :key="s.code" :label="s.name" :value="s.code" />
         </el-select>
       </el-form-item>
-      <el-form-item label="规则类型" required>
+      <el-form-item :label="$t('alarmRule.dialog.ruleType')" required>
         <el-radio-group v-model="form.type" :disabled="editing">
           <el-radio-button v-for="(label, value) in RULE_TYPE_LABELS" :key="value" :value="value">{{ label }}</el-radio-button>
         </el-radio-group>
@@ -293,73 +305,73 @@ defineExpose({ form, propertyOptions, opOptions, emailError, typeHint, submit })
       <el-alert class="hint" type="info" :closable="false" show-icon :title="typeHint" />
 
       <template v-if="form.type === 'THRESHOLD'">
-        <el-form-item label="属性" required>
-          <el-select v-model="form.threshold.property" filterable placeholder="选择属性" class="w-full" @change="form.threshold.value = ''">
-            <el-option v-for="p in propertyOptions" :key="p.identifier" :label="`${p.name}（${p.identifier}，${dataTypeLabel(p.dataType)}）`" :value="p.identifier" />
+        <el-form-item :label="$t('alarmRule.dialog.property')" required>
+          <el-select v-model="form.threshold.property" filterable :placeholder="$t('alarmRule.dialog.selectProperty')" class="w-full" @change="form.threshold.value = ''">
+            <el-option v-for="p in propertyOptions" :key="p.identifier" :label="$t('alarmRule.dialog.propertyOption', { name: p.name, identifier: p.identifier, type: dataTypeLabel(p.dataType) })" :value="p.identifier" />
           </el-select>
         </el-form-item>
-        <el-form-item label="条件" required>
+        <el-form-item :label="$t('alarmRule.dialog.condition')" required>
           <el-select v-model="form.threshold.op" class="op">
             <el-option v-for="o in opOptions" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
-          <el-select v-if="selectedMeta?.dataType === 'BOOL'" v-model="form.threshold.value" placeholder="真 / 假" class="op">
-            <el-option label="真（true）" value="true" />
-            <el-option label="假（false）" value="false" />
+          <el-select v-if="selectedMeta?.dataType === 'BOOL'" v-model="form.threshold.value" :placeholder="$t('alarmRule.dialog.boolPlaceholder')" class="op">
+            <el-option :label="$t('alarmRule.dialog.boolTrue')" value="true" />
+            <el-option :label="$t('alarmRule.dialog.boolFalse')" value="false" />
           </el-select>
-          <el-select v-else-if="selectedMeta?.dataType === 'ENUM'" v-model="form.threshold.value" placeholder="枚举值" class="op">
-            <el-option v-for="e in selectedMeta.enumItems ?? []" :key="e.value" :label="`${e.label}（${e.value}）`" :value="String(e.value)" />
+          <el-select v-else-if="selectedMeta?.dataType === 'ENUM'" v-model="form.threshold.value" :placeholder="$t('alarmRule.dialog.enumPlaceholder')" class="op">
+            <el-option v-for="e in selectedMeta.enumItems ?? []" :key="e.value" :label="$t('common.named', { name: e.label, identifier: e.value })" :value="String(e.value)" />
           </el-select>
-          <el-input v-else v-model="form.threshold.value" placeholder="阈值" class="op" />
+          <el-input v-else v-model="form.threshold.value" :placeholder="$t('alarmRule.dialog.threshold')" class="op" />
           <span v-if="selectedMeta?.unit" class="cd-muted unit">{{ selectedMeta.unit }}</span>
         </el-form-item>
-        <el-form-item label="持续时间">
+        <el-form-item :label="$t('alarmRule.dialog.duration')">
           <el-input-number v-model="form.threshold.durationMinutes" :min="0" :max="1440" :precision="0" />
-          <span class="cd-muted unit">分钟（0 = 一满足即开）</span>
+          <span class="cd-muted unit">{{ $t('alarmRule.dialog.durationHint') }}</span>
         </el-form-item>
-        <el-form-item label="恢复持续">
+        <el-form-item :label="$t('alarmRule.dialog.recover')">
           <el-input-number v-model="form.threshold.recoverMinutes" :min="0" :max="1440" :precision="0" />
-          <span class="cd-muted unit">分钟（0 = 一恢复即关）</span>
+          <span class="cd-muted unit">{{ $t('alarmRule.dialog.recoverHint') }}</span>
         </el-form-item>
       </template>
 
       <template v-else-if="form.type === 'OFFLINE'">
-        <el-form-item label="离线时长" required>
+        <el-form-item :label="$t('alarmRule.dialog.offlineDuration')" required>
           <el-input-number v-model="form.offline.offlineMinutes" :min="1" :max="1440" :precision="0" />
-          <span class="cd-muted unit">分钟</span>
+          <span class="cd-muted unit">{{ $t('alarmRule.dialog.minutes') }}</span>
         </el-form-item>
       </template>
 
       <template v-else>
-        <el-form-item label="属性" required>
-          <el-select v-model="form.daily.property" filterable placeholder="选择数值属性" class="w-full">
-            <el-option v-for="p in propertyOptions" :key="p.identifier" :label="`${p.name}（${p.identifier}，${dataTypeLabel(p.dataType)}）`" :value="p.identifier" />
+        <el-form-item :label="$t('alarmRule.dialog.property')" required>
+          <el-select v-model="form.daily.property" filterable :placeholder="$t('alarmRule.dialog.selectNumericProperty')" class="w-full">
+            <el-option v-for="p in propertyOptions" :key="p.identifier" :label="$t('alarmRule.dialog.propertyOption', { name: p.name, identifier: p.identifier, type: dataTypeLabel(p.dataType) })" :value="p.identifier" />
           </el-select>
         </el-form-item>
-        <el-form-item label="累计方式" required>
+        <el-form-item :label="$t('alarmRule.dialog.method')" required>
           <el-radio-group v-model="form.daily.method">
             <el-radio v-for="(label, value) in DAILY_METHOD_LABELS" :key="value" :value="value">{{ label }}</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="判断" required>
+        <el-form-item :label="$t('alarmRule.dialog.direction')" required>
           <el-select v-model="form.daily.direction" class="op">
             <el-option v-for="(label, value) in DAILY_DIRECTION_LABELS" :key="value" :label="label" :value="value" />
           </el-select>
-          <el-input-number v-model="form.daily.limit" :controls="false" class="op" placeholder="限值" />
+          <el-input-number v-model="form.daily.limit" :controls="false" class="op" :placeholder="$t('alarmRule.dialog.limit')" />
           <span v-if="properties.find((p) => p.identifier === form.daily.property)?.unit" class="cd-muted unit">{{ properties.find((p) => p.identifier === form.daily.property)?.unit }}</span>
         </el-form-item>
       </template>
 
-      <el-form-item label="另填邮箱">
-        <el-input v-model="form.emails" type="textarea" :rows="2" placeholder="每行或用逗号分隔一个，最多 10 个" />
+      <el-form-item :label="$t('alarmRule.dialog.emails')">
+        <el-input v-model="form.emails" type="textarea" :rows="2" :placeholder="$t('alarmRule.dialog.emailsPlaceholder')" />
         <div v-if="emailError" data-test="email-error" class="field-error">{{ emailError }}</div>
       </el-form-item>
-      <el-form-item label="说明">
+      <el-form-item :label="$t('alarmRule.dialog.description')">
         <el-input v-model="form.description" type="textarea" :rows="2" maxlength="256" />
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
+      <el-button @click="visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="saving" @click="submit">{{ $t('common.save') }}</el-button>
     </template>
   </el-dialog>
 </template>

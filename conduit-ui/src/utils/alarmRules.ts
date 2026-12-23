@@ -1,36 +1,37 @@
-/** 告警规则的显示文案与纯函数：比较符、算法、方向的中文、各类型的判断说明、参数一行摘要、另填邮箱解析。界面只用这里的结果。 */
+/** 告警规则的显示文案与纯函数：比较符、算法、方向的文字（词条 alarmRule.*，按当前语言）、各类型的判断说明、参数一行摘要、另填邮箱解析。界面只用这里的结果。 */
 import type { AlarmRuleType } from '@/api/alarms'
 import type { Comparator, DailyDirection, DailyMethod, DailyParams, OfflineParams, RuleView, ThresholdParams } from '@/api/alarmRules'
 import type { DataType } from '@/api/types'
 import { emailProblem } from '@/utils/accountRules'
+import { t } from '@/i18n'
+import { lazyLabels } from '@/i18n/lazyLabels'
 
-/** 比较符的中文与符号 */
-export const COMPARATORS: { value: Comparator; label: string; symbol: string }[] = [
-  { value: 'GT', label: '大于', symbol: '>' },
-  { value: 'GE', label: '大于等于', symbol: '≥' },
-  { value: 'LT', label: '小于', symbol: '<' },
-  { value: 'LE', label: '小于等于', symbol: '≤' },
-  { value: 'EQ', label: '等于', symbol: '=' },
-  { value: 'NE', label: '不等于', symbol: '≠' },
-]
+/** 比较符与符号；label 读取时按当前语言取文字 */
+export const COMPARATORS: { value: Comparator; readonly label: string; symbol: string }[] = (
+  [
+    ['GT', '>'],
+    ['GE', '≥'],
+    ['LT', '<'],
+    ['LE', '≤'],
+    ['EQ', '='],
+    ['NE', '≠'],
+  ] as [Comparator, string][]
+).map(([value, symbol]) => ({
+  value,
+  symbol,
+  get label() {
+    return t(`alarmRule.comparator.${value}`)
+  },
+}))
 
-/** 按日累计算法的中文 */
-export const DAILY_METHOD_LABELS: Record<DailyMethod, string> = {
-  SUM: '当天上报值求和',
-  DEVICE_TOTAL: '设备当日累计量（取当天最新一条）',
-}
+/** 按日累计算法的文字 */
+export const DAILY_METHOD_LABELS: Record<DailyMethod, string> = lazyLabels(['SUM', 'DEVICE_TOTAL'], 'alarmRule.method')
 
-/** 按日累计方向的中文 */
-export const DAILY_DIRECTION_LABELS: Record<DailyDirection, string> = { ABOVE: '超过', BELOW: '低于' }
+/** 按日累计方向的文字 */
+export const DAILY_DIRECTION_LABELS: Record<DailyDirection, string> = lazyLabels(['ABOVE', 'BELOW'], 'alarmRule.direction')
 
 /** 各规则类型的判断说明，显示在参数区上方 */
-export const RULE_TYPE_HINTS: Record<AlarmRuleType, string> = {
-  THRESHOLD:
-    '属性满足比较条件并持续所填分钟数后开告警，不满足持续恢复分钟数后恢复。持续时间由数据证明，上报间隔长的设备会更晚触发；填 0 表示一满足就开。',
-  OFFLINE: '设备下线后超过所填分钟数仍未上线则开告警，上线即恢复。从规则生效后的下一次下线开始计算，规则创建前已经离线的设备不会立即告警。',
-  DAILY:
-    '按设备所在站点时区的一天累计，与限值比较。超过上限：越限即开告警，当天结束时恢复；低于下限：当天结束后才判断（当天没有数据也算低于），之后某天达标才恢复。「设备当日累计量」适用于设备自己上报当日累计的属性，「当天上报值求和」适用于每条上报的增量。',
-}
+export const RULE_TYPE_HINTS: Record<AlarmRuleType, string> = lazyLabels(['THRESHOLD', 'OFFLINE', 'DAILY'], 'alarmRule.hint')
 
 /** 阈值规则可选的属性类型（排除文本）；按日累计只列数值 */
 export function allowedPropertyTypes(type: AlarmRuleType): DataType[] {
@@ -54,15 +55,20 @@ export function ruleSummary(rule: Pick<RuleView, 'type' | 'params'>): string {
   switch (rule.type) {
     case 'THRESHOLD': {
       const p = rule.params as ThresholdParams
-      const duration = p.durationMinutes > 0 ? `持续 ${p.durationMinutes} 分钟` : '立即触发'
-      const recover = p.recoverMinutes > 0 ? `，恢复需持续 ${p.recoverMinutes} 分钟` : ''
-      return `${p.property} ${symbol(p.op)} ${String(p.value)}，${duration}${recover}`
+      const duration = p.durationMinutes > 0 ? t('alarmRule.summary.duration', { n: p.durationMinutes }) : t('alarmRule.summary.immediate')
+      const recover = p.recoverMinutes > 0 ? t('alarmRule.summary.recover', { n: p.recoverMinutes }) : ''
+      return t('alarmRule.summary.threshold', { property: p.property, op: symbol(p.op), value: String(p.value), duration, recover })
     }
     case 'OFFLINE':
-      return `下线超过 ${(rule.params as OfflineParams).offlineMinutes} 分钟未上线`
+      return t('alarmRule.summary.offline', { n: (rule.params as OfflineParams).offlineMinutes })
     case 'DAILY': {
       const p = rule.params as DailyParams
-      return `${p.property} 当日${p.method === 'SUM' ? '求和' : '累计'}${DAILY_DIRECTION_LABELS[p.direction]} ${p.limit}`
+      return t('alarmRule.summary.daily', {
+        property: p.property,
+        method: t(p.method === 'SUM' ? 'alarmRule.summary.sum' : 'alarmRule.summary.total'),
+        direction: t(p.direction === 'ABOVE' ? 'alarmRule.summary.above' : 'alarmRule.summary.below'),
+        limit: String(p.limit),
+      })
     }
   }
 }
@@ -71,7 +77,7 @@ export function ruleSummary(rule: Pick<RuleView, 'type' | 'params'>): string {
 export function parseEmails(text: string): string[] {
   const seen = new Set<string>()
   const out: string[] = []
-  for (const part of text.split(/[\s,;，；]+/)) {
+  for (const part of text.split(/[\s,;\uff0c\uff1b]+/)) {
     const v = part.trim()
     if (v && !seen.has(v.toLowerCase())) {
       seen.add(v.toLowerCase())
@@ -83,7 +89,7 @@ export function parseEmails(text: string): string[] {
 
 /** 另填邮箱的就地校验：最多 10 个，格式须合法；通过返回空串 */
 export function extraEmailsProblem(emails: string[]): string {
-  if (emails.length > 10) return '另填邮箱最多 10 个'
+  if (emails.length > 10) return t('alarmRule.emails.tooMany')
   const bad = emails.find((e) => emailProblem(e))
-  return bad ? `邮箱格式不正确：${bad}` : ''
+  return bad ? t('alarmRule.emails.invalid', { email: bad }) : ''
 }

@@ -51,12 +51,12 @@ function onKeydown(e: KeyboardEvent) {
       v-model="text"
       type="textarea"
       :autosize="{ minRows: 2, maxRows: 8 }"
-      placeholder="写评论（Ctrl+Enter 发表，纯文本）"
+      :placeholder="$t('alarm.comment.placeholder')"
       @keydown="onKeydown"
     />
     <div class="footer">
       <span :class="['counter', { over: length > TEXT_MAX }]">{{ length }} / {{ TEXT_MAX }}</span>
-      <el-button type="primary" data-test="comment-submit" :disabled="!valid" :loading="submitting" @click="submit">发表评论</el-button>
+      <el-button type="primary" data-test="comment-submit" :disabled="!valid" :loading="submitting" @click="submit">{{ $t('alarm.comment.submit') }}</el-button>
     </div>
   </div>
 </template>

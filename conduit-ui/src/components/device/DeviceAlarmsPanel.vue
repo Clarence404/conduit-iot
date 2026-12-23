@@ -32,37 +32,37 @@ onBeforeUnmount(() => poller.dispose())
     <el-skeleton v-if="!loaded" :rows="4" animated />
     <template v-else>
       <el-table v-loading="loading" :data="items" row-key="id">
-        <el-table-column label="级别" width="80">
+        <el-table-column :label="$t('alarm.column.severity')" width="80">
           <template #default="{ row }"><AlarmSeverityTag :severity="row.severity" /></template>
         </el-table-column>
-        <el-table-column label="状态" width="110">
+        <el-table-column :label="$t('common.status')" width="110">
           <template #default="{ row }"><AlarmStateTag :state="row.state" :closed-by-name="row.closedByName" /></template>
         </el-table-column>
-        <el-table-column label="规则" min-width="150">
+        <el-table-column :label="$t('alarm.column.rule')" min-width="150">
           <template #default="{ row }">
             {{ row.ruleName }}
             <div class="cd-muted">{{ RULE_TYPE_LABELS[row.ruleType as AlarmRuleType] ?? row.ruleType }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="说明" min-width="220" show-overflow-tooltip>
+        <el-table-column :label="$t('alarm.column.message')" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">{{ row.openMessage ?? '—' }}</template>
         </el-table-column>
-        <el-table-column label="开启时间" width="120">
+        <el-table-column :label="$t('alarm.column.openedAt')" width="120">
           <template #default="{ row }"><RelativeTime :value="row.openedAt" /></template>
         </el-table-column>
-        <el-table-column label="恢复时间" width="120">
+        <el-table-column :label="$t('alarm.column.recoveredAt')" width="120">
           <template #default="{ row }"><RelativeTime :value="row.recoveredAt" /></template>
         </el-table-column>
-        <el-table-column label="操作" width="80">
+        <el-table-column :label="$t('common.actions')" width="80">
           <template #default="{ row }">
-            <el-button data-test="detail" link type="primary" @click="router.push({ name: 'alarm-detail', params: { id: row.id } })">详情</el-button>
+            <el-button data-test="detail" link type="primary" @click="router.push({ name: 'alarm-detail', params: { id: row.id } })">{{ $t('common.detail') }}</el-button>
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty v-if="failed" description="加载失败，点击重试">
-            <el-button type="primary" @click="load">重试</el-button>
+          <el-empty v-if="failed" :description="$t('common.loadFailed')">
+            <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
           </el-empty>
-          <el-empty v-else description="该设备还没有告警记录" />
+          <el-empty v-else :description="$t('alarm.devicePanel.empty')" />
         </template>
       </el-table>
       <el-pagination

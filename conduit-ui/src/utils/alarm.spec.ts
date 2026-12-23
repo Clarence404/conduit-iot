@@ -7,6 +7,9 @@ import { AxiosError } from 'axios'
 import {
   EVENT_ICONS,
   EVENT_LABELS,
+  NOTIFY_STATUS_META,
+  RULE_TYPE_LABELS,
+  STATE_FILTER_OPTIONS,
   NOTIFY_EVENT_LABELS,
   SKIP_REASON_LABELS,
   alarmErrorMessage,
@@ -15,6 +18,7 @@ import {
   recoverReasonText,
   userLabel,
 } from './alarm'
+import { setLocale } from '@/i18n'
 
 function problem(status: number, code: string, detail = '服务端文案') {
   return new AxiosError('x', 'ERR_BAD_REQUEST', undefined, undefined, {
@@ -83,5 +87,22 @@ describe('utils/alarm', () => {
     expect(userLabel({ username: 'ops', displayName: '运维小王' })).toBe('运维小王（ops）')
     expect(userLabel({ username: 'ops', displayName: null })).toBe('ops')
     expect(userLabel(null)).toBe('—')
+  })
+})
+
+describe('alarm labels follow the current language', () => {
+  it('switches labels after import', () => {
+    setLocale('en', { persist: false })
+    expect(RULE_TYPE_LABELS.OFFLINE).toBe('Offline timeout')
+    expect(STATE_FILTER_OPTIONS.map((o) => o.label)).toEqual(['Active and unacknowledged', 'Active only', 'Unacknowledged only', 'Closed', 'All'])
+    expect(EVENT_LABELS.COMMENT).toBe('Comment')
+    expect(NOTIFY_EVENT_LABELS.DIGEST).toBe('Digest notification')
+    expect(NOTIFY_STATUS_META.MERGED.label).toBe('Merged')
+    expect(SKIP_REASON_LABELS.NOT_CLOSED).toBe('Not closed')
+    expect(recoverReasonText('MANUAL')).toBe('Closed manually')
+    expect(userLabel({ username: 'ops', displayName: 'Ops' })).toBe('Ops (ops)')
+    expect(alarmErrorMessage(problem(400, 'TOO_MANY_IDS'))).toBe('At most 100 alarms can be processed at a time')
+    setLocale('zh-CN', { persist: false })
+    expect(RULE_TYPE_LABELS.OFFLINE).toBe('离线超时')
   })
 })

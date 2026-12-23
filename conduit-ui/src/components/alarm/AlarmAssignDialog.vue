@@ -102,40 +102,40 @@ async function submit() {
   <el-dialog
     :model-value="modelValue"
     class="assign-dialog"
-    title="指派告警"
+    :title="$t('alarm.assign.title')"
     width="min(480px, 92vw)"
     :close-on-click-modal="false"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <p class="hint">
-      将指派 {{ ids.length }} 条告警。<template v-if="ids.length > 1">被指派人对其中某条告警的设备无权限时，该条会被跳过。</template>
-      被指派人会收到告警指派邮件（已开启告警邮件时）。
+      {{ $t('alarm.assign.hint', { n: ids.length }) }}<template v-if="ids.length > 1">{{ $t('alarm.assign.hintMany') }}</template>
+      {{ $t('alarm.assign.hintMail') }}
     </p>
     <el-form label-position="top">
-      <el-form-item label="指派给">
+      <el-form-item :label="$t('alarm.assign.assignee')">
         <el-select
           v-model="choice"
           filterable
           remote
           :remote-method="remoteSearch"
           :loading="searching"
-          placeholder="输入用户名或显示名搜索"
+          :placeholder="$t('alarm.assign.searchPlaceholder')"
           class="full"
           data-test="assignee-select"
           @visible-change="onVisible"
         >
-          <el-option :value="NONE" label="取消指派" />
+          <el-option :value="NONE" :label="$t('alarm.assign.unassign')" />
           <el-option v-for="u in candidates" :key="u.username" :value="u.username" :label="userLabel(u)" />
         </el-select>
       </el-form-item>
-      <el-form-item label="备注">
-        <el-input v-model="note" type="textarea" :rows="3" placeholder="备注（可选，会写入时间线与指派邮件）" />
+      <el-form-item :label="$t('alarm.assign.note')">
+        <el-input v-model="note" type="textarea" :rows="3" :placeholder="$t('alarm.assign.notePlaceholder')" />
         <div :class="['counter', { over: noteLength > NOTE_MAX }]">{{ noteLength }} / {{ NOTE_MAX }}</div>
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="emit('update:modelValue', false)">取消</el-button>
-      <el-button type="primary" data-test="assign-submit" :disabled="!valid" :loading="submitting" @click="submit">确定</el-button>
+      <el-button @click="emit('update:modelValue', false)">{{ $t('common.cancel') }}</el-button>
+      <el-button type="primary" data-test="assign-submit" :disabled="!valid" :loading="submitting" @click="submit">{{ $t('common.confirm') }}</el-button>
     </template>
   </el-dialog>
 </template>

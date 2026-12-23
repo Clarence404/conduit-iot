@@ -164,3 +164,18 @@
 | 阈值 | Threshold | |
 | 量程 | Range | 仪表组件 |
 | 属性列 | Properties | 设备表组件 |
+
+## 告警与规则
+
+| 中文 | English | 说明 |
+|---|---|---|
+| 告警中心 / 规则管理 | Alarm Center / Alarm Rules | 页面标题与菜单 |
+| 确认（告警） | Acknowledge | 状态「已确认」Acknowledged，未确认 Not acknowledged |
+| 待确认 | Unacknowledged | 告警状态 |
+| 指派 / 取消指派 | Assign / Unassign | |
+| 手工关闭 | Closed manually | |
+| 重新打开 | Reopen | |
+| 阈值持续 / 离线超时 / 按日累计 | Threshold duration / Offline timeout / Daily total | 规则类型 |
+| 恢复持续 | Recovery duration | 规则参数 |
+| 通知记录 | Notifications | |
+| 合并通知 | Digest notification | |

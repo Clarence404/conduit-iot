@@ -10,6 +10,7 @@ import { deleteAlarmRule, disableAlarmRule, enableAlarmRule, listAlarmRules } fr
 import type { UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { rule, rulePage } from './alarmRuleTestData'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/alarmRules', () => ({
   listAlarmRules: vi.fn(), createAlarmRule: vi.fn(), updateAlarmRule: vi.fn(),
@@ -100,5 +101,38 @@ describe('AlarmRuleListView', () => {
     const { wrapper } = await mountView()
     expect(wrapper.text()).toContain('还没有告警规则')
     expect(wrapper.find('[data-test="empty-create"]').exists()).toBe(true)
+  })
+})
+
+describe('AlarmRuleListView in English', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setLocale('en', { persist: false })
+    document.body.innerHTML = ''
+    vi.mocked(listAlarmRules).mockResolvedValue(rulePage([rule({ id: 1, scopeSiteCode: 'site-a' })]))
+  })
+
+  it('renders the page, table and summary in English', async () => {
+    const { wrapper } = await mountView()
+    const text = wrapper.text()
+    for (const s of ['Alarm Rules', 'New rule', 'Threshold duration', 'Condition', 'Site site-a']) {
+      expect(text).toContain(s)
+    }
+    expect(text).toMatch(/for \d+ min|triggers immediately/)
+  })
+
+  it('renders the rule dialog and validation in English, following a later language switch', async () => {
+    const { wrapper } = await mountView()
+    await wrapper.find('[data-test="create-rule"]').trigger('click')
+    await settle()
+    const dialog = () => document.body.querySelector('.el-dialog')!.textContent!
+    expect(dialog()).toContain('New alarm rule')
+    expect(dialog()).not.toMatch(/[\u4e00-\u9fff]/)
+    wrapper.findComponent({ name: 'AlarmRuleDialog' }).vm.submit()
+    await settle()
+    expect(dialog()).toContain('Enter a rule name')
+    setLocale('zh-CN', { persist: false })
+    await settle()
+    expect(dialog()).toContain('请输入规则名称')
   })
 })

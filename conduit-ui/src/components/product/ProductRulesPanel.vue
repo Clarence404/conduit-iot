@@ -7,11 +7,13 @@
  * shadow 下按 canManageRule；只读身份隐藏而不是禁用。启用 / 停用与删除后刷新当前页，失败提示接口错误并刷新以回到服务端状态。
  */
 import { computed, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { deleteAlarmRule, disableAlarmRule, enableAlarmRule, listAlarmRules, type RuleView } from '@/api/alarmRules'
 import type { AlarmRuleType } from '@/api/alarms'
 import { problemMessage } from '@/api/errors'
+import { t } from '@/i18n'
+import { confirmAction } from '@/utils/confirm'
 import { RULE_TYPE_LABELS } from '@/utils/alarm'
 import { ruleSummary } from '@/utils/alarmRules'
 import { PAGE_SIZES } from '@/utils/pagination'
@@ -48,9 +50,9 @@ function writable(row: RuleView): boolean {
 
 /** 范围的显示：站点 > 项目 > 产品全部设备（只有编码，没有名称） */
 function scopeText(row: RuleView): string {
-  if (row.scopeSiteCode) return `站点 ${row.scopeSiteCode}`
-  if (row.scopeProjectCode) return `项目 ${row.scopeProjectCode}`
-  return '全部设备'
+  if (row.scopeSiteCode) return t('alarmRule.panel.scopeSite', { code: row.scopeSiteCode })
+  if (row.scopeProjectCode) return t('alarmRule.panel.scopeProject', { code: row.scopeProjectCode })
+  return t('alarmRule.panel.allDevices')
 }
 
 function openCreate() {
@@ -68,7 +70,7 @@ async function toggle(row: RuleView, on: boolean) {
   busy.value.add(row.id)
   try {
     await (on ? enableAlarmRule(row.id) : disableAlarmRule(row.id))
-    ElMessage.success(on ? '已启用' : '已停用')
+    ElMessage.success(t(on ? 'alarmRule.panel.turnedOn' : 'alarmRule.panel.turnedOff'))
   } catch (e) {
     ElMessage.error(problemMessage(e))
   } finally {
@@ -80,13 +82,13 @@ async function toggle(row: RuleView, on: boolean) {
 /** 删除规则（先确认；已有告警保留） */
 async function remove(row: RuleView) {
   try {
-    await ElMessageBox.confirm(`确定删除规则「${row.name}」？已产生的告警会保留。`, '删除规则', { type: 'warning' })
+    await confirmAction(t('alarmRule.panel.deleteConfirm', { name: row.name }), t('alarmRule.panel.deleteTitle'), { type: 'warning' })
   } catch {
     return
   }
   try {
     await deleteAlarmRule(row.id)
-    ElMessage.success('已删除')
+    ElMessage.success(t('common.deleted'))
     await load()
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -102,57 +104,57 @@ void load()
 <template>
   <div>
     <div class="toolbar">
-      <span class="cd-muted">停用的规则不再触发，已产生的告警不受影响。</span>
-      <el-button v-if="canCreate" data-test="create-rule" type="primary" :icon="Plus" @click="openCreate">新建规则</el-button>
+      <span class="cd-muted">{{ $t('alarmRule.panel.hint') }}</span>
+      <el-button v-if="canCreate" data-test="create-rule" type="primary" :icon="Plus" @click="openCreate">{{ $t('alarmRule.panel.create') }}</el-button>
     </div>
     <el-skeleton v-if="!loaded" :rows="4" animated />
     <template v-else>
       <el-table v-loading="loading" :data="items" row-key="id">
-        <el-table-column label="规则" min-width="180">
+        <el-table-column :label="$t('alarm.column.rule')" min-width="180">
           <template #default="{ row }">
             {{ row.name }}
-            <el-tag v-if="row.propertyMissing" type="warning" size="small" disable-transitions class="flag">属性已不存在</el-tag>
+            <el-tag v-if="row.propertyMissing" type="warning" size="small" disable-transitions class="flag">{{ $t('alarmRule.panel.propertyMissing') }}</el-tag>
             <div class="cd-muted">{{ RULE_TYPE_LABELS[row.type as AlarmRuleType] ?? row.type }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="级别" width="80">
+        <el-table-column :label="$t('alarmRule.panel.severity')" width="80">
           <template #default="{ row }"><AlarmSeverityTag :severity="row.severity" /></template>
         </el-table-column>
-        <el-table-column v-if="!locked" label="产品" min-width="140">
+        <el-table-column v-if="!locked" :label="$t('alarmRule.panel.product')" min-width="140">
           <template #default="{ row }">{{ row.productName ?? row.productKey }}</template>
         </el-table-column>
-        <el-table-column label="范围" width="140" show-overflow-tooltip>
+        <el-table-column :label="$t('alarmRule.panel.scope')" width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ scopeText(row) }}</template>
         </el-table-column>
-        <el-table-column label="判断条件" min-width="240" show-overflow-tooltip>
+        <el-table-column :label="$t('alarmRule.panel.condition')" min-width="240" show-overflow-tooltip>
           <template #default="{ row }">{{ ruleSummary(row) }}</template>
         </el-table-column>
-        <el-table-column label="活跃告警" width="100">
+        <el-table-column :label="$t('alarmRule.panel.activeAlarms')" width="100">
           <template #default="{ row }">
             <router-link v-if="row.activeAlarmCount > 0" :to="{ name: 'alarms' }">{{ row.activeAlarmCount }}</router-link>
             <span v-else class="cd-muted">0</span>
           </template>
         </el-table-column>
-        <el-table-column label="启用" width="90">
+        <el-table-column :label="$t('alarmRule.panel.enabledColumn')" width="90">
           <template #default="{ row }">
             <el-switch v-if="writable(row)" :model-value="row.enabled" :loading="busy.has(row.id)" @change="toggle(row, $event as boolean)" />
-            <el-tag v-else :type="row.enabled ? 'success' : 'info'" size="small" disable-transitions>{{ row.enabled ? '启用' : '停用' }}</el-tag>
+            <el-tag v-else :type="row.enabled ? 'success' : 'info'" size="small" disable-transitions>{{ $t(row.enabled ? 'alarmRule.panel.enabled' : 'alarmRule.panel.disabled') }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="canCreate || items.some(writable)" label="操作" width="120">
+        <el-table-column v-if="canCreate || items.some(writable)" :label="$t('common.actions')" width="120">
           <template #default="{ row }">
             <template v-if="writable(row)">
-              <el-button data-test="edit-rule" link type="primary" @click="openEdit(row)">编辑</el-button>
-              <el-button data-test="delete-rule" link type="danger" @click="remove(row)">删除</el-button>
+              <el-button data-test="edit-rule" link type="primary" @click="openEdit(row)">{{ $t('common.edit') }}</el-button>
+              <el-button data-test="delete-rule" link type="danger" @click="remove(row)">{{ $t('common.delete') }}</el-button>
             </template>
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty v-if="failed" description="加载失败，点击重试">
-            <el-button type="primary" @click="load">重试</el-button>
+          <el-empty v-if="failed" :description="$t('common.loadFailed')">
+            <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
           </el-empty>
-          <el-empty v-else :description="canCreate ? '还没有告警规则，新建一条开始监控' : '还没有告警规则'">
-            <el-button v-if="canCreate" data-test="empty-create" type="primary" @click="openCreate">新建规则</el-button>
+          <el-empty v-else :description="$t(canCreate ? 'alarmRule.panel.emptyCreate' : 'alarmRule.panel.empty')">
+            <el-button v-if="canCreate" data-test="empty-create" type="primary" @click="openCreate">{{ $t('alarmRule.panel.create') }}</el-button>
           </el-empty>
         </template>
       </el-table>

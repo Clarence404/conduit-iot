@@ -14,6 +14,7 @@ import type { UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { alarm, alarmPage } from './alarmTestData'
 import { exportAlarms } from '@/api/exports'
+import { setLocale } from '@/i18n'
 import { downloadBlob } from '@/utils/download'
 import { AxiosError, AxiosHeaders } from 'axios'
 
@@ -312,5 +313,63 @@ describe('AlarmListView', () => {
       await settle()
       expect(error).toHaveBeenCalledWith('超过导出上限（共 50,002 行，上限 50,000 行），请缩小范围')
     })
+  })
+})
+
+describe('AlarmListView in English', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setLocale('en', { persist: false })
+    vi.mocked(listAlarms).mockResolvedValue(
+      alarmPage([
+        alarm({ id: 1, severity: 'CRITICAL' }),
+        alarm({ id: 2, severity: 'MAJOR', state: 'CLOSED', closedByName: 'ops' }),
+        alarm({ id: 3, severity: 'MINOR', state: 'UNACKED' }),
+      ]),
+    )
+    vi.mocked(tenantAlarmAssignees).mockResolvedValue([])
+    vi.mocked(closeAlarms).mockResolvedValue({ changed: [1], unchanged: [], skipped: [{ id: 2, reason: 'CLOSED' }] })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    document.body.innerHTML = ''
+  })
+
+  it('renders the page, severities and states in English', async () => {
+    const { wrapper } = await mountView()
+    const text = wrapper.text()
+    for (const s of ['Alarm Center', 'Critical', 'Major', 'Minor', 'Active', 'Closed manually', 'Unacknowledged', 'Threshold duration', 'Assigned to me', 'Export CSV']) {
+      expect(text).toContain(s)
+    }
+  })
+
+  it('summarises a batch close in English', async () => {
+    const success = vi.spyOn(ElMessage, 'success')
+    const { wrapper } = await mountView()
+    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [alarm({ id: 1 }), alarm({ id: 2 })])
+    await settle()
+    await wrapper.find('[data-test="batch-close"]').trigger('click')
+    await settle()
+    const textarea = document.body.querySelector('.handle-dialog textarea') as HTMLTextAreaElement
+    expect(textarea.placeholder).toBe('Reason for closing (required)')
+    textarea.value = 'done'
+    textarea.dispatchEvent(new Event('input'))
+    await settle()
+    ;(document.body.querySelector('[data-test="handle-submit"]') as HTMLElement).click()
+    await settle()
+    expect(success).toHaveBeenCalledWith('1 succeeded, 1 skipped (Already closed: 1)')
+  })
+
+  it('renders the ack and assign dialogs in English', async () => {
+    const { wrapper } = await mountView()
+    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [alarm({ id: 1 }), alarm({ id: 3 })])
+    await settle()
+    await wrapper.find('[data-test="batch-ack"]').trigger('click')
+    await wrapper.find('[data-test="batch-assign"]').trigger('click')
+    await settle()
+    expect(document.body.querySelector('.ack-dialog')!.textContent).toContain('Alarms to acknowledge: 2')
+    expect(document.body.querySelector('.assign-dialog')!.textContent).toContain('Alarms to assign: 2')
+    expect(document.body.querySelector('.ack-dialog')!.textContent).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(document.body.querySelector('.assign-dialog')!.textContent).not.toMatch(/[\u4e00-\u9fff]/)
   })
 })

@@ -110,32 +110,37 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return invalidField(path, global != null ? global.getDefaultMessage() : null);
     }
 
-    /** 方法参数校验失败（Spring 内建的方法校验）：400 INVALID_REQUEST，path 为参数名。 */
+    /**
+     * 方法参数校验失败（Spring 内建的方法校验）：400 INVALID_REQUEST，取第一个参数结果，path 为参数名；
+     * 没有任何参数结果（理论上不出现）时退回 400 BAD_REQUEST。
+     */
     @Override
     protected ResponseEntity<Object> handleHandlerMethodValidationException(HandlerMethodValidationException ex,
                                                                             HttpHeaders headers,
                                                                             HttpStatusCode status,
                                                                             WebRequest request) {
-        for (var result : ex.getParameterValidationResults()) {
-            String path = result.getMethodParameter().getParameterName();
-            String message = result.getResolvableErrors().stream()
-                    .map(org.springframework.context.MessageSourceResolvable::getDefaultMessage)
-                    .filter(m -> m != null)
-                    .findFirst().orElse(null);
-            return invalidField(path, message);
+        var results = ex.getParameterValidationResults();
+        if (results.isEmpty()) {
+            return badRequest();
         }
-        return invalid(null, "bodyUnreadable");
+        var result = results.get(0);
+        String message = result.getResolvableErrors().stream()
+                .map(org.springframework.context.MessageSourceResolvable::getDefaultMessage)
+                .filter(m -> m != null)
+                .findFirst().orElse(null);
+        return invalidField(result.getMethodParameter().getParameterName(), message);
     }
 
     /**
      * 带 {@code @Validated} 的控制器由 AOP 做方法校验，失败抛 {@link ConstraintViolationException}：
-     * 同样 400 INVALID_REQUEST，path 为最后一段属性名（参数名）。
+     * 同样 400 INVALID_REQUEST，path 为最后一段属性名（参数名）；没有任何违规项时退回 400 BAD_REQUEST。
      */
     @ExceptionHandler(ConstraintViolationException.class)
     ResponseEntity<Object> handleConstraintViolation(ConstraintViolationException ex) {
-        ConstraintViolation<?> v = ex.getConstraintViolations().stream().findFirst().orElse(null);
+        ConstraintViolation<?> v = ex.getConstraintViolations() == null ? null
+                : ex.getConstraintViolations().stream().findFirst().orElse(null);
         if (v == null) {
-            return invalid(null, "bodyUnreadable");
+            return badRequest();
         }
         String name = null;
         for (Path.Node node : v.getPropertyPath()) {
@@ -219,18 +224,27 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     /**
      * 兜底：未预期的异常 500 INTERNAL_ERROR，记 ERROR，不向客户端暴露异常文本。
      * Spring Security 的认证 / 授权异常原样重抛（交给安全过滤器链处理，避免把 401 / 403 变成 500）；
-     * 响应已提交（如流式导出写到一半）时也原样重抛，避免在已写出的内容后追加 JSON。
+     * 流式写出中途放弃（实现 {@link StreamAbortedException} 的导出 / 报表下载 / OTA 下载异常，抛出方已记 ERROR）
+     * 不论响应是否已提交都原样重抛、不再记日志，由容器断开连接或返回 500；其他异常在响应已提交时也原样重抛，
+     * 避免在已写出的内容后追加 JSON。
      */
     @ExceptionHandler(Exception.class)
     ResponseEntity<ProblemDetail> handleUnexpected(Exception e, Locale locale, HttpServletResponse response)
             throws Exception {
         if (e instanceof AuthenticationException || e instanceof AccessDeniedException
-                || (response != null && response.isCommitted())) {
+                || e instanceof StreamAbortedException || (response != null && response.isCommitted())) {
             throw e;
         }
         log.error("Unhandled exception", e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(messages.problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", null, null, locale));
+    }
+
+    /** 400 BAD_REQUEST（通用「请求不合法」）。 */
+    private ResponseEntity<Object> badRequest() {
+        return ResponseEntity.badRequest().body(
+                messages.problem(HttpStatus.BAD_REQUEST, ErrorMessages.defaultCode(HttpStatus.BAD_REQUEST), null, null,
+                        locale()));
     }
 
     private ResponseEntity<Object> invalidField(String path, String message) {

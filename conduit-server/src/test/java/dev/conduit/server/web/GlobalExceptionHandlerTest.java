@@ -6,12 +6,24 @@ import ch.qos.logback.core.read.ListAppender;
 import dev.conduit.server.config.I18nConfig;
 import dev.conduit.server.product.ProductDtos;
 import jakarta.validation.Valid;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.StaticMessageSource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ProblemDetail;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.validation.beanvalidation.MethodValidationInterceptor;
+import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -52,6 +64,9 @@ class GlobalExceptionHandlerTest {
     private MockMvc mvc;
     private ListAppender<ILoggingEvent> logs;
     private Logger logger;
+    private ListAppender<ILoggingEvent> handlerLogs;
+    private Logger handlerLogger;
+    private GlobalExceptionHandler handler;
 
     @BeforeEach
     void setUp() {
@@ -68,7 +83,12 @@ class GlobalExceptionHandlerTest {
         LocalValidatorFactoryBean validator = new I18nConfig().defaultValidator(TestErrorMessages.catalog());
         validator.afterPropertiesSet();
 
-        mvc = MockMvcBuilders.standaloneSetup(new DemoController())
+        // @Validated 控制器：与生产相同，由 AOP（MethodValidationInterceptor）做方法校验，失败抛 ConstraintViolationException
+        ProxyFactory proxy = new ProxyFactory(new ValidatedController());
+        proxy.setProxyTargetClass(true);
+        proxy.addAdvice(new MethodValidationInterceptor((jakarta.validation.Validator) validator));
+
+        mvc = MockMvcBuilders.standaloneSetup(new DemoController(), proxy.getProxy(), new BuiltInValidationController())
                 .setControllerAdvice(new GlobalExceptionHandler(messages))
                 .setLocaleResolver(new ConduitLocaleResolver())
                 .setValidator(validator)
@@ -78,11 +98,18 @@ class GlobalExceptionHandlerTest {
         logs = new ListAppender<>();
         logs.start();
         logger.addAppender(logs);
+        handlerLogger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        handlerLogs = new ListAppender<>();
+        handlerLogs.start();
+        handlerLogger.addAppender(handlerLogs);
+        handler = new GlobalExceptionHandler(messages);
     }
 
     @AfterEach
     void tearDown() {
         logger.detachAppender(logs);
+        handlerLogger.detachAppender(handlerLogs);
+        LocaleContextHolder.resetLocaleContext();
     }
 
     private ResultActions zh(MockHttpServletRequestBuilder req) throws Exception {
@@ -247,6 +274,72 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void constraintViolationFromValidatedController() throws Exception {
+        zh(get("/validated/page").param("page", "0")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.path").value("page"))
+                .andExpect(jsonPath("$.detail").value(startsWith("page：")))
+                .andExpect(jsonPath("$.detail").value(containsString("1")));
+        en(get("/validated/page").param("page", "0")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.path").value("page"))
+                .andExpect(jsonPath("$.detail").value("page: must be greater than or equal to 1"));
+    }
+
+    @Test
+    void handlerMethodValidation() throws Exception {
+        zh(get("/builtin/size").param("size", "500")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.path").value("size"))
+                .andExpect(jsonPath("$.detail").value(startsWith("size：")))
+                .andExpect(jsonPath("$.detail").value(containsString("100")));
+        en(get("/builtin/size").param("size", "500")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.path").value("size"))
+                .andExpect(jsonPath("$.detail").value("size: must be less than or equal to 100"));
+    }
+
+    @Test
+    void emptyValidationResultsFallBackToBadRequest() throws Exception {
+        LocaleContextHolder.setLocale(ConduitLocaleResolver.EN);
+        ProblemDetail cv = (ProblemDetail) handler
+                .handleConstraintViolation(new ConstraintViolationException(java.util.Set.of())).getBody();
+        assertThat(cv.getStatus()).isEqualTo(400);
+        assertThat(cv.getProperties()).containsEntry("code", "BAD_REQUEST").doesNotContainKey("path");
+        assertThat(cv.getDetail()).isEqualTo("Invalid request");
+
+        // Spring 的构造器拒绝空结果，用 mock 覆盖防御分支
+        HandlerMethodValidationException empty = org.mockito.Mockito.mock(HandlerMethodValidationException.class);
+        org.mockito.Mockito.when(empty.getParameterValidationResults()).thenReturn(java.util.List.of());
+        ProblemDetail hm = (ProblemDetail) handler.handleHandlerMethodValidationException(empty, new HttpHeaders(),
+                HttpStatus.BAD_REQUEST, new ServletWebRequest(new MockHttpServletRequest())).getBody();
+        assertThat(hm.getProperties()).containsEntry("code", "BAD_REQUEST").doesNotContainKey("path");
+        assertThat(hm.getDetail()).isEqualTo("Invalid request");
+    }
+
+    @Test
+    void streamAbortedRethrownWithoutProblemOrSecondLog() {
+        // 响应尚未提交：仍原样重抛，交给容器（返回 500 / 断开连接），不写 problem+json，处理器不再记 ERROR
+        assertThatThrownBy(() -> mvc.perform(get("/demo/aborted")))
+                .hasRootCauseInstanceOf(DemoAbortedException.class);
+        assertThat(handlerLogs.list).noneMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.ERROR);
+    }
+
+    @Test
+    void realStreamAbortExceptionsCarryMarker() throws Exception {
+        for (String name : new String[] {"dev.conduit.server.export.ExportSupport$ExportAbortedException",
+                "dev.conduit.server.ota.OtaDownloadController$DownloadAbortedException"}) {
+            assertThat(StreamAbortedException.class.isAssignableFrom(Class.forName(name))).as(name).isTrue();
+        }
+    }
+
+    @Test
+    void unexpectedExceptionLoggedOnce() throws Exception {
+        zh(get("/demo/boom")).andExpect(status().isInternalServerError());
+        assertThat(handlerLogs.list).filteredOn(e -> e.getLevel() == ch.qos.logback.classic.Level.ERROR).hasSize(1);
+    }
+
+    @Test
     void securityExceptionsRethrown() {
         assertThatThrownBy(() -> mvc.perform(get("/demo/denied")))
                 .hasRootCauseInstanceOf(AccessDeniedException.class);
@@ -368,6 +461,11 @@ class GlobalExceptionHandlerTest {
             throw new IllegalStateException("secret sql text");
         }
 
+        @GetMapping("/demo/aborted")
+        void aborted() {
+            throw new DemoAbortedException();
+        }
+
         @GetMapping("/demo/denied")
         void denied() {
             throw new AccessDeniedException("denied");
@@ -376,6 +474,32 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/demo/unauth")
         void unauth() {
             throw new BadCredentialsException("bad");
+        }
+    }
+
+    /** 带 @Validated 的控制器（经 AOP 代理做方法校验）。 */
+    @RestController
+    @Validated
+    static class ValidatedController {
+
+        @GetMapping("/validated/page")
+        public void page(@RequestParam @Min(1) int page) {
+        }
+    }
+
+    /** 不带 @Validated 的控制器：由 Spring MVC 内建的方法校验处理参数约束。 */
+    @RestController
+    static class BuiltInValidationController {
+
+        @GetMapping("/builtin/size")
+        public void size(@RequestParam @Max(100) int size) {
+        }
+    }
+
+    /** 模拟导出 / 下载中途放弃的异常（带标记接口）。 */
+    static class DemoAbortedException extends RuntimeException implements StreamAbortedException {
+        DemoAbortedException() {
+            super("aborted");
         }
     }
 

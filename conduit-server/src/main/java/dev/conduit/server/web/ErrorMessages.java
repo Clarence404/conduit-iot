@@ -72,6 +72,9 @@ public class ErrorMessages {
     /**
      * 规整参数：数字按 {@link String#valueOf} 输出（MessageFormat 默认会加千分位）；集合按语言连接
      * （中文「、」，英文「, 」）；其余原样。
+     * <p>注意：{@code Double} / {@code Float} 经 {@link String#valueOf} 会写成 {@code 1.0}、{@code 1.0E10}（科学计数法），
+     * {@code BigDecimal} 的 {@code toString} 也可能是科学计数法；需要特定小数位或普通写法的数值由调用方先格式化为字符串
+     * （如 {@code BigDecimal.toPlainString()}）再传入。
      *
      * @return 新数组；入参为 null 时为空数组
      */

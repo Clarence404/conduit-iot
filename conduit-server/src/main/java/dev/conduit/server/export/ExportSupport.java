@@ -125,7 +125,7 @@ public final class ExportSupport {
      * <ul>
      *   <li>客户端中途断开（{@link IOException}）：记 INFO 后正常返回。</li>
      *   <li>其他错误（查询失败、Redis 失败等）：响应可能已提交，不能再改状态码或追加错误 JSON，记 ERROR（含堆栈）并抛
-     *   不带 cause 的 {@link ExportAbortedException}（没有异常处理器匹配），由容器中断连接，客户端得到不完整的响应。</li>
+     *   不带 cause 的 {@link ExportAbortedException}（全局处理器经标记接口 {@link dev.conduit.server.web.StreamAbortedException} 原样重抛），由容器中断连接，客户端得到不完整的响应。</li>
      * </ul>
      *
      * @param type    导出类型（日志用：device / alarm / history）
@@ -192,9 +192,10 @@ public final class ExportSupport {
     /**
      * 开始写出后无法完成导出。<b>故意不带 cause</b>：Spring MVC 的 {@code @ExceptionHandler} 会沿 cause 链匹配，若带着
      * {@code ApiException} 等原始异常，全局处理器会在 CSV 之后追加 problem+json。原始异常已在抛出前以 ERROR（含堆栈）记录。
-     * 没有处理器匹配本类型，抛到容器后响应已提交，容器立即断开连接；尚未提交（缓冲未刷出）时容器丢弃缓冲并返回 500。
+     * 实现标记接口 {@link dev.conduit.server.web.StreamAbortedException}：全局兜底处理器原样重抛、不转换也不再记日志，
+     * 抛到容器后响应已提交，容器立即断开连接；尚未提交（缓冲未刷出）时容器丢弃缓冲并返回 500。
      */
-    static class ExportAbortedException extends RuntimeException {
+    static class ExportAbortedException extends RuntimeException implements dev.conduit.server.web.StreamAbortedException {
         ExportAbortedException(String type) {
             super("Export aborted: " + type);
         }

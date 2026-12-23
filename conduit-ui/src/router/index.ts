@@ -174,6 +174,14 @@ export const routes: RouteRecordRaw[] = [
         meta: ROUTE_META['api-keys'],
       },
       {
+        path: 'access',
+        name: 'access',
+        component: () => import('@/views/AccessCenterView.vue'),
+        meta: ROUTE_META.access,
+      },
+      // 原「接口文档」独立页已并入接入中心，旧地址（书签、外部链接）跳到其「接口文档」标签
+      { path: 'api-docs', redirect: { path: '/access', query: { tab: 'docs' } } },
+      {
         path: ':pathMatch(.*)*',
         name: 'not-found',
         component: () => import('@/views/NotFoundView.vue'),

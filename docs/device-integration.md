@@ -1,43 +1,31 @@
 # 设备接入指南
 
-本文说明一台设备从开通、连接、可靠数据上报到接收平台指令的完整流程，以及对接时需要遵守的约定。上报部分对应 V0.2-R2，指令部分对应 V0.4-A1，设备影子部分对应 V0.4-A2，批量导入、在线轮换密钥与退役对应 V0.4-B，OTA 固件升级对应 V0.4-C，网关与子设备对应 V0.4-D 的实际实现。
+本文面向设备厂商与现场集成人员，说明一台设备从开通、连接、可靠数据上报到接收平台指令的完整流程，以及对接时需要遵守的约定，覆盖：数据上报、平台指令、设备影子、批量导入、在线轮换密钥与退役、OTA 固件升级、网关与子设备。第三方业务系统经 REST 接口接入见「系统接入」（[API 密钥接入说明](open-api.md)）。
 
-管理 API 已增加项目/站点授权：创建或移动设备时，操作者必须具备目标站点内的 device.manage；建议显式传 `siteCode`（可选 `assetCode`）。未传站点时只在操作者有默认站点权限的兼容路径下成功。设备最新值、历史、密钥重置和指令下发 / 查询均先在 PostgreSQL 校验设备范围，无权返回404；MQTT 鉴权和设备上报仍按可信设备身份处理，不使用登录用户的数据范围，详见[授权说明](authorization.md)。
+文中 `<平台地址>` 指平台的访问地址（由平台管理员提供）。通过管理接口创建或移动设备时，操作者必须具备目标站点内的 `device.manage` 权限；建议显式传 `siteCode`（可选 `assetCode`），未传站点时只有操作者在默认站点有权限才能成功。设备最新值、历史、密钥重置和指令下发 / 查询都会先校验设备是否在操作者的数据范围内，无权时返回 404。MQTT 鉴权和设备上报按设备自己的身份处理，与登录用户的数据范围无关。
 
 ## 1. 整体流程
 
 设备接入分两段：先开通和鉴权，之后才能上报数据。
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Admin as 管理员（Web/API）
-    participant Dev as 设备
-    participant EMQX
-    participant Server as conduit-server
-    Admin->>Server: 新建设备
-    Server-->>Admin: deviceKey + 一次性密钥
-    Dev->>EMQX: MQTT CONNECT（clientId = 用户名 = deviceKey，密码 = 密钥）
-    EMQX->>Server: POST /internal/mqtt/auth
-    Server->>Server: 查缓存或数据库，比对密钥哈希
-    Server-->>EMQX: allow / deny
-    EMQX-->>Dev: CONNACK
-```
+1. 管理员在平台（界面或接口）新建设备，得到 deviceKey 与一次性显示的设备密钥。
+2. 设备向平台的 MQTT 接入点发起 CONNECT：clientId = 用户名 = deviceKey，密码 = 设备密钥。
+3. 平台比对密钥，允许或拒绝连接；设备收到 CONNACK。
 
-连接成功后，每条数据按下面的链路流转。EMQX 的 PUBACK 只确认 broker 收到消息；设备必须保留本地副本，直到收到平台业务回执。该回执在 transport 成功写入 Redis Stream 后发出，表示“平台已持久接收”，不表示测点已经通过校验或写入 InfluxDB。
+连接成功后，每条数据按下面的链路流转。MQTT 的 PUBACK 只确认接入点（broker）收到消息；设备必须保留本地副本，直到收到平台业务回执。该回执在平台把消息持久写入内部消息队列后发出，表示“平台已持久接收”，不表示测点已经通过校验或写入时序库。
 
 ![端到端可靠上报链路](images/reliable-uplink.svg)
 
-设备上下线不需要设备自己上报：EMQX 的连接、断开事件经 transport 进入同一条总线，由 server 更新在线状态。
+设备上下线不需要设备自己上报：平台根据 MQTT 连接、断开事件自动更新在线状态。
 
-平台指令走反方向：server 写 Redis 下行流，transport 经自己的 MQTT 连接发给设备，设备的执行回执再沿上行链路回到 server，见第 6 节。设备影子（期望属性）也走这条下行链路，设备离线时平台保存期望值、上线后补发，见第 7 节。在线轮换密钥同样经下行链路把加密的新密钥发给设备，见第 8 节。OTA 固件升级经下行链路发升级通知，设备再经 HTTP 从平台的 web 入口下载固件，见第 9 节。不能自己连 MQTT 的设备可以挂在网关下，由网关批量代报、转发指令与影子，见第 10 节。
+平台指令走反方向：平台经 MQTT 把指令发给设备，设备的执行回执再经上行 topic 回到平台，见第 6 节。设备影子（期望属性）也走这条下行链路，设备离线时平台保存期望值、上线后补发，见第 7 节。在线轮换密钥同样经下行链路把加密的新密钥发给设备，见第 8 节。OTA 固件升级经下行链路发升级通知，设备再经 HTTP 从平台的 web 入口下载固件，见第 9 节。不能自己连 MQTT 的设备可以挂在网关下，由网关批量代报、转发指令与影子，见第 10 节。
 
 ## 2. 准备：产品和设备
 
 设备必须挂在某个产品下。可以在 Web 界面操作（「产品」页新建产品，「设备」页新建设备），也可以直接调用 REST 接口：
 
 ```bash
-API=http://<docker-host>:8090   # 经 nginx 代理；也可直连 API_PORT（默认 8091）
+API=http://<平台地址>   # 平台 Web 地址；第三方系统也可用 API 密钥代替登录令牌，见「系统接入」
 
 TOKEN=$(curl -s -X POST "$API/api/v1/auth/login" -H 'Content-Type: application/json' \
   -d '{"username":"<管理员用户名>","password":"<管理员密码>"}' | jq -r .accessToken)
@@ -60,7 +48,7 @@ curl -s -X POST "$API/api/v1/devices" -H "Authorization: Bearer $TOKEN" \
 curl -s -X POST "$API/api/v1/device-imports" -H "Authorization: Bearer $TOKEN"   -F productKey=<productKey> -F file=@devices.csv
 ```
 
-CSV 第一行为表头（不区分大小写）：`name`（必填，≤ 128 字符）、`siteCode`（空 = 默认站点）、`assetCode`（可空，须属于该站点）、`deviceKey`（空 = 平台生成）。出现未声明的列整个文件被拒（`UNKNOWN_COLUMN`），行错误带文件行号（表头为第 1 行）与列名。示例见 `deploy/demo/import-demo.csv`。
+CSV 第一行为表头（不区分大小写）：`name`（必填，≤ 128 字符）、`siteCode`（空 = 默认站点）、`assetCode`（可空，须属于该站点）、`deviceKey`（空 = 平台生成）、`gatewayKey`（可空，填网关的 deviceKey 即导入时绑定为该网关的子设备，见 10.1）。出现未声明的列整个文件被拒（`UNKNOWN_COLUMN`），行错误带文件行号（表头为第 1 行）与列名。「批量导入」对话框可下载带示例的模板。
 
 **自定义 deviceKey**（例如用出厂序列号）：4～32 位，字母或数字开头，只含字母、数字与 `_` `.` `-`，不能以 `conduit` 开头（不区分大小写，为平台内部连接保留），全平台唯一，且不能是已删除的退役设备用过的 Key（退役设备的 Key 永不复用）。
 
@@ -68,8 +56,8 @@ CSV 第一行为表头（不区分大小写）：`name`（必填，≤ 128 字�
 
 | 参数 | 取值 |
 |---|---|
-| 地址 | Docker 宿主机地址 |
-| 端口 | `MQTT_PORT`，默认 1883（未启用 TLS） |
+| 地址 | 平台地址（由平台管理员提供） |
+| 端口 | 默认 1883，以平台管理员提供的为准（未启用 TLS） |
 | 协议 | MQTT 3.1.1 或 5 |
 | clientId | deviceKey |
 | 用户名 | deviceKey（必须与 clientId 相同） |
@@ -78,7 +66,7 @@ CSV 第一行为表头（不区分大小写）：`name`（必填，≤ 128 字�
 
 设备详情页的「连接参数」卡片会显示同样的内容，可以直接照抄。
 
-**权限**：设备只能向自己的上行 topic `conduit/+/{deviceKey}/up/#` 发布，只能订阅自己的下行 topic `conduit/+/{deviceKey}/down/#`。往别的设备 topic 发会被 EMQX 拒绝。
+**权限**：设备只能向自己的上行 topic `conduit/+/{deviceKey}/up/#` 发布，只能订阅自己的下行 topic `conduit/+/{deviceKey}/down/#`。往别的设备 topic 发会被拒绝。
 
 ## 4. 上报格式
 
@@ -125,20 +113,20 @@ CSV 第一行为表头（不区分大小写）：`name`（必填，≤ 128 字�
 
 其中 `ts` 是平台接收上行的时间。设备按 `id` 删除本地待确认副本；超时未收到时，必须使用完全相同的 `id`、`ts` 和测点值重发。QoS 0 回执可能丢失，这是正常情况，重发会由同设备同时间戳的存储幂等性吸收。
 
-设备侧待确认队列必须持久化到本地存储，并设置容量上限；队列满时应暂停采集新上报，不能删除最旧消息。仓库模拟器实现了同样的状态机，但演示用途的队列只保存在内存中。
+设备侧待确认队列必须持久化到本地存储，并设置容量上限；队列满时应暂停采集新上报，不能删除最旧消息。
 
 ### 4.3 断网恢复后的重连与补传
 
-站点停电或断网恢复时，往往成千上万台设备同时重连、同时补传积压，形成洪峰。2026-11-16 实测：2.5 万台设备断网 5 分钟后同时恢复，每台每秒补 5 条，平台没有丢数（transport 内部监听器生效后），但洪峰期间 PUBACK 时延 p99 升到约 1.7 秒，EMQX 报过载告警。为此设备须遵守：
+站点停电或断网恢复时，往往成千上万台设备同时重连、同时补传积压，形成洪峰。实测：2.5 万台设备断网 5 分钟后同时恢复、每台每秒补 5 条时，平台没有丢数，但洪峰期间 PUBACK 时延 p99 升到约 1.7 秒，接入层出现过载告警。为此设备须遵守：
 
 - **重连加随机延迟**：网络恢复后先等待 0～60 秒内的随机时长再连接；连接失败按指数退避重试（如 2、4、8… 秒，上限 5 分钟），同样加随机抖动。
 - **控制补传节奏**：积压按时间顺序补传，每台每秒不超过 1 条；补传与新采集的数据共用同一个待确认队列，新数据排在积压之后。
 - **积压使用可靠上报**：补传的每条报文都带 `id`，并保持原始 `ts` 不变，收到业务回执才删除本地副本。洪峰中平台第一次没收下的报文，设备会因为收不到回执而重发；不带 `id` 的报文在过载时可能静默丢失。
-- **不要以 PUBACK 判断补传完成**：PUBACK 只说明 EMQX 收到了报文，以业务回执为准。
+- **不要以 PUBACK 判断补传完成**：PUBACK 只说明接入点收到了报文，以业务回执为准。
 
 ## 5. 物模型
 
-在「产品详情 → 物模型」中为产品定义属性（测点），也可以导入/导出 JSON（格式见 `docs/examples/demo-meter.thing-model.json`）。每个产品最多 200 个属性。
+在「产品详情 → 物模型」中为产品定义属性（测点），也可以导入/导出 JSON（导入格式与界面导出的文件相同）。每个产品最多 200 个属性。
 
 | 类型 | 接受的值 | 存储 |
 |---|---|---|
@@ -148,9 +136,9 @@ CSV 第一行为表头（不区分大小写）：`name`（必填，≤ 128 字�
 | 文本 `TEXT` | 字符串，最长 1024 | string |
 | 枚举 `ENUM` | 已定义的整数枚举值 | integer |
 
-- 产品**没有**任何属性时，按 V0.1 规则接收（数值一律浮点）。
+- 产品**没有**任何属性时，不做校验，数值一律按浮点接收。
 - 有物模型时逐测点校验：合格的测点照常入库；不合格的测点被剔除，并写一条 `FIELD_REJECTED` 死信记录，字段 `rejected` 列出每个被剔除的测点、原值（最多 64 个字符）和原因：`UNDEFINED`（未定义）、`TYPE_MISMATCH`（类型不符）、`OUT_OF_RANGE`（超出范围）、`TOO_LONG`（文本超长）、`ENUM_VALUE`（不是定义的枚举值）。全部测点都被剔除时整条消息进死信。
-- 数据类型定义后不可修改；已经以浮点数写入过的测点请保持「浮点数」，定义为整数/枚举会与历史数据类型冲突（`FIELD_TYPE_CONFLICT`）。所有产品共用同一张时序表，同名测点在不同产品中也应使用相同类型。
+- 数据类型定义后不可修改；已经以浮点数写入过的测点请保持「浮点数」，定义为整数/枚举会与历史数据类型冲突（`FIELD_TYPE_CONFLICT`）。平台所有产品的测点存在同一张时序表中，同名测点在不同产品中也应使用相同类型。
 - 修改物模型立即生效（多实例部署时最多延迟 60 秒）。
 
 ## 6. 接收平台指令
@@ -159,7 +147,7 @@ CSV 第一行为表头（不区分大小写）：`name`（必填，≤ 128 字�
 
 ### 6.1 订阅与下发格式
 
-设备连接后订阅 `conduit/{productKey}/{deviceKey}/down/service`，QoS 1。平台以 QoS 1 发布，并带 MQTT 5 消息过期间隔（等于剩余有效期），使用持久会话（`cleanStart=false` / `clean_session=false`）的设备刚离线时，指令在 EMQX 会话里到期即丢弃，不会在设备很久之后上线时才送达；不保留会话的设备离线后不会收到任何指令。
+设备连接后订阅 `conduit/{productKey}/{deviceKey}/down/service`，QoS 1。平台以 QoS 1 发布，并带 MQTT 5 消息过期间隔（等于剩余有效期），使用持久会话（`cleanStart=false` / `clean_session=false`）的设备刚离线时，指令在 MQTT 会话里到期即丢弃，不会在设备很久之后上线时才送达；不保留会话的设备离线后不会收到任何指令。
 
 ```json
 { "id": "c-01JD3K9QZ7X4N2V8M5T6R1B0AC", "service": "setValve", "params": { "open": false }, "ts": 1764000000000, "expiresAt": 1764000010000 }
@@ -175,7 +163,7 @@ CSV 第一行为表头（不区分大小写）：`name`（必填，≤ 128 字�
 
 设备必须遵守：
 
-- **按 `id` 去重**：同一 `id` 可能收到不止一次（transport 宕机后由其他实例重发）。已执行过的 `id` 不再执行，直接重发上次的回执。`id` 与回执至少缓存 60 秒（最长超时），建议更长：设备时钟有偏差时，首次收到的时刻可能已晚于 `expiresAt`。
+- **按 `id` 去重**：同一 `id` 可能收到不止一次（平台接入节点故障切换后会重发）。已执行过的 `id` 不再执行，直接重发上次的回执。`id` 与回执至少缓存 60 秒（最长超时），建议更长：设备时钟有偏差时，首次收到的时刻可能已晚于 `expiresAt`。
 - **过期不执行**：收到时已过 `expiresAt` 的指令不执行，回执 `code = -1`。设备时钟偏差大时应先校时。
 
 ### 6.2 回执
@@ -199,7 +187,7 @@ CSV 第一行为表头（不区分大小写）：`name`（必填，≤ 128 字�
 
 | 状态 | 界面文字 | 含义 |
 |---|---|---|
-| `PENDING` / `SENT` | 待发送 / 已发送 | 平台已受理 / EMQX 已确认收到发布 |
+| `PENDING` / `SENT` | 待发送 / 已发送 | 平台已受理 / MQTT 接入点已确认收到发布 |
 | `SUCCEEDED` / `FAILED` | 成功 / 失败 | 设备回执 `code = 0` / 非 0（含 `-1`） |
 | `NOT_SENT` | 未下发 | 确定没发出：发送前已过期（`EXPIRED_BEFORE_SEND`）或首次发布时设备没有订阅下发 topic（`NO_SUBSCRIBER`）；之后若收到已发出的报告或设备回执，仍会改为已发送或成功 / 失败 |
 | `TIMED_OUT` | 结果未知 | 到期没收到回执，设备可能执行了也可能没有；之后到达的回执仍会把它改为成功或失败，回执栏注明「超时后回执」 |
@@ -213,7 +201,7 @@ import json, time
 from collections import OrderedDict
 import paho.mqtt.client as mqtt
 
-HOST, PORT = "<docker-host>", 1883
+HOST, PORT = "<平台地址>", 1883
 PRODUCT_KEY, DEVICE_KEY, SECRET = "<productKey>", "<deviceKey>", "<deviceSecret>"
 DOWN = f"conduit/{PRODUCT_KEY}/{DEVICE_KEY}/down/service"
 REPLY = f"conduit/{PRODUCT_KEY}/{DEVICE_KEY}/up/reply"
@@ -253,11 +241,11 @@ client.connect(HOST, PORT, keepalive=60)
 client.loop_forever()
 ```
 
-`on_message` 在网络线程中执行，耗时的动作应放到工作线程，执行完再发回执。仓库模拟器 `conduit-simulator` 的 `CommandResponder` 是同样逻辑的 Java 参考实现（去重缓存 1000 条，回执前随机延迟 200～800 毫秒）。
+`on_message` 在网络线程中执行，耗时的动作应放到工作线程，执行完再发回执。
 
 ### 6.5 演示
 
-演示租户的产品已预置服务（Flyway V12）：智能水表 `setValve`（开关阀，关阀后上报的瞬时流量为 0）与 `selfTest`；光伏逆变器 `setPowerLimit`（0～100 %，之后功率按额定功率 × 百分比截顶）与 `diagnose`；两个三相电表演示产品的 `selfTest`。模拟器的 `selfTest` 固定回执失败（`code = 2`），`diagnose` 不回执，用于观察「失败」和「结果未知」。演示步骤与实测结果见 [`docs/test-reports/2026-11-25-v0.4a1-device-commands.md`](test-reports/2026-11-25-v0.4a1-device-commands.md)。
+演示环境的产品已预置服务：智能水表 `setValve`（开关阀，关阀后上报的瞬时流量为 0）与 `selfTest`；光伏逆变器 `setPowerLimit`（0～100 %，之后功率按额定功率 × 百分比截顶）与 `diagnose`；两个三相电表演示产品的 `selfTest`。演示设备模拟器的 `selfTest` 固定回执失败（`code = 2`），`diagnose` 不回执，用于观察「失败」和「结果未知」。
 
 ## 7. 设备影子（期望属性）
 
@@ -286,7 +274,7 @@ client.loop_forever()
 - **只应用版本更大的文档**：`version` 大于自己已处理的版本才应用；等于或更小的不再应用，直接重发自己对该版本的上次回应（确认或拒绝）。重复投递与乱序都靠这条吸收，旧文档不会覆盖新设置。
 - **整份原子应用**：要么全部生效并确认，要么一个都不改并拒绝。
 - **不在文档里的属性 = 平台不再管理**：设备保持当前值，**不要**恢复默认值。清除某个期望值不应触发设备动作。
-- **持久化已处理的版本号与回应**：按 deviceKey 存到非易失存储；做不到时，重启后从 0 算起也安全，只是会把当前文档重新应用一次。若设备保存的版本高于平台（例如平台数据库从备份恢复），平台的文档都会被当作旧版本、设备的确认进死信 `INVALID_SHADOW`；协议上不做特殊处理，运维清除设备保存的版本（恢复出厂设置 / 删除状态文件）即可恢复。
+- **持久化已处理的版本号与回应**：按 deviceKey 存到非易失存储；做不到时，重启后从 0 算起也安全，只是会把当前文档重新应用一次。若设备保存的版本高于平台（例如平台数据从备份恢复），平台的文档都会被当作旧版本、设备的确认进死信 `INVALID_SHADOW`；协议上不做特殊处理，清除设备保存的版本（恢复出厂设置 / 删除状态文件）即可恢复。
 - **应用后照常上报**：经 `up/property` 上报这些属性的实际值。平台只有在「设备已确认该版本」且「最新上报值等于期望值」时才显示「已同步」；只确认不上报会一直显示「待同步」。
 
 ### 7.2 确认、拒绝与请求
@@ -331,7 +319,7 @@ client.loop_forever()
 import json, os
 import paho.mqtt.client as mqtt
 
-HOST, PORT = "<docker-host>", 1883
+HOST, PORT = "<平台地址>", 1883
 PRODUCT_KEY, DEVICE_KEY, SECRET = "<productKey>", "<deviceKey>", "<deviceSecret>"
 BASE = f"conduit/{PRODUCT_KEY}/{DEVICE_KEY}"
 STATE_FILE = "shadow-state.json"         # 真实设备存到非易失存储
@@ -391,15 +379,15 @@ client.connect(HOST, PORT, keepalive=60)
 client.loop_forever()
 ```
 
-同时订阅指令与影子时，在 `on_message` 中按 `message.topic` 的结尾（`down/service` / `down/shadow`）分别处理。设备发 `get` 后收到的若是已处理过的版本，示例同样重发上次回应；平台按版本幂等处理，无害。仓库模拟器 `conduit-simulator` 的 `ShadowResponder` 是同样逻辑的 Java 参考实现（已处理版本只存在内存，重启后从 0 起）。
+同时订阅指令与影子时，在 `on_message` 中按 `message.topic` 的结尾（`down/service` / `down/shadow`）分别处理。设备发 `get` 后收到的若是已处理过的版本，示例同样重发上次回应；平台按版本幂等处理，无害。
 
 ### 7.5 演示
 
-演示租户已预置可写属性与期望值（Flyway V14）：智能水表 `valve`（关闭 / 开启）、光伏逆变器 `powerLimit`「有功限值」（0～100 %，小于 10 时模拟器拒绝）、变压器温控器 `alarmThreshold`「超温阈值」（60～120 ℃，模拟器据此上报 `overTemp`）。每个产品设备 Key 最后的一台是「间歇在线」设备，每 10 分钟离线 2 分钟，用于演示离线设置、上线补发。演示步骤与实测结果见 [`docs/test-reports/2026-12-03-v0.4a2-device-shadow.md`](test-reports/2026-12-03-v0.4a2-device-shadow.md)。
+演示环境已预置可写属性与期望值：智能水表 `valve`（关闭 / 开启）、光伏逆变器 `powerLimit`「有功限值」（0～100 %，小于 10 时演示设备拒绝）、变压器温控器 `alarmThreshold`「超温阈值」（60～120 ℃，演示设备据此上报 `overTemp`）。每个产品设备 Key 最后的一台是「间歇在线」设备，每 10 分钟离线 2 分钟，用于演示离线设置、上线补发。
 
 ## 8. 在线轮换密钥
 
-不派人到现场就能换掉设备密钥（V0.4-B）：平台生成新密钥，用**当前密钥**派生的对称密钥加密后经 MQTT 下发；设备保存新密钥、回确认、再用新密钥重连。平台在鉴权时第一次看到新密钥匹配，就把它提升为当前密钥，旧密钥随之失效。期间新旧密钥并存，设备用新密钥连不上时回退旧密钥，不会把自己锁在外面。
+不派人到现场就能换掉设备密钥：平台生成新密钥，用**当前密钥**派生的对称密钥加密后经 MQTT 下发；设备保存新密钥、回确认、再用新密钥重连。平台在鉴权时第一次看到新密钥匹配，就把它提升为当前密钥，旧密钥随之失效。期间新旧密钥并存，设备用新密钥连不上时回退旧密钥，不会把自己锁在外面。
 
 单台在设备详情「凭据」标签点「在线轮换」，或调用 `POST /api/v1/devices/{deviceKey}/credential-rotations`（需要 `device.secret.rotate`，只对在线设备）；一批设备用批量任务的「批量轮换密钥」类型，可灰度、限速。
 
@@ -458,7 +446,7 @@ client.loop_forever()
 5. 用新密钥被拒、回退旧密钥后，每 60 秒最多再试一次新密钥，直到 `expiresAt`；之后丢弃新密钥；若旧密钥也被拒（例如平台已提升新密钥而放行应答丢失），则继续用新密钥重试，不受 `expiresAt` 限制。
 6. 新旧密钥都按 deviceKey 存到非易失存储；不得把密钥写进日志。
 
-平台侧的时限：下发后 2 分钟内（`conduit.credential.ack-timeout`）没有收到确认，轮换记为已过期（原因「设备未确认」），新密钥作废；确认后到 `expiresAt`（单台默认 24 小时，批量时不晚于任务跟踪截止）仍没用新密钥连上，同样过期（原因「设备未用新密钥重连」）。过期后设备继续用旧密钥即可。
+平台侧的时限：下发后 2 分钟内没有收到确认，轮换记为已过期（原因「设备未确认」），新密钥作废；确认后到 `expiresAt`（单台默认 24 小时，批量时不晚于任务跟踪截止）仍没用新密钥连上，同样过期（原因「设备未用新密钥重连」）。过期后设备继续用旧密钥即可。
 
 ### 8.4 平台侧状态
 
@@ -510,30 +498,22 @@ def on_credential(client, msg: dict):
         reconnect_with(store.pending_secret)       # CONNACK 未授权则回退旧密钥，60 秒后再试新密钥
 ```
 
-仓库模拟器 `conduit-simulator` 的 `CredentialDecryptor` 与 `CredentialResponder` 是同样逻辑的 Java 参考实现（只用 JCA；新旧密钥只存在内存；解密时先试待生效密钥再试当前密钥，与本节推荐顺序不同但功能等价；过了 `expiresAt` 即丢弃新密钥，未实现规则 5 末尾的「旧密钥也被拒则继续重试」例外）。
-
 ### 8.6 演示
 
-模拟器订阅 `down/credential`，按本节解密、确认（随机延迟 200～800 毫秒）、用新密钥重连，失败回退旧密钥；光伏逆变器产品按设备 Key 排序的第一台始终回 `code = 1`「设备不支持在线轮换」，用于演示设备拒绝。演示租户西北新能源预置了已完成的批量任务「逆变器季度轮换密钥」（Flyway V17）。步骤与实测见 [`docs/test-reports/2026-12-04-v0.4b-device-provisioning.md`](test-reports/2026-12-04-v0.4b-device-provisioning.md)。
+演示设备模拟器订阅 `down/credential`，按本节解密、确认（随机延迟 200～800 毫秒）、用新密钥重连，失败回退旧密钥；光伏逆变器产品按设备 Key 排序的第一台始终回 `code = 1`「设备不支持在线轮换」，用于演示设备拒绝。演示租户西北新能源预置了已完成的批量任务「逆变器季度轮换密钥」。
 
 ## 9. OTA 固件升级
 
-设备装到现场后，靠远程升级修缺陷、加功能（V0.4-C）。管理员先在产品详情「固件」标签上传固件包（版本号 + 文件，≤ 64 MiB，平台计算 SHA-256，可附厂商签名）；之后对一台在线设备发起升级（设备详情「固件」标签或 `POST /api/v1/devices/{deviceKey}/ota-upgrades`，需要 `device.command`），或用批量任务的「批量升级固件」类型分批、灰度升级。
+设备装到现场后，靠远程升级修缺陷、加功能。管理员先在产品详情「固件」标签上传固件包（版本号 + 文件，≤ 64 MiB，平台计算 SHA-256，可附厂商签名）；之后对一台在线设备发起升级（设备详情「固件」标签或 `POST /api/v1/devices/{deviceKey}/ota-upgrades`，需要 `device.command`），或用批量任务的「批量升级固件」类型分批、灰度升级。
 
 平台经 MQTT 下发**升级通知**，设备经 **HTTP** 从平台下载固件（支持断点续传）、校验后安装，按步骤上报进度；重启后用新固件连上并上报版本，**平台以上报的版本等于目标版本判成功**（只报「安装完成」而版本没变不算成功）。
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Server as conduit-server
-    participant Dev as 设备
-    Server->>Dev: down/ota 升级通知（id、url、一次性令牌、size、sha256）
-    Dev->>Server: HTTP GET url（Authorization: Bearer 令牌，可带 Range）
-    Dev->>Server: up/ota progress DOWNLOADING / VERIFYING / INSTALLING
-    Dev->>Dev: 校验 SHA-256（与签名）→ 安装 → 重启
-    Dev->>Server: 重连后 up/ota inform（新版本）
-    Server->>Server: 版本 = 目标版本 → 成功
-```
+1. 平台 → 设备：`down/ota` 升级通知（id、url、一次性令牌、size、sha256）。
+2. 设备 → 平台：HTTP GET url（`Authorization: Bearer 令牌`，可带 Range）。
+3. 设备 → 平台：`up/ota` progress `DOWNLOADING` / `VERIFYING` / `INSTALLING`。
+4. 设备：校验 SHA-256（与签名）→ 安装 → 重启。
+5. 设备 → 平台：重连后 `up/ota` inform（新版本）。
+6. 平台：版本 = 目标版本 → 成功。
 
 ### 9.1 上报当前版本（inform）
 
@@ -559,7 +539,7 @@ sequenceDiagram
 |---|---|
 | `id` | 升级 id（`u-` + ULID），设备按它去重，进度上报原样带回 |
 | `version` | 目标版本 |
-| `url` | 下载地址，由平台配置的 web 入口（`CONDUIT_OTA_DOWNLOAD_BASE_URL`）拼出，设备须能访问 |
+| `url` | 下载地址，由平台管理员配置的下载入口拼出，设备须能访问该地址 |
 | `token` | 一次性下载令牌（Base64URL），只放在请求头里，**不得写进日志或 URL** |
 | `size` | 文件字节数 |
 | `sha256` | 文件 SHA-256（小写十六进制） |
@@ -609,7 +589,7 @@ cat part1.bin part2.bin > firmware.bin && sha256sum firmware.bin                
 3. 收到的 `version` 等于当前版本时不安装，直接回一次 `inform`（平台记为成功）。
 4. 已过 `expiresAt` 的通知不处理。
 5. 先下载到临时存储、校验 SHA-256（有签名时验签），全部通过才安装；中途断网用 `Range` 续传。
-6. **必须在开始下载前上报 `DOWNLOADING`**：通知后 2 分钟内（`conduit.ota.ack-timeout`）没有任何进度也没有 `inform`，平台判为结果未知（原因「设备未响应升级」，批量任务里计为失败），令牌随即失效：续传返回 404、之后的进度被忽略。只有在此之前已下载完整文件的设备，装好后用新版本 `inform` 仍会被记为成功（迟到结果）。
+6. **必须在开始下载前上报 `DOWNLOADING`**：通知后 2 分钟内没有任何进度也没有 `inform`，平台判为结果未知（原因「设备未响应升级」，批量任务里计为失败），令牌随即失效：续传返回 404、之后的进度被忽略。只有在此之前已下载完整文件的设备，装好后用新版本 `inform` 仍会被记为成功（迟到结果）。
 7. 令牌、下载 URL 的完整请求头不得写进日志。
 
 ### 9.5 平台侧状态
@@ -625,7 +605,7 @@ cat part1.bin part2.bin > firmware.bin && sha256sum firmware.bin                
 | 结果未知 | 2 分钟内没有响应，或有效期（单台默认 60 分钟，5～1440 可选）内没有结果；之后上报目标版本会改写为成功（仅限该设备最新一次升级） |
 | 已取消 | 人工取消、被新升级取代、设备退役 / 停用、或通知下发失败 |
 
-每台设备同时最多一个进行中的升级，发起新的会取代旧的（旧令牌立即失效）。**取消不撤回设备上已开始的安装**：设备若已下载完成，仍可能装上并上报新版本。结果未知的升级只有在它仍是该设备最新一次升级时才会被之后的目标版本改写为成功。平台数据库只存令牌哈希，不会自动重发通知：下发失败返回 503 `OTA_DISPATCH_FAILED`、本次升级作废，重新发起即可；平台未配置下载地址时单台发起与批量升级都返回 503 `OTA_NOT_CONFIGURED`。
+每台设备同时最多一个进行中的升级，发起新的会取代旧的（旧令牌立即失效）。**取消不撤回设备上已开始的安装**：设备若已下载完成，仍可能装上并上报新版本。结果未知的升级只有在它仍是该设备最新一次升级时才会被之后的目标版本改写为成功。平台只保存令牌的哈希，不会自动重发通知：下发失败返回 503 `OTA_DISPATCH_FAILED`、本次升级作废，重新发起即可；平台未配置下载地址时单台发起与批量升级都返回 503 `OTA_NOT_CONFIGURED`。
 
 ### 9.6 示例（Python，paho-mqtt 2.x + requests）
 
@@ -670,11 +650,9 @@ def on_ota(msg: dict):                              # 在单独线程里执行�
     install_and_reboot(data, msg["version"])        # 重启后 on_connect 发 inform 报新版本
 ```
 
-仓库模拟器 `conduit-simulator` 的 `FirmwareDownloader` 与 `OtaResponder` 是同样逻辑的 Java 参考实现（每 25 % 报一次下载进度，中途断开带 `Range` 续传一次；版本只在内存，重启后回到初始版本）。
-
 ### 9.7 演示
 
-演示租户的智能水表与光伏逆变器各有 `1.0.0`、`1.1.0` 两个固件包（Flyway V19，约 256 KiB 的确定性内容），西北新能源预置了已完成的批量任务「逆变器固件升级 1.1.0」（5 台，4 成功 1 设备报告失败）。模拟器每次连上后 `inform`（初始 `1.0.0`，`SIM_FIRMWARE_VERSION` 可改），收到通知后真实下载、校验，依次报下载中 → 校验中 → 安装中，等 2 秒断开、3 秒后用新版本重连；光伏逆变器按设备 Key 排序的第二台安装时报 `code = 3`「存储空间不足」。模拟器在容器内经 `SIM_OTA_URL_BASE`（如 `http://conduit-web`）改写下载地址的主机部分。步骤与实测见 [`docs/test-reports/2026-12-04-v0.4c-ota.md`](test-reports/2026-12-04-v0.4c-ota.md)。
+演示环境的智能水表与光伏逆变器各有 `1.0.0`、`1.1.0` 两个固件包（约 256 KiB 的演示内容），西北新能源预置了已完成的批量任务「逆变器固件升级 1.1.0」（5 台，4 成功 1 设备报告失败）。演示设备模拟器每次连上后 `inform`（初始 `1.0.0`），收到通知后真实下载、校验，依次报下载中 → 校验中 → 安装中，等 2 秒断开、3 秒后用新版本重连；光伏逆变器按设备 Key 排序的第二台安装时报 `code = 3`「存储空间不足」。
 
 ## 10. 网关与子设备
 
@@ -694,7 +672,7 @@ curl -s -X POST "$API/api/v1/devices/<网关 deviceKey>/sub-devices" -H "Authori
 # 解绑：POST /api/v1/devices/<网关 deviceKey>/sub-devices/unbind，请求体相同
 ```
 
-- 绑定由平台管理，**网关不能自己注册或认领子设备**；网关只能替绑定给它的子设备说话。绑定需要 `device.manage`，enforce 下网关与子设备都要在调用者范围内。
+- 绑定由平台管理，**网关不能自己注册或认领子设备**；网关只能替绑定给它的子设备说话。绑定需要 `device.manage`；启用细粒度授权时，网关与子设备都要在调用者的数据范围内。
 - 每台网关最多 200 台子设备（超过 400 `TOO_MANY_SUB_DEVICES`）；一台子设备最多一个网关（已绑在别的网关 409 `ALREADY_BOUND`，须先解绑）；网关不能作为子设备（不支持多级网关）。
 - 子设备经网关接入**不需要密钥**：平台信任网关、按绑定关系授权。子设备自己的密钥照常保留，用于直连。
 - 绑定即时生效；解绑后旧网关立即失去代理权（平台对每条消息回源校验），并为该子设备写一条「经旧网关下线」。
@@ -756,7 +734,7 @@ curl -s -X POST "$API/api/v1/devices/<网关 deviceKey>/sub-devices" -H "Authori
 ```
 
 - 含义与直连业务回执（4.2 节）相同：「平台已持久接收」，不是「已入库」。子设备条目不单独回执。网关按批保存待确认副本，超时未收到回执时用**完全相同**的 `id`、条目、`ts` 与测点值整批重发；平台按「子设备 + `ts`」幂等覆盖，重发不会多出数据。因此每个条目都必须带 `ts`，重发时不变。
-- 不带 `id` 的批次只有逐跳 QoS 1 保证，EMQX 重启或队列溢出时可能丢失（同直连）。网关的待确认队列应持久化并设上限，断网恢复后的重连与补传节奏同 4.3 节。
+- 不带 `id` 的批次只有逐跳 QoS 1 保证，MQTT 接入层重启或队列溢出时可能丢失（同直连）。网关的待确认队列应持久化并设上限，断网恢复后的重连与补传节奏同 4.3 节。
 - 子设备未绑定到本网关（含已解绑、绑到别的网关、网关停用 / 退役）的条目进死信 `SUB_DEVICE_NOT_BOUND`；子设备本身停用或退役进 `DEVICE_DISABLED`。这些条目不影响同批其他条目，也不影响 `down/sub/ack`（回执只表示平台已收下整批）。
 
 ### 10.5 指令与回执
@@ -812,7 +790,7 @@ curl -s -X POST "$API/api/v1/devices/<网关 deviceKey>/sub-devices" -H "Authori
 import json, time
 import paho.mqtt.client as mqtt
 
-HOST, PORT = "<docker-host>", 1883
+HOST, PORT = "<平台地址>", 1883
 GW_PK, GW_DK, SECRET = "<网关 productKey>", "<网关 deviceKey>", "<网关 deviceSecret>"
 CHILDREN = ["meter-001", "meter-002"]     # 已在平台绑定到本网关的子设备
 PREFIX = f"conduit/{GW_PK}/{GW_DK}/"
@@ -853,18 +831,16 @@ while True:
     time.sleep(60)
 ```
 
-仓库模拟器的 `GatewaySimulator` 是同样逻辑的 Java 参考实现（每次连接后 login 与影子 get、批次可靠上报、指令与影子按 `deviceKey` 转交子设备）。
-
 ### 10.10 演示
 
-演示租户华东电力有网关产品「配电房网关」与 2 台网关，名下各绑定若干台三相电表；模拟器按本节协议运行网关，其中一台网关每 10 分钟离线 2 分钟：期间名下电表全部离线，网关重连并 `login` 后恢复在线。在网关详情「子设备」标签查看绑定与在线状态，在电表详情查看「经网关」标识与连续的曲线，对经网关的电表下发 `selfTest` 由网关回执。
+演示租户华东电力有网关产品「配电房网关」与 2 台网关，名下各绑定若干台三相电表；演示设备模拟器按本节协议运行网关，其中一台网关每 10 分钟离线 2 分钟：期间名下电表全部离线，网关重连并 `login` 后恢复在线。在网关详情「子设备」标签查看绑定与在线状态，在电表详情查看「经网关」标识与连续的曲线，对经网关的电表下发 `selfTest` 由网关回执。
 
 ## 11. 对接示例
 
 **命令行（mosquitto_pub）**
 
 ```bash
-mosquitto_pub -h <docker-host> -p 1883 -q 1 \
+mosquitto_pub -h <平台地址> -p 1883 -q 1 \
   -i <deviceKey> -u <deviceKey> -P <deviceSecret> \
   -t conduit/<productKey>/<deviceKey>/up/property \
   -m "{\"ts\":$(date +%s%3N),\"params\":{\"Ua\":220.1,\"Ia\":5.2}}"
@@ -876,7 +852,7 @@ mosquitto_pub -h <docker-host> -p 1883 -q 1 \
 import json, time
 import paho.mqtt.client as mqtt
 
-HOST, PORT = "<docker-host>", 1883
+HOST, PORT = "<平台地址>", 1883
 PRODUCT_KEY, DEVICE_KEY, SECRET = "<productKey>", "<deviceKey>", "<deviceSecret>"
 TOPIC = f"conduit/{PRODUCT_KEY}/{DEVICE_KEY}/up/property"
 
@@ -910,12 +886,10 @@ while True:
     time.sleep(10)
 ```
 
-仓库里的设备模拟器 `conduit-simulator` 是 Java 参考实现，使用 HiveMQ MQTT Client，支持业务回执、断线重连、超时重发与待确认队列背压。其待确认队列仅在内存中，不能直接照搬为生产设备的持久化方案。
-
 ## 12. 核对结果
 
 - **Web**：「设备」页能看到设备「在线」，「最后上报」时间在更新；进入设备详情，最新值表格每 5 秒刷新一次。
-- **API**：`GET /api/v1/devices/{deviceKey}/latest` 返回 `{deviceKey, values}`，`values` 每项为一个测点：`identifier`（测点标识）、`name`（物模型中的名称）、`value`、`ts`（采样时间）、`unit`、`decimals`、`enumLabel`（枚举值对应的名称）；测点在物模型中未定义时 `name`、`unit`、`decimals`、`enumLabel` 为 null。V0.1 中测点标识放在 `name` 字段，V0.2-A 起改为 `identifier`。
+- **API**：`GET /api/v1/devices/{deviceKey}/latest` 返回 `{deviceKey, values}`，`values` 每项为一个测点：`identifier`（测点标识）、`name`（物模型中的名称）、`value`、`ts`（采样时间）、`unit`、`decimals`、`enumLabel`（枚举值对应的名称）；测点在物模型中未定义时 `name`、`unit`、`decimals`、`enumLabel` 为 null。注意测点标识在 `identifier` 字段（早期版本放在 `name` 字段）。
 
 ## 13. 常见问题
 
@@ -925,17 +899,11 @@ while True:
 - 密钥错误，或者已经重置过。
 - 设备在平台上被禁用或已退役（退役不可逆，鉴权原因 `device_retired`）。
 - 在线轮换后用新密钥连接被拒：轮换已被取消、取代或过期，设备应回退旧密钥（第 8.3 节）。
-- 平台侧配置问题：`CONDUIT_INTERNAL_TOKEN` 在 EMQX 和 server 之间不一致。
+- 平台侧鉴权配置异常：请平台管理员排查（检查接入点与平台服务之间的内部鉴权配置）。
 
 **能连上，但页面上看不到数据**
 
-消息到达平台后如果校验不通过，会进入死信队列，不会重试。可以这样查看最近几条死信及原因：
-
-```bash
-# 在宿主机的 deploy/dev（或 deploy/standalone）目录中执行
-docker compose exec redis \
-  redis-cli XREVRANGE conduit:stream:dead + - COUNT 5
-```
+消息到达平台后如果校验不通过，会进入死信队列，不会重试。登录平台后，「首页」的「最近 1 小时死信」统计卡片显示死信总数与按原因分组的条数，可据此对照下表定位问题；需要查看某条死信的具体报文与时间时，请联系平台运维人员按设备与时间段查询。
 
 | 死信原因 | 常见原因 |
 |---|---|
@@ -944,6 +912,7 @@ docker compose exec redis \
 | `TS_OUT_OF_RANGE` | 用了秒级时间戳、`ts` 不是整数，或设备时钟偏差过大 |
 | `PRODUCT_MISMATCH` | topic 里的 productKey 和设备所属产品不一致 |
 | `UNKNOWN_DEVICE` / `DEVICE_DISABLED` | 设备已删除、已禁用或已退役（禁用与退役都不会断开已有连接） |
+| `TENANT_DISABLED` | 设备所属租户已停用（停用前已连上的设备，之后的上报进此死信，下一次连接被拒） |
 | `FIELD_TYPE_CONFLICT` | 同一测点前后报了不同类型 |
 | `FIELD_REJECTED` | 测点不符合物模型（部分剔除时原消息的合格测点已入库，见记录中的 `rejected`） |
 | `UNKNOWN_CODEC` | 产品配置的解码器不存在（例如部署回退后），整条消息未处理 |
@@ -957,26 +926,26 @@ docker compose exec redis \
 | `INVALID_SHADOW` | `up/shadow` 报文不合法：不是 JSON 对象、`method` 未知、`version` / `code` 缺失或类型不对、超长、含 NUL，或确认的 `version` 大于平台当前版本，见 7.2 |
 | `INVALID_GATEWAY_BATCH` | 网关 `up/sub/*` 整条报文不合格：超过 256 KiB、不是 JSON 对象、`devices` 缺失 / 为空 / 超过 200 个、条目形状不对、缺 `deviceKey` 或 Key 不合规，见 10.2 |
 | `SUB_DEVICE_NOT_BOUND` | 网关替未绑定给它的子设备上报或 login（未绑定、绑在别的网关、跨租户、网关停用或退役），见 10.1 |
-| `MALFORMED_ENVELOPE` | 总线上的消息缺少必要字段（平台内部问题，与设备 payload 无关） |
+| `MALFORMED_ENVELOPE` | 平台内部消息缺少必要字段（平台内部问题，与设备 payload 无关） |
 | `PROCESSING_ERROR` | 平台内部处理异常，只影响这一条消息 |
 | `MAX_DELIVERY_EXCEEDED` | 同一条消息投递超过 5 次仍未处理成功 |
 
 **收到 PUBACK，但没有收到平台业务回执**
 
-> 不携带 `id` 的上报只有逐跳的 QoS 1 保证。在 EMQX 进程重启或崩溃时，已 PUBACK 但尚未投递给平台的消息会丢失；在接入速率持续超过平台投递能力时，超出 broker 队列容量的消息会被丢弃并计入 `dropped_msgs`。需要端到端不丢的设备必须携带 `id` 并实现本地持久化待确认队列，收到平台业务回执后才删除。
+> 不携带 `id` 的上报只有逐跳的 QoS 1 保证。在 MQTT 接入层（broker）重启或崩溃时，已 PUBACK 但尚未投递给平台的消息会丢失；在接入速率持续超过平台投递能力时，超出 broker 队列容量的消息会被丢弃（broker 会计入丢弃计数）。需要端到端不丢的设备必须携带 `id` 并实现本地持久化待确认队列，收到平台业务回执后才删除。
 
-PUBACK 不能证明消息已持久进入平台。设备继续保留本地副本，并在自己的回执超时后原样重发。Redis 或 transport 暂时不可用时也采用同一处理；收到业务回执后才可删除副本。
+PUBACK 不能证明消息已持久进入平台。设备继续保留本地副本，并在自己的回执超时后原样重发。平台内部组件暂时不可用时也采用同一处理；收到业务回执后才可删除副本。
 
 ## 14. 当前限制
 
 - 上行只支持属性上报（`up/property`）、指令回执（`up/reply`）、影子确认 / 请求（`up/shadow`）、轮换确认（`up/credential`）、固件版本 / 升级进度（`up/ota`）与网关的 `up/sub/*`（第 10 节），事件上报尚未支持。
-- 网关：子设备须由平台绑定（不支持自动注册）、不支持多级网关；经网关在线的子设备不支持在线轮换密钥与 OTA；子设备上下线时间取平台接收时间，网关重连后子设备要等网关 `login` 才恢复在线；解绑或删除网关时写下线失败（Redis 不可用），子设备可能停留在「经旧网关在线」，直到它的下一次上下线或数据。
-- 指令只对在线设备下发，不排队、不能取消；需要离线下发的设置请用设备影子（第 7 节）。批量下发见 V0.4-A3（[roadmap](roadmap-saas.md)）。
+- 网关：子设备须由平台绑定（不支持自动注册）、不支持多级网关；经网关在线的子设备不支持在线轮换密钥与 OTA；子设备上下线时间取平台接收时间，网关重连后子设备要等网关 `login` 才恢复在线；解绑或删除网关时写下线失败（平台内部存储暂时不可用），子设备可能停留在「经旧网关在线」，直到它的下一次上下线或数据。
+- 指令只对在线设备下发，不排队、不能取消；需要离线下发的设置请用设备影子（第 7 节）。一批设备的下发请用「批量任务」（可灰度、限速）。
 - 设备影子整台设备一个版本号，不支持按属性分别计版本或多人编辑合并（并发修改以版本冲突拒绝）；期望值修改只记日志，没有修改历史页面。
 - 未启用 TLS，凭证在网络中明文传输，只适合内网和演示环境。
 - 禁用或退役设备不会立即断开它已有的 MQTT 连接，之后上报的数据会进入死信，下一次连接被拒。
 - 在线轮换不能用于已泄露的密钥（第 8 节），只能「重置密钥」。重置或轮换完成后，旧密钥在极少数并发情况下（另一个请求恰好在清缓存的同一时刻回填身份缓存）最长约 5 分钟仍可连接；吊销泄露密钥时请知悉这一窗口。
 - 批量导入只支持 CSV（不支持 Excel），每次最多 1000 行、整批全有或全无，不能在导入时预置期望值；不支持动态注册、出厂身份认领与 X.509 证书认证。
-- OTA 只支持整包升级（不支持差分包）、一台设备一个可升级固件（不支持模块级多固件）；平台不验签、不做密钥管理；不支持按固件版本圈选、维护窗口与定时升级；通知丢失不自动重发（2 分钟后记为结果未知，可重新发起）；单包上限 64 MiB，文件存 PostgreSQL，海量设备同时下载大文件的场景留到对象存储（V0.8）。
-- OTA 下载走平台的 web 入口（HTTP，未启用 TLS），设备必须能访问 `CONDUIT_OTA_DOWNLOAD_BASE_URL`；令牌只防止越权下载，不能代替传输加密，固件完整性靠设备校验 SHA-256 与签名。
-- 只支持 MQTT（直连或经网关）；HTTP、Modbus TCP 等协议计划在 V1.1 提供。
+- OTA 只支持整包升级（不支持差分包）、一台设备一个可升级固件（不支持模块级多固件）；平台不验签、不做密钥管理；不支持按固件版本圈选、维护窗口与定时升级；通知丢失不自动重发（2 分钟后记为结果未知，可重新发起）；单包上限 64 MiB，海量设备同时下载大文件的场景暂不适合（后续版本改进）。
+- OTA 下载走平台的 web 入口（HTTP，未启用 TLS），设备必须能访问平台配置的下载地址；令牌只防止越权下载，不能代替传输加密，固件完整性靠设备校验 SHA-256 与签名。
+- 只支持 MQTT（直连或经网关）；HTTP、Modbus TCP 等协议计划在后续版本提供。

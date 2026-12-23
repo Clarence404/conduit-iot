@@ -1,0 +1,93 @@
+<script setup lang="ts">
+/**
+ * 接入中心（V0.7-A 补充，`/access`，菜单「系统管理 → 接入中心」，平台管理员、租户用户、代入身份都可进）。
+ * 四个标签：快速开始（缺省）/ 设备接入（渲染 docs/device-integration.md）/ 系统接入（渲染 docs/open-api.md，页首「API 密钥」入口）/
+ * 接口文档（ApiDocsPanel，swagger-ui）。当前标签由 query tab 推出（非法值回落快速开始，前进 / 后退即切换），点标签以 replace 写回，
+ * 快速开始不带 tab。两份文档在构建时以原文导入（?raw），与仓库文档是同一份；标签内容首次打开时才渲染（接口文档标签此时才加载 swagger-ui）。
+ * 快速开始与文档内链接跳到其他标签时可带锚点：先等 query 改完（标签切换），文档在标签可见后才滚动到该标题；
+ * 每次跳转带新的 nonce，同一锚点再次跳转也会再滚动。
+ */
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Key } from '@element-plus/icons-vue'
+import deviceDoc from '../../../docs/device-integration.md?raw'
+import apiDoc from '../../../docs/open-api.md?raw'
+import { useAuthStore } from '@/stores/auth'
+import { accessRedirect } from '@/router/access'
+import { ROUTE_META } from '@/router/meta'
+import PageHeader from '@/components/PageHeader.vue'
+import QuickStart from '@/components/access/QuickStart.vue'
+import MarkdownDoc from '@/components/access/MarkdownDoc.vue'
+import ApiDocsPanel from '@/components/access/ApiDocsPanel.vue'
+
+type Tab = 'quick' | 'device' | 'api' | 'docs'
+const TABS: readonly Tab[] = ['quick', 'device', 'api', 'docs']
+
+const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+
+/** 当前标签：由 query 推出；设置时以 replace 写回 query（快速开始去掉 tab），不产生历史记录 */
+const activeTab = computed<Tab>({
+  get: () => {
+    const tab = route.query.tab
+    return typeof tab === 'string' && (TABS as readonly string[]).includes(tab) ? (tab as Tab) : 'quick'
+  },
+  set: (tab) => {
+    const query = { ...route.query }
+    if (tab === 'quick') delete query.tab
+    else query.tab = tab
+    void router.replace({ query })
+  },
+})
+
+/** 各文档标签待滚动到的锚点（跳转时设置，nonce 每次跳转递增） */
+const anchors = ref<Partial<Record<Tab, { id: string; nonce: number }>>>({})
+let nonce = 0
+
+/**
+ * 跳到某个标签，可带锚点（来自快速开始或文档内链接）。先以 replace 改 query 并等导航完成，再登记锚点：
+ * 文档组件在自己的标签可见（active）后才滚动，避免对仍隐藏的面板调用 scrollIntoView。
+ */
+async function navigate(target: { tab: Tab; hash?: string }): Promise<void> {
+  const query = { ...route.query }
+  if (target.tab === 'quick') delete query.tab
+  else query.tab = target.tab
+  await router.replace({ query })
+  if (target.hash) anchors.value = { ...anchors.value, [target.tab]: { id: target.hash, nonce: ++nonce } }
+}
+
+/** 系统接入页首的「API 密钥」入口：当前身份能进入 API 密钥页才显示（平台管理员与代入身份不能） */
+const canOpenApiKeys = computed(() => accessRedirect({ meta: ROUTE_META['api-keys'] }, auth.user) === null)
+</script>
+
+<template>
+  <div>
+    <PageHeader title="接入中心" subtitle="设备与第三方系统接入平台的步骤、协议说明与开放接口文档。" />
+    <el-card shadow="never">
+      <el-tabs v-model="activeTab">
+        <el-tab-pane label="快速开始" name="quick" lazy>
+          <QuickStart @navigate="navigate" />
+        </el-tab-pane>
+        <el-tab-pane label="设备接入" name="device" lazy>
+          <MarkdownDoc :source="deviceDoc" :anchor="anchors.device" :active="activeTab === 'device'" @navigate="navigate" />
+        </el-tab-pane>
+        <el-tab-pane label="系统接入" name="api" lazy>
+          <div v-if="canOpenApiKeys" class="api-entry">
+            <el-button data-test="open-api-keys" type="primary" :icon="Key" @click="router.push({ name: 'api-keys' })">前往「API 密钥」创建密钥</el-button>
+          </div>
+          <MarkdownDoc :source="apiDoc" :anchor="anchors.api" :active="activeTab === 'api'" @navigate="navigate" />
+        </el-tab-pane>
+        <el-tab-pane label="接口文档" name="docs" lazy>
+          <ApiDocsPanel />
+        </el-tab-pane>
+      </el-tabs>
+    </el-card>
+  </div>
+</template>
+
+<style scoped>
+.api-entry {
+  margin-bottom: var(--cd-space-3);
+}
+</style>

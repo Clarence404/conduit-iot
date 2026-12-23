@@ -14,7 +14,7 @@ vi.mock('@/api/auth', () => ({ authApi: { login: vi.fn(), refresh: vi.fn(), logo
 vi.mock('@/api/me', () => ({ meApi: { update: vi.fn(), changePassword: vi.fn() } }))
 vi.mock('@/api/platform', () => ({ platformApi: { enter: vi.fn() } }))
 vi.mock('@/layouts/AppLayout.vue', () => ({ default: { template: '<div><router-view /></div>' } }))
-for (const view of ['LoginView', 'HomeEntry', 'ProductsView', 'OrganizationView', 'TenantsView', 'UsersView', 'NotFoundView', 'DashboardScreenView']) {
+for (const view of ['LoginView', 'HomeEntry', 'ProductsView', 'OrganizationView', 'TenantsView', 'UsersView', 'NotFoundView', 'DashboardScreenView', 'AccessCenterView']) {
   vi.doMock(`@/views/${view}.vue`, () => ({ default: { template: '<div />' } }))
 }
 
@@ -75,6 +75,19 @@ describe('router guard (real router)', () => {
 
   it('sends an unimpersonated platform admin from tenant pages to the tenant list', async () => {
     expect(await visit('/products', { role: 'PLATFORM_ADMIN', tenantCode: null, tenantName: null })).toBe('/tenants')
+  })
+
+  it('lets the platform admin and tenant users open the access center (V0.7-A 接入中心)', async () => {
+    expect(await visit('/access', { role: 'PLATFORM_ADMIN', tenantCode: null, tenantName: null })).toBe('/access')
+    expect(router.currentRoute.value.name).toBe('access')
+    expect(await visit('/access?tab=api', { role: 'TENANT_VIEWER' })).toBe('/access?tab=api')
+    expect(await visit('/access', { impersonatedBy: 'sysadmin' })).toBe('/access')
+    expect(router.currentRoute.value.name).toBe('access')
+  })
+
+  it('redirects the old /api-docs to the 接口文档 tab of the access center', async () => {
+    expect(await visit('/api-docs', { role: 'PLATFORM_ADMIN', tenantCode: null, tenantName: null })).toBe('/access?tab=docs')
+    expect(router.currentRoute.value.name).toBe('access')
   })
 
   it('sends tenant identities away from platform pages, and viewers away from user management', async () => {

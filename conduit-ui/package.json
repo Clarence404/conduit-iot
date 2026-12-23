@@ -14,11 +14,14 @@
     "axios": "1.20.0",
     "echarts": "6.1.0",
     "element-plus": "2.11.1",
+    "markdown-it": "15.2.1",
     "pinia": "2.3.1",
+    "swagger-ui-dist": "5.36.0",
     "vue": "3.5.42",
     "vue-router": "4.5.0"
   },
   "devDependencies": {
+    "@types/markdown-it": "14.2.0",
     "@types/node": "22.14.0",
     "@vitejs/plugin-vue": "5.2.3",
     "@vue/test-utils": "2.4.6",
@@ -28,6 +31,9 @@
     "vite": "6.4.3",
     "vitest": "3.2.6",
     "vue-tsc": "2.2.8"
+  },
+  "scarfSettings": {
+    "enabled": false
   },
   "overrides": {
     "tinypool": "2.1.2"

@@ -22,7 +22,7 @@ declare module 'vue-router' {
     menu?: string
     /**
      * 访问范围：tenant 为租户页面（未代入的平台管理员会被带到租户管理）；platform 为平台页面（其他身份会被带到首页）；
-     * 不设表示所有登录用户（首页、404）。规则见 router/access.ts。
+     * 不设表示所有登录用户（首页、接入中心、404）。规则见 router/access.ts。
      */
     scope?: 'tenant' | 'platform'
     /**
@@ -184,6 +184,11 @@ export const ROUTE_META = {
     scope: 'tenant',
     requires: 'apiKeys',
     breadcrumb: [{ label: '概览' }, { label: 'API 密钥' }],
+  },
+  access: {
+    title: '接入中心',
+    menu: '/access',
+    breadcrumb: [{ label: '系统管理' }, { label: '接入中心' }],
   },
   'not-found': { title: '页面不存在', breadcrumb: [{ label: '页面不存在' }] },
 } satisfies Record<string, RouteMeta>

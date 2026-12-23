@@ -65,6 +65,8 @@ export function createTestRouter(): Router {
       { path: '/rules-runtime', name: 'rules-runtime', component: Empty, meta: ROUTE_META['rules-runtime'] },
       { path: '/users', name: 'users', component: Empty, meta: ROUTE_META.users },
       { path: '/api-keys', name: 'api-keys', component: Empty, meta: ROUTE_META['api-keys'] },
+      { path: '/access', name: 'access', component: Empty, meta: ROUTE_META.access },
+      { path: '/api-docs', redirect: { path: '/access', query: { tab: 'docs' } } },
       { path: '/:pathMatch(.*)*', name: 'not-found', component: Empty, meta: ROUTE_META['not-found'] },
     ],
   })

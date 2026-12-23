@@ -96,7 +96,7 @@ public class AlarmRuleController {
     private SaveRuleRequest read(JsonNode body) {
         SaveRuleRequest request = BatchRequestReader.read(json, body, SaveRuleRequest.class);
         if (request == null) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "请求体不能为空", "INVALID_REQUEST");
+            throw ApiException.badRequest("INVALID_REQUEST", "bodyEmpty");
         }
         return request;
     }

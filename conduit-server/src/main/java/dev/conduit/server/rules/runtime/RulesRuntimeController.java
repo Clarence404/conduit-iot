@@ -54,10 +54,10 @@ public class RulesRuntimeController {
     public CounterResponse counter(@PathVariable String deviceKey) {
         DeviceCounterQuery query = counters.getIfAvailable();
         if (query == null) {
-            throw ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "本实例未启用规则运行时", "RUNTIME_DISABLED");
+            throw ApiException.of(HttpStatus.SERVICE_UNAVAILABLE, "RUNTIME_DISABLED");
         }
         DeviceCounterQuery.CounterView view = query.find(deviceKey)
-                .orElseThrow(() -> ApiException.legacy(HttpStatus.NOT_FOUND, "该设备暂无自检计数"));
+                .orElseThrow(() -> ApiException.notFound("PROBE_COUNTER_NOT_FOUND"));
         Counter c = view.counter();
         return new CounterResponse(deviceKey, c.messages(), c.rawProperties(), c.dedupProperties(),
                 c.maxTs() == Long.MIN_VALUE ? null : c.maxTs(), c.connects(), c.disconnects(),

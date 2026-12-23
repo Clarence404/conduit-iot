@@ -149,6 +149,27 @@ class AlarmApiEnforceIT extends IntegrationTestBase {
                 .andExpect(jsonPath("$.activeAlarmCount").value(3));
     }
 
+    /** 范围外与不存在的告警：码与中英文 detail 完全一致，不暴露存在性（国际化 A）。 */
+    @Test
+    void outOfScopeAndMissingIdentical() throws Exception {
+        String viewer = siteRole("VIEWER", a1);
+        for (String lang : java.util.List.of("zh-CN", "en")) {
+            String outOfScope = notFoundBody(viewer, unacked[1], lang);
+            String missing = notFoundBody(viewer, 999999999, lang);
+            assertThat((String) com.jayway.jsonpath.JsonPath.read(outOfScope, "$.code")).isEqualTo("ALARM_NOT_FOUND")
+                    .isEqualTo(com.jayway.jsonpath.JsonPath.read(missing, "$.code"));
+            assertThat((String) com.jayway.jsonpath.JsonPath.read(outOfScope, "$.detail"))
+                    .isEqualTo(com.jayway.jsonpath.JsonPath.read(missing, "$.detail"));
+        }
+    }
+
+    private String notFoundBody(String token, long alarmId, String lang) throws Exception {
+        return mvc.perform(get("/api/v1/alarms/{id}", alarmId).header(HttpHeaders.AUTHORIZATION, token)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, lang))
+                .andExpect(status().isNotFound()).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     /** V0.6-A 告警范围筛选（spec 4.3）按 alarm.read 解析组织对象：看不到的站点 400，看得到的只列授权设备的告警。 */
     @Test
     void scopeFilterLimitedToGrantedDevices() throws Exception {

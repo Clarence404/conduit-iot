@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.conduit.server.thingmodel.DataType;
 import dev.conduit.server.web.ApiException;
-import org.springframework.http.HttpStatus;
 
 import java.util.Iterator;
 import java.util.Set;
@@ -88,7 +87,7 @@ public sealed interface RuleParams {
      */
     static RuleParams parse(RuleType type, JsonNode json, DataType propertyType) {
         if (json == null || !json.isObject()) {
-            throw invalid("params 必须是 JSON 对象");
+            throw ApiException.badRequest("INVALID_RULE_PARAMS", "notObject");
         }
         return switch (type) {
             case THRESHOLD -> threshold(json, propertyType);
@@ -103,34 +102,34 @@ public sealed interface RuleParams {
         Comparator op = enumValue(json, "op", Comparator.class);
         JsonNode value = json.get("value");
         if (value == null || value.isNull()) {
-            throw invalid("缺少阈值 value");
+            throw ApiException.badRequest("INVALID_RULE_PARAMS", "valueMissing");
         }
         int duration = minutes(json, "durationMinutes", 0, 0);
         int recover = minutes(json, "recoverMinutes", 0, 0);
         if (propertyType == null) {
             if (!value.isNumber() && !value.isBoolean()) {
-                throw invalid("阈值 value 必须是数字或布尔值");
+                throw ApiException.badRequest("INVALID_RULE_PARAMS", "valueType");
             }
         } else {
             switch (propertyType) {
                 case DOUBLE, INT -> {
                     if (!value.isNumber()) {
-                        throw invalid("数值属性的阈值必须是数字");
+                        throw ApiException.badRequest("INVALID_RULE_PARAMS", "numberValueRequired");
                     }
                 }
                 case BOOL -> {
                     if (!value.isBoolean()) {
-                        throw invalid("布尔属性的阈值必须是 true 或 false");
+                        throw ApiException.badRequest("INVALID_RULE_PARAMS", "boolValueRequired");
                     }
                     eqNeOnly(op);
                 }
                 case ENUM -> {
                     if (!value.isIntegralNumber()) {
-                        throw invalid("枚举属性的阈值必须是整数枚举值");
+                        throw ApiException.badRequest("INVALID_RULE_PARAMS", "enumValueRequired");
                     }
                     eqNeOnly(op);
                 }
-                case TEXT -> throw invalid("文本属性不能用于阈值规则");
+                case TEXT -> throw ApiException.badRequest("INVALID_RULE_PARAMS", "textUnsupported");
             }
         }
         return new ThresholdParams(property, op, value, duration, recover);
@@ -148,24 +147,24 @@ public sealed interface RuleParams {
         Direction direction = enumValue(json, "direction", Direction.class);
         JsonNode limit = json.get("limit");
         if (limit == null || !limit.isNumber() || !Double.isFinite(limit.asDouble())) {
-            throw invalid("限值 limit 必须是数字");
+            throw ApiException.badRequest("INVALID_RULE_PARAMS", "limitNumber");
         }
         if (propertyType != null && propertyType != DataType.DOUBLE && propertyType != DataType.INT) {
-            throw invalid("按日累计只支持数值属性");
+            throw ApiException.badRequest("INVALID_RULE_PARAMS", "dailyNumericOnly");
         }
         return new DailyParams(property, method, direction, limit.asDouble());
     }
 
     private static void eqNeOnly(Comparator op) {
         if (op != Comparator.EQ && op != Comparator.NE) {
-            throw invalid("布尔与枚举属性只允许 EQ（等于）与 NE（不等于）");
+            throw ApiException.badRequest("INVALID_RULE_PARAMS", "eqNeOnly");
         }
     }
 
     private static String property(JsonNode json) {
         JsonNode p = json.get("property");
         if (p == null || !p.isTextual() || !IDENTIFIER.matcher(p.asText()).matches()) {
-            throw invalid("property 必须是物模型属性标识");
+            throw ApiException.badRequest("INVALID_RULE_PARAMS", "propertyIdentifier");
         }
         return p.asText();
     }
@@ -179,7 +178,7 @@ public sealed interface RuleParams {
                 }
             }
         }
-        throw invalid(field + " 取值不合法");
+        throw ApiException.badRequest("INVALID_RULE_PARAMS", "fieldValue", field);
     }
 
     /**
@@ -191,10 +190,10 @@ public sealed interface RuleParams {
             if (missing >= 0) {
                 return missing;
             }
-            throw invalid("缺少 " + field);
+            throw ApiException.badRequest("INVALID_RULE_PARAMS", "fieldMissing", field);
         }
         if (!n.isIntegralNumber() || !n.canConvertToInt() || n.asInt() < min || n.asInt() > MAX_MINUTES) {
-            throw invalid(field + " 须是 " + min + "～" + MAX_MINUTES + " 的整数");
+            throw ApiException.badRequest("INVALID_RULE_PARAMS", "minutesRange", field, min, MAX_MINUTES);
         }
         return n.asInt();
     }
@@ -203,12 +202,8 @@ public sealed interface RuleParams {
         for (Iterator<String> it = json.fieldNames(); it.hasNext(); ) {
             String name = it.next();
             if (!allowed.contains(name)) {
-                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "未知字段: params." + name, "UNKNOWN_FIELD");
+                throw ApiException.badRequest("UNKNOWN_FIELD", null, "params." + name);
             }
         }
-    }
-
-    private static ApiException invalid(String message) {
-        return ApiException.legacy(HttpStatus.BAD_REQUEST, message, "INVALID_RULE_PARAMS");
     }
 }

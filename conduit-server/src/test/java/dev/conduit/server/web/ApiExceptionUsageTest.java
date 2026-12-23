@@ -32,13 +32,6 @@ class ApiExceptionUsageTest {
      * 迁移完的文件必须从清单移除；全部迁完时清单为空（Task 8）。
      */
     static final Set<String> PENDING = Set.of(
-            "alarm/AlarmAssigneeService.java",
-            "alarm/AlarmController.java",
-            "alarm/AlarmRuleController.java",
-            "alarm/AlarmRuleService.java",
-            "alarm/AlarmService.java",
-            "alarm/AlarmWorkflowService.java",
-            "alarm/RuleParams.java",
             "export/DeviceExporter.java",
             "export/ExportController.java",
             "export/ExportGate.java",
@@ -49,9 +42,7 @@ class ApiExceptionUsageTest {
             "report/ReportRequestReader.java",
             "report/ReportRunController.java",
             "report/ReportScheduleService.java",
-            "report/ReportZones.java",
-            "rules/runtime/RulesRuntimeController.java",
-            "rules/runtime/RulesRuntimeService.java"
+            "report/ReportZones.java"
     );
 
     private static final Pattern LEGACY = Pattern.compile("ApiException\\s*\\.\\s*legacy\\w*\\s*\\(");

@@ -2,8 +2,9 @@
  * 中文守护测试（国际化 A spec 2.1 第 8 条）：src 下非测试的 .vue / .ts 去掉注释后不得出现中文，界面文字一律放进词条。
  * 豁免：测试文件（*.spec.ts、*TestData.ts、src/test/**）、中文词条 src/locales/zh-CN.ts、语言自称 src/i18n/languages.ts。
  * 迁移期间尚未改造的文件列在 PENDING，逐批移出；清单内的文件必须仍含中文（防止迁移完忘了移出）。
- * 另禁止直接调用 ElMessageBox.confirm（编程式确认框不在 el-config-provider 之内，按钮文字不跟随语言），
- * 统一用 utils/confirm.ts 的 confirmAction；尚未迁移的调用方同样在 PENDING 内。
+ * 另禁止直接调用 ElMessageBox.confirm（含 ElMessageBox['confirm']、解构出的 confirm、全局 $confirm），统一用 utils/confirm.ts 的
+ * confirmAction（按当前语言补齐按钮文字等统一选项）；尚未迁移的调用方同样在 PENDING 内。
+ * 「中文」按中日韩统一表意文字加全角标点与全角字符计（与 locales.spec 的英文检查同一范围）。
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
@@ -12,7 +13,11 @@ import { describe, expect, it } from 'vitest'
 
 const ROOT = resolve(__dirname, '../..')
 const SRC = join(ROOT, 'src')
-const CJK = /[\u4e00-\u9fff]/
+const CJK = /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/
+
+/** 直接调用 ElMessageBox.confirm 的各种写法 */
+const DIRECT_CONFIRM =
+  /ElMessageBox\s*(?:\.\s*confirm\b|\[\s*['"`]confirm['"`]\s*\])|\{[^}]*\bconfirm\b[^}]*\}\s*=\s*ElMessageBox\b|\$confirm\b/
 
 /** 永久豁免的非测试文件 */
 const EXEMPT = new Set(['src/locales/zh-CN.ts', 'src/i18n/languages.ts'])
@@ -81,6 +86,7 @@ const PENDING = new Set<string>([
   'src/components/dashboard/WidgetCard.vue',
   'src/components/dashboard/WidgetConfigDrawer.vue',
   'src/components/dashboard/widgets/AlarmListWidget.vue',
+  'src/components/dashboard/widgets/BarWidget.vue',
   'src/components/dashboard/widgets/DeviceStatusWidget.vue',
   'src/components/dashboard/widgets/DeviceTableWidget.vue',
   'src/components/dashboard/widgets/LineWidget.vue',
@@ -108,6 +114,7 @@ const PENDING = new Set<string>([
   'src/utils/deviceFilters.ts',
   'src/utils/gateway.ts',
   'src/utils/historyChart.ts',
+  'src/utils/historyProperties.ts',
   'src/utils/historyRange.ts',
   'src/utils/keysCsv.ts',
   'src/utils/metricCards.ts',
@@ -115,6 +122,7 @@ const PENDING = new Set<string>([
   'src/utils/ota.ts',
   'src/utils/overview.ts',
   'src/utils/permissions.ts',
+  'src/utils/pointValue.ts',
   'src/utils/relativeTime.ts',
   'src/utils/report.ts',
   'src/utils/thingModel.ts',
@@ -179,6 +187,9 @@ function endsExpression(kind: ts.SyntaxKind | null): boolean {
     kind === k.NoSubstitutionTemplateLiteral ||
     kind === k.TemplateTail ||
     kind === k.ThisKeyword ||
+    kind === k.TrueKeyword ||
+    kind === k.FalseKeyword ||
+    kind === k.NullKeyword ||
     kind === k.PlusPlusToken ||
     kind === k.MinusMinusToken
   )
@@ -247,6 +258,37 @@ describe('no hard-coded Chinese', () => {
     expect(stripComments('x.vue', '<template><!-- 中 --><b>x</b></template><style>/* 中 */</style>')).not.toMatch(CJK)
   })
 
+  it('stripComments drops a trailing comment after a division, including after true/false/null', () => {
+    expect(stripComments('x.ts', 'const b = 1 / 2 // 注释')).not.toMatch(CJK)
+    expect(stripComments('x.ts', 'const b = (x) / 2 // 注释')).not.toMatch(CJK)
+    expect(stripComments('x.ts', 'const c = true / 2 // 注释')).not.toMatch(CJK)
+    expect(stripComments('x.ts', 'const d = null / 2 // 注释')).not.toMatch(CJK)
+    expect(stripComments('x.ts', "const e = false / 2 // 注释\nconst f = '中'")).toMatch(CJK)
+  })
+
+  it('stripComments drops comments inside a .vue <script> block and keeps its strings', () => {
+    const vue = "<script setup lang=\"ts\">\n// 注释\n/** 注释 */\nconst a = 1 /* 注释 */\n</script>\n<template><b>x</b></template>"
+    expect(stripComments('x.vue', vue)).not.toMatch(CJK)
+    expect(stripComments('x.vue', "<script setup lang=\"ts\">\nconst a = '中' // 注释\n</script>")).toMatch(CJK)
+  })
+
+  it('treats fullwidth punctuation as Chinese', () => {
+    expect(CJK.test('a，b')).toBe(true)
+    expect(CJK.test('a、b')).toBe(true)
+    expect(CJK.test('（a）')).toBe(true)
+  })
+
+  it('recognizes every form of a direct ElMessageBox.confirm call', () => {
+    expect(DIRECT_CONFIRM.test('ElMessageBox.confirm(a)')).toBe(true)
+    expect(DIRECT_CONFIRM.test('ElMessageBox . confirm(a)')).toBe(true)
+    expect(DIRECT_CONFIRM.test("ElMessageBox['confirm'](a)")).toBe(true)
+    expect(DIRECT_CONFIRM.test('const { confirm } = ElMessageBox')).toBe(true)
+    expect(DIRECT_CONFIRM.test('const { alert, confirm: ask } = ElMessageBox')).toBe(true)
+    expect(DIRECT_CONFIRM.test('this.$confirm(a)')).toBe(true)
+    expect(DIRECT_CONFIRM.test('ElMessageBox.alert(a)')).toBe(false)
+    expect(DIRECT_CONFIRM.test('confirmAction(a)')).toBe(false)
+  })
+
   it('non-pending files contain no Chinese outside comments', () => {
     const offenders = files.filter((f) => !PENDING.has(f) && CJK.test(stripped.get(f)!))
     expect(offenders).toEqual([])
@@ -258,7 +300,7 @@ describe('no hard-coded Chinese', () => {
   })
 
   it('non-pending files do not call ElMessageBox.confirm directly', () => {
-    const offenders = files.filter((f) => !PENDING.has(f) && !CONFIRM_ALLOWED.has(f) && /ElMessageBox\s*\.\s*confirm\b/.test(stripped.get(f)!))
+    const offenders = files.filter((f) => !PENDING.has(f) && !CONFIRM_ALLOWED.has(f) && DIRECT_CONFIRM.test(stripped.get(f)!))
     expect(offenders).toEqual([])
   })
 })

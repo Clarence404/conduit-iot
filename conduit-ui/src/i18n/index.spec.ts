@@ -57,6 +57,17 @@ describe('setLocale', () => {
     expect(storedPrefs()).toBeNull()
   })
 
+  it('persist false still syncs the ui store, so a later preference save keeps the current language', () => {
+    const ui = useUiStore()
+
+    setLocale('en', { persist: false })
+
+    expect(ui.locale).toBe('en')
+    expect(storedPrefs()).toBeNull()
+    ui.setTheme('dark')
+    expect(storedPrefs()?.locale).toBe('en')
+  })
+
   it('keeps the other preferences when saving the language', () => {
     localStorage.setItem(UI_STORAGE_KEY, JSON.stringify({ theme: 'dark', sidebarStyle: 'light', sidebarCollapsed: true, latestView: 'table' }))
 

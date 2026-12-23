@@ -7,7 +7,7 @@
  * 非组件模块（工具函数、组合式函数里的常量）必须在调用时经 t 取文字，不得在模块顶层求值后缓存：
  * 导入时求值的常量会冻结在当时的语言，切换后仍是旧语言。
  */
-import { computed, ref, type ComputedRef, type Ref } from 'vue'
+import { computed, ref, type ComputedRef } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { getActivePinia } from 'pinia'
 import type { Language } from 'element-plus/es/locale'
@@ -36,7 +36,7 @@ export const t = i18n.global.t
 
 const elementLanguage = ref<Language>(elZhCn)
 
-/** 当前语言对应的 Element Plus 语言包，交给 App.vue 的 el-config-provider */
+/** 当前语言对应的 Element Plus 语言包：交给 App.vue 的 el-config-provider，并由 install.ts 在应用级提供（编程式消息框用） */
 export const elementLocale: ComputedRef<Language> = computed(() => elementLanguage.value)
 
 /** 当前界面语言 */
@@ -44,8 +44,8 @@ export function currentLocale(): AppLocale {
   return i18n.global.locale.value
 }
 
-/** 当前界面语言的只读响应式引用（切换语言请调用 setLocale，不要写这个引用） */
-export function useLocaleRef(): Ref<AppLocale> {
+/** 当前界面语言的只读响应式引用（切换语言请调用 setLocale） */
+export function useLocaleRef(): ComputedRef<AppLocale> {
   return computed(() => i18n.global.locale.value)
 }
 
@@ -62,19 +62,19 @@ export function isAppLocale(value: unknown): value is AppLocale {
 /**
  * 切换界面语言，立即生效、不刷新页面。
  * @param locale 目标语言
- * @param opts.persist 是否写入本机偏好 conduit.ui（缺省 true）；启动初始化与测试传 false
+ * @param opts.persist 是否写入本机偏好 conduit.ui（缺省 true）；启动初始化与测试传 false（ui store 的 locale 仍同步）
  */
 export function setLocale(locale: AppLocale, opts: { persist?: boolean } = {}): void {
   i18n.global.locale.value = locale
   document.documentElement.lang = locale
   elementLanguage.value = locale === 'en' ? elEn : elZhCn
   setAcceptLanguage(locale)
+  // ui store 也持有 locale（其他偏好写回时会一并写入）：不论是否持久化都同步，以免之后写回旧语言
+  if (getActivePinia()) {
+    useUiStore().locale = locale
+  }
   if (opts.persist ?? true) {
     savePrefs({ ...loadPrefs(), locale })
-    // ui store 也持有 locale（其他偏好写回时会一并写入），同步它以免写回旧值
-    if (getActivePinia()) {
-      useUiStore().locale = locale
-    }
   }
 }
 

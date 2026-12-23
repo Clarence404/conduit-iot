@@ -14,6 +14,10 @@ import { createVisiblePoller } from '@/composables/usePolling'
 import RelativeTime from '@/components/RelativeTime.vue'
 import AlarmSeverityTag from '@/components/alarm/AlarmSeverityTag.vue'
 import AlarmStateTag from '@/components/alarm/AlarmStateTag.vue'
+import { useLocaleRef } from '@/i18n'
+
+/** 英文文字更长：部分列宽与表单标签宽在英文界面下加宽（中文布局不变） */
+const locale = useLocaleRef()
 
 const props = defineProps<{ deviceKey: string }>()
 const router = useRouter()
@@ -35,7 +39,7 @@ onBeforeUnmount(() => poller.dispose())
         <el-table-column :label="$t('alarm.column.severity')" width="80">
           <template #default="{ row }"><AlarmSeverityTag :severity="row.severity" /></template>
         </el-table-column>
-        <el-table-column :label="$t('common.status')" width="110">
+        <el-table-column :label="$t('common.status')" :width="locale === 'en' ? 200 : 110">
           <template #default="{ row }"><AlarmStateTag :state="row.state" :closed-by-name="row.closedByName" /></template>
         </el-table-column>
         <el-table-column :label="$t('alarm.column.rule')" min-width="150">

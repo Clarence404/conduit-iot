@@ -34,6 +34,10 @@ import AckDialog from '@/components/alarm/AckDialog.vue'
 import AlarmAssignDialog from '@/components/alarm/AlarmAssignDialog.vue'
 import AlarmHandleDialog from '@/components/alarm/AlarmHandleDialog.vue'
 import AlarmCommentBox from '@/components/alarm/AlarmCommentBox.vue'
+import { useLocaleRef } from '@/i18n'
+
+/** 英文文字更长：部分列宽与表单标签宽在英文界面下加宽（中文布局不变） */
+const locale = useLocaleRef()
 
 const props = defineProps<{ id: string }>()
 const { setName } = useBreadcrumb()
@@ -184,7 +188,7 @@ watch(() => props.id, () => void load())
           :title="$t('alarm.detail.channelMissing')"
         />
         <el-table :data="detail.notifications">
-          <el-table-column :label="$t('alarm.detail.notifyEvent')" width="110">
+          <el-table-column :label="$t('alarm.detail.notifyEvent')" :width="locale === 'en' ? 190 : 110">
             <template #default="{ row }"><span data-test="notification">{{ NOTIFY_EVENT_LABELS[row.event as keyof typeof NOTIFY_EVENT_LABELS] ?? row.event }}</span></template>
           </el-table-column>
           <el-table-column :label="$t('common.status')" width="100">

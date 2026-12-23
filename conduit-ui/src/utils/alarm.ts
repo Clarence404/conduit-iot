@@ -1,12 +1,12 @@
 /**
  * 告警的显示文案与纯函数：规则类型、状态筛选、通知状态与事件的文字（词条 alarm.*，读取时按当前语言取）。界面只用这里的结果。
  * V0.6-B：时间线新事件（指派、取消指派、评论、重新打开）的文字与图标、批量处理结果汇总与跳过原因、
- * 恢复原因 MANUAL 的「手工关闭」、按码点计长（与服务端一致）、告警处理错误码的中文提示、用户显示名。
+ * 恢复原因 MANUAL 的「手工关闭」、按码点计长（与服务端一致）、告警处理错误一律显示后端 detail、用户显示名。
  */
 import type { Component } from 'vue'
 import { ChatLineSquare, CircleCheck, Lock, RefreshLeft, User, UserFilled, WarningFilled, InfoFilled } from '@element-plus/icons-vue'
 import type { AlarmEventView, AlarmNotificationView, AlarmRuleType, AlarmStateFilter, HandleResult, UserRef } from '@/api/alarms'
-import { problemCode, problemMessage } from '@/api/errors'
+import { problemMessage } from '@/api/errors'
 import { t } from '@/i18n'
 import { lazyLabels } from '@/i18n/lazyLabels'
 
@@ -129,13 +129,12 @@ export function codePointLength(text: string): number {
   return n
 }
 
-/** 界面另给说明的告警处理错误码；其他错误用接口返回的说明（服务端已按语言本地化） */
-const ERROR_CODES = ['ASSIGNEE_NOT_FOUND', 'TOO_MANY_COMMENTS', 'TOO_MANY_IDS']
-
-/** 把告警处理（指派、关闭、重新打开、评论）的接口错误转为提示 */
+/**
+ * 把告警处理（指派、关闭、重新打开、评论）的接口错误转为提示：一律显示后端 detail（已按 Accept-Language 本地化，含上限等动态数字），
+ * 界面不再按码另给文字（国际化 A 裁定：前端文字只用于后端 detail 不含的上下文补充，告警处理没有这类补充）。
+ */
 export function alarmErrorMessage(error: unknown): string {
-  const code = problemCode(error)
-  return code && ERROR_CODES.includes(code) ? t(`alarm.error.${code}`) : problemMessage(error)
+  return problemMessage(error)
 }
 
 /** 用户的显示：有显示名为「显示名（用户名）」，否则用户名；空为「—」 */

@@ -16,12 +16,15 @@ import { formatCount, formatDateTime } from '@/utils/format'
 import { codecDisplayName, codecLabel } from '@/utils/thingModel'
 import { nodeTypeLabel } from '@/utils/gateway'
 import { PAGE_SIZES } from '@/utils/pagination'
-import { t } from '@/i18n'
+import { t, useLocaleRef } from '@/i18n'
 import { confirmAction } from '@/utils/confirm'
 import { tabQuery, type ProductTab } from '@/utils/productTabs'
 import { useTable } from '@/composables/useTable'
 import { usePermission } from '@/composables/usePermission'
 import PageHeader from '@/components/PageHeader.vue'
+
+/** 英文文字更长：部分列宽与表单标签宽在英文界面下加宽（中文布局不变） */
+const locale = useLocaleRef()
 
 const router = useRouter()
 const { can } = usePermission()
@@ -156,7 +159,7 @@ onMounted(() => {
             <template #default="{ row }">{{ codecLabel(codecs, row.codec) }}</template>
           </el-table-column>
           <el-table-column prop="propertyCount" :label="$t('product.list.propertyCount')" width="90" />
-          <el-table-column :label="$t('product.list.deviceCount')" width="150">
+          <el-table-column :label="$t('product.list.deviceCount')" :width="locale === 'en' ? 190 : 150">
             <template #default="{ row }">
               <router-link
                 class="device-count"
@@ -204,7 +207,7 @@ onMounted(() => {
       width="min(480px, 92vw)"
       :close-on-click-modal="false"
     >
-      <el-form label-width="80px" @submit.prevent="save">
+      <el-form :label-width="locale === 'en' ? '110px' : '80px'" @submit.prevent="save">
         <el-form-item :label="$t('common.name')" required>
           <el-input v-model="form.name" maxlength="128" />
         </el-form-item>

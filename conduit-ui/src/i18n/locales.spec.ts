@@ -38,7 +38,7 @@ describe('locale messages', () => {
   })
 
   it('englishHasNoCjk', () => {
-    const bad = [...enFlat].filter(([, v]) => typeof v === 'string' && /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/.test(v)).map(([k]) => k)
+    const bad = [...enFlat].filter(([, v]) => typeof v === 'string' && /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/.test(v)).map(([k]) => k)
     expect(bad).toEqual([])
   })
 

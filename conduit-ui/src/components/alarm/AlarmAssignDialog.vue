@@ -3,7 +3,7 @@
  * 指派告警对话框（V0.6-B spec 3.2、3.7）：对 ids 指定的告警（1～100 条）选择被指派人或「取消指派」，备注可选（≤ 256 码点），提交 assignAlarms。
  * 候选人：单条告警用该告警的候选人（对其设备有 alarm.read 的用户），多条用租户级候选人；输入关键字远程搜索，约 300 毫秒去抖，
  * 迟到的旧响应丢弃；按关键字搜索过后再次展开下拉（输入框已被清空）时重新取不带关键字的候选人。被指派人对某条告警无权限的由服务端逐条跳过（ASSIGNEE_NO_ACCESS）。
- * 成功后提示「成功 N 条[，无变化 U 条]，跳过 M 条」与原因中文，立即刷新「我的待处理」徽标，发出 done 并关闭；失败提示中文错误（如 ASSIGNEE_NOT_FOUND）、对话框保留。
+ * 成功后提示「成功 N 条[，无变化 U 条]，跳过 M 条」与原因中文，立即刷新「我的待处理」徽标，发出 done 并关闭；失败提示后端 detail（如 ASSIGNEE_NOT_FOUND）、对话框保留。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'

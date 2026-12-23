@@ -37,6 +37,20 @@ describe('apiKeyErrorMessage', () => {
     expect(error('other')).toBe('不合法')
   })
 
+  it('does not prefix when the backend detail already names the field', () => {
+    const error = (path: string, detail: string) => apiKeyErrorMessage(coded(400, 'INVALID_REQUEST', { path, detail }))
+    expect(error('name', '密钥名称须为 1～64 个字符')).toBe('密钥名称须为 1～64 个字符')
+    expect(error('access', '访问级别只能是 FULL 或 READ_ONLY')).toBe('访问级别只能是 FULL 或 READ_ONLY')
+    expect(error('expiresInDays', '有效期只能是 30、90、365、730 天或不过期')).toBe('有效期只能是 30、90、365、730 天或不过期')
+    expect(error('rateLimit', '每秒请求数须为 1～100')).toBe('限流：每秒请求数须为 1～100')
+    setLocale('en', { persist: false })
+    expect(error('name', 'API key name must be 1-64 characters')).toBe('API key name must be 1-64 characters')
+    expect(error('access', 'Access level must be FULL or READ_ONLY')).toBe('Access level must be FULL or READ_ONLY')
+    expect(error('expiresInDays', 'Expiry must be 30, 90, 365 or 730 days, or never')).toBe('Expiry must be 30, 90, 365 or 730 days, or never')
+    expect(error('rateLimit', 'Requests per second must be 1-100')).toBe('Rate limit: Requests per second must be 1-100')
+    setLocale('zh-CN', { persist: false })
+  })
+
   it('falls back by network and status when there is no code', () => {
     expect(apiKeyErrorMessage(axiosError())).toBe('无法连接服务器，请检查网络')
     expect(apiKeyErrorMessage(axiosError({ status: 500, data: { detail: 'raw english' } }))).toBe('服务暂时不可用，请稍后重试')

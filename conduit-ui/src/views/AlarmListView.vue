@@ -38,6 +38,10 @@ import AlarmStateTag from '@/components/alarm/AlarmStateTag.vue'
 import AckDialog from '@/components/alarm/AckDialog.vue'
 import AlarmAssignDialog from '@/components/alarm/AlarmAssignDialog.vue'
 import AlarmHandleDialog from '@/components/alarm/AlarmHandleDialog.vue'
+import { useLocaleRef } from '@/i18n'
+
+/** 英文文字更长：部分列宽与表单标签宽在英文界面下加宽（中文布局不变） */
+const locale = useLocaleRef()
 
 const REFRESH_MS = 10_000
 const SEARCH_DEBOUNCE_MS = 300
@@ -277,7 +281,7 @@ defineExpose({ filters, search })
       </el-radio-group>
       <FilterBar @search="search" @reset="reset">
         <el-form-item :label="$t('common.status')">
-          <el-select v-model="filters.state" class="filter-select">
+          <el-select v-model="filters.state" class="filter-select" :class="{ wide: locale === 'en' }">
             <el-option v-for="o in STATE_FILTER_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
@@ -329,7 +333,7 @@ defineExpose({ filters, search })
           <el-table-column :label="$t('alarm.column.severity')" width="80">
             <template #default="{ row }"><AlarmSeverityTag :severity="row.severity" /></template>
           </el-table-column>
-          <el-table-column :label="$t('common.status')" width="110">
+          <el-table-column :label="$t('common.status')" :width="locale === 'en' ? 200 : 110">
             <template #default="{ row }"><AlarmStateTag :state="row.state" :closed-by-name="row.closedByName" /></template>
           </el-table-column>
           <el-table-column :label="$t('alarm.column.rule')" min-width="150">
@@ -408,6 +412,9 @@ defineExpose({ filters, search })
 }
 .filter-select {
   width: 140px;
+}
+.filter-select.wide {
+  width: 220px;
 }
 .filter-select.short {
   width: 110px;

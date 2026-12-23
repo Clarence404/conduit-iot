@@ -26,7 +26,10 @@ import {
   parseEmails,
 } from '@/utils/alarmRules'
 import { dataTypeLabel } from '@/utils/thingModel'
-import { t } from '@/i18n'
+import { t, useLocaleRef } from '@/i18n'
+
+/** 英文文字更长：部分列宽与表单标签宽在英文界面下加宽（中文布局不变） */
+const locale = useLocaleRef()
 
 const visible = defineModel<boolean>({ required: true })
 const props = defineProps<{ rule: RuleView | null; productKey?: string }>()
@@ -267,7 +270,7 @@ defineExpose({ form, propertyOptions, opOptions, emailError, typeHint, submit })
 <template>
   <el-dialog v-model="visible" :title="$t(editing ? 'alarmRule.dialog.editTitle' : 'alarmRule.dialog.createTitle')" width="min(640px, 94vw)" :close-on-click-modal="false" append-to-body>
     <el-alert v-if="error" class="error" type="error" :title="error" show-icon :closable="false" />
-    <el-form label-width="104px" @submit.prevent="submit">
+    <el-form :label-width="locale === 'en' ? '170px' : '104px'" @submit.prevent="submit">
       <el-form-item :label="$t('alarmRule.dialog.name')" required>
         <el-input v-model="form.name" maxlength="64" :placeholder="$t('alarmRule.dialog.namePlaceholder')" />
       </el-form-item>

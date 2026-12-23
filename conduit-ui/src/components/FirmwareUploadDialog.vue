@@ -18,7 +18,10 @@ import { firmwareApi } from '@/api/ota'
 import { problemCode, problemMessage } from '@/api/errors'
 import type { FirmwarePackageView, FirmwareStagingView } from '@/api/types'
 import { formatBytes, MAX_PACKAGE_BYTES, otaErrorText, validSha256, validVersion, versionHint } from '@/utils/ota'
-import { t } from '@/i18n'
+import { t, useLocaleRef } from '@/i18n'
+
+/** 英文文字更长：部分列宽与表单标签宽在英文界面下加宽（中文布局不变） */
+const locale = useLocaleRef()
 
 const props = defineProps<{ productKey: string }>()
 const visible = defineModel<boolean>({ required: true })
@@ -220,7 +223,7 @@ function beforeClose(done: () => void) {
     :close-on-click-modal="false"
     :before-close="beforeClose"
   >
-    <el-form label-width="96px" @submit.prevent>
+    <el-form :label-width="locale === 'en' ? '160px' : '96px'" @submit.prevent>
       <el-form-item :label="$t('firmware.upload.file')" required>
         <input ref="fileInput" type="file" :disabled="saving" @change="onFileChange" />
         <div v-if="fileError" data-test="file-error" class="field-error">{{ fileError }}</div>

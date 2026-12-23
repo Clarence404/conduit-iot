@@ -343,6 +343,19 @@ describe('AlarmListView in English', () => {
     }
   })
 
+  it('widens the status column and the state filter in English only', async () => {
+    const statusWidth = (w: Awaited<ReturnType<typeof mountView>>['wrapper']) =>
+      w.findAllComponents({ name: 'ElTableColumn' }).find((c) => c.props('label') === w.vm.$t('common.status'))?.props('width')
+    const { wrapper } = await mountView()
+    expect(statusWidth(wrapper)).toBe(200)
+    expect(wrapper.findComponent(ElSelect).classes()).toContain('wide')
+    wrapper.unmount()
+    setLocale('zh-CN', { persist: false })
+    const zh = (await mountView()).wrapper
+    expect(statusWidth(zh)).toBe(110)
+    expect(zh.findComponent(ElSelect).classes()).not.toContain('wide')
+  })
+
   it('summarises a batch close in English', async () => {
     const success = vi.spyOn(ElMessage, 'success')
     const { wrapper } = await mountView()

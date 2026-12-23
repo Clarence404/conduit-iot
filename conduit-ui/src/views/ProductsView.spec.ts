@@ -205,4 +205,17 @@ describe('ProductsView', () => {
     expect(wrapper.findAll('[data-test="node-type"]')[0]!.text()).toBe('Direct device')
     wrapper.unmount()
   })
+
+  it('widens the device count column in English only', async () => {
+    const width = (w: Awaited<ReturnType<typeof mountView>>['wrapper']) =>
+      w.findAllComponents({ name: 'ElTableColumn' }).find((c) => c.props('label') === w.vm.$t('product.list.deviceCount'))?.props('width')
+    setLocale('en', { persist: false })
+    const en = (await mountView()).wrapper
+    expect(width(en)).toBe(190)
+    en.unmount()
+    setLocale('zh-CN', { persist: false })
+    const zh = (await mountView()).wrapper
+    expect(width(zh)).toBe(150)
+    zh.unmount()
+  })
 })

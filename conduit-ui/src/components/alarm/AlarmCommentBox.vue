@@ -2,7 +2,7 @@
 /**
  * 告警评论框（V0.6-B spec 3.3、3.7，详情页时间线下方）：正文去首尾空白后 1～1000 码点（与服务端同一计法），
  * 超出时显示红色计数并禁止提交；「发表评论」按钮或 Ctrl+Enter（macOS 为 ⌘+Enter）提交，普通回车换行。
- * 成功后清空并发出 commented（父组件刷新时间线）；失败提示中文错误（如 TOO_MANY_COMMENTS），正文保留。
+ * 成功后清空并发出 commented（父组件刷新时间线）；失败提示后端 detail（如 TOO_MANY_COMMENTS），正文保留。
  * 只由父组件在可处理（canAck）时渲染，本组件不做权限判断。
  */
 import { computed, ref } from 'vue'

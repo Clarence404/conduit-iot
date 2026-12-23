@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest'
 
 const ROOT = resolve(__dirname, '../..')
 const SRC = join(ROOT, 'src')
-const CJK = /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/
+const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/
 
 /** 直接调用 ElMessageBox.confirm 的各种写法 */
 const DIRECT_CONFIRM =

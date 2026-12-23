@@ -3,7 +3,7 @@
  * 接入中心「接口文档」标签（V0.7-A 补充；原独立页 /api-docs 已并入接入中心，旧地址重定向到 /access?tab=docs）。所有登录身份可见。
  * 经共用的 axios 实例取 /api/v1/openapi.json（与「下载 OpenAPI 文档」同一份按开放清单过滤的文档，带当前令牌），
  * 同时按需加载 swagger-ui（独立 chunk），以 spec 渲染，不让 swagger-ui 自己按 URL 拉文档（它带不上内存中的令牌）。
- * 在线试调：requestInterceptor 在请求没有 Authorization 时补当前登录令牌；Authorize 里填了 cdk_… 密钥时不覆盖。
+ * 在线试调：requestInterceptor 在请求没有 Authorization 时补当前登录令牌；Authorize 里填了 cdk_… 密钥时不覆盖；没有 Accept-Language 时补当前界面语言。
  * 令牌只在内存中使用：persistAuthorization 关闭，不写 localStorage；showMutatedRequest 关闭，试调后的 curl 片段不含注入的登录令牌；卸载页面时清空渲染节点。试调请求不经 axios，401 不自动刷新，说明文字提示刷新页面。
  * 错误：文档加载失败经 apiKeyErrorMessage 显示原因，swagger-ui 加载失败显示固定文案，均可重试。
  * 接口说明暂只有中文版：英文界面在顶部显示提示。
@@ -14,7 +14,7 @@ import { ElMessage } from 'element-plus'
 import { Download } from '@element-plus/icons-vue'
 import { downloadOpenApi, fetchOpenApi } from '@/api/apiKeys'
 import { useAuthStore } from '@/stores/auth'
-import { t, useLocaleRef } from '@/i18n'
+import { currentLocale, t, useLocaleRef } from '@/i18n'
 import { apiKeyErrorMessage } from '@/utils/apiKeyErrors'
 import { withLoginToken } from '@/utils/swaggerAuth'
 import { loadSwaggerUI } from '@/utils/swaggerLoader'
@@ -72,7 +72,7 @@ async function load(): Promise<void> {
       persistAuthorization: false,
       // curl 片段显示拦截前的请求：注入的登录令牌不出现在可复制的命令里
       showMutatedRequest: false,
-      requestInterceptor: withLoginToken(() => auth.token),
+      requestInterceptor: withLoginToken(() => auth.token, currentLocale),
     })
   } catch {
     clearContainer()

@@ -82,6 +82,15 @@ describe('ApiDocsPanel', () => {
     expect(intercept({ headers: { Authorization: 'Bearer cdk_x' } }).headers.Authorization).toBe('Bearer cdk_x')
   })
 
+  it('adds Accept-Language of the current UI language to try-it-out requests', async () => {
+    await mountView()
+    const intercept = lastOptions().requestInterceptor as (r: { headers: Record<string, string> }) => { headers: Record<string, string> }
+    expect(intercept({ headers: {} }).headers).toMatchObject({ Authorization: 'Bearer token', 'Accept-Language': 'zh-CN' })
+    setLocale('en', { persist: false })
+    expect(intercept({ headers: {} }).headers['Accept-Language']).toBe('en')
+    expect(lastOptions().showMutatedRequest).toBe(false)
+  })
+
   it('doesNotPersistToken', async () => {
     const before = Object.keys(localStorage)
     await mountView()

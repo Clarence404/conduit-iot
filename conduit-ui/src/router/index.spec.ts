@@ -11,6 +11,7 @@ import { authApi } from '@/api/auth'
 import type { TokenResponse, UserView } from '@/api/types'
 import { nextTick } from 'vue'
 import { setLocale } from '@/i18n'
+import { ElMessage } from 'element-plus'
 
 vi.mock('@/api/auth', () => ({ authApi: { login: vi.fn(), refresh: vi.fn(), logout: vi.fn(), exitTenant: vi.fn() } }))
 vi.mock('@/api/me', () => ({ meApi: { update: vi.fn(), changePassword: vi.fn() } }))
@@ -131,5 +132,22 @@ describe('router guard (real router)', () => {
     setLocale('zh-CN', { persist: false })
     await nextTick()
     expect(document.title).toBe('产品 · Conduit')
+  })
+
+  it('showsChunkLoadMessageWhenLazyRouteFails', async () => {
+    const toast = vi.spyOn(ElMessage, 'error').mockImplementation(() => ({ close: () => {} }) as never)
+    router.addRoute({
+      path: '/chunk-broken',
+      name: 'chunk-broken',
+      meta: { public: true },
+      component: () => Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/x.js')),
+    })
+    try {
+      await router.push('/chunk-broken').catch(() => undefined)
+      expect(toast).toHaveBeenCalledWith('页面资源加载失败，请刷新页面重试')
+    } finally {
+      router.removeRoute('chunk-broken')
+      toast.mockRestore()
+    }
   })
 })

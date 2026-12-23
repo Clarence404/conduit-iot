@@ -949,11 +949,6 @@ const en: MessageSchema = {
       reason: '{reason}: {n}',
       withReasons: '{text} ({reasons})',
     },
-    error: {
-      ASSIGNEE_NOT_FOUND: 'The assignee does not exist, is disabled or belongs to another tenant',
-      TOO_MANY_COMMENTS: 'This alarm has reached the limit of 500 comments',
-      TOO_MANY_IDS: 'At most 100 alarms can be processed at a time',
-    },
     column: {
       severity: 'Severity',
       rule: 'Rule',
@@ -2348,7 +2343,7 @@ const en: MessageSchema = {
       name: 'Name',
       access: 'Access level',
       rateLimit: 'Rate limit',
-      expiresInDays: 'Validity',
+      expiresInDays: 'Expiry',
     },
     error: {
       field: '{label}: {detail}',

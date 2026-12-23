@@ -949,11 +949,6 @@ const zhCN = {
       reason: '{reason} {n} 条',
       withReasons: '{text}（{reasons}）',
     },
-    error: {
-      ASSIGNEE_NOT_FOUND: '被指派人不存在、已停用或不属于本租户',
-      TOO_MANY_COMMENTS: '该告警的评论已达 500 条上限',
-      TOO_MANY_IDS: '一次最多处理 100 条告警',
-    },
     column: {
       severity: '级别',
       rule: '规则',

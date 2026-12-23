@@ -7,7 +7,7 @@
 import { computed } from 'vue'
 import type { ValueConfig } from '@/api/dashboards'
 import type { LatestEntry } from '@/composables/useDashboardData'
-import { LEVEL_COLORS, NO_ACCESS, findValue, isNumeric, thresholdLevel, unitOf, valueText } from '@/utils/dashboardValue'
+import { LEVEL_COLORS, noAccess, findValue, isNumeric, thresholdLevel, unitOf, valueText } from '@/utils/dashboardValue'
 import WidgetCard from '../WidgetCard.vue'
 
 const props = defineProps<{ title?: string; config: ValueConfig; latest?: LatestEntry }>()
@@ -26,7 +26,7 @@ const name = computed(() => props.title || (typeof props.latest === 'object' ? `
     :time="v?.ts ?? null"
     :loading="latest === undefined"
     :error="latest === 'error'"
-    :message="latest === 'missing' ? NO_ACCESS : null"
+    :message="latest === 'missing' ? noAccess() : null"
     @retry="emit('retry')"
   >
     <div class="value-box">

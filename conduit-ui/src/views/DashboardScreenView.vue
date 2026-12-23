@@ -4,7 +4,7 @@
  * - 进入时请求浏览器全屏（Fullscreen API），浏览器拒绝或不支持时仍以整页显示；
  * - 强制深色：进入时给 <html> 加 dark 类（经 applyTheme，图表随之按深色重建），离开时恢复进入前的设置；
  * - 按 1920 × 1080 设计宽高等比缩放（transform: scale，非 16:9 留黑边，见 utils/screenScale），网格行高随之缩放；
- * - 顶部：看板名称、时钟（浏览器本地时间，每秒更新，YYYY-MM-DD HH:mm:ss）、最后刷新时间与「退出」；
+ * - 顶部：看板名称、时钟（浏览器本地时间，每秒更新；中文 YYYY-MM-DD HH:mm:ss，英文按 Intl）、最后刷新时间与「退出」；
  * - 按 Esc、点「退出」，或在全屏中按 Esc 让浏览器退出全屏，都回到查看页（带上时间范围与刷新间隔的 query）；
  * - 不论以哪种方式离开（含浏览器后退与其他路由切换），都在 onBeforeUnmount 中恢复主题并退出全屏（Review Focus 3）；
  *   全屏请求在离开之后才被批准时，批准后立即退出；
@@ -17,6 +17,7 @@ import { dashboardApi, type DashboardRefresh, type DashboardView, type Dashboard
 import { useDashboardData } from '@/composables/useDashboardData'
 import { applyTheme } from '@/composables/useTheme'
 import { formatDateTime } from '@/utils/format'
+import { currentLocale, intlLocale } from '@/i18n'
 import { effectiveRefresh, effectiveTimeRange, refreshMs } from '@/utils/dashboardLayout'
 import { SCREEN_HEIGHT, SCREEN_WIDTH, screenScale } from '@/utils/screenScale'
 import DashboardGrid from '@/components/dashboard/DashboardGrid.vue'
@@ -51,7 +52,12 @@ const { latest, tables, lastRefreshedAt, round, refreshNow } = useDashboardData(
 /* ---------- 时钟与缩放 ---------- */
 
 const now = ref(Date.now())
-const clockText = computed(() => formatDateTime(now.value))
+/** 时钟：中文沿用 YYYY-MM-DD HH:mm:ss，英文按 Intl 的语言习惯（英文月份、AM / PM） */
+const clockText = computed(() =>
+  currentLocale() === 'en'
+    ? new Intl.DateTimeFormat(intlLocale(), { dateStyle: 'medium', timeStyle: 'medium' }).format(now.value)
+    : formatDateTime(now.value),
+)
 let clock: ReturnType<typeof setInterval> | null = null
 
 const viewport = ref({ w: window.innerWidth, h: window.innerHeight })
@@ -159,16 +165,16 @@ onBeforeUnmount(() => {
       <header class="screen-head">
         <h1 class="name" data-test="screen-name">{{ board?.name ?? '' }}</h1>
         <span class="clock" data-test="screen-clock">{{ clockText }}</span>
-        <span class="refreshed">{{ lastRefreshedAt ? `更新于 ${formatDateTime(lastRefreshedAt)}` : '' }}</span>
-        <el-button data-test="screen-exit" size="large" @click="exit">退出（Esc）</el-button>
+        <span class="refreshed">{{ lastRefreshedAt ? $t('dashboard.updatedAt', { time: formatDateTime(lastRefreshedAt) }) : '' }}</span>
+        <el-button data-test="screen-exit" size="large" @click="exit">{{ $t('dashboard.screenExit') }}</el-button>
       </header>
       <main class="screen-body">
         <el-skeleton v-if="state === 'loading'" :rows="8" animated />
-        <el-empty v-else-if="state === 'notFound'" description="仪表盘不存在或无权查看" />
-        <el-empty v-else-if="state === 'failed'" description="加载失败，重试">
-          <el-button type="primary" @click="loadBoard">重试</el-button>
+        <el-empty v-else-if="state === 'notFound'" :description="$t('dashboard.notFound')" />
+        <el-empty v-else-if="state === 'failed'" :description="$t('dashboard.loadFailedRetry')">
+          <el-button type="primary" @click="loadBoard">{{ $t('common.retry') }}</el-button>
         </el-empty>
-        <el-empty v-else-if="widgets.length === 0" description="这个仪表盘还没有组件" />
+        <el-empty v-else-if="widgets.length === 0" :description="$t('dashboard.emptyBoard')" />
         <DashboardGrid v-else :widgets="widgets">
           <template #default="{ widget: w }">
             <WidgetView :widget="w" :latest="latest" :tables="tables" :round="round" :range="range" :refresh-ms="refreshInterval" @retry="refreshNow" />

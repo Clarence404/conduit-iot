@@ -8,6 +8,7 @@ import { getActivePinia } from 'pinia'
 import { organizationApi } from '@/api/organization'
 import { useAuthStore } from '@/stores/auth'
 import { problemCode } from '@/api/errors'
+import { t } from '@/i18n'
 import type { OrgNodeType, OrgRef, OrgTreeView } from '@/api/types'
 import type { DashboardScopeInput } from '@/api/dashboards'
 
@@ -62,7 +63,7 @@ export function dashboardScopeInput(ref: OrgRef | null): DashboardScopeInput {
   if (!ref || ref.type === 'TENANT') return { type: 'TENANT' }
   if (ref.type === 'PROJECT' && ref.code) return { type: 'PROJECT', projectCode: ref.code }
   if (ref.type === 'SITE' && ref.code) return { type: 'SITE', siteCode: ref.code }
-  throw new Error(`仪表盘范围只能是全租户、项目或站点：${ref.type}`)
+  throw new Error(t('org.dashboardScopeInvalid', { type: ref.type }))
 }
 
 /** 组织树的加载结果：正常的树，或可见节点过多（400 TREE_TOO_LARGE，界面改为搜索） */

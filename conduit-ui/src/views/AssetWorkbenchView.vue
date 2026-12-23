@@ -13,7 +13,7 @@ import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { productApi } from '@/api/products'
 import { problemMessage } from '@/api/errors'
-import type { DeviceView, OrgNodeType, ProductView } from '@/api/types'
+import type { DeviceView, ProductView } from '@/api/types'
 import { invalidateOrgTree, scopeParams } from '@/utils/orgScope'
 import { usePermission } from '@/composables/usePermission'
 import { createVisiblePoller } from '@/composables/usePolling'
@@ -25,7 +25,6 @@ import AssignDevicesDialog from '@/components/assets/AssignDevicesDialog.vue'
 
 /** 可见时概览卡与数值的刷新间隔 */
 const REFRESH_MS = 30_000
-const TYPE_LABELS: Record<OrgNodeType, string> = { PROJECT: '项目', SITE: '站点', ASSET: '资产' }
 
 const route = useRoute()
 const router = useRouter()
@@ -106,9 +105,9 @@ onBeforeUnmount(() => poller.dispose())
 
 <template>
   <div class="workbench">
-    <PageHeader title="资产" subtitle="按项目、站点与资产查看设备概况与最新数值，批量调整设备归属；组织对象的增删改在「组织」页。">
+    <PageHeader :title="$t('assets.title')" :subtitle="$t('assets.subtitle')">
       <template #actions>
-        <el-button :icon="Refresh" @click="reloadAll">刷新</el-button>
+        <el-button :icon="Refresh" @click="reloadAll">{{ $t('assets.refresh') }}</el-button>
       </template>
     </PageHeader>
 
@@ -119,14 +118,14 @@ onBeforeUnmount(() => poller.dispose())
 
       <section class="workbench__main">
         <div v-if="!selected" class="cd-panel">
-          <el-empty data-test="no-node" description="在左侧选择项目、站点或资产，查看其设备概况与最新数值">
-            <el-button @click="router.push({ name: 'organization' })">查看组织</el-button>
+          <el-empty data-test="no-node" :description="$t('assets.noNode')">
+            <el-button @click="router.push({ name: 'organization' })">{{ $t('assets.viewOrganization') }}</el-button>
           </el-empty>
         </div>
         <template v-else>
           <div class="cd-panel workbench__header" data-test="node-header">
             <div class="workbench__title">
-              <el-tag size="small" effect="plain">{{ TYPE_LABELS[selected.type] }}</el-tag>
+              <el-tag size="small" effect="plain">{{ $t(`org.nodeType.${selected.type}`) }}</el-tag>
               <h3>{{ selected.name }}</h3>
               <span class="cd-muted">{{ selected.ref.code }}</span>
             </div>
@@ -135,7 +134,7 @@ onBeforeUnmount(() => poller.dispose())
                 <el-breadcrumb-item v-for="(p, i) in selected.path" :key="i">{{ p }}</el-breadcrumb-item>
                 <el-breadcrumb-item>{{ selected.name }}</el-breadcrumb-item>
               </el-breadcrumb>
-              <router-link :to="{ name: 'organization' }">在「组织」页查看</router-link>
+              <router-link :to="{ name: 'organization' }">{{ $t('assets.viewInOrganization') }}</router-link>
             </div>
           </div>
           <NodeOverview ref="overviewRef" :scope="scope" :show-alarms="canReadAlarm" />

@@ -12,6 +12,7 @@ import { organizationApi } from '@/api/organization'
 import type { UserView } from '@/api/types'
 import { invalidateOrgTree } from '@/utils/orgScope'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/dashboards', () => ({ dashboardApi: { list: vi.fn(), create: vi.fn(), copy: vi.fn(), remove: vi.fn() } }))
 vi.mock('element-plus', async (importOriginal) => {
@@ -168,5 +169,20 @@ describe('DashboardListView', () => {
     await settle()
     expect(dashboardApi.remove).toHaveBeenCalledWith(1)
     expect(dashboardApi.list).toHaveBeenCalledTimes(2)
+  })
+
+  it('renders the list and the create dialog in English', async () => {
+    document.body.innerHTML = ''
+    setLocale('en', { persist: false })
+    vi.mocked(dashboardApi.list).mockResolvedValue({ items: [{ ...row(1, null), name: 'Plant', updatedByName: 'admin' }, { ...row(2, null), name: 'East', updatedByName: 'admin', scope: { type: 'SITE', code: 's1', name: 'East site' } }], total: 2, page: 1, size: 10 })
+    const { wrapper } = await mountList()
+    expect(wrapper.find('.page-header').text()).toContain('Dashboards')
+    expect(wrapper.text()).toContain('Entire tenant')
+    expect(wrapper.text()).toContain('Site: East site')
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+    await wrapper.find('[data-test="create"]').trigger('click')
+    await settle()
+    expect(document.body.textContent).toContain('New dashboard')
+    expect(document.body.textContent).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
   })
 })

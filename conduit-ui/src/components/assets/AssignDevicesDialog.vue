@@ -2,12 +2,13 @@
 /**
  * 批量调整设备归属对话框（V0.6-A spec 3.4）：把勾选的设备移到目标站点，可选站点内的资产（不选 = 挂在站点、不挂资产）。
  * 目标用共享树形选择 OrgTreeSelect：先选站点（只可选站点），再选该站点下的资产（限定站点）；换站点时清空资产。
- * 全有或全无：400 ASSIGNMENT_INVALID 时以表格列出每台不能调整的设备与中文原因（没有任何设备被调整）；其他错误（站点 / 资产不存在、
+ * 全有或全无：400 ASSIGNMENT_INVALID 时以表格列出每台不能调整的设备与原因（没有任何设备被调整）；其他错误（站点 / 资产不存在、
  * 资产不属于站点、并发冲突等）提示服务端文案。成功后提示调整台数与未变化台数，清除组织树缓存（计数已变），发出 assigned 并关闭，
  * 由工作台刷新树、概览卡与表格。产品归属与网关绑定不变。
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { deviceApi } from '@/api/devices'
 import { assignmentErrors, problemMessage } from '@/api/errors'
 import type { AssignBatchResult, DeviceView, OrgRef } from '@/api/types'
@@ -22,17 +23,21 @@ const visible = computed({
   set: (v) => emit('update:modelValue', v),
 })
 
-/** 逐台错误的一行 */
+/** 逐台错误的一行；code 在渲染时按当前语言转为原因 */
 interface ErrorRow {
   deviceKey: string
   name: string
-  reason: string
+  code: string
 }
 
-/** 逐台错误码的中文原因（不区分「不存在」与「无权」，同服务端） */
-const REASONS: Record<string, string> = {
-  DEVICE_NOT_FOUND: '设备不存在或无权调整',
-  DEVICE_RETIRED: '设备已退役',
+const { t } = useI18n()
+
+/** 有词条的逐台错误码（不区分「不存在」与「无权」，同服务端） */
+const REASON_CODES = ['DEVICE_NOT_FOUND', 'DEVICE_RETIRED']
+
+/** 逐台错误码的原因文字；未知错误码原样显示 */
+function reasonText(code: string): string {
+  return REASON_CODES.includes(code) ? t(`assets.assign.reasons.${code}`) : code
 }
 
 const site = ref<OrgRef | null>(null)
@@ -64,7 +69,7 @@ watch(siteCode, () => {
 async function submit(): Promise<void> {
   if (saving.value) return
   if (!siteCode.value) {
-    ElMessage.warning('请选择目标站点')
+    ElMessage.warning(t('assets.assign.siteRequired'))
     return
   }
   saving.value = true
@@ -75,7 +80,7 @@ async function submit(): Promise<void> {
       siteCode: siteCode.value,
       assetCode: asset.value?.type === 'ASSET' && asset.value.code ? asset.value.code : null,
     })
-    ElMessage.success(`已调整 ${result.changed} 台，${result.unchanged} 台未变化`)
+    ElMessage.success(t('assets.assign.done', { changed: result.changed, unchanged: result.unchanged }))
     invalidateOrgTree()
     emit('assigned', result)
     visible.value = false
@@ -83,7 +88,7 @@ async function submit(): Promise<void> {
     const rows = assignmentErrors(e)
     if (rows.length) {
       const names = new Map(props.devices.map((d) => [d.deviceKey, d.name]))
-      errors.value = rows.map((r) => ({ deviceKey: r.deviceKey, name: names.get(r.deviceKey) ?? r.deviceKey, reason: REASONS[r.code] ?? r.code }))
+      errors.value = rows.map((r) => ({ deviceKey: r.deviceKey, name: names.get(r.deviceKey) ?? r.deviceKey, code: r.code }))
     } else {
       ElMessage.error(problemMessage(e))
     }
@@ -94,31 +99,33 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="调整归属" width="min(560px, 92vw)" :close-on-click-modal="false">
-    <p class="assign__intro">已选 {{ devices.length }} 台设备，全部移到下面的位置。产品与网关绑定不变；任一台不能调整时整批不调整。</p>
+  <el-dialog v-model="visible" :title="$t('assets.assign.title')" width="min(560px, 92vw)" :close-on-click-modal="false">
+    <p class="assign__intro">{{ $t('assets.assign.intro', { n: devices.length }) }}</p>
     <el-form label-width="96px" @submit.prevent="submit">
-      <el-form-item label="目标站点" required>
-        <OrgTreeSelect v-model="site" :levels="['SITE']" placeholder="选择站点" />
+      <el-form-item :label="$t('assets.assign.targetSite')" required>
+        <OrgTreeSelect v-model="site" :levels="['SITE']" :placeholder="$t('assets.assign.selectSite')" />
       </el-form-item>
-      <el-form-item v-if="siteCode" label="资产（可选）">
-        <OrgTreeSelect v-model="asset" :levels="['ASSET']" :site="siteCode" placeholder="不选则直接挂在站点下" />
+      <el-form-item v-if="siteCode" :label="$t('assets.assign.asset')">
+        <OrgTreeSelect v-model="asset" :levels="['ASSET']" :site="siteCode" :placeholder="$t('assets.assign.assetPlaceholder')" />
       </el-form-item>
     </el-form>
     <div v-if="errors.length" data-test="assign-errors" class="assign__errors">
-      <el-alert type="error" :closable="false" show-icon title="以下设备不能调整，没有任何设备被调整" />
+      <el-alert type="error" :closable="false" show-icon :title="$t('assets.assign.failed')" />
       <el-table :data="errors" size="small" max-height="240">
-        <el-table-column label="设备" min-width="200">
+        <el-table-column :label="$t('assets.assign.device')" min-width="200">
           <template #default="{ row }">
             {{ row.name }}
             <div class="cd-muted">{{ row.deviceKey }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="原因" prop="reason" min-width="160" />
+        <el-table-column :label="$t('assets.assign.reason')" min-width="160">
+          <template #default="{ row }">{{ reasonText(row.code) }}</template>
+        </el-table-column>
       </el-table>
     </div>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="submit">确定调整</el-button>
+      <el-button @click="visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="saving" @click="submit">{{ $t('assets.assign.submit') }}</el-button>
     </template>
   </el-dialog>
 </template>

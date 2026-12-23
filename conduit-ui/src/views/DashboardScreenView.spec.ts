@@ -12,6 +12,7 @@ import DashboardScreenView from './DashboardScreenView.vue'
 import { dashboardApi, type DashboardView as Board } from '@/api/dashboards'
 import { ROUTE_META } from '@/router/meta'
 import { createTestPinia } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/utils/echarts', () => ({
   chartLocale: () => 'ZH',
@@ -175,5 +176,21 @@ describe('DashboardScreenView', () => {
     document.dispatchEvent(new Event('fullscreenchange'))
     await flushPromises()
     expect(router.currentRoute.value.name).toBe('dashboard-view')
+  })
+
+  it('renders in English with an Intl clock', async () => {
+    setLocale('en', { persist: false })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    vi.setSystemTime(new Date(2026, 11, 16, 9, 5, 7))
+    const b = board()
+    b.name = 'Plant'
+    b.layout!.widgets = [{ id: 't1', type: 'TEXT', title: 'Notice', x: 0, y: 0, w: 6, h: 4, config: { text: 'Safety first' } }]
+    vi.mocked(dashboardApi.get).mockResolvedValue(b)
+    const { wrapper } = await mountScreen()
+    const clock = wrapper.find('[data-test="screen-clock"]').text()
+    expect(clock).toContain('Dec 16, 2026')
+    expect(clock).toMatch(/9:05:07\s?AM/)
+    expect(wrapper.find('[data-test="screen-exit"]').text()).toBe('Exit (Esc)')
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
   })
 })

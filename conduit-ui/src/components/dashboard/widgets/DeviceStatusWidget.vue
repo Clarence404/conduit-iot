@@ -13,13 +13,15 @@ import type { DeviceStatsView } from '@/api/types'
 import type { DashboardRound } from '@/composables/useDashboardData'
 import { scopeParams } from '@/utils/orgScope'
 import { formatCount } from '@/utils/format'
-import { SCOPE_NOT_FOUND, cssVar } from '@/utils/dashboardValue'
+import { scopeNotFound, cssVar } from '@/utils/dashboardValue'
 import { useTheme } from '@/composables/useTheme'
 import WidgetCard from '../WidgetCard.vue'
 import WidgetChart from '../WidgetChart.vue'
+import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{ title?: string; config: DeviceStatusConfig; round: DashboardRound }>()
 
+const { t } = useI18n()
 const { isDark } = useTheme()
 const stats = ref<DeviceStatsView | null>(null)
 const loading = ref(true)
@@ -51,9 +53,9 @@ const option = computed<EChartsCoreOption>(() => {
   void isDark.value
   const s = stats.value
   const data = [
-    { name: '在线', value: s?.online ?? null, color: cssVar('--el-color-success', '#67c23a') },
-    { name: '离线', value: s?.offline ?? null, color: cssVar('--el-text-color-placeholder', '#a8abb2') },
-    { name: '停用', value: s?.disabled ?? null, color: cssVar('--el-color-warning', '#e6a23c') },
+    { name: t('presence.online'), value: s?.online ?? null, color: cssVar('--el-color-success', '#67c23a') },
+    { name: t('presence.offline'), value: s?.offline ?? null, color: cssVar('--el-text-color-placeholder', '#a8abb2') },
+    { name: t('dashboard.widget.disabled'), value: s?.disabled ?? null, color: cssVar('--el-color-warning', '#e6a23c') },
   ].filter((d): d is { name: string; value: number; color: string } => d.value !== null)
   return {
     tooltip: { trigger: 'item' },
@@ -79,15 +81,15 @@ onMounted(() => void fetch())
     :time="fetchedAt"
     :loading="loading"
     :error="failed"
-    :message="scopeMissing ? SCOPE_NOT_FOUND : null"
+    :message="scopeMissing ? scopeNotFound() : null"
     @retry="fetch"
   >
     <div v-if="stats" class="status">
       <div class="ring"><WidgetChart :option="option" /></div>
       <div class="cells">
-        <div class="cell" data-test="online"><span class="num online">{{ formatCount(stats.online) }}</span><span class="label">在线</span></div>
-        <div class="cell" data-test="offline"><span class="num">{{ formatCount(stats.offline) }}</span><span class="label">离线</span></div>
-        <div class="cell" data-test="disabled"><span class="num disabled">{{ formatCount(stats.disabled) }}</span><span class="label">停用</span></div>
+        <div class="cell" data-test="online"><span class="num online">{{ formatCount(stats.online) }}</span><span class="label">{{ $t('presence.online') }}</span></div>
+        <div class="cell" data-test="offline"><span class="num">{{ formatCount(stats.offline) }}</span><span class="label">{{ $t('presence.offline') }}</span></div>
+        <div class="cell" data-test="disabled"><span class="num disabled">{{ formatCount(stats.disabled) }}</span><span class="label">{{ $t('dashboard.widget.disabled') }}</span></div>
       </div>
     </div>
   </WidgetCard>

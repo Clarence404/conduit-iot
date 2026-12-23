@@ -13,8 +13,9 @@ import { thingModelApi } from '@/api/thingModel'
 import { telemetryApi } from '@/api/telemetry'
 import { productApi } from '@/api/products'
 import { clearPropertyCache } from '@/utils/deviceProperties'
-import { createTestPinia, settle } from '@/test/viewTestUtils'
+import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { deviceView, page, propertyView } from './dashboardTestData'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/utils/echarts', () => ({
   chartLocale: () => 'ZH',
@@ -33,10 +34,10 @@ const EXISTING: DashboardWidget[] = [{ id: 'w-1', type: 'TEXT', title: '说明',
 
 const mounted: VueWrapper[] = []
 
-function mountDrawer(widget: DashboardWidget | null, widgets: DashboardWidget[] = EXISTING) {
+function mountDrawer(widget: DashboardWidget | null, widgets: DashboardWidget[] = EXISTING, plugins: unknown[] = []) {
   const wrapper = mount(WidgetConfigDrawer, {
     props: { modelValue: true, widget, widgets, range: { preset: '24h' } },
-    global: { plugins: [createTestPinia(), ElementPlus] },
+    global: { plugins: [createTestPinia(), ElementPlus, ...(plugins as never[])] },
     attachTo: document.body,
   })
   mounted.push(wrapper)
@@ -166,5 +167,23 @@ describe('WidgetConfigDrawer', () => {
     await w.find('[data-test="title-input"] input').setValue('新标题')
     expect(w.find('[data-test="widget-preview"] [data-test="text"]').text()).toBe('实时预览')
     expect(w.find('[data-test="widget-preview"] [data-test="widget-title"]').text()).toBe('新标题')
+  })
+
+  it('shows the eight widget types and form hints in English', async () => {
+    document.body.innerHTML = ''
+    vi.mocked(deviceApi.list).mockResolvedValue(page([deviceView('dk1', 'Inverter one')]) as never)
+    vi.mocked(productApi.list).mockResolvedValue(page([{ productKey: 'pk-inv', name: 'Inverters' }]) as never)
+    setLocale('en', { persist: false })
+    const w = mountDrawer(null, [], [createTestRouter()])
+    await settle()
+    const names = w.findAll('.type').map((b) => b.text())
+    expect(names).toEqual(['Value', 'Gauge', 'Line', 'Bar chart', 'Device status', 'Device table', 'Alarm list', 'Text'])
+    expect(document.body.textContent).toContain('Add widget')
+    expect(document.body.textContent).toContain('Choose a widget type')
+    for (const type of ['VALUE', 'GAUGE', 'LINE', 'BAR', 'DEVICE_STATUS', 'DEVICE_TABLE', 'ALARM_LIST', 'TEXT']) {
+      await w.find(`[data-test="type-${type}"]`).trigger('click')
+      await settle()
+      expect(document.body.textContent).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+    }
   })
 })

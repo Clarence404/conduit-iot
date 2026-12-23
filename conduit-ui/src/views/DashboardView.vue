@@ -18,6 +18,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { CopyDocument, Delete, Edit, FullScreen, Plus, Refresh, Setting, Sort } from '@element-plus/icons-vue'
 import { isAxiosError } from 'axios'
 import {
@@ -41,11 +42,11 @@ import {
   DEFAULT_RANGE,
   DEFAULT_REFRESH,
   MAX_WIDGETS,
-  RANGE_LABELS,
+  rangeLabel,
   RANGE_PRESETS,
-  REFRESH_LABELS,
+  refreshLabel,
   REFRESH_OPTIONS,
-  WIDGET_TYPE_LABELS,
+  widgetTypeLabel,
   compact,
   effectiveRefresh,
   effectiveTimeRange,
@@ -58,9 +59,11 @@ import GridEditor from '@/components/dashboard/GridEditor.vue'
 import WidgetConfigDrawer from '@/components/dashboard/WidgetConfigDrawer.vue'
 import WidgetView from '@/components/dashboard/WidgetView.vue'
 import OrgTreeSelect from '@/components/org/OrgTreeSelect.vue'
+import { confirmAction } from '@/utils/confirm'
 
 const props = defineProps<{ id: string }>()
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
@@ -221,9 +224,9 @@ const scopeLabel = computed(() => {
   const b = board.value
   if (!b) return ''
   const s: OrgRef | null = editing.value && draft.value ? draft.value.scope : scopeRef(b)
-  if (!s || s.type === 'TENANT') return '全租户'
+  if (!s || s.type === 'TENANT') return t('org.tenantWide')
   const name = s.type === b.scope.type && s.code === b.scope.code ? b.scope.name : null
-  return `${s.type === 'PROJECT' ? '项目' : '站点'}：${name ?? s.code ?? ''}`
+  return t(s.type === 'PROJECT' ? 'dashboard.scopeProject' : 'dashboard.scopeSite', { name: name ?? s.code ?? '' })
 })
 
 /** 看板刷新间隔毫秒（LINE 按 max(refresh, 1m) 节流用） */
@@ -258,7 +261,7 @@ async function copy() {
   if (!board.value) return
   try {
     const created = await dashboardApi.copy(board.value.id)
-    ElMessage.success(`已复制为「${created.name}」`)
+    ElMessage.success(t('dashboard.copied', { name: created.name }))
     await router.push({ name: 'dashboard-view', params: { id: created.id } })
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -268,13 +271,13 @@ async function copy() {
 async function remove() {
   if (!board.value) return
   try {
-    await ElMessageBox.confirm(`删除仪表盘「${board.value.name}」？删除后不可恢复。`, '删除仪表盘', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+    await confirmAction(t('dashboard.deleteConfirm', { name: board.value.name }), t('dashboard.deleteTitle'), { type: 'warning', confirmButtonText: t('common.delete') })
   } catch {
     return
   }
   try {
     await dashboardApi.remove(board.value.id)
-    ElMessage.success('已删除')
+    ElMessage.success(t('common.deleted'))
     await router.push({ name: 'dashboards' })
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -290,7 +293,7 @@ const drawerWidget = ref<DashboardWidget | null>(null)
 function openAdd() {
   if (!draft.value) return
   if (draft.value.widgets.length >= MAX_WIDGETS) {
-    ElMessage.warning(`组件不能超过 ${MAX_WIDGETS} 个`)
+    ElMessage.warning(t('dashboard.maxWidgets', { max: MAX_WIDGETS }))
     return
   }
   drawerWidget.value = null
@@ -315,7 +318,7 @@ async function removeWidget(id: string) {
   const w = draft.value?.widgets.find((x) => x.id === id)
   if (!w || !draft.value) return
   try {
-    await ElMessageBox.confirm(`删除组件「${w.title || id}」？保存后生效。`, '删除组件', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+    await confirmAction(t('dashboard.deleteWidgetConfirm', { title: w.title || id }), t('dashboard.deleteWidgetTitle'), { type: 'warning', confirmButtonText: t('common.delete') })
   } catch {
     return
   }
@@ -361,17 +364,17 @@ function applySettings() {
   if (!d) return
   const name = settingsForm.name.trim()
   if (!name || [...name].length > 64) {
-    settingsError.value = '名称须为 1～64 字'
+    settingsError.value = t('dashboard.nameLength')
     return
   }
   if ([...settingsForm.description.trim()].length > 256) {
-    settingsError.value = '说明不能超过 256 字'
+    settingsError.value = t('dashboard.descriptionLength')
     return
   }
   // 租户级管理者清空范围 = 全租户；其他人必须选项目或站点（原本就是全租户的保留）
   const scope: OrgRef | null = settingsForm.scope ?? (canTenantScope.value ? { type: 'TENANT' } : null)
   if (!scope || (scope.type === 'TENANT' && !canTenantScope.value && d.scope?.type !== 'TENANT')) {
-    settingsError.value = '请选择项目或站点'
+    settingsError.value = t('dashboard.chooseScope')
     return
   }
   d.name = name
@@ -407,7 +410,7 @@ function widgetError(path: string | null, message: string, submitted: DashboardW
   const w = m ? submitted[Number(m[1])] : undefined
   if (!w) return null
   errorWidgetId.value = w.id
-  return `组件「${w.title || WIDGET_TYPE_LABELS[w.type]}」：${message}`
+  return t('dashboard.widgetError', { title: w.title || widgetTypeLabel(w.type), message })
 }
 /** 版本冲突：当前更新人；非 null 时显示冲突对话框 */
 const conflict = ref<{ updatedByName: string | null } | null>(null)
@@ -421,7 +424,7 @@ async function save() {
   if (error) {
     // 前端校验的说明以 JSON 路径开头（如「widgets[2].w 须为 2～24 的整数」）
     const path = /^\S+/.exec(error)?.[0] ?? null
-    ElMessage.error(widgetError(path, error.slice(path?.length ?? 0).trim() || error, layout.widgets) ?? `布局不合法：${error}`)
+    ElMessage.error(widgetError(path, error.slice(path?.length ?? 0).trim() || error, layout.widgets) ?? t('dashboard.invalidLayout', { error }))
     return
   }
   saving.value = true
@@ -436,7 +439,7 @@ async function save() {
     board.value = updated
     setName(updated.name)
     startEdit(updated)
-    ElMessage.success('已保存')
+    ElMessage.success(t('common.saved'))
   } catch (e) {
     const c = versionConflict(e)
     if (c) {
@@ -445,7 +448,7 @@ async function save() {
     }
     const path = problemCode(e) === 'INVALID_LAYOUT' ? problemPath(e) : null
     const message = problemMessage(e)
-    ElMessage.error(widgetError(path, message, layout.widgets) ?? (path ? `${message}（${path}）` : message))
+    ElMessage.error(widgetError(path, message, layout.widgets) ?? (path ? t('dashboard.withPath', { message, path }) : message))
   } finally {
     saving.value = false
   }
@@ -464,11 +467,11 @@ async function saveAsCopy() {
   if (!d) return
   let name: string
   try {
-    const r = await ElMessageBox.prompt('副本名称', '另存为副本', {
-      inputValue: `${d.name} 副本`.slice(0, 64),
-      inputValidator: (v: string) => (v.trim() && [...v.trim()].length <= 64 ? true : '名称须为 1～64 字'),
-      confirmButtonText: '保存',
-      cancelButtonText: '取消',
+    const r = await ElMessageBox.prompt(t('dashboard.copyNamePrompt'), t('dashboard.saveAsCopy'), {
+      inputValue: t('dashboard.copyName', { name: d.name }).slice(0, 64),
+      inputValidator: (v: string) => (v.trim() && [...v.trim()].length <= 64 ? true : t('dashboard.nameLength')),
+      confirmButtonText: t('common.save'),
+      cancelButtonText: t('common.cancel'),
     })
     name = r.value.trim()
   } catch {
@@ -479,7 +482,7 @@ async function saveAsCopy() {
     conflict.value = null
     // 修改已另存：本页不再算未保存
     snapshot.value = JSON.stringify(d)
-    ElMessage.success(`已另存为「${created.name}」`)
+    ElMessage.success(t('dashboard.savedAs', { name: created.name }))
     await router.push({ name: 'dashboard-view', params: { id: created.id }, query: viewQuery() })
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -493,7 +496,7 @@ const removeLeaveGuard = router.beforeEach(async (to, from) => {
   if (!dirty.value || from.name !== 'dashboard-view' || String(from.params.id) !== props.id) return true
   if (to.name === 'dashboard-view' && String(to.params.id) === props.id && to.query.edit === '1') return true
   try {
-    await ElMessageBox.confirm('有未保存的修改，离开后将丢失。确定离开？', '未保存的修改', { type: 'warning', confirmButtonText: '离开', cancelButtonText: '继续编辑' })
+    await confirmAction(t('dashboard.unsavedMessage'), t('dashboard.unsavedTitle'), { type: 'warning', confirmButtonText: t('dashboard.leave'), cancelButtonText: t('dashboard.keepEditing') })
     return true
   } catch {
     return false
@@ -523,52 +526,52 @@ defineExpose({ rangeKey, refresh, applyRange, applyRefresh, dirty })
 <template>
   <div class="dashboard-view">
     <el-skeleton v-if="loading && !board" :rows="6" animated />
-    <el-empty v-else-if="state === 'notFound'" description="仪表盘不存在或无权查看">
-      <el-button type="primary" @click="router.push({ name: 'dashboards' })">返回仪表盘列表</el-button>
+    <el-empty v-else-if="state === 'notFound'" :description="$t('dashboard.notFound')">
+      <el-button type="primary" @click="router.push({ name: 'dashboards' })">{{ $t('dashboard.backToList') }}</el-button>
     </el-empty>
-    <el-empty v-else-if="state === 'failed'" description="加载失败，重试">
-      <el-button type="primary" @click="loadBoard">重试</el-button>
+    <el-empty v-else-if="state === 'failed'" :description="$t('dashboard.loadFailedRetry')">
+      <el-button type="primary" @click="loadBoard">{{ $t('common.retry') }}</el-button>
     </el-empty>
     <template v-else-if="board">
       <div class="head">
         <div class="title">
           <h2 data-test="board-name">{{ editing && draft ? draft.name : board.name }}</h2>
           <el-tag data-test="board-scope" type="info" disable-transitions>{{ scopeLabel }}</el-tag>
-          <el-tag v-if="editing" type="warning" disable-transitions>编辑中{{ dirty ? '（未保存）' : '' }}</el-tag>
+          <el-tag v-if="editing" type="warning" disable-transitions>{{ dirty ? $t('dashboard.editingDirty') : $t('dashboard.editing') }}</el-tag>
         </div>
         <div class="tools">
           <el-select v-model="rangeSelect" class="range-select" data-test="range-select">
-            <el-option v-for="p in RANGE_PRESETS" :key="p" :label="RANGE_LABELS[p]" :value="p" />
-            <el-option label="自定义" value="custom" />
+            <el-option v-for="p in RANGE_PRESETS" :key="p" :label="rangeLabel(p)" :value="p" />
+            <el-option :label="$t('dashboard.custom')" value="custom" />
           </el-select>
           <el-date-picker
             v-if="rangeSelect === 'custom'"
             v-model="customRange"
             type="datetimerange"
-            range-separator="至"
-            start-placeholder="开始"
-            end-placeholder="结束"
+            :range-separator="$t('dashboard.rangeSeparator')"
+            :start-placeholder="$t('dashboard.start')"
+            :end-placeholder="$t('dashboard.end')"
             class="custom-range"
             @change="applyCustom"
           />
           <el-select :model-value="refresh" class="refresh-select" data-test="refresh-select" @update:model-value="applyRefresh">
-            <el-option v-for="r in REFRESH_OPTIONS" :key="r" :label="REFRESH_LABELS[r]" :value="r" />
+            <el-option v-for="r in REFRESH_OPTIONS" :key="r" :label="refreshLabel(r)" :value="r" />
           </el-select>
-          <el-button :icon="Refresh" data-test="refresh-now" @click="refreshNow">刷新</el-button>
-          <span class="cd-muted refreshed">{{ lastRefreshedAt ? `更新于 ${formatDateTime(lastRefreshedAt)}` : '' }}</span>
+          <el-button :icon="Refresh" data-test="refresh-now" @click="refreshNow">{{ $t('dashboard.refresh') }}</el-button>
+          <span class="cd-muted refreshed">{{ lastRefreshedAt ? $t('dashboard.updatedAt', { time: formatDateTime(lastRefreshedAt) }) : '' }}</span>
           <template v-if="editing">
-            <el-button data-test="add-widget" :icon="Plus" :disabled="(draft?.widgets.length ?? 0) >= MAX_WIDGETS" @click="openAdd">添加组件</el-button>
-            <el-button data-test="compact" :icon="Sort" @click="compactWidgets">整理</el-button>
-            <el-button data-test="board-settings" :icon="Setting" @click="openSettings">看板设置</el-button>
-            <el-button data-test="save" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存</el-button>
-            <el-button data-test="finish" @click="finishEdit">完成</el-button>
+            <el-button data-test="add-widget" :icon="Plus" :disabled="(draft?.widgets.length ?? 0) >= MAX_WIDGETS" @click="openAdd">{{ $t('dashboard.addWidget') }}</el-button>
+            <el-button data-test="compact" :icon="Sort" @click="compactWidgets">{{ $t('dashboard.compact') }}</el-button>
+            <el-button data-test="board-settings" :icon="Setting" @click="openSettings">{{ $t('dashboard.settings') }}</el-button>
+            <el-button data-test="save" type="primary" :loading="saving" :disabled="!dirty" @click="save">{{ $t('common.save') }}</el-button>
+            <el-button data-test="finish" @click="finishEdit">{{ $t('dashboard.finish') }}</el-button>
           </template>
           <template v-else>
-            <el-button data-test="screen" :icon="FullScreen" @click="openScreen">大屏</el-button>
+            <el-button data-test="screen" :icon="FullScreen" @click="openScreen">{{ $t('dashboard.screen') }}</el-button>
             <template v-if="canManageBoard">
-              <el-button data-test="edit" type="primary" :icon="Edit" @click="edit">编辑</el-button>
-              <el-button data-test="copy" :icon="CopyDocument" @click="copy">复制</el-button>
-              <el-button data-test="delete" type="danger" plain :icon="Delete" @click="remove">删除</el-button>
+              <el-button data-test="edit" type="primary" :icon="Edit" @click="edit">{{ $t('common.edit') }}</el-button>
+              <el-button data-test="copy" :icon="CopyDocument" @click="copy">{{ $t('common.copy') }}</el-button>
+              <el-button data-test="delete" type="danger" plain :icon="Delete" @click="remove">{{ $t('common.delete') }}</el-button>
             </template>
           </template>
         </div>
@@ -578,7 +581,7 @@ defineExpose({ rangeKey, refresh, applyRange, applyRefresh, dirty })
       </p>
 
       <template v-if="editing && draft">
-        <el-empty v-if="draft.widgets.length === 0" :image-size="64" description="点「添加组件」开始搭建看板" />
+        <el-empty v-if="draft.widgets.length === 0" :image-size="64" :description="$t('dashboard.emptyEditing')" />
         <GridEditor :widgets="draft.widgets" :error-id="errorWidgetId" @update:widgets="draft.widgets = $event" @configure="openConfigure" @remove="removeWidget">
           <template #default="{ widget: w }">
             <WidgetView :widget="w" :latest="latest" :tables="tables" :round="round" :range="effective.range" :refresh-ms="refreshInterval" @retry="refreshNow" />
@@ -594,8 +597,8 @@ defineExpose({ rangeKey, refresh, applyRange, applyRefresh, dirty })
         />
       </template>
       <template v-else>
-        <el-empty v-if="widgets.length === 0" description="这个仪表盘还没有组件">
-          <el-button v-if="canManageBoard" type="primary" @click="edit">编辑并添加组件</el-button>
+        <el-empty v-if="widgets.length === 0" :description="$t('dashboard.emptyBoard')">
+          <el-button v-if="canManageBoard" type="primary" @click="edit">{{ $t('dashboard.editAndAdd') }}</el-button>
         </el-empty>
         <DashboardGrid v-else :widgets="widgets">
           <template #default="{ widget: w }">
@@ -605,48 +608,48 @@ defineExpose({ rangeKey, refresh, applyRange, applyRefresh, dirty })
       </template>
     </template>
 
-    <el-dialog v-model="settingsVisible" title="看板设置" width="520px" append-to-body>
+    <el-dialog v-model="settingsVisible" :title="$t('dashboard.settings')" width="520px" append-to-body>
       <el-form label-width="96px" @submit.prevent="applySettings">
-        <el-form-item label="名称" required>
+        <el-form-item :label="$t('common.name')" required>
           <el-input v-model="settingsForm.name" maxlength="64" show-word-limit data-test="settings-name" />
         </el-form-item>
-        <el-form-item label="说明">
+        <el-form-item :label="$t('dashboard.description')">
           <el-input v-model="settingsForm.description" type="textarea" :rows="2" maxlength="256" show-word-limit />
         </el-form-item>
-        <el-form-item label="范围">
+        <el-form-item :label="$t('dashboard.scope')">
           <OrgTreeSelect
             v-model="settingsForm.scope"
             :levels="['PROJECT', 'SITE']"
             :allow-tenant="canTenantScope || draft?.scope?.type === 'TENANT'"
-            :placeholder="canTenantScope ? '全租户（不选即全租户）' : '选择项目或站点'"
+            :placeholder="canTenantScope ? $t('dashboard.tenantPlaceholder') : $t('dashboard.selectProjectSite')"
           />
-          <div class="cd-muted hint">{{ canTenantScope ? '不选范围即为全租户。' : '' }}决定谁能看到这个仪表盘；组件里的数据仍按查看者自己的设备权限显示。</div>
+          <div class="cd-muted hint">{{ canTenantScope ? $t('dashboard.settingsTenantHint') : $t('dashboard.scopeHint') }}</div>
         </el-form-item>
-        <el-form-item label="缺省时间范围">
+        <el-form-item :label="$t('dashboard.defaultRange')">
           <el-select v-model="settingsForm.range" class="range-select">
-            <el-option v-for="p in RANGE_PRESETS" :key="p" :label="RANGE_LABELS[p]" :value="p" />
-            <el-option v-if="settingsForm.range === 'custom'" label="自定义（保持不变）" value="custom" />
+            <el-option v-for="p in RANGE_PRESETS" :key="p" :label="rangeLabel(p)" :value="p" />
+            <el-option v-if="settingsForm.range === 'custom'" :label="$t('dashboard.customKeep')" value="custom" />
           </el-select>
         </el-form-item>
-        <el-form-item label="缺省刷新">
+        <el-form-item :label="$t('dashboard.defaultRefresh')">
           <el-select v-model="settingsForm.refresh" class="refresh-select">
-            <el-option v-for="r in REFRESH_OPTIONS" :key="r" :label="REFRESH_LABELS[r]" :value="r" />
+            <el-option v-for="r in REFRESH_OPTIONS" :key="r" :label="refreshLabel(r)" :value="r" />
           </el-select>
         </el-form-item>
         <el-alert v-if="settingsError" :title="settingsError" type="error" :closable="false" show-icon />
       </el-form>
       <template #footer>
-        <el-button @click="settingsVisible = false">取消</el-button>
-        <el-button type="primary" data-test="settings-apply" @click="applySettings">确定</el-button>
+        <el-button @click="settingsVisible = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" data-test="settings-apply" @click="applySettings">{{ $t('common.confirm') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog :model-value="conflict !== null" title="保存冲突" width="460px" append-to-body :close-on-click-modal="false" @update:model-value="conflict = null">
-      <p data-test="conflict-message">看板已被 {{ conflict?.updatedByName ?? '其他人' }} 修改。可以丢弃我的修改并重新加载，或把我的修改另存为一个新的仪表盘。</p>
+    <el-dialog :model-value="conflict !== null" :title="$t('dashboard.conflictTitle')" width="460px" append-to-body :close-on-click-modal="false" @update:model-value="conflict = null">
+      <p data-test="conflict-message">{{ $t('dashboard.conflictMessage', { name: conflict?.updatedByName ?? $t('dashboard.someoneElse') }) }}</p>
       <template #footer>
-        <el-button @click="conflict = null">取消</el-button>
-        <el-button data-test="conflict-copy" @click="saveAsCopy">另存为副本</el-button>
-        <el-button data-test="conflict-reload" type="danger" @click="reloadAfterConflict">重新加载（丢弃我的修改）</el-button>
+        <el-button @click="conflict = null">{{ $t('common.cancel') }}</el-button>
+        <el-button data-test="conflict-copy" @click="saveAsCopy">{{ $t('dashboard.saveAsCopy') }}</el-button>
+        <el-button data-test="conflict-reload" type="danger" @click="reloadAfterConflict">{{ $t('dashboard.reload') }}</el-button>
       </template>
     </el-dialog>
   </div>

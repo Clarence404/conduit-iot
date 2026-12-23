@@ -7,6 +7,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import type { PropertyView } from '@/api/types'
+import { useI18n } from 'vue-i18n'
 import { loadDeviceProperties, loadProductProperties } from '@/utils/deviceProperties'
 import { createRequestSeq } from '@/utils/requestSeq'
 
@@ -20,10 +21,11 @@ const props = withDefaults(
     numericOnly?: boolean
     placeholder?: string
   }>(),
-  { deviceKey: null, productKey: null, multiple: false, multipleLimit: 0, numericOnly: false, placeholder: '选择属性' },
+  { deviceKey: null, productKey: null, multiple: false, multipleLimit: 0, numericOnly: false, placeholder: undefined },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string | string[] | null]; meta: [meta: PropertyView | null] }>()
 
+const { t } = useI18n()
 const properties = ref<PropertyView[]>([])
 const loading = ref(false)
 /** 取物模型失败（设备已删除或无权等） */
@@ -35,7 +37,7 @@ const NUMERIC = ['DOUBLE', 'INT']
 const visible = computed(() => (props.numericOnly ? properties.value.filter((p) => NUMERIC.includes(p.dataType)) : properties.value))
 
 const options = computed(() => {
-  const list = visible.value.map((p) => ({ value: p.identifier, label: p.unit ? `${p.name}（${p.identifier}，${p.unit}）` : `${p.name}（${p.identifier}）` }))
+  const list = visible.value.map((p) => ({ value: p.identifier, label: p.unit ? t('dashboard.picker.propertyWithUnit', { name: p.name, identifier: p.identifier, unit: p.unit }) : t('common.named', { name: p.name, identifier: p.identifier }) }))
   const v = props.modelValue
   for (const id of Array.isArray(v) ? v : v ? [v] : []) {
     if (!list.some((o) => o.value === id)) list.push({ value: id, label: id })
@@ -94,7 +96,7 @@ defineExpose({ options })
     :loading="loading"
     :disabled="!deviceKey && !productKey"
     filterable
-    :placeholder="failed ? '设备不存在或无权查看' : !deviceKey && !productKey ? '先选择设备' : placeholder"
+    :placeholder="failed ? $t('dashboard.picker.deviceUnavailable') : !deviceKey && !productKey ? $t('dashboard.picker.chooseDeviceFirst') : (placeholder ?? $t('dashboard.picker.selectProperty'))"
     @update:model-value="onChange"
   >
     <el-option v-for="o in options" :key="o.value" :label="o.label" :value="o.value" />

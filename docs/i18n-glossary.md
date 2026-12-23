@@ -148,3 +148,19 @@
 | 在线轮换 | Rotate online | 按钮 |
 | 组织归属 | Organization assignment | |
 | 聚合粒度 | Granularity | 历史导出 |
+
+## 资产、组织与仪表盘
+
+| 中文 | English | 说明 |
+|---|---|---|
+| 组织（页面） | Organization | 页头；菜单与面包屑为 Projects & Sites |
+| 全租户 | Entire tenant | 组织范围选项 |
+| 数值列 | Value columns | 资产工作台设备表 |
+| 整理（仪表盘） | Tidy up | 编辑器按钮 |
+| 大屏 | Screen | 仪表盘大屏模式 |
+| 看板 | Dashboard | 与仪表盘同词 |
+| 组件类型 | Value / Gauge / Line / Bar chart / Device status / Device table / Alarm list / Text | 数值 / 仪表 / 折线 / 柱状图 / 设备状态 / 设备表 / 告警列表 / 文本 |
+| 紧急 / 重要 / 次要 | Critical / Major / Minor | 告警级别 |
+| 阈值 | Threshold | |
+| 量程 | Range | 仪表组件 |
+| 属性列 | Properties | 设备表组件 |

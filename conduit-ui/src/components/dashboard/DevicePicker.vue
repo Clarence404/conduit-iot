@@ -9,6 +9,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { deviceApi, type DeviceQuery } from '@/api/devices'
 import { productApi } from '@/api/products'
 import type { ProductView } from '@/api/types'
+import { useI18n } from 'vue-i18n'
 import { createRequestSeq } from '@/utils/requestSeq'
 
 const props = withDefaults(
@@ -21,9 +22,11 @@ const props = withDefaults(
     productKey?: string | null
     placeholder?: string
   }>(),
-  { multiple: false, multipleLimit: 0, productKey: null, placeholder: '搜索设备名称或 Key' },
+  { multiple: false, multipleLimit: 0, productKey: null, placeholder: undefined },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string | string[] | null] }>()
+
+const { t } = useI18n()
 
 /** 每次搜索取回的台数 */
 const PAGE_SIZE = 20
@@ -33,8 +36,8 @@ const products = ref<ProductView[]>([])
 const productFilter = ref('')
 const keyword = ref('')
 const loading = ref(false)
-/** 本次搜索结果：值为 deviceKey、标签为「名称（Key）」 */
-const results = ref<{ value: string; label: string }[]>([])
+/** 本次搜索结果的设备 Key；标签在渲染时按当前语言取「名称（Key）」 */
+const results = ref<string[]>([])
 /** 已知设备名称（搜索结果与按 Key 补查），用来给已选设备显示名称 */
 const names = ref(new Map<string, string>())
 const seq = createRequestSeq()
@@ -46,13 +49,13 @@ const selected = computed<string[]>(() => {
 
 function label(key: string): string {
   const name = names.value.get(key)
-  return name ? `${name}（${key}）` : key
+  return name ? t('common.named', { name, identifier: key }) : key
 }
 
 /** 下拉选项：搜索结果 + 不在结果里的已选设备 */
 const options = computed(() => {
-  const keys = new Set(results.value.map((o) => o.value))
-  return [...results.value, ...selected.value.filter((k) => !keys.has(k)).map((k) => ({ value: k, label: label(k) }))]
+  const keys = new Set(results.value)
+  return [...results.value, ...selected.value.filter((k) => !keys.has(k))].map((k) => ({ value: k, label: label(k) }))
 })
 
 /** 按当前产品与关键字查一次设备列表（先发后到的旧响应丢弃） */
@@ -68,7 +71,7 @@ async function search(q = keyword.value): Promise<void> {
     const page = await deviceApi.list(query)
     if (!seq.isLatest(id)) return
     for (const d of page.items) names.value.set(d.deviceKey, d.name)
-    results.value = page.items.map((d) => ({ value: d.deviceKey, label: `${d.name}（${d.deviceKey}）` }))
+    results.value = page.items.map((d) => d.deviceKey)
   } catch {
     if (seq.isLatest(id)) results.value = []
   } finally {
@@ -114,7 +117,7 @@ defineExpose({ options, search, productFilter })
 
 <template>
   <div class="device-picker">
-    <el-select v-if="!productKey" v-model="productFilter" class="product" clearable placeholder="全部产品" data-test="device-product">
+    <el-select v-if="!productKey" v-model="productFilter" class="product" clearable :placeholder="$t('dashboard.picker.allProducts')" data-test="device-product">
       <el-option v-for="p in products" :key="p.productKey" :label="p.name" :value="p.productKey" />
     </el-select>
     <el-select
@@ -129,7 +132,7 @@ defineExpose({ options, search, productFilter })
       :remote-method="search"
       :loading="loading"
       clearable
-      :placeholder="placeholder"
+      :placeholder="placeholder ?? $t('dashboard.picker.searchDevice')"
       @update:model-value="onChange"
     >
       <el-option v-for="o in options" :key="o.value" :label="o.label" :value="o.value" />

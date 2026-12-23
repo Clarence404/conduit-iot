@@ -73,26 +73,26 @@ defineExpose({ refresh })
 <template>
   <div class="node-overview">
     <div class="node-overview__card" data-test="card-total">
-      <span class="node-overview__label">设备数</span>
+      <span class="node-overview__label">{{ $t('assets.overview.total') }}</span>
       <span class="node-overview__value">{{ text(stats?.total) }}</span>
-      <span class="node-overview__foot">含停用与退役</span>
+      <span class="node-overview__foot">{{ $t('assets.overview.totalFoot') }}</span>
     </div>
     <div class="node-overview__card" data-test="card-online">
-      <span class="node-overview__label">在线</span>
+      <span class="node-overview__label">{{ $t('presence.online') }}</span>
       <span class="node-overview__value is-online">{{ text(stats?.online) }}</span>
-      <span class="node-overview__foot">启用设备中，离线 {{ text(stats?.offline) }}</span>
+      <span class="node-overview__foot">{{ $t('assets.overview.onlineFoot', { n: text(stats?.offline) }) }}</span>
     </div>
     <div class="node-overview__card" data-test="card-disabled">
-      <span class="node-overview__label">停用</span>
+      <span class="node-overview__label">{{ $t('assets.overview.disabled') }}</span>
       <span class="node-overview__value">{{ text(stats?.disabled) }}</span>
-      <span class="node-overview__foot">已退役 {{ text(stats?.retired) }}</span>
+      <span class="node-overview__foot">{{ $t('assets.overview.retiredFoot', { n: text(stats?.retired) }) }}</span>
     </div>
     <div v-if="showAlarms" class="node-overview__card" data-test="card-alarms">
-      <span class="node-overview__label">活跃告警</span>
+      <span class="node-overview__label">{{ $t('assets.overview.activeAlarms') }}</span>
       <span class="node-overview__value" :class="{ 'is-alarm': (alarms ?? 0) > 0 }">{{ text(alarms) }}</span>
-      <span class="node-overview__foot">按设备当前归属统计</span>
+      <span class="node-overview__foot">{{ $t('assets.overview.alarmsFoot') }}</span>
     </div>
-    <p v-if="statsFailed" class="node-overview__failed">设备统计加载失败，稍后自动重试</p>
+    <p v-if="statsFailed" class="node-overview__failed">{{ $t('assets.overview.statsFailed') }}</p>
   </div>
 </template>
 

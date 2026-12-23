@@ -46,9 +46,6 @@ import java.util.stream.Collectors;
 @Service
 public class DeviceAssignmentService {
 
-    /** 加锁冲突（死锁被选为回滚方或锁等待失败）。 */
-    static final String ASSIGNMENT_CONFLICT = "ASSIGNMENT_CONFLICT";
-
     /** 一次最多调整的设备数（去重后）。 */
     static final int MAX_DEVICES = 200;
 
@@ -91,7 +88,7 @@ public class DeviceAssignmentService {
             // 与其他按不同顺序锁设备行的操作（如网关绑定 / 解绑）冲突，事务已整体回滚
             log.warn("Batch device assignment lock conflict: devices={} by={} error={}", keys.size(), actor.username(),
                     e.getClass().getSimpleName());
-            throw ApiException.legacy(HttpStatus.CONFLICT, "设备正被其他操作修改，请重试", ASSIGNMENT_CONFLICT);
+            throw ApiException.conflict("ASSIGNMENT_CONFLICT");
         }
         outcome.moved().forEach(scopeCache::invalidate);
         log.info("Batch device assignment: devices={} changed={} unchanged={} site={} asset={} by={}",
@@ -103,20 +100,20 @@ public class DeviceAssignmentService {
     /** 字段校验：Key 非空白、去重后 1～200 个，站点必填。返回按首次出现顺序去重的 Key。 */
     private static List<String> validate(BatchAssignRequest request) {
         if (request == null || request.deviceKeys() == null || request.deviceKeys().isEmpty()) {
-            throw invalid("请选择要调整的设备");
+            throw ApiException.badRequest("INVALID_REQUEST", "assignmentDevicesRequired");
         }
         if (request.siteCode() == null || request.siteCode().isBlank()) {
-            throw invalid("请选择目标站点");
+            throw ApiException.badRequest("INVALID_REQUEST", "assignmentSiteRequired");
         }
         Set<String> keys = new LinkedHashSet<>();
         for (String key : request.deviceKeys()) {
             if (key == null || key.isBlank()) {
-                throw invalid("设备 Key 不能为空");
+                throw ApiException.badRequest("INVALID_REQUEST", "assignmentKeyBlank");
             }
             keys.add(key);
         }
         if (keys.size() > MAX_DEVICES) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "一次最多调整 " + MAX_DEVICES + " 台设备", "TOO_MANY_DEVICES");
+            throw ApiException.of(HttpStatus.BAD_REQUEST, "TOO_MANY_DEVICES", null, MAX_DEVICES);
         }
         return List.copyOf(keys);
     }
@@ -125,16 +122,16 @@ public class DeviceAssignmentService {
     private Outcome apply(List<String> keys, String siteCode, String assetCode) {
         Site site = sites.selectOne(new LambdaQueryWrapper<Site>().eq(Site::getCode, siteCode));
         if (site == null) {
-            throw ApiException.legacy(HttpStatus.NOT_FOUND, "目标站点不存在或无权限", "SITE_NOT_FOUND");
+            throw ApiException.notFound("SITE_NOT_FOUND", "target");
         }
         Asset asset = null;
         if (assetCode != null) {
             asset = assets.selectOne(new LambdaQueryWrapper<Asset>().eq(Asset::getCode, assetCode));
             if (asset == null) {
-                throw ApiException.legacy(HttpStatus.NOT_FOUND, "目标资产不存在或无权限", "ASSET_NOT_FOUND");
+                throw ApiException.notFound("ASSET_NOT_FOUND", "target");
             }
             if (!asset.getSiteId().equals(site.getId())) {
-                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "资产不属于所选站点", "ASSET_NOT_IN_SITE");
+                throw ApiException.badRequest("ASSET_NOT_IN_SITE");
             }
         }
         Long assetId = asset == null ? null : asset.getId();
@@ -166,7 +163,7 @@ public class DeviceAssignmentService {
             }
         }
         if (!errors.isEmpty()) {
-            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "部分设备无法调整归属，未做任何改动", "ASSIGNMENT_INVALID")
+            throw ApiException.badRequest("ASSIGNMENT_INVALID")
                     .with("errors", errors);
         }
         if (!toMove.isEmpty()) {
@@ -185,10 +182,6 @@ public class DeviceAssignmentService {
         e.put("deviceKey", deviceKey);
         e.put("code", code);
         return e;
-    }
-
-    private static ApiException invalid(String detail) {
-        return ApiException.legacy(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST");
     }
 
     private static String blankToNull(String s) {

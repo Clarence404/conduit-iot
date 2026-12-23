@@ -296,4 +296,35 @@ class DeviceImportApiIT extends IntegrationTestBase {
                 .andExpect(status().isForbidden());
         assertThat(deviceCount(productKey)).isZero();
     }
+
+    /** 预览的行错误说明按语言生成，column 不变（国际化 A）。 */
+    @Test
+    void rowErrorsLocalized() throws Exception {
+        String csv = "name,deviceKey\n,NEW-LOC1\n";
+        upload(csv, true).andExpect(status().isOk())
+                .andExpect(jsonPath("$.errors[0].column").value("name"))
+                .andExpect(jsonPath("$.errors[0].message").value("名称不能为空"));
+        mvc.perform(multipart("/api/v1/device-imports")
+                        .file(new MockMultipartFile("file", "devices.csv", "text/csv", csv.getBytes(StandardCharsets.UTF_8)))
+                        .param("productKey", productKey).param("dryRun", "true")
+                        .header(HttpHeaders.AUTHORIZATION, auth).header(HttpHeaders.ACCEPT_LANGUAGE, "en"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errors[0].column").value("name"))
+                .andExpect(jsonPath("$.errors[0].message").value("Name is required"));
+    }
+
+    /** 提交有行错误：400 IMPORT_INVALID，detail 与 errors[].message 均为英文。 */
+    @Test
+    void importInvalidEnglish() throws Exception {
+        String csv = "name,deviceKey\n,Conduit-x1\n";
+        mvc.perform(multipart("/api/v1/device-imports")
+                        .file(new MockMultipartFile("file", "devices.csv", "text/csv", csv.getBytes(StandardCharsets.UTF_8)))
+                        .param("productKey", productKey).param("dryRun", "false")
+                        .header(HttpHeaders.AUTHORIZATION, auth).header(HttpHeaders.ACCEPT_LANGUAGE, "en"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("IMPORT_INVALID"))
+                .andExpect(jsonPath("$.errors[0].message").value("Name is required"))
+                .andExpect(jsonPath("$.errors[1].message")
+                        .value("Device key must not start with conduit (reserved platform prefix)"));
+    }
 }

@@ -56,7 +56,7 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
         }
         if (st != null && !st.equals(Device.ENABLED) && !st.equals(Device.DISABLED)
                 && !st.equals(Device.RETIRED)) {
-            throw ApiException.legacyBadRequest("status 只能是 ENABLED、DISABLED 或 RETIRED");
+            throw ApiException.badRequest("INVALID_REQUEST", "deviceStatusFilter");
         }
         Boolean on = null;
         String onlineParam = blankToNull(online);
@@ -66,7 +66,7 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
             } else if (onlineParam.equalsIgnoreCase("false")) {
                 on = false;
             } else {
-                throw ApiException.legacyBadRequest("online 只能是 true 或 false");
+                throw ApiException.badRequest("INVALID_REQUEST", "onlineFilter");
             }
         }
         Reported rep = null;
@@ -75,7 +75,7 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
             try {
                 rep = Reported.valueOf(reportedParam.toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException e) {
-                throw ApiException.legacyBadRequest("reported 只能是 RECENT、STALE 或 NEVER");
+                throw ApiException.badRequest("INVALID_REQUEST", "reportedFilter");
             }
         }
         Long from = parseMillis("createdFrom", createdFrom);
@@ -86,11 +86,11 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
             try {
                 acc = Access.valueOf(accessParam.toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException e) {
-                throw ApiException.legacyBadRequest("access 只能是 DIRECT 或 GATEWAY");
+                throw ApiException.badRequest("INVALID_REQUEST", "accessFilter");
             }
         }
         if (from != null && to != null && from >= to) {
-            throw ApiException.legacyBadRequest("createdFrom 必须小于 createdTo");
+            throw ApiException.badRequest("INVALID_REQUEST", "createdRange");
         }
         return new DeviceFilter(blankToNull(productKey), blankToNull(keyword), st, on, rep, from, to, acc);
     }
@@ -108,10 +108,10 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
         try {
             millis = Long.parseLong(v);
         } catch (NumberFormatException e) {
-            throw ApiException.legacyBadRequest(name + " 必须是毫秒时间戳");
+            throw ApiException.badRequest("INVALID_REQUEST", "millisFormat", name);
         }
         if (millis < 0 || millis > MAX_MILLIS) {
-            throw ApiException.legacyBadRequest(name + " 超出范围（0 到 " + MAX_MILLIS + "）");
+            throw ApiException.badRequest("INVALID_REQUEST", "millisRange", name, MAX_MILLIS);
         }
         return millis;
     }

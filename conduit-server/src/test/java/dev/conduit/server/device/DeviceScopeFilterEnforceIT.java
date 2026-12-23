@@ -182,4 +182,31 @@ class DeviceScopeFilterEnforceIT extends IntegrationTestBase {
         mvc.perform(get("/api/v1/device-stats").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(4));
     }
+
+    /** 范围外与不存在的设备：读、写的 code 与 detail（Key 除外）两两相同，中英文都不泄露存在性（国际化 A）。 */
+    @Test
+    void outOfScopeAndMissingIdentical() throws Exception {
+        String manager = member("[{\"roleKey\":\"PROJECT_ADMIN\",\"scopeType\":\"PROJECT\",\"projectCode\":\"%s\"}]"
+                .formatted(pa));
+        String outOfScope = key("b1");
+        String missing = key("zz");
+        for (String lang : List.of("zh-CN", "en")) {
+            for (boolean write : new boolean[]{false, true}) {
+                String first = notFoundBody(manager, outOfScope, lang, write);
+                String second = notFoundBody(manager, missing, lang, write);
+                assertThat((String) JsonPath.read(first, "$.code")).isEqualTo("DEVICE_NOT_FOUND")
+                        .isEqualTo(JsonPath.read(second, "$.code"));
+                assertThat(((String) JsonPath.read(first, "$.detail")).replace(outOfScope, "{key}"))
+                        .isEqualTo(((String) JsonPath.read(second, "$.detail")).replace(missing, "{key}"));
+            }
+        }
+    }
+
+    private String notFoundBody(String token, String deviceKey, String lang, boolean write) throws Exception {
+        var req = write ? put("/api/v1/devices/{k}", deviceKey).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"改名\",\"status\":\"ENABLED\"}") : get("/api/v1/devices/{k}", deviceKey);
+        return mvc.perform(req.header(HttpHeaders.AUTHORIZATION, token).header(HttpHeaders.ACCEPT_LANGUAGE, lang))
+                .andExpect(status().isNotFound()).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+    }
 }

@@ -20,19 +20,43 @@ public final class DeviceKeyRules {
     private DeviceKeyRules() {
     }
 
+    /** 违规类型；调用方据此取本地化文字。 */
+    public enum Violation {
+        /** 长度或字符集不符。 */
+        FORMAT,
+        /** 以平台保留前缀 conduit 开头。 */
+        RESERVED_PREFIX
+    }
+
     /**
      * 检查 Key 的格式与保留前缀。
      *
-     * @return 违规说明（中文，可直接返回给用户）；合格为 null
+     * @return 违规类型；合格为 null
      */
-    public static String violation(String key) {
+    public static Violation check(String key) {
         if (key == null || !FORMAT.matcher(key).matches()) {
-            return "设备 Key 须为 4～32 位，以字母或数字开头，只含字母、数字、下划线、点和连字符";
+            return Violation.FORMAT;
         }
         if (key.toLowerCase(Locale.ROOT).startsWith(RESERVED_PREFIX)) {
-            return "设备 Key 不能以 conduit 开头（平台保留前缀）";
+            return Violation.RESERVED_PREFIX;
         }
         return null;
+    }
+
+    /**
+     * {@link #check} 的中文说明形式。
+     *
+     * @return 违规说明（中文）；合格为 null
+     */
+    public static String violation(String key) {
+        Violation v = check(key);
+        if (v == null) {
+            return null;
+        }
+        return switch (v) {
+            case FORMAT -> "设备 Key 须为 4～32 位，以字母或数字开头，只含字母、数字、下划线、点和连字符";
+            case RESERVED_PREFIX -> "设备 Key 不能以 conduit 开头（平台保留前缀）";
+        };
     }
 
     /** Key 是否合格（等价于 {@link #violation} 返回 null）。 */

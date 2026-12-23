@@ -200,4 +200,18 @@ class DeviceApiIT extends IntegrationTestBase {
         mvc.perform(get("/api/v1/devices/{dk}", foreign.deviceKey()).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isNotFound());
     }
+
+    /** 设备不存在：中文文字与迁移前一致（含 Key），英文按 Accept-Language 生成（国际化 A）。 */
+    @Test
+    void deviceNotFoundEnglish() throws Exception {
+        mvc.perform(get("/api/v1/devices/no-such-key").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("DEVICE_NOT_FOUND"))
+                .andExpect(jsonPath("$.detail").value("设备不存在: no-such-key"));
+        mvc.perform(get("/api/v1/devices/no-such-key").header(HttpHeaders.AUTHORIZATION, auth)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("DEVICE_NOT_FOUND"))
+                .andExpect(jsonPath("$.detail").value("Device not found: no-such-key"));
+    }
 }

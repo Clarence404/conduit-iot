@@ -130,4 +130,12 @@ describe('useTable', () => {
     expect(t.items.value).toEqual([])
     expect(t.total.value).toBe(0)
   })
+
+  it('uses the given errorMessage for the failure toast instead of the backend detail (V0.7-A)', async () => {
+    const error = vi.spyOn(ElMessage, 'error').mockImplementation(() => ({ close() {} }) as never)
+    const t = useTable<string>(vi.fn().mockRejectedValue(new Error('raw english')), { errorMessage: () => '映射后的文案' })
+    await t.load()
+    expect(error).toHaveBeenCalledWith('映射后的文案')
+    expect(t.failed.value).toBe(true)
+  })
 })

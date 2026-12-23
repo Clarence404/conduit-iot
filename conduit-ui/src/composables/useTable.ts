@@ -35,11 +35,19 @@ export interface TableState<T> {
   onPageChange(): Promise<void>
 }
 
+/** useTable 的可选项 */
+export interface TableOptions {
+  /** 加载失败时的提示文案；缺省为 problemMessage（后端 detail）。需要按错误码给中文文案的页面传入自己的映射（V0.7-A API 密钥） */
+  errorMessage?: (error: unknown) => string
+}
+
 /**
  * 创建分页表格状态。不会自动加载，由页面在挂载或切换标签时调用 load()。
  * @param fetch 取一页数据的函数；抛错时提示接口错误并清空数据（页面据 failed 显示「加载失败」）
+ * @param options 可选项，见 TableOptions
  */
-export function useTable<T>(fetch: PageFetcher<T>): TableState<T> {
+export function useTable<T>(fetch: PageFetcher<T>, options: TableOptions = {}): TableState<T> {
+  const errorMessage = options.errorMessage ?? problemMessage
   const items = ref([]) as Ref<T[]>
   const total = ref(0)
   const page = ref(1)
@@ -74,7 +82,7 @@ export function useTable<T>(fetch: PageFetcher<T>): TableState<T> {
         items.value = []
         total.value = 0
         failed.value = true
-        ElMessage.error(problemMessage(e))
+        ElMessage.error(errorMessage(e))
       }
     } finally {
       if (seq.isLatest(id)) {

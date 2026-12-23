@@ -178,7 +178,7 @@ onMounted(() => {
 
 <template>
   <div>
-    <PageHeader title="租户" subtitle="平台上的租户：各租户的产品、设备与用户相互隔离。">
+    <PageHeader title="租户管理" subtitle="平台上的租户：各租户的产品、设备与用户相互隔离。">
       <template #actions>
         <el-button type="primary" :icon="Plus" @click="createVisible = true">新建租户</el-button>
       </template>

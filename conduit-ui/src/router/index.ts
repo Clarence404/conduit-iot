@@ -168,6 +168,12 @@ export const routes: RouteRecordRaw[] = [
         meta: ROUTE_META.users,
       },
       {
+        path: 'api-keys',
+        name: 'api-keys',
+        component: () => import('@/views/ApiKeysView.vue'),
+        meta: ROUTE_META['api-keys'],
+      },
+      {
         path: ':pathMatch(.*)*',
         name: 'not-found',
         component: () => import('@/views/NotFoundView.vue'),

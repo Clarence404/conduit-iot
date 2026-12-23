@@ -272,6 +272,6 @@ describe('ReportScheduleDialog', () => {
     expect(vm.formError).toBe('The name must be 1 to 64 characters')
     setLocale('zh-CN', { persist: false })
     expect(vm.formError).toBe('名称须为 1～64 字')
-  }, 30_000)
+  }, 15_000)
 
 })

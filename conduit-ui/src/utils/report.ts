@@ -145,20 +145,11 @@ export function reportTimeZones(): string[] {
 }
 
 const ERROR_LABELS: Record<string, string> = lazyLabels(
-  [
-    'TOO_MANY_SCHEDULES',
-    'REPORT_RUN_IN_PROGRESS',
-    'REPORT_OWNER_MISSING',
-    'REPORT_SCHEDULE_DISABLED',
-    'INVALID_TIMEZONE',
-    'REPORT_NAME_EXISTS',
-    'SCOPE_NOT_FOUND',
-    'REPORT_FILE_UNAVAILABLE',
-  ],
+  ['TOO_MANY_SCHEDULES', 'REPORT_RUN_IN_PROGRESS', 'INVALID_TIMEZONE'],
   'report.error',
 )
 
-/** 报表接口错误的提示：按错误码给出本模块说明，其余用服务端 detail（INVALID_REPORT_PARAMS、SCOPE_IN_USE 等已按语言本地化） */
+/** 报表接口错误的提示：需要补充下一步做法的错误码用本模块说明，其余用服务端 detail（已按语言本地化） */
 export function reportErrorMessage(error: unknown): string {
   const code = problemCode(error)
   return (code && Object.hasOwn(ERROR_LABELS, code) ? ERROR_LABELS[code] : null) ?? problemMessage(error)

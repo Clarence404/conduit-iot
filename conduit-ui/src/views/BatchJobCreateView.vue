@@ -223,7 +223,7 @@ const contentText = computed(() => {
   if (jobType.value === 'ROTATE_SECRET') return t('batch.create.contentRotate')
   if (jobType.value === 'UPGRADE_FIRMWARE') return currentPackage.value ? t('batch.create.contentUpgrade', { version: currentPackage.value.version }) : ''
   if (jobType.value === 'SET_DESIRED') {
-    return desiredEntries.value.map((p) => `${p.name || p.identifier} = ${desiredVals.value[p.identifier]}`).join(t('batch.summary.separator'))
+    return desiredEntries.value.map((p) => `${p.name || p.identifier} = ${desiredVals.value[p.identifier]}`).join(t('common.commaSeparator'))
   }
   return currentService.value?.name || serviceId.value
 })
@@ -371,8 +371,8 @@ function confirmText(): string {
       scope: scopeLabel.value,
       type: JOB_TYPE_LABELS[jobType.value],
       content: contentText.value,
-    }),
-    t('batch.create.confirmRate', { rate: rate.value }),
+    }, count.value),
+    t('batch.create.confirmRate', { rate: rate.value }, rate.value),
     canarySize.value > 0 ? t('batch.create.confirmCanary', { n: canarySize.value }) : t('batch.create.confirmNoCanary'),
     t('batch.create.confirmThreshold', { n: threshold.value }),
     t('batch.create.confirmDeadline', { n: deadlineHours.value }),
@@ -556,7 +556,7 @@ defineExpose({
                 </el-table-column>
               </el-table>
               <p v-if="preview.count > preview.sample.length" class="cd-muted">{{ $t('batch.create.sampleOnly', { n: preview.sample.length }) }}</p>
-              <p v-if="preview.count === 0" class="error">{{ $t('batch.error.NO_TARGET_DEVICES') }}</p>
+              <p v-if="preview.count === 0" class="error">{{ $t('batch.create.noTargets') }}</p>
             </template>
             <p v-else class="cd-muted">{{ $t('batch.create.previewHint') }}</p>
           </div>
@@ -699,7 +699,7 @@ defineExpose({
           <el-form :label-width="runLabelWidth" @submit.prevent>
             <el-form-item :label="$t('batch.create.rate')">
               <el-input-number v-model="rate" :min="1" :max="100" controls-position="right" />
-              <span class="cd-muted hint">{{ $t('batch.create.ratePerSecond') }}</span>
+              <span class="cd-muted hint">{{ $t('batch.create.ratePerSecond', rate) }}</span>
             </el-form-item>
             <el-form-item :label="$t('batch.create.canary')">
               <el-radio-group v-model="canaryChoice">

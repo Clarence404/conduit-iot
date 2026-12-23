@@ -33,6 +33,7 @@ const zhCN = {
     yes: '是',
     no: '否',
     named: '{name}（{identifier}）',
+    commaSeparator: '，',
     listSeparator: '、',
     enabled: '启用',
     disabled: '禁用',
@@ -1632,18 +1633,10 @@ const zhCN = {
     },
     withDetail: '{text}（{detail}）',
     error: {
-      NO_TARGET_DEVICES: '所选范围内没有可执行的启用设备',
       TOO_MANY_TARGETS: '目标设备数超过单个任务的上限，请缩小范围后分批执行',
       TOO_MANY_ACTIVE_JOBS: '进行中（含已暂停）的批量任务已达上限，请先完成或取消其他任务',
       JOB_STATE_CONFLICT: '任务状态已变化，请刷新后再操作',
-      SERVICE_NOT_FOUND: '所选服务不存在或已被删除',
-      PROPERTY_NOT_WRITABLE: '所选属性不存在或不是可写属性',
-      SHADOW_TOO_LARGE: '期望值文档过大，请减少属性数量',
-      TOO_MANY_PROPERTIES: '一次设置的属性过多，请减少属性数量',
-      INVALID_PAYLOAD: '任务内容不合格，请检查参数',
-      PACKAGE_NOT_FOUND: '所选固件包不存在、已被删除或不属于该产品',
       OTA_NOT_CONFIGURED: '平台未配置固件下载地址，暂时不能升级固件，请联系运维设置 CONDUIT_OTA_DOWNLOAD_BASE_URL',
-      PACKAGE_DELETED: '固件包已删除，任务无法继续，请取消后用新包重建',
     },
     pause: {
       canary: '首批 {size} 台已完成：成功 {succeeded}、失败 {failed}，确认后继续剩余 {pending} 台',
@@ -1657,7 +1650,6 @@ const zhCN = {
       rotate: '生成新密钥并经 MQTT 加密下发',
       packageDeleted: '固件包已删除',
       upgrade: '升级到 {version}（单台有效期 {minutes} 分钟）',
-      separator: '，',
       service: '{service}（{params}）',
     },
     target: {
@@ -1743,6 +1735,7 @@ const zhCN = {
       noItems: '没有设备记录',
     },
     create: {
+      noTargets: '所选范围内没有可执行的启用设备',
       title: '新建批量任务',
       subtitle: '选设备、设内容、定执行方式：创建后立即开始，可灰度、暂停和取消。',
       noPermission: '没有创建批量任务的权限',
@@ -1878,12 +1871,7 @@ const zhCN = {
     error: {
       TOO_MANY_SCHEDULES: '本租户最多 50 个报表计划，请先删除不用的计划',
       REPORT_RUN_IN_PROGRESS: '已有正在生成的手动运行，请稍后再试',
-      REPORT_OWNER_MISSING: '计划还没有负责人，请先启用或编辑保存',
-      REPORT_SCHEDULE_DISABLED: '计划已因负责人或范围失效停用，请编辑保存或重新启用',
       INVALID_TIMEZONE: '时区无效，请从列表中选择',
-      REPORT_NAME_EXISTS: '报表名称已存在',
-      SCOPE_NOT_FOUND: '范围不存在或无权管理',
-      REPORT_FILE_UNAVAILABLE: '该运行没有可下载的文件',
     },
     fileFallback: '报表-{id}.csv',
     action: {

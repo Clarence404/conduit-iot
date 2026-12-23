@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { setLocale } from '@/i18n'
 import type { UserView } from '@/api/types'
 import { counts } from '@/views/batchTestData'
-import { batchErrorText, ITEM_STATE_OPTIONS, JOB_STATE_OPTIONS, canResume, canarySizeFor, deviceTabForJob, failureRate, itemReasonText, JOB_TYPE_LABELS, jobStateMeta, pauseExplain, payloadSummary, progressSegments, refColumnLabel } from './batchJob'
+import { batchErrorText, ITEM_STATE_OPTIONS, JOB_STATE_OPTIONS, canResume, canarySizeFor, defaultJobName, deviceTabForJob, failureRate, itemReasonText, JOB_TYPE_LABELS, jobStateMeta, pauseExplain, payloadSummary, progressSegments, refColumnLabel } from './batchJob'
 import { job } from '@/views/batchTestData'
 import { canManageBatch, canReadBatch } from './permissions'
 
@@ -97,18 +97,19 @@ describe('batchJob helpers', () => {
     expect(payloadSummary({ type: 'UPGRADE_FIRMWARE', payload: { packageId: 2, timeoutMinutes: 60 }, targetVersion: null })).toBe('固件包已删除')
     expect(deviceTabForJob('UPGRADE_FIRMWARE')).toBe('firmware')
     expect(refColumnLabel('UPGRADE_FIRMWARE')).toBe('升级 id')
-    expect(batchErrorText('PACKAGE_NOT_FOUND')).toContain('固件包')
+    // 与服务端 detail 同义的码不再映射
+    expect(batchErrorText('PACKAGE_NOT_FOUND')).toBeNull()
     expect(batchErrorText('OTA_NOT_CONFIGURED')).toContain('未配置固件下载地址')
     // 固件包已删除的暂停不能继续：隐藏「继续」，说明与 409 文案都写明取消后用新包重建
     expect(canResume({ state: 'PAUSED', pauseReason: 'PACKAGE_DELETED' })).toBe(false)
     expect(canResume({ state: 'PAUSED', pauseReason: 'THRESHOLD' })).toBe(true)
     expect(canResume({ state: 'RUNNING', pauseReason: null })).toBe(false)
     expect(pauseExplain(job({ type: 'UPGRADE_FIRMWARE', state: 'PAUSED', pauseReason: 'PACKAGE_DELETED' }))).toContain('取消后用新包重建')
-    expect(batchErrorText('PACKAGE_DELETED')).toBe('固件包已删除，任务无法继续，请取消后用新包重建')
+    expect(batchErrorText('PACKAGE_DELETED')).toBeNull()
   })
 
   it('maps known error codes and leaves others to the server message', () => {
-    expect(batchErrorText('NO_TARGET_DEVICES')).toContain('没有可执行')
+    expect(batchErrorText('TOO_MANY_ACTIVE_JOBS')).toContain('请先完成或取消')
     expect(batchErrorText('JOB_STATE_CONFLICT')).toContain('状态已变化')
     expect(batchErrorText('NOPE')).toBeNull()
     expect(batchErrorText(null)).toBeNull()
@@ -152,6 +153,12 @@ describe('batch labels and locale', () => {
     expect(ITEM_STATE_OPTIONS[0].label).toBe('Pending')
     expect(itemReasonText('NO_ACK', null, 'ROTATE_SECRET')).toBe('The device did not acknowledge the new secret')
     expect(itemReasonText('REJECTED', '1 x', 'ROTATE_SECRET')).toBe('Rejected by the device (1 x)')
-    expect(batchErrorText('NO_TARGET_DEVICES')).toContain('no enabled devices')
+    expect(batchErrorText('JOB_STATE_CONFLICT')).toContain('refresh and try again')
+  })
+
+  it('uses the singular in English for one device', () => {
+    setLocale('en', { persist: false })
+    expect(defaultJobName('ROTATE_SECRET', 'x', 'All devices', 1)).toBe('Rotate secrets: x (All devices, 1 device)')
+    expect(defaultJobName('ROTATE_SECRET', 'x', 'All devices', 2)).toBe('Rotate secrets: x (All devices, 2 devices)')
   })
 })

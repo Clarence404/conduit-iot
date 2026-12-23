@@ -327,7 +327,7 @@ const propertyOptions = computed(() => {
       value: p.identifier,
       label: t('common.named', {
         name: p.name,
-        identifier: p.unit ? `${p.identifier}${t('batch.summary.separator')}${p.unit}` : p.identifier,
+        identifier: p.unit ? `${p.identifier}${t('common.commaSeparator')}${p.unit}` : p.identifier,
       }),
     }))
   for (const id of form.properties) {

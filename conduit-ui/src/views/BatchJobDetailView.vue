@@ -242,8 +242,8 @@ defineExpose({ stateFilter, search })
             <span data-test="target-version">{{ job.targetVersion ?? t('batch.detail.targetVersionDeleted') }}</span>
           </el-descriptions-item>
           <el-descriptions-item :label="$t('batch.detail.target')">{{ targetSummary(job.target) }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('batch.detail.rate')">{{ $t('batch.detail.rateValue', { rate: job.rate, max: job.maxInFlight }) }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('batch.detail.canary')">{{ job.canarySize > 0 ? $t('batch.detail.canaryValue', { n: job.canarySize }) : $t('batch.detail.noCanary') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('batch.detail.rate')">{{ $t('batch.detail.rateValue', { rate: job.rate, max: job.maxInFlight }, job.rate) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('batch.detail.canary')">{{ job.canarySize > 0 ? $t('batch.detail.canaryValue', { n: job.canarySize }, job.canarySize) : $t('batch.detail.noCanary') }}</el-descriptions-item>
           <el-descriptions-item :label="$t('batch.list.createdBy')">
             {{ job.createdByName ?? '—' }}<span v-if="job.impersonated" class="cd-muted">{{ $t('batch.detail.byPlatform') }}</span>
           </el-descriptions-item>

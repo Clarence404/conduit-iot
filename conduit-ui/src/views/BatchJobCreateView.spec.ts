@@ -469,4 +469,23 @@ describe('BatchJobCreateView', () => {
     expect(wrapper.find('[data-test="preview-error"]').text()).toContain('limit of a single job')
   })
 
+
+  it('uses the singular in English for one device and one device per second', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(batchJobApi.preview).mockResolvedValue({ count: 1, sample: [{ deviceKey: 'dk1', name: '1号逆变器', online: true }] })
+    vi.mocked(batchJobApi.get).mockResolvedValue(job({ id: 7, type: 'ROTATE_SECRET', payload: {}, rate: 1 }))
+    const { wrapper, vm } = await mountView('/batch-jobs/new?fromJobId=7')
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('device/s')
+    expect(wrapper.text()).not.toContain('devices/s')
+    await wrapper.find('[data-test="submit"]').trigger('click')
+    await settle()
+    const message = String(vi.mocked(ElMessageBox.confirm).mock.calls[0][0])
+    expect(message).toContain('on 1 device of')
+    expect(message).toContain('execution rate 1 device/s')
+  })
+
 })

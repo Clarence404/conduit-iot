@@ -184,22 +184,9 @@ export function itemReasonText(reason: string | null, detail?: string | null, ty
   return detail ? withDetail(text, detail) : text
 }
 
-/** 接口错误码在本模块里的专属说明；没有映射时调用方退回服务端的 detail */
+/** 需要界面额外说明（下一步该怎么做）的错误码；其他错误码直接显示服务端已本地化的 detail */
 const ERROR_MESSAGES: Record<string, string> = lazyLabels(
-  [
-    'NO_TARGET_DEVICES',
-    'TOO_MANY_TARGETS',
-    'TOO_MANY_ACTIVE_JOBS',
-    'JOB_STATE_CONFLICT',
-    'SERVICE_NOT_FOUND',
-    'PROPERTY_NOT_WRITABLE',
-    'SHADOW_TOO_LARGE',
-    'TOO_MANY_PROPERTIES',
-    'INVALID_PAYLOAD',
-    'PACKAGE_NOT_FOUND',
-    'OTA_NOT_CONFIGURED',
-    'PACKAGE_DELETED',
-  ],
+  ['TOO_MANY_TARGETS', 'TOO_MANY_ACTIVE_JOBS', 'JOB_STATE_CONFLICT', 'OTA_NOT_CONFIGURED'],
   'batch.error',
 )
 
@@ -304,7 +291,7 @@ export function canResume(job: Pick<BatchJobView, 'state' | 'pauseReason'>): boo
  */
 export function payloadSummary(job: Pick<BatchJobView, 'type' | 'payload' | 'targetVersion'>): string {
   const p = job.payload ?? {}
-  const separator = t('batch.summary.separator')
+  const separator = t('common.commaSeparator')
   if (job.type === 'ROTATE_SECRET') return t('batch.summary.rotate')
   if (job.type === 'UPGRADE_FIRMWARE') {
     if (!job.targetVersion) return t('batch.summary.packageDeleted')
@@ -340,7 +327,7 @@ export function targetSummary(target: Record<string, unknown> | null): string {
 
 /** 默认任务名称：「设期望值：powerLimit = 80（华东站，128 台）」，超过 64 字符时截断 */
 export function defaultJobName(type: BatchJobType, content: string, scope: string, count: number): string {
-  const name = t('batch.defaultName', { type: JOB_TYPE_LABELS[type], content, scope, count })
+  const name = t('batch.defaultName', { type: JOB_TYPE_LABELS[type], content, scope, count }, count)
   return name.length > 64 ? `${name.slice(0, 63)}…` : name
 }
 

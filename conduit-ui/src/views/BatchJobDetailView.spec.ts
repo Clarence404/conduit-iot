@@ -250,4 +250,15 @@ describe('BatchJobDetailView', () => {
     expect(wrapper.find('[data-test="state-tag"]').text()).toBe('Paused (canary)')
   })
 
+
+  it('uses the singular in English and words platform-admin creation by the tenant being operated', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(batchJobApi.get).mockResolvedValue(job({ canarySize: 1, rate: 1, impersonated: true }))
+    const { wrapper } = await mountView()
+    const text = wrapper.text()
+    expect(text).toContain('1 device/s (up to 100 in flight)')
+    expect(text).toMatch(/First batch \(canary\)\s*1 device(?!s)/)
+    expect(text).toContain('(platform admin operating this tenant)')
+  })
+
 })

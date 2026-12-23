@@ -45,7 +45,7 @@ public class OrganizationScopeResolver {
         String asset = blankToNull(assetCode);
         int given = (project != null ? 1 : 0) + (site != null ? 1 : 0) + (asset != null ? 1 : 0);
         if (given > 1) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "项目、站点、资产筛选至多选一个", INVALID_FILTER);
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "项目、站点、资产筛选至多选一个", INVALID_FILTER);
         }
         if (project != null) {
             return projectScope(project);
@@ -99,7 +99,7 @@ public class OrganizationScopeResolver {
     }
 
     private static ApiException notFound(String what) {
-        return new ApiException(HttpStatus.BAD_REQUEST, what + "不存在或无权限", ORGANIZATION_NOT_FOUND);
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, what + "不存在或无权限", ORGANIZATION_NOT_FOUND);
     }
 
     private static String blankToNull(String s) {

@@ -99,7 +99,7 @@ public class OrganizationTreeService {
 
         int nodeCount = accessible.size() + placeholderInUse.size() + treeSites.size() + treeAssets.size();
         if (nodeCount > maxNodes) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST,
                     "可见的组织节点超过 " + maxNodes + " 个，请改用搜索", TREE_TOO_LARGE);
         }
 

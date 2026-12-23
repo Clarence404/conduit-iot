@@ -97,7 +97,7 @@ public final class DeviceCsvParser {
                     .decode(ByteBuffer.wrap(content)).toString();
             return !text.isEmpty() && text.charAt(0) == '\uFEFF' ? text.substring(1) : text;
         } catch (CharacterCodingException e) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "文件不是合法的 UTF-8 编码，请另存为 UTF-8 的 CSV", "INVALID_CSV");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "文件不是合法的 UTF-8 编码，请另存为 UTF-8 的 CSV", "INVALID_CSV");
         }
     }
 
@@ -208,6 +208,6 @@ public final class DeviceCsvParser {
     }
 
     private static ApiException invalid(int line, String reason) {
-        return new ApiException(HttpStatus.BAD_REQUEST, "CSV 第 " + line + " 行：" + reason, "INVALID_CSV");
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, "CSV 第 " + line + " 行：" + reason, "INVALID_CSV");
     }
 }

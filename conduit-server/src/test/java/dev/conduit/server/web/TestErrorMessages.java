@@ -1,0 +1,28 @@
+package dev.conduit.server.web;
+
+import dev.conduit.server.config.I18nConfig;
+import org.springframework.context.MessageSource;
+
+import java.time.Clock;
+
+/** 测试用：按正式目录装配 {@link ErrorMessages} 与 {@link GlobalExceptionHandler}，供不启动 Spring 上下文的单测使用。 */
+public final class TestErrorMessages {
+
+    private TestErrorMessages() {
+    }
+
+    /** 正式目录（与生产相同的 MessageSource 配置）。 */
+    public static MessageSource catalog() {
+        return new I18nConfig().messageSource();
+    }
+
+    /** 基于正式目录的 {@link ErrorMessages}。 */
+    public static ErrorMessages create() {
+        return new ErrorMessages(catalog(), Clock.systemUTC());
+    }
+
+    /** 基于正式目录的异常处理器。 */
+    public static GlobalExceptionHandler handler() {
+        return new GlobalExceptionHandler(create());
+    }
+}

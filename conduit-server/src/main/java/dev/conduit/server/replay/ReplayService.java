@@ -92,7 +92,7 @@ public class ReplayService {
     public ReplayStatus start(ReplayRequest request, String createdBy) {
         ReplayRequest valid = request.validated();
         ReplayJob job = store.insertRunning(valid.from(), valid.to(), createdBy, clock.instant())
-                .orElseThrow(() -> ApiException.conflict("已有重放任务正在运行"));
+                .orElseThrow(() -> ApiException.legacyConflict("已有重放任务正在运行"));
         log.info("Telemetry replay submitted: id={} from={} to={} by={}", job.getId(), valid.from(), valid.to(), createdBy);
         return job.toStatus();
     }
@@ -111,7 +111,7 @@ public class ReplayService {
      */
     public ReplayStatus cancel() {
         if (!store.requestCancel()) {
-            throw ApiException.conflict("没有正在运行的重放任务");
+            throw ApiException.legacyConflict("没有正在运行的重放任务");
         }
         log.info("Telemetry replay cancellation requested");
         return status();

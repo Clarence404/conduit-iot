@@ -77,7 +77,7 @@ public class OtaDownloadController {
         DownloadTarget target = authorize(id, bearerToken(authorization));
         if (target == null) {
             log.info("OTA download: id={} range={} status=404", logId, logRange);
-            throw ApiException.notFound("资源不存在");
+            throw ApiException.legacyNotFound("资源不存在");
         }
 
         long size = target.size();

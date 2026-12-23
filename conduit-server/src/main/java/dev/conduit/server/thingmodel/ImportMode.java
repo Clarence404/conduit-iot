@@ -21,6 +21,6 @@ public enum ImportMode {
         if ("replace".equalsIgnoreCase(value)) {
             return REPLACE;
         }
-        throw ApiException.badRequest("mode 必须是 merge 或 replace");
+        throw ApiException.legacyBadRequest("mode 必须是 merge 或 replace");
     }
 }

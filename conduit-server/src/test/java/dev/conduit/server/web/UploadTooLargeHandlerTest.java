@@ -15,7 +15,7 @@ class UploadTooLargeHandlerTest {
 
     @Test
     void maxUploadSizeIsMappedToFileTooLarge() {
-        var response = new GlobalExceptionHandler().handleMaxUploadSizeExceededException(
+        var response = TestErrorMessages.handler().handleMaxUploadSizeExceededException(
                 new MaxUploadSizeExceededException(2 * 1024 * 1024), new HttpHeaders(), HttpStatus.PAYLOAD_TOO_LARGE,
                 new ServletWebRequest(new MockHttpServletRequest()));
 

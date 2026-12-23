@@ -298,7 +298,7 @@ public class ReportScheduleService {
                     throw nameExists();
                 }
                 if (schedules.countAll() >= MAX_PER_TENANT) {
-                    throw new ApiException(HttpStatus.CONFLICT, "本租户的报表计划已达 " + MAX_PER_TENANT + " 个",
+                    throw ApiException.legacy(HttpStatus.CONFLICT, "本租户的报表计划已达 " + MAX_PER_TENANT + " 个",
                             "TOO_MANY_SCHEDULES");
                 }
                 if (enabled) {
@@ -456,11 +456,11 @@ public class ReportScheduleService {
     public RunView runNow(AuthPrincipal actor, long id) {
         ReportSchedule s = requireManageable(id);
         if (s.getOwnerUserId() == null) {
-            throw new ApiException(HttpStatus.CONFLICT, "计划没有负责人，请先启用或编辑保存", "REPORT_OWNER_MISSING");
+            throw ApiException.legacy(HttpStatus.CONFLICT, "计划没有负责人，请先启用或编辑保存", "REPORT_OWNER_MISSING");
         }
         if (!Boolean.TRUE.equals(s.getEnabled()) && s.getDisabledReason() != null
                 && AUTO_DISABLED_BLOCKING_RUN.contains(s.getDisabledReason())) {
-            throw new ApiException(HttpStatus.CONFLICT, "计划已因负责人或范围失效停用，请编辑保存或重新启用",
+            throw ApiException.legacy(HttpStatus.CONFLICT, "计划已因负责人或范围失效停用，请编辑保存或重新启用",
                     "REPORT_SCHEDULE_DISABLED");
         }
         Rule rule;
@@ -484,7 +484,7 @@ public class ReportScheduleService {
             runs.insert(run);
         } catch (DuplicateKeyException e) {
             if (String.valueOf(e.getMessage()).contains("uk_report_run_manual_active")) {
-                throw new ApiException(HttpStatus.CONFLICT, "该计划已有正在生成的手动运行", "REPORT_RUN_IN_PROGRESS");
+                throw ApiException.legacy(HttpStatus.CONFLICT, "该计划已有正在生成的手动运行", "REPORT_RUN_IN_PROGRESS");
             }
             throw e;
         }
@@ -585,13 +585,13 @@ public class ReportScheduleService {
             return List.of();
         }
         if (raw.size() > MAX_EMAILS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "另填邮箱最多 " + MAX_EMAILS + " 个", "INVALID_EMAIL");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "另填邮箱最多 " + MAX_EMAILS + " 个", "INVALID_EMAIL");
         }
         Map<String, String> unique = new LinkedHashMap<>();
         for (String e : raw) {
             String v = e == null ? "" : e.strip();
             if (v.isEmpty() || v.length() > MAX_EMAIL_LENGTH || !EMAIL.matcher(v).matches()) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "邮箱格式不正确", "INVALID_EMAIL");
+                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "邮箱格式不正确", "INVALID_EMAIL");
             }
             unique.putIfAbsent(v.toLowerCase(Locale.ROOT), v);
         }
@@ -604,7 +604,7 @@ public class ReportScheduleService {
             return List.of();
         }
         if (raw.size() > MAX_RECIPIENTS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "收件人最多 " + MAX_RECIPIENTS + " 个", "TOO_MANY_RECIPIENTS");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "收件人最多 " + MAX_RECIPIENTS + " 个", "TOO_MANY_RECIPIENTS");
         }
         Set<String> out = new LinkedHashSet<>();
         for (int i = 0; i < raw.size(); i++) {
@@ -723,7 +723,7 @@ public class ReportScheduleService {
         for (String u : usernames) {
             Long id = found.get(u);
             if (id == null) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "收件人不存在或已停用: " + u, "RECIPIENT_NOT_FOUND")
+                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "收件人不存在或已停用: " + u, "RECIPIENT_NOT_FOUND")
                         .with("username", u);
             }
             ids.add(id);
@@ -896,23 +896,23 @@ public class ReportScheduleService {
 
     /** 400 {@code INVALID_REQUEST}，带 {@code path}。 */
     static ApiException invalid(String path, String detail) {
-        return new ApiException(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST").with("path", path);
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST").with("path", path);
     }
 
     private static ApiException notFound(long id) {
-        return ApiException.notFound("报表计划不存在: " + id);
+        return ApiException.legacyNotFound("报表计划不存在: " + id);
     }
 
     private static ApiException scopeNotFound() {
-        return new ApiException(HttpStatus.NOT_FOUND, "范围不存在或无权管理", "SCOPE_NOT_FOUND");
+        return ApiException.legacy(HttpStatus.NOT_FOUND, "范围不存在或无权管理", "SCOPE_NOT_FOUND");
     }
 
     private static ApiException nameExists() {
-        return new ApiException(HttpStatus.CONFLICT, "报表名称已存在", "REPORT_NAME_EXISTS");
+        return ApiException.legacy(HttpStatus.CONFLICT, "报表名称已存在", "REPORT_NAME_EXISTS");
     }
 
     private static ApiException versionConflict(ReportSchedule current) {
-        return new ApiException(HttpStatus.CONFLICT, "报表计划已被 " + current.getUpdatedByName() + " 修改，请刷新后重试",
+        return ApiException.legacy(HttpStatus.CONFLICT, "报表计划已被 " + current.getUpdatedByName() + " 修改，请刷新后重试",
                 "REPORT_VERSION_CONFLICT")
                 .with("version", current.getVersion())
                 .with("updatedByName", current.getUpdatedByName());

@@ -224,7 +224,7 @@ public class OtaPackageService {
                 throw packageNotFound();
             }
             if (upgrades.existsActiveForPackage(id)) {
-                throw new ApiException(HttpStatus.CONFLICT, "该固件包正被进行中的升级使用，升级结束后才能删除",
+                throw ApiException.legacy(HttpStatus.CONFLICT, "该固件包正被进行中的升级使用，升级结束后才能删除",
                         "PACKAGE_IN_USE");
             }
             packages.deleteById(id);
@@ -260,11 +260,11 @@ public class OtaPackageService {
 
     /** 包不存在或不属于该产品的 404。 */
     static ApiException packageNotFound() {
-        return new ApiException(HttpStatus.NOT_FOUND, "固件包不存在", "PACKAGE_NOT_FOUND");
+        return ApiException.legacy(HttpStatus.NOT_FOUND, "固件包不存在", "PACKAGE_NOT_FOUND");
     }
 
     private static ApiException versionExists(String version) {
-        return new ApiException(HttpStatus.CONFLICT, "该产品已有版本为 " + version + " 的固件包", "PACKAGE_VERSION_EXISTS");
+        return ApiException.legacy(HttpStatus.CONFLICT, "该产品已有版本为 " + version + " 的固件包", "PACKAGE_VERSION_EXISTS");
     }
 
     private OtaPackage findByVersion(long productId, String version) {
@@ -313,11 +313,11 @@ public class OtaPackageService {
     private void checkFileSize(MultipartFile file) {
         long max = props.maxPackageBytes();
         if (file.getSize() > max) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "固件文件不能超过 " + OtaPackageStore.humanSize(max),
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "固件文件不能超过 " + OtaPackageStore.humanSize(max),
                     "FILE_TOO_LARGE");
         }
         if (file.getSize() == 0) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "固件文件不能为空", "EMPTY_FILE");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "固件文件不能为空", "EMPTY_FILE");
         }
     }
 
@@ -339,21 +339,21 @@ public class OtaPackageService {
         try (InputStream in = file.getInputStream()) {
             return store.write(product.getTenantId(), row.getId(), in, props.maxPackageBytes());
         } catch (IOException e) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "无法读取上传的文件", "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "无法读取上传的文件", "INVALID_REQUEST");
         }
     }
 
     private static ApiException checksumMismatch() {
-        return new ApiException(HttpStatus.BAD_REQUEST, "文件的 SHA-256 与填写的校验值不一致，请确认上传的文件",
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, "文件的 SHA-256 与填写的校验值不一致，请确认上传的文件",
                 "CHECKSUM_MISMATCH");
     }
 
     private static ApiException stagingNotFound() {
-        return new ApiException(HttpStatus.NOT_FOUND, "上传的文件已过期或不存在，请重新选择文件", "STAGING_NOT_FOUND");
+        return ApiException.legacy(HttpStatus.NOT_FOUND, "上传的文件已过期或不存在，请重新选择文件", "STAGING_NOT_FOUND");
     }
 
     private static ApiException invalid(String detail) {
-        return new ApiException(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST");
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST");
     }
 
     private static String blankToNull(String s) {

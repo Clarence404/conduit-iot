@@ -55,7 +55,7 @@ public class ServiceDefinitionService {
         ServiceDefinition created = tx.execute(status -> {
             productMapper.lockById(product.getId());
             if (findRow(product.getId(), request.identifier()) != null) {
-                throw ApiException.conflict("服务标识已存在: " + request.identifier());
+                throw ApiException.legacyConflict("服务标识已存在: " + request.identifier());
             }
             ServiceDefinition row = new ServiceDefinition();
             row.setProductId(product.getId());
@@ -97,7 +97,7 @@ public class ServiceDefinitionService {
     private static void requireValid(ServiceRequest request) {
         List<String> errors = ServiceRules.check(request);
         if (!errors.isEmpty()) {
-            throw ApiException.badRequest(String.join("；", errors));
+            throw ApiException.legacyBadRequest(String.join("；", errors));
         }
     }
 
@@ -114,7 +114,7 @@ public class ServiceDefinitionService {
     private ServiceDefinition requireRow(long productId, String identifier) {
         ServiceDefinition row = findRow(productId, identifier);
         if (row == null) {
-            throw ApiException.notFound("服务不存在: " + identifier);
+            throw ApiException.legacyNotFound("服务不存在: " + identifier);
         }
         return row;
     }

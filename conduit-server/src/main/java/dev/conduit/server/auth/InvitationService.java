@@ -55,21 +55,21 @@ public class InvitationService {
     public UUID create(AuthPrincipal actor, Create request) {
         requireManage(actor);
         if (request == null || request.email() == null || !request.email().matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
-                || request.email().length() > 254) throw ApiException.badRequest("邮箱地址无效");
+                || request.email().length() > 254) throw ApiException.legacyBadRequest("邮箱地址无效");
         String username = UsernamePolicy.requireValid(request.username());
         if (!Roles.TENANT_ADMIN.equals(request.role()) && !Roles.TENANT_VIEWER.equals(request.role()))
-            throw ApiException.badRequest("邀请角色无效");
+            throw ApiException.legacyBadRequest("邀请角色无效");
         Integer existing = jdbc.queryForObject("select count(*) from app_user where username=?", Integer.class, username);
-        if (existing != null && existing > 0) throw ApiException.conflict("用户名已存在");
+        if (existing != null && existing > 0) throw ApiException.legacyConflict("用户名已存在");
         Integer pending = jdbc.queryForObject("""
                 select count(*) from user_invitation where username=? and accepted_at is null
                   and revoked_at is null and expires_at>?
                 """, Integer.class, username, java.sql.Timestamp.from(clock.instant()));
-        if (pending != null && pending > 0) throw ApiException.conflict("该用户名已有未完成的邀请");
+        if (pending != null && pending > 0) throw ApiException.legacyConflict("该用户名已有未完成的邀请");
         InvitationNotificationChannel channel = channels.stream().filter(c -> c.key().equals(channelKey))
-                .findFirst().orElseThrow(() -> new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "邀请通知通道未配置"));
+                .findFirst().orElseThrow(() -> ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "邀请通知通道未配置"));
         authorization.roles(); // provision built-in role metadata for newly created tenants
-        if (publicUrl.isBlank()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "邀请公开地址未配置");
+        if (publicUrl.isBlank()) throw ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "邀请公开地址未配置");
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -82,7 +82,7 @@ public class InvitationService {
         try {
             channel.send(request.email().strip(), publicUrl.replaceAll("/+$", "") + "/invitations/accept?token=" + token);
         } catch (MailException | IllegalStateException e) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "邀请邮件发送失败");
+            throw ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "邀请邮件发送失败");
         }
         return id;
     }
@@ -111,7 +111,7 @@ public class InvitationService {
                 where i.token_hash=? and i.accepted_at is null and i.revoked_at is null
                   and i.expires_at>? and t.status='ACTIVE'
                 """, hash(token), java.sql.Timestamp.from(clock.instant()));
-        if (rows.isEmpty()) throw ApiException.notFound("邀请已失效");
+        if (rows.isEmpty()) throw ApiException.legacyNotFound("邀请已失效");
         return rows.getFirst();
     }
 
@@ -129,7 +129,7 @@ public class InvitationService {
                   and exists(select 1 from tenant where id=tenant_id and status='ACTIVE')
                 returning tenant_id,username,role,email
                 """, java.sql.Timestamp.from(clock.instant()), hash(token), java.sql.Timestamp.from(clock.instant()));
-        if (rows.isEmpty()) throw ApiException.notFound("邀请已失效");
+        if (rows.isEmpty()) throw ApiException.legacyNotFound("邀请已失效");
         var row = rows.getFirst();
         long tenant = ((Number) row.get("tenant_id")).longValue();
         String username = (String) row.get("username");
@@ -150,7 +150,7 @@ public class InvitationService {
                     values(?,?,?,'TENANT')
                     """, tenant, userId, roleId);
         } catch (org.springframework.dao.DuplicateKeyException e) {
-            throw ApiException.conflict("用户名已存在");
+            throw ApiException.legacyConflict("用户名已存在");
         }
     }
 
@@ -161,7 +161,7 @@ public class InvitationService {
     }
 
     private static String hash(String token) {
-        if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw ApiException.notFound("邀请已失效");
+        if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw ApiException.legacyNotFound("邀请已失效");
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(token.getBytes(StandardCharsets.UTF_8)));

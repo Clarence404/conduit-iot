@@ -159,7 +159,7 @@ public class AlarmController {
     private <T extends Record> T read(JsonNode body, Class<T> type) {
         T request = BatchRequestReader.read(json, body, type);
         if (request == null) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "请求体不能为空", "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "请求体不能为空", "INVALID_REQUEST");
         }
         return request;
     }

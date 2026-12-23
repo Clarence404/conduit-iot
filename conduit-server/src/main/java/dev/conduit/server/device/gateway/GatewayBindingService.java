@@ -91,20 +91,20 @@ public class GatewayBindingService {
         Changed changed = tx.execute(status -> {
             // 先锁网关行：同一网关的并发绑定串行，下面的计数才可信
             if (devices.lockById(gateway.getId()) == null) {
-                throw ApiException.notFound("设备不存在: " + gatewayKey);
+                throw ApiException.legacyNotFound("设备不存在: " + gatewayKey);
             }
             List<Device> children = loadChildren(keys);
             Map<Long, String> nodeTypes = nodeTypes(children);
             List<Device> toBind = new ArrayList<>();
             for (Device child : children) {
                 if (child.getId().equals(gateway.getId()) || Product.GATEWAY.equals(nodeTypes.get(child.getProductId()))) {
-                    throw new ApiException(HttpStatus.BAD_REQUEST, "网关设备不能作为子设备: " + child.getDeviceKey(),
+                    throw ApiException.legacy(HttpStatus.BAD_REQUEST, "网关设备不能作为子设备: " + child.getDeviceKey(),
                             "GATEWAY_CANNOT_BE_CHILD");
                 }
                 if (child.getGatewayDeviceId() == null) {
                     toBind.add(child);
                 } else if (!child.getGatewayDeviceId().equals(gateway.getId())) {
-                    throw new ApiException(HttpStatus.CONFLICT,
+                    throw ApiException.legacy(HttpStatus.CONFLICT,
                             "设备已绑定到其他网关，请先从原网关解绑: " + child.getDeviceKey(), "ALREADY_BOUND");
                 }
             }
@@ -122,7 +122,7 @@ public class GatewayBindingService {
                     .set(Device::getUpdatedAt, OffsetDateTime.now(clock)));
             if (updated != ids.size()) {
                 // 读到之后、更新之前被并发绑定到别的网关：整批回滚
-                throw new ApiException(HttpStatus.CONFLICT, "设备刚被绑定到其他网关，请重试", "ALREADY_BOUND");
+                throw ApiException.legacy(HttpStatus.CONFLICT, "设备刚被绑定到其他网关，请重试", "ALREADY_BOUND");
             }
             return new Changed(toBind.stream().map(Device::getDeviceKey).toList());
         });
@@ -141,7 +141,7 @@ public class GatewayBindingService {
         Device gateway = requireGateway(gatewayKey);
         Changed changed = tx.execute(status -> {
             if (devices.lockById(gateway.getId()) == null) {
-                throw ApiException.notFound("设备不存在: " + gatewayKey);
+                throw ApiException.legacyNotFound("设备不存在: " + gatewayKey);
             }
             List<Device> bound = loadChildren(keys).stream()
                     .filter(c -> gateway.getId().equals(c.getGatewayDeviceId())).toList();
@@ -177,7 +177,7 @@ public class GatewayBindingService {
         Device gateway = deviceService.require(gatewayKey);
         Product product = products.selectById(gateway.getProductId());
         if (product == null || !Product.GATEWAY.equals(product.getNodeType())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "设备不是网关: " + gatewayKey, "NOT_A_GATEWAY");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "设备不是网关: " + gatewayKey, "NOT_A_GATEWAY");
         }
         return gateway;
     }
@@ -185,12 +185,12 @@ public class GatewayBindingService {
     /** 去重并校验请求里的 deviceKey 列表：非空、无空白项、不超过上限。 */
     private static List<String> normalize(List<String> childKeys) {
         if (childKeys == null || childKeys.isEmpty()) {
-            throw ApiException.badRequest("deviceKeys 不能为空");
+            throw ApiException.legacyBadRequest("deviceKeys 不能为空");
         }
         Set<String> keys = new LinkedHashSet<>();
         for (String key : childKeys) {
             if (key == null || key.isBlank()) {
-                throw ApiException.badRequest("deviceKeys 含空白项");
+                throw ApiException.legacyBadRequest("deviceKeys 含空白项");
             }
             keys.add(key.trim());
         }
@@ -201,7 +201,7 @@ public class GatewayBindingService {
     }
 
     private static ApiException tooMany() {
-        return new ApiException(HttpStatus.BAD_REQUEST, "每台网关最多 " + MAX_SUB_DEVICES + " 台子设备",
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, "每台网关最多 " + MAX_SUB_DEVICES + " 台子设备",
                 "TOO_MANY_SUB_DEVICES");
     }
 
@@ -211,7 +211,7 @@ public class GatewayBindingService {
         if (found.size() != keys.size()) {
             Set<String> have = found.stream().map(Device::getDeviceKey).collect(Collectors.toSet());
             String missing = keys.stream().filter(k -> !have.contains(k)).findFirst().orElse("");
-            throw ApiException.notFound("设备不存在: " + missing);
+            throw ApiException.legacyNotFound("设备不存在: " + missing);
         }
         return found;
     }

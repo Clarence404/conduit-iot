@@ -34,15 +34,15 @@ public class AuthorizationService {
     /** 从数据库当前账号、租户及绑定解析不可变快照；显式接管后不再回落旧角色。 */
     public AuthorizedScope resolve(AuthPrincipal actor) {
         AppUser current=users.selectById(actor.userId());
-        if (current==null || !AppUser.ACTIVE.equals(current.getStatus())) throw ApiException.unauthorized("用户不可用");
+        if (current==null || !AppUser.ACTIVE.equals(current.getStatus())) throw ApiException.legacyUnauthorized("用户不可用");
         long tenant=TenantContext.require();
         Tenant t=tenants.selectById(tenant);
-        if(t==null || !Tenant.ACTIVE.equals(t.getStatus())) throw ApiException.unauthorized("租户不可用");
+        if(t==null || !Tenant.ACTIVE.equals(t.getStatus())) throw ApiException.legacyUnauthorized("租户不可用");
         if(actor.impersonating()) {
-            if(!Roles.PLATFORM_ADMIN.equals(current.getRole())) throw ApiException.unauthorized("代入身份无效");
+            if(!Roles.PLATFORM_ADMIN.equals(current.getRole())) throw ApiException.legacyUnauthorized("代入身份无效");
             return new AuthorizedScope(tenant,List.of(grant("TENANT_OWNER","TENANT",null,null)),!mode.equals("read-only"));
         }
-        if(!Objects.equals(current.getTenantId(),tenant)) throw ApiException.unauthorized("租户身份无效");
+        if(!Objects.equals(current.getTenantId(),tenant)) throw ApiException.legacyUnauthorized("租户身份无效");
         return scopeOf(tenant,current,()->mapper.legacyOwner(tenant));
     }
     /**
@@ -178,27 +178,27 @@ public class AuthorizationService {
     /** 自定义角色只使用稳定权限码；内置角色权限始终以代码目录为准。 */
     public record RoleInput(String roleKey,String name,String scopeMask,String status,Set<String> permissions) { }
     private String validateScopes(String mask) {
-        if(mask==null) throw ApiException.badRequest("角色范围不能为空");
+        if(mask==null) throw ApiException.legacyBadRequest("角色范围不能为空");
         var scopes=Arrays.asList(mask.split(",",-1));
         if(scopes.isEmpty() || scopes.stream().anyMatch(s->!Set.of("TENANT","PROJECT","SITE").contains(s))
-                || new HashSet<>(scopes).size()!=scopes.size()) throw ApiException.badRequest("角色范围无效");
+                || new HashSet<>(scopes).size()!=scopes.size()) throw ApiException.legacyBadRequest("角色范围无效");
         String canonical=String.join(",",List.of("TENANT","PROJECT","SITE").stream().filter(scopes::contains).toList());
         if(!Set.of("TENANT","PROJECT","SITE","PROJECT,SITE","TENANT,PROJECT,SITE").contains(canonical))
-            throw ApiException.badRequest("角色范围组合无效");
+            throw ApiException.legacyBadRequest("角色范围组合无效");
         return canonical;
     }
     private String validateRole(AuthPrincipal actor,RoleInput input,boolean creating) {
         var scope=resolve(actor);
         if(!scope.tenantPermission("role.manage") || !scope.writable()) throw forbidden();
         if(input==null || input.roleKey()==null || !input.roleKey().matches("CUSTOM_[A-Z0-9_]{3,57}"))
-            throw ApiException.badRequest("自定义角色键必须以 CUSTOM_ 开头");
+            throw ApiException.legacyBadRequest("自定义角色键必须以 CUSTOM_ 开头");
         if(input.name()==null || input.name().isBlank() || input.name().length()>128)
-            throw ApiException.badRequest("角色名称长度无效");
+            throw ApiException.legacyBadRequest("角色名称长度无效");
         if(input.permissions()==null || input.permissions().isEmpty() || !PermissionCatalog.ALL.containsAll(input.permissions()))
-            throw ApiException.badRequest("角色权限包含未知或空权限码");
-        if(input.permissions().contains("tenant.manage")) throw ApiException.badRequest("所有者权限只能由内置角色授予");
+            throw ApiException.legacyBadRequest("角色权限包含未知或空权限码");
+        if(input.permissions().contains("tenant.manage")) throw ApiException.legacyBadRequest("所有者权限只能由内置角色授予");
         if(!input.permissions().stream().allMatch(scope::tenantPermission)) throw forbidden();
-        if(!creating && !Set.of("ACTIVE","DISABLED").contains(input.status())) throw ApiException.badRequest("角色状态无效");
+        if(!creating && !Set.of("ACTIVE","DISABLED").contains(input.status())) throw ApiException.legacyBadRequest("角色状态无效");
         return validateScopes(input.scopeMask());
     }
     /** 创建租户内角色；角色键与权限目录均经过验证，事务内补齐权限行。 */
@@ -206,7 +206,7 @@ public class AuthorizationService {
     public void createRole(AuthPrincipal actor,RoleInput input) {
         String scopes=validateRole(actor,input,true);
         long tenant=TenantContext.require();tenants.lockById(tenant);
-        if(mapper.role(tenant,input.roleKey())!=null) throw ApiException.conflict("角色键已存在");
+        if(mapper.role(tenant,input.roleKey())!=null) throw ApiException.legacyConflict("角色键已存在");
         mapper.createRole(tenant,input.roleKey(),input.name().strip(),scopes);
         long id=number(mapper.role(tenant,input.roleKey()),"id");
         for(String permission:input.permissions()) mapper.addPermission(tenant,id,permission);
@@ -215,13 +215,13 @@ public class AuthorizationService {
     @Transactional
     public void updateRole(AuthPrincipal actor,String key,RoleInput input) {
         String scopes=validateRole(actor,input,false);
-        if(!Objects.equals(key,input.roleKey())) throw ApiException.badRequest("角色键不可修改");
+        if(!Objects.equals(key,input.roleKey())) throw ApiException.legacyBadRequest("角色键不可修改");
         long tenant=TenantContext.require();tenants.lockById(tenant);
         var existing=mapper.role(tenant,key);
-        if(existing==null) throw ApiException.notFound("角色不存在");
-        if(Boolean.TRUE.equals(existing.get("built_in"))) throw ApiException.conflict("内置角色不可修改");
+        if(existing==null) throw ApiException.legacyNotFound("角色不存在");
+        if(Boolean.TRUE.equals(existing.get("built_in"))) throw ApiException.legacyConflict("内置角色不可修改");
         long id=number(existing,"id");
-        if(mapper.incompatibleRoleBindings(tenant,id,scopes)>0) throw ApiException.conflict("仍有绑定使用被移除的范围");
+        if(mapper.incompatibleRoleBindings(tenant,id,scopes)>0) throw ApiException.legacyConflict("仍有绑定使用被移除的范围");
         mapper.updateRole(tenant,key,input.name().strip(),scopes,input.status());
         mapper.clearPermissions(tenant,id);
         for(String permission:input.permissions()) mapper.addPermission(tenant,id,permission);
@@ -234,10 +234,10 @@ public class AuthorizationService {
         if(!scope.tenantPermission("role.manage") || !scope.writable()) throw forbidden();
         long tenant=TenantContext.require();tenants.lockById(tenant);
         var existing=mapper.role(tenant,key);
-        if(existing==null) throw ApiException.notFound("角色不存在");
-        if(Boolean.TRUE.equals(existing.get("built_in"))) throw ApiException.conflict("内置角色不可删除");
+        if(existing==null) throw ApiException.legacyNotFound("角色不存在");
+        if(Boolean.TRUE.equals(existing.get("built_in"))) throw ApiException.legacyConflict("内置角色不可删除");
         long id=number(existing,"id");
-        if(mapper.roleBindings(tenant,id)>0) throw ApiException.conflict("角色仍被绑定");
+        if(mapper.roleBindings(tenant,id)>0) throw ApiException.legacyConflict("角色仍被绑定");
         mapper.deleteRole(tenant,id);
     }
     private Project delegatedProject(AuthPrincipal actor,String code) {
@@ -247,7 +247,7 @@ public class AuthorizationService {
         if(project==null || !"ACTIVE".equals(project.getStatus())
                 || scope.grants().stream().noneMatch(g->g.permissions().contains("project.member.manage")
                     && (g.scope().equals("TENANT") || g.scope().equals("PROJECT") && Objects.equals(g.project(),project.getId()))))
-            throw ApiException.notFound("项目不存在");
+            throw ApiException.legacyNotFound("项目不存在");
         return project;
     }
     /** 项目管理员只能看自己项目已有的显式成员，不枚举租户全部账号。 */
@@ -276,7 +276,7 @@ public class AuthorizationService {
     @Transactional
     public void replaceProjectMember(AuthPrincipal actor,String code,String username,List<Binding> bindings) {
         if(bindings==null || bindings.size()>100 || bindings.stream().anyMatch(Objects::isNull))
-            throw ApiException.badRequest("授权列表最多100项，条目不能为空");
+            throw ApiException.legacyBadRequest("授权列表最多100项，条目不能为空");
         long tenant=TenantContext.require();tenants.lockById(tenant);
         Project project=delegatedProject(actor,code);
         var scope=resolve(actor);
@@ -285,15 +285,15 @@ public class AuthorizationService {
         var target=requireUser(username);long userId=number(target,"id");
         if(isOwner(userId,target) || Roles.TENANT_ADMIN.equals(target.get("role"))) throw forbidden();
         if(!Boolean.TRUE.equals(target.get("authz_managed")) && bindings.isEmpty())
-            throw ApiException.conflict("兼容账号须先添加项目授权，不能用空列表接管");
+            throw ApiException.legacyConflict("兼容账号须先添加项目授权，不能用空列表接管");
         Set<String> unique=new HashSet<>();List<Object[]> validated=new ArrayList<>();
         for(Binding b:bindings) {
             if(b.scopeType()==null || !Set.of("PROJECT","SITE").contains(b.scopeType()) ||
-                    (b.projectCode()!=null && !code.equals(b.projectCode()))) throw ApiException.badRequest("只能管理当前项目范围");
+                    (b.projectCode()!=null && !code.equals(b.projectCode()))) throw ApiException.legacyBadRequest("只能管理当前项目范围");
             var role=mapper.role(tenant,b.roleKey());
             if(role==null || !"ACTIVE".equals(role.get("status")) ||
                     !Arrays.asList(((String)role.get("scope_mask")).split(",")).contains(b.scopeType()))
-                throw ApiException.badRequest("角色不支持此范围");
+                throw ApiException.legacyBadRequest("角色不支持此范围");
             Set<String> permissions=PermissionCatalog.ROLES.containsKey(b.roleKey())
                     ? PermissionCatalog.ROLES.get(b.roleKey()).permissions() : mapper.permissions(number(role,"id"));
             if(!allowed.containsAll(permissions) || !PermissionCatalog.ROLES.get("PROJECT_ADMIN").permissions().containsAll(permissions))
@@ -301,10 +301,10 @@ public class AuthorizationService {
             Long site=null;
             if("SITE".equals(b.scopeType())) {
                 Site s=sites.selectOne(new LambdaQueryWrapper<Site>().eq(Site::getCode,b.siteCode()));
-                if(s==null || !Objects.equals(s.getProjectId(),project.getId())) throw ApiException.notFound("站点不存在");
+                if(s==null || !Objects.equals(s.getProjectId(),project.getId())) throw ApiException.legacyNotFound("站点不存在");
                 site=s.getId();
-            } else if(b.siteCode()!=null) throw ApiException.badRequest("项目范围不能指定站点");
-            if(!unique.add(b.roleKey()+":"+b.scopeType()+":"+site)) throw ApiException.badRequest("重复授权");
+            } else if(b.siteCode()!=null) throw ApiException.legacyBadRequest("项目范围不能指定站点");
+            if(!unique.add(b.roleKey()+":"+b.scopeType()+":"+site)) throw ApiException.legacyBadRequest("重复授权");
             validated.add(new Object[]{number(role,"id"),b.scopeType(),site});
         }
         mapper.clearProjectBindings(tenant,userId,project.getId());
@@ -322,7 +322,7 @@ public class AuthorizationService {
     }
     private Map<String,Object> requireUser(String username) {
         var user=mapper.user(TenantContext.require(),username);
-        if(user==null) throw ApiException.notFound("用户不存在");
+        if(user==null) throw ApiException.legacyNotFound("用户不存在");
         return user;
     }
     /** 全量校验后在租户行锁内原子替换；保护所有者且禁止授予超出操作者的权限。 */
@@ -330,7 +330,7 @@ public class AuthorizationService {
     public void replace(AuthPrincipal actor,String username,List<Binding> bindings) {
         var scope=resolve(actor);
         if(!scope.tenantPermission("role.manage")) throw forbidden();
-        if(bindings==null || bindings.size()>100 || bindings.stream().anyMatch(Objects::isNull)) throw ApiException.badRequest("授权列表最多100项，条目不能为空");
+        if(bindings==null || bindings.size()>100 || bindings.stream().anyMatch(Objects::isNull)) throw ApiException.legacyBadRequest("授权列表最多100项，条目不能为空");
         long tenant=TenantContext.require();
         tenants.lockById(tenant);
         var user=requireUser(username);
@@ -345,25 +345,25 @@ public class AuthorizationService {
         Set<String> unique=new HashSet<>();
         for(Binding b:bindings) {
             var role=definitions.stream().filter(r->Objects.equals(r.get("role_key"),b.roleKey())).findFirst()
-                    .orElseThrow(()->ApiException.badRequest("角色不存在"));
+                    .orElseThrow(()->ApiException.legacyBadRequest("角色不存在"));
             if(!"ACTIVE".equals(role.get("status")) || !Arrays.asList(((String)role.get("scope_mask")).split(",")).contains(b.scopeType()))
-                throw ApiException.badRequest("角色不支持此授权范围");
+                throw ApiException.legacyBadRequest("角色不支持此授权范围");
             @SuppressWarnings("unchecked") var permissions=(Set<String>)role.get("permissions");
             if(!permissions.stream().allMatch(scope::tenantPermission)) throw forbidden();
             Long project=null,site=null;
             if("PROJECT".equals(b.scopeType()) || "SITE".equals(b.scopeType())) {
                 Project p=projects.selectOne(new LambdaQueryWrapper<Project>().eq(Project::getCode,b.projectCode()));
-                if(p==null) throw ApiException.notFound("项目不存在");
+                if(p==null) throw ApiException.legacyNotFound("项目不存在");
                 project=p.getId();
             }
             if("SITE".equals(b.scopeType())) {
                 Site s=sites.selectOne(new LambdaQueryWrapper<Site>().eq(Site::getCode,b.siteCode()));
-                if(s==null || !s.getProjectId().equals(project)) throw ApiException.notFound("站点不存在");
+                if(s==null || !s.getProjectId().equals(project)) throw ApiException.legacyNotFound("站点不存在");
                 site=s.getId();
             }
-            if("TENANT".equals(b.scopeType()) && (b.projectCode()!=null || b.siteCode()!=null)) throw ApiException.badRequest("租户授权不能指定项目/站点");
-            if("PROJECT".equals(b.scopeType()) && b.siteCode()!=null) throw ApiException.badRequest("项目授权不能指定站点");
-            if(!unique.add(b.roleKey()+":"+b.scopeType()+":"+project+":"+site)) throw ApiException.badRequest("重复授权");
+            if("TENANT".equals(b.scopeType()) && (b.projectCode()!=null || b.siteCode()!=null)) throw ApiException.legacyBadRequest("租户授权不能指定项目/站点");
+            if("PROJECT".equals(b.scopeType()) && b.siteCode()!=null) throw ApiException.legacyBadRequest("项目授权不能指定站点");
+            if(!unique.add(b.roleKey()+":"+b.scopeType()+":"+project+":"+site)) throw ApiException.legacyBadRequest("重复授权");
             validated.add(new Object[]{number(role,"id"),b.scopeType(),project,site});
         }
         mapper.clearBindings(userId);
@@ -380,7 +380,7 @@ public class AuthorizationService {
     /** 在租户锁内拒绝撤销/停用/删除最后一个启用所有者。 */
     public void guardOwnerRemoval(long id,Map<String,Object> user) {
         Long legacy=mapper.legacyOwner(TenantContext.require());
-        if(isOwner(id,user) && mapper.otherOwners(id)==0 && (legacy==null || legacy==id)) throw ApiException.conflict("至少保留一个启用的租户所有者");
+        if(isOwner(id,user) && mapper.otherOwners(id)==0 && (legacy==null || legacy==id)) throw ApiException.legacyConflict("至少保留一个启用的租户所有者");
     }
     /** 用户管理复用所有者保护；普通管理员也不能通过重置密码接管所有者。 */
     public void guardUserChange(String username,boolean removal,AuthPrincipal actor) {
@@ -392,5 +392,5 @@ public class AuthorizationService {
     }
     static long number(Map<String,Object> row,String key) { return ((Number)row.get(key)).longValue(); }
     static Long nullable(Map<String,Object> row,String key) { return row.get(key)==null ? null : number(row,key); }
-    public static ApiException forbidden() { return new ApiException(HttpStatus.FORBIDDEN,"无权限"); }
+    public static ApiException forbidden() { return ApiException.legacy(HttpStatus.FORBIDDEN,"无权限"); }
 }

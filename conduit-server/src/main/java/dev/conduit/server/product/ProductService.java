@@ -103,7 +103,7 @@ public class ProductService {
         if (request.nodeType() != null && !request.nodeType().equals(p.getNodeType())) {
             // 节点类型决定设备能否绑定为子设备或作为网关，有设备后改变会让已有绑定失去依据
             if (devices.exists(new LambdaQueryWrapper<Device>().eq(Device::getProductId, p.getId()))) {
-                throw new ApiException(HttpStatus.CONFLICT, "产品下已有设备，不能修改节点类型", "NODE_TYPE_LOCKED");
+                throw ApiException.legacy(HttpStatus.CONFLICT, "产品下已有设备，不能修改节点类型", "NODE_TYPE_LOCKED");
             }
             p.setNodeType(request.nodeType());
         }
@@ -120,7 +120,7 @@ public class ProductService {
         Product p = require(productKey);
         boolean hasDevices = devices.exists(new LambdaQueryWrapper<Device>().eq(Device::getProductId, p.getId()));
         if (hasDevices) {
-            throw ApiException.conflict("产品下仍有设备，不能删除");
+            throw ApiException.legacyConflict("产品下仍有设备，不能删除");
         }
         products.deleteById(p.getId());
         thingModels.evict(productKey);
@@ -132,7 +132,7 @@ public class ProductService {
     public Product require(String productKey) {
         Product p = products.selectOne(new LambdaQueryWrapper<Product>().eq(Product::getProductKey, productKey));
         if (p == null) {
-            throw ApiException.notFound("产品不存在: " + productKey);
+            throw ApiException.legacyNotFound("产品不存在: " + productKey);
         }
         return p;
     }
@@ -148,7 +148,7 @@ public class ProductService {
      */
     private String requireCodec(String codec) {
         if (!decoders.exists(codec)) {
-            throw ApiException.badRequest("解码器不存在: " + codec);
+            throw ApiException.legacyBadRequest("解码器不存在: " + codec);
         }
         return codec;
     }

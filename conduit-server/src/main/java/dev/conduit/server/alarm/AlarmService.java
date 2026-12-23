@@ -276,7 +276,7 @@ public class AlarmService {
     public AlarmDetail get(AuthPrincipal actor, long id) {
         AlarmEntity a = alarms.selectById(id);
         if (a == null || visibleDevice(a.getDeviceId(), READ) == null) {
-            throw ApiException.notFound("告警不存在");
+            throw ApiException.legacyNotFound("告警不存在");
         }
         List<EventView> timeline = events.selectList(new LambdaQueryWrapper<AlarmEventEntity>()
                         .eq(AlarmEventEntity::getAlarmId, id).orderByAsc(AlarmEventEntity::getAt)
@@ -300,14 +300,14 @@ public class AlarmService {
      */
     public AckResult ack(AuthPrincipal actor, AckRequest r) {
         if (r == null || r.ids() == null || r.ids().isEmpty() || r.ids().stream().anyMatch(java.util.Objects::isNull)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "请至少选择一条告警", "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "请至少选择一条告警", "INVALID_REQUEST");
         }
         if (r.ids().size() > MAX_ACK_IDS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "一次最多确认 " + MAX_ACK_IDS + " 条告警", "TOO_MANY_IDS");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "一次最多确认 " + MAX_ACK_IDS + " 条告警", "TOO_MANY_IDS");
         }
         String note = r.note() == null || r.note().isBlank() ? null : r.note().strip();
         if (note != null && note.codePointCount(0, note.length()) > MAX_NOTE) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "备注不能超过 " + MAX_NOTE + " 个字符", "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "备注不能超过 " + MAX_NOTE + " 个字符", "INVALID_REQUEST");
         }
         // 按 id 升序逐行更新（加行锁）：两个请求以不同顺序确认同一批告警时不互相死锁
         Set<Long> ids = new TreeSet<>(r.ids());
@@ -422,7 +422,7 @@ public class AlarmService {
         try {
             return Enum.valueOf(type, value);
         } catch (IllegalArgumentException e) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, label + "取值不合法: " + value, "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, label + "取值不合法: " + value, "INVALID_REQUEST");
         }
     }
 }

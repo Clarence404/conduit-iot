@@ -62,15 +62,15 @@ public class MeService {
     @org.springframework.transaction.annotation.Transactional
     public AuthPrincipal changePassword(AuthPrincipal principal, ChangePasswordRequest request) {
         if (principal.impersonating()) {
-            throw ApiException.conflict("代入租户期间不能修改密码，请先退出租户");
+            throw ApiException.legacyConflict("代入租户期间不能修改密码，请先退出租户");
         }
         AppUser user = sessions.requireActive(users.selectById(principal.userId()));
         if (!encoder.matches(request.oldPassword(), user.getPasswordHash())) {
-            throw ApiException.badRequest("原密码错误");
+            throw ApiException.legacyBadRequest("原密码错误");
         }
         PasswordPolicy.requireValid(request.newPassword());
         if (encoder.matches(request.newPassword(), user.getPasswordHash())) {
-            throw ApiException.badRequest("新密码不能与原密码相同");
+            throw ApiException.legacyBadRequest("新密码不能与原密码相同");
         }
         users.update(null, new LambdaUpdateWrapper<AppUser>()
                 .eq(AppUser::getId, user.getId())

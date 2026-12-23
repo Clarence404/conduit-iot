@@ -92,26 +92,26 @@ public class AlarmWorkflowService {
     public EventView comment(AuthPrincipal actor, long id, CommentRequest r) {
         String text = r == null || r.text() == null ? "" : r.text().strip();
         if (text.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "评论不能为空", "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "评论不能为空", "INVALID_REQUEST");
         }
         if (text.codePointCount(0, text.length()) > MAX_COMMENT) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "评论不能超过 " + MAX_COMMENT + " 个字符", "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "评论不能超过 " + MAX_COMMENT + " 个字符", "INVALID_REQUEST");
         }
         // 先不加锁读取并检查设备范围，范围外与不存在都在加锁之前 404
         AlarmEntity found = alarms.selectById(id);
         if (found == null
                 || BatchAccess.withPermission(AlarmService.ACK, () -> devices.selectById(found.getDeviceId())) == null) {
-            throw ApiException.notFound("告警不存在");
+            throw ApiException.legacyNotFound("告警不存在");
         }
         EventView view = tx.execute(status -> {
             AlarmEntity a = alarms.selectForUpdate(id);
             if (a == null) {
-                throw ApiException.notFound("告警不存在");
+                throw ApiException.legacyNotFound("告警不存在");
             }
             long count = events.selectCount(new LambdaQueryWrapper<AlarmEventEntity>()
                     .eq(AlarmEventEntity::getAlarmId, id).eq(AlarmEventEntity::getKind, "COMMENT"));
             if (count >= MAX_COMMENTS) {
-                throw new ApiException(HttpStatus.CONFLICT, "每条告警最多 " + MAX_COMMENTS + " 条评论", "TOO_MANY_COMMENTS");
+                throw ApiException.legacy(HttpStatus.CONFLICT, "每条告警最多 " + MAX_COMMENTS + " 条评论", "TOO_MANY_COMMENTS");
             }
             AlarmEventEntity e = event(a, "COMMENT", OffsetDateTime.now(clock), null, actor.username(), text);
             return new EventView(e.getKind(), e.getAt(), e.getValue(), e.getMessage(), e.getActorName(), e.getNote());
@@ -189,15 +189,15 @@ public class AlarmWorkflowService {
      */
     public HandleResult assign(AuthPrincipal actor, AssignRequest r) {
         if (r == null || r.ids() == null || r.ids().isEmpty() || r.ids().stream().anyMatch(Objects::isNull)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "请至少选择一条告警", "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "请至少选择一条告警", "INVALID_REQUEST");
         }
         if (r.ids().size() > AlarmService.MAX_ACK_IDS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "一次最多指派 " + AlarmService.MAX_ACK_IDS + " 条告警",
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "一次最多指派 " + AlarmService.MAX_ACK_IDS + " 条告警",
                     "TOO_MANY_IDS");
         }
         String note = r.note() == null || r.note().isBlank() ? null : r.note().strip();
         if (note != null && note.codePointCount(0, note.length()) > AlarmService.MAX_NOTE) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "备注不能超过 " + AlarmService.MAX_NOTE + " 个字符",
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "备注不能超过 " + AlarmService.MAX_NOTE + " 个字符",
                     "INVALID_REQUEST");
         }
         AppUser target = null;
@@ -206,7 +206,7 @@ public class AlarmWorkflowService {
             target = users.selectOne(new LambdaQueryWrapper<AppUser>()
                     .eq(AppUser::getTenantId, TenantContext.require()).eq(AppUser::getUsername, r.assignee().strip()));
             if (target == null || !AppUser.ACTIVE.equals(target.getStatus())) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "指派的用户不存在或已停用", "ASSIGNEE_NOT_FOUND");
+                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "指派的用户不存在或已停用", "ASSIGNEE_NOT_FOUND");
             }
         }
         AppUser assignee = target;
@@ -329,18 +329,18 @@ public class AlarmWorkflowService {
      */
     private static String validate(HandleRequest r, String action) {
         if (r == null || r.ids() == null || r.ids().isEmpty() || r.ids().stream().anyMatch(Objects::isNull)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "请至少选择一条告警", "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "请至少选择一条告警", "INVALID_REQUEST");
         }
         if (r.ids().size() > AlarmService.MAX_ACK_IDS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "一次最多" + action + " " + AlarmService.MAX_ACK_IDS + " 条告警",
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "一次最多" + action + " " + AlarmService.MAX_ACK_IDS + " 条告警",
                     "TOO_MANY_IDS");
         }
         String note = r.note() == null ? "" : r.note().strip();
         if (note.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, action + "告警须填写备注", "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, action + "告警须填写备注", "INVALID_REQUEST");
         }
         if (note.codePointCount(0, note.length()) > AlarmService.MAX_NOTE) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "备注不能超过 " + AlarmService.MAX_NOTE + " 个字符",
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "备注不能超过 " + AlarmService.MAX_NOTE + " 个字符",
                     "INVALID_REQUEST");
         }
         return note;

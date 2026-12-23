@@ -27,7 +27,7 @@ class InternalMetricsControllerTest {
         new JvmMemoryMetrics().bindTo(registry);
         var props = new MqttAuthProperties("test-internal-token", "conduit-transport", "pw");
         mvc = MockMvcBuilders.standaloneSetup(new InternalMetricsController(provider(registry), props))
-                .setControllerAdvice(new GlobalExceptionHandler()).build();
+                .setControllerAdvice(dev.conduit.server.web.TestErrorMessages.handler()).build();
     }
 
     /** 最小 ObjectProvider：只实现控制器实际会用到的 getIfAvailable。value 为 null 表示注册表不存在。 */
@@ -81,7 +81,7 @@ class InternalMetricsControllerTest {
         var props = new MqttAuthProperties("test-internal-token", "conduit-transport", "pw");
         MockMvc noRegistry = MockMvcBuilders
                 .standaloneSetup(new InternalMetricsController(provider(null), props))
-                .setControllerAdvice(new GlobalExceptionHandler()).build();
+                .setControllerAdvice(dev.conduit.server.web.TestErrorMessages.handler()).build();
         noRegistry.perform(get("/internal/metrics").header("X-Conduit-Internal-Token", "test-internal-token"))
                 .andExpect(status().isServiceUnavailable());
     }

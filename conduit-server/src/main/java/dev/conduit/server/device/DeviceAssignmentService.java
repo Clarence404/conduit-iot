@@ -91,7 +91,7 @@ public class DeviceAssignmentService {
             // 与其他按不同顺序锁设备行的操作（如网关绑定 / 解绑）冲突，事务已整体回滚
             log.warn("Batch device assignment lock conflict: devices={} by={} error={}", keys.size(), actor.username(),
                     e.getClass().getSimpleName());
-            throw new ApiException(HttpStatus.CONFLICT, "设备正被其他操作修改，请重试", ASSIGNMENT_CONFLICT);
+            throw ApiException.legacy(HttpStatus.CONFLICT, "设备正被其他操作修改，请重试", ASSIGNMENT_CONFLICT);
         }
         outcome.moved().forEach(scopeCache::invalidate);
         log.info("Batch device assignment: devices={} changed={} unchanged={} site={} asset={} by={}",
@@ -116,7 +116,7 @@ public class DeviceAssignmentService {
             keys.add(key);
         }
         if (keys.size() > MAX_DEVICES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "一次最多调整 " + MAX_DEVICES + " 台设备", "TOO_MANY_DEVICES");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "一次最多调整 " + MAX_DEVICES + " 台设备", "TOO_MANY_DEVICES");
         }
         return List.copyOf(keys);
     }
@@ -125,16 +125,16 @@ public class DeviceAssignmentService {
     private Outcome apply(List<String> keys, String siteCode, String assetCode) {
         Site site = sites.selectOne(new LambdaQueryWrapper<Site>().eq(Site::getCode, siteCode));
         if (site == null) {
-            throw new ApiException(HttpStatus.NOT_FOUND, "目标站点不存在或无权限", "SITE_NOT_FOUND");
+            throw ApiException.legacy(HttpStatus.NOT_FOUND, "目标站点不存在或无权限", "SITE_NOT_FOUND");
         }
         Asset asset = null;
         if (assetCode != null) {
             asset = assets.selectOne(new LambdaQueryWrapper<Asset>().eq(Asset::getCode, assetCode));
             if (asset == null) {
-                throw new ApiException(HttpStatus.NOT_FOUND, "目标资产不存在或无权限", "ASSET_NOT_FOUND");
+                throw ApiException.legacy(HttpStatus.NOT_FOUND, "目标资产不存在或无权限", "ASSET_NOT_FOUND");
             }
             if (!asset.getSiteId().equals(site.getId())) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "资产不属于所选站点", "ASSET_NOT_IN_SITE");
+                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "资产不属于所选站点", "ASSET_NOT_IN_SITE");
             }
         }
         Long assetId = asset == null ? null : asset.getId();
@@ -166,7 +166,7 @@ public class DeviceAssignmentService {
             }
         }
         if (!errors.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "部分设备无法调整归属，未做任何改动", "ASSIGNMENT_INVALID")
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "部分设备无法调整归属，未做任何改动", "ASSIGNMENT_INVALID")
                     .with("errors", errors);
         }
         if (!toMove.isEmpty()) {
@@ -188,7 +188,7 @@ public class DeviceAssignmentService {
     }
 
     private static ApiException invalid(String detail) {
-        return new ApiException(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST");
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST");
     }
 
     private static String blankToNull(String s) {

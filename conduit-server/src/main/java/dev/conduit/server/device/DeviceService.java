@@ -126,7 +126,7 @@ public class DeviceService {
                 ? defaultSite() : organizations.requireSite(request.siteCode());
         Asset asset = organizations.optionalAsset(request.assetCode());
         if (asset != null && !asset.getSiteId().equals(site.getId())) {
-            throw ApiException.badRequest("资产不属于所选站点");
+            throw ApiException.legacyBadRequest("资产不属于所选站点");
         }
         d.setSiteId(site.getId());
         d.setAssetId(asset == null ? null : asset.getId());
@@ -286,7 +286,7 @@ public class DeviceService {
             lastReports = latest.lastReportTimes(deviceKeys);
         } catch (DataAccessException e) {
             log.warn("Redis unavailable for device list filters", e);
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "在线状态暂不可用");
+            throw ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "在线状态暂不可用");
         }
 
         long recentSince = clock.millis() - RECENT_WINDOW_MILLIS;
@@ -420,17 +420,17 @@ public class DeviceService {
     /** 事务内锁设备行并重新读取，不拒绝已退役设备（删除用）；设备不存在抛 404。 */
     private Device lockFreshAllowRetired(long deviceId) {
         if (devices.lockById(deviceId) == null) {
-            throw ApiException.notFound("设备不存在");
+            throw ApiException.legacyNotFound("设备不存在");
         }
         Device locked = devices.selectById(deviceId);
         if (locked == null) {
-            throw ApiException.notFound("设备不存在");
+            throw ApiException.legacyNotFound("设备不存在");
         }
         return locked;
     }
 
     private static ApiException retired() {
-        return new ApiException(HttpStatus.CONFLICT, "设备已退役，不能再操作", "DEVICE_RETIRED");
+        return ApiException.legacy(HttpStatus.CONFLICT, "设备已退役，不能再操作", "DEVICE_RETIRED");
     }
 
     /** 查询设备的组织归属。 */
@@ -447,7 +447,7 @@ public class DeviceService {
         Site site = organizations.requireSite(request.siteCode());
         Asset asset = organizations.optionalAsset(request.assetCode());
         if (asset != null && !asset.getSiteId().equals(site.getId())) {
-            throw ApiException.badRequest("资产不属于所选站点");
+            throw ApiException.legacyBadRequest("资产不属于所选站点");
         }
         devices.update(null, new LambdaUpdateWrapper<Device>()
                 .eq(Device::getId, d.getId())
@@ -570,7 +570,7 @@ public class DeviceService {
     public Device require(String deviceKey) {
         Device d = devices.selectOne(new LambdaQueryWrapper<Device>().eq(Device::getDeviceKey, deviceKey));
         if (d == null) {
-            throw ApiException.notFound("设备不存在: " + deviceKey);
+            throw ApiException.legacyNotFound("设备不存在: " + deviceKey);
         }
         return d;
     }
@@ -656,7 +656,7 @@ public class DeviceService {
     private Site defaultSite() {
         Site site = sites.selectOne(new LambdaQueryWrapper<Site>().eq(Site::getIsDefault, true));
         if (site == null) {
-            throw ApiException.notFound("默认站点不存在或无权限，请指定已授权站点");
+            throw ApiException.legacyNotFound("默认站点不存在或无权限，请指定已授权站点");
         }
         return site;
     }

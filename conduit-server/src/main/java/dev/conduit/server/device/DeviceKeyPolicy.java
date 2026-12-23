@@ -91,7 +91,7 @@ public class DeviceKeyPolicy {
             }
         }
         if (result.size() < count) {
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "生成设备 Key 失败，请重试");
+            throw ApiException.legacy(HttpStatus.INTERNAL_SERVER_ERROR, "生成设备 Key 失败，请重试");
         }
         return result;
     }

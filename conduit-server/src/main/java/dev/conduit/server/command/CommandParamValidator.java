@@ -42,7 +42,7 @@ public final class CommandParamValidator {
             params = JsonNodeFactory.instance.objectNode();
         }
         if (!params.isObject()) {
-            throw ApiException.badRequest("参数必须是 JSON 对象");
+            throw ApiException.legacyBadRequest("参数必须是 JSON 对象");
         }
         List<String> errors = new ArrayList<>();
         List<String> known = new ArrayList<>();
@@ -66,7 +66,7 @@ public final class CommandParamValidator {
             }
         });
         if (!errors.isEmpty()) {
-            throw ApiException.badRequest(String.join("；", errors));
+            throw ApiException.legacyBadRequest(String.join("；", errors));
         }
         return result;
     }

@@ -115,10 +115,10 @@ public class CommandService {
         Attempt a = attempt(actor, actor.username(), null, deviceKey, request);
         return switch (a.outcome().kind()) {
             case ISSUED -> CommandView.of(a.row(), a.serviceName(), json);
-            case OFFLINE -> throw new ApiException(HttpStatus.CONFLICT, "设备不在线，不能下发指令", "DEVICE_OFFLINE");
-            case TOO_MANY_PENDING -> throw new ApiException(HttpStatus.CONFLICT,
+            case OFFLINE -> throw ApiException.legacy(HttpStatus.CONFLICT, "设备不在线，不能下发指令", "DEVICE_OFFLINE");
+            case TOO_MANY_PENDING -> throw ApiException.legacy(HttpStatus.CONFLICT,
                     "该设备未结束的指令已达 " + props.maxPendingPerDevice() + " 条，请等待完成后再下发", "TOO_MANY_PENDING");
-            case DISPATCH_UNCERTAIN -> throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "下发结果未知，请查看指令记录",
+            case DISPATCH_UNCERTAIN -> throw ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "下发结果未知，请查看指令记录",
                     "COMMAND_DISPATCH_UNCERTAIN");
         };
     }
@@ -148,10 +148,10 @@ public class CommandService {
      */
     public Map<String, Object> validateParams(String productKey, String service, JsonNode params) {
         if (service == null || service.isBlank()) {
-            throw ApiException.badRequest("服务标识不能为空");
+            throw ApiException.legacyBadRequest("服务标识不能为空");
         }
         ServiceDefinition def = serviceDefinitions.find(productKey, service)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "服务不存在: " + service,
+                .orElseThrow(() -> ApiException.legacy(HttpStatus.NOT_FOUND, "服务不存在: " + service,
                         "SERVICE_NOT_FOUND"));
         return CommandParamValidator.validate(def.getInputParams(), params);
     }
@@ -169,13 +169,13 @@ public class CommandService {
         Long batchJobId = batch == null ? null : batch.batchJobId();
         Device device = devices.require(deviceKey);
         if (request == null || request.service() == null || request.service().isBlank()) {
-            throw ApiException.badRequest("服务标识不能为空");
+            throw ApiException.legacyBadRequest("服务标识不能为空");
         }
         if (Device.RETIRED.equals(device.getStatus())) {
-            throw new ApiException(HttpStatus.CONFLICT, "设备已退役，不能下发指令", "DEVICE_RETIRED");
+            throw ApiException.legacy(HttpStatus.CONFLICT, "设备已退役，不能下发指令", "DEVICE_RETIRED");
         }
         if (!Device.ENABLED.equals(device.getStatus())) {
-            throw new ApiException(HttpStatus.CONFLICT, "设备已停用，不能下发指令", "DEVICE_DISABLED");
+            throw ApiException.legacy(HttpStatus.CONFLICT, "设备已停用，不能下发指令", "DEVICE_DISABLED");
         }
         // 「只对在线设备下发」取设备自己的在线状态，不论来源（直连或经网关）
         Optional<Presence> state = presence.get(device.getDeviceKey());
@@ -184,7 +184,7 @@ public class CommandService {
         }
         String productKey = productKey(device);
         ServiceDefinition def = serviceDefinitions.find(productKey, request.service())
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "服务不存在: " + request.service(),
+                .orElseThrow(() -> ApiException.legacy(HttpStatus.NOT_FOUND, "服务不存在: " + request.service(),
                         "SERVICE_NOT_FOUND"));
         Map<String, Object> params = CommandParamValidator.validate(def.getInputParams(), request.params());
         // 路由在下发时刻按在线来源确定（V0.4-D spec 8），放在服务与参数校验之后（400 / 404 不触发网关身份回源）：
@@ -206,7 +206,7 @@ public class CommandService {
             // 锁设备行后再计数：并发下发同一设备时串行，不会同时越过上限
             // 锁不到（require 之后设备被删除，或在 enforce 下被移出操作者范围）：按设备不存在处理，不建记录
             if (deviceMapper.lockById(device.getId()) == null) {
-                throw ApiException.notFound("设备不存在: " + device.getDeviceKey());
+                throw ApiException.legacyNotFound("设备不存在: " + device.getDeviceKey());
             }
             Long pending = commands.selectCount(new LambdaQueryWrapper<DeviceCommand>()
                     .eq(DeviceCommand::getDeviceId, device.getId())
@@ -251,7 +251,7 @@ public class CommandService {
     public PageView<CommandView> list(String deviceKey, String status, int page, int size) {
         String filter = status == null || status.isBlank() ? null : status;
         if (filter != null && !DeviceCommand.STATUSES.contains(filter)) {
-            throw ApiException.badRequest("未知的指令状态: " + status);
+            throw ApiException.legacyBadRequest("未知的指令状态: " + status);
         }
         Device device = devices.require(deviceKey);
         LambdaQueryWrapper<DeviceCommand> query = new LambdaQueryWrapper<DeviceCommand>()
@@ -272,7 +272,7 @@ public class CommandService {
         DeviceCommand c = commands.selectOne(new LambdaQueryWrapper<DeviceCommand>()
                 .eq(DeviceCommand::getId, id).eq(DeviceCommand::getDeviceId, device.getId()));
         if (c == null) {
-            throw ApiException.notFound("指令不存在: " + id);
+            throw ApiException.legacyNotFound("指令不存在: " + id);
         }
         return CommandView.of(c, serviceNames(device.getProductId()).get(c.getService()), json);
     }
@@ -280,7 +280,7 @@ public class CommandService {
     private String productKey(Device device) {
         Product product = products.selectById(device.getProductId());
         if (product == null) {
-            throw ApiException.notFound("产品不存在");
+            throw ApiException.legacyNotFound("产品不存在");
         }
         return product.getProductKey();
     }

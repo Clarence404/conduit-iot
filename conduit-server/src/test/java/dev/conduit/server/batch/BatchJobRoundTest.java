@@ -329,22 +329,22 @@ class BatchJobRoundTest {
     @Test
     void callErrorsMapToItemStates() {
         assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE,
-                new ApiException(HttpStatus.CONFLICT, "停用", "DEVICE_DISABLED")))
+                ApiException.legacy(HttpStatus.CONFLICT, "停用", "DEVICE_DISABLED")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.SKIPPED, "DEVICE_DISABLED"));
         assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE,
-                new ApiException(HttpStatus.NOT_FOUND, "x", "SERVICE_NOT_FOUND")))
+                ApiException.legacy(HttpStatus.NOT_FOUND, "x", "SERVICE_NOT_FOUND")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.FAILED, "SERVICE_NOT_FOUND"));
-        assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE, ApiException.notFound("设备不存在")))
+        assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE, ApiException.legacyNotFound("设备不存在")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.SKIPPED, "DEVICE_DELETED"));
-        assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE, ApiException.badRequest("参数不合格")))
+        assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE, ApiException.legacyBadRequest("参数不合格")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.FAILED, "INVALID_PARAMS"));
         assertThat(BatchJobRound.rejectedByCall(BatchJobType.SET_DESIRED,
-                new ApiException(HttpStatus.BAD_REQUEST, "x", "PROPERTY_NOT_WRITABLE")))
+                ApiException.legacy(HttpStatus.BAD_REQUEST, "x", "PROPERTY_NOT_WRITABLE")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.FAILED, "PROPERTY_NOT_WRITABLE"));
-        assertThat(BatchJobRound.rejectedByCall(BatchJobType.SET_DESIRED, ApiException.badRequest("值不合格")))
+        assertThat(BatchJobRound.rejectedByCall(BatchJobType.SET_DESIRED, ApiException.legacyBadRequest("值不合格")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.FAILED, "INVALID_VALUE"));
         assertThat(BatchJobRound.payloadReason(BatchJobType.INVOKE_SERVICE,
-                new ApiException(HttpStatus.NOT_FOUND, "x", "SERVICE_NOT_FOUND"))).isEqualTo("SERVICE_NOT_FOUND");
+                ApiException.legacy(HttpStatus.NOT_FOUND, "x", "SERVICE_NOT_FOUND"))).isEqualTo("SERVICE_NOT_FOUND");
     }
 
     /** n 台到期设备（seq 1～n，deviceKey k1～kn），设备都存在且启用；认领与回写都成功。 */
@@ -546,7 +546,7 @@ class BatchJobRoundTest {
         when(rotations.issueForBatch(any(), eq("k2"), any()))
                 .thenReturn(new RotationOutcome(RotationOutcome.Kind.DISPATCH_FAILED, "r-2"));
         when(rotations.issueForBatch(any(), eq("k3"), any()))
-                .thenThrow(new ApiException(HttpStatus.CONFLICT, "已退役", "DEVICE_RETIRED"));
+                .thenThrow(ApiException.legacy(HttpStatus.CONFLICT, "已退役", "DEVICE_RETIRED"));
         when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
         BatchRateLimiter limiter = limiter(10);
 
@@ -648,10 +648,10 @@ class BatchJobRoundTest {
     @Test
     void viaGatewayAnswerFromCallIsSkipped() {
         assertThat(BatchJobRound.rejectedByCall(BatchJobType.ROTATE_SECRET,
-                new ApiException(HttpStatus.CONFLICT, "经网关", "SUB_DEVICE_VIA_GATEWAY")))
+                ApiException.legacy(HttpStatus.CONFLICT, "经网关", "SUB_DEVICE_VIA_GATEWAY")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.SKIPPED, "SUB_DEVICE_VIA_GATEWAY"));
         assertThat(BatchJobRound.rejectedByCall(BatchJobType.UPGRADE_FIRMWARE,
-                new ApiException(HttpStatus.CONFLICT, "经网关", "SUB_DEVICE_VIA_GATEWAY")))
+                ApiException.legacy(HttpStatus.CONFLICT, "经网关", "SUB_DEVICE_VIA_GATEWAY")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.SKIPPED, "SUB_DEVICE_VIA_GATEWAY"));
     }
 
@@ -682,7 +682,7 @@ class BatchJobRoundTest {
                 .thenReturn(new UpgradeOutcome(UpgradeOutcome.Kind.DISPATCH_FAILED, "u-3"));
         // 包在预检与调用之间被删除：退回待执行（下一轮暂停任务），不记终态
         when(upgrades.issueForBatch(any(), eq("k4"), anyLong(), anyInt(), any()))
-                .thenThrow(new ApiException(HttpStatus.NOT_FOUND, "固件包不存在", "PACKAGE_NOT_FOUND"));
+                .thenThrow(ApiException.legacy(HttpStatus.NOT_FOUND, "固件包不存在", "PACKAGE_NOT_FOUND"));
         when(items.backToPending(anyLong(), any(), any())).thenReturn(1);
         when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
         BatchRateLimiter limiter = limiter(10);

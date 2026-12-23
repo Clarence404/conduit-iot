@@ -22,7 +22,7 @@ public final class ProductDtos {
      */
     public record SaveProductRequest(@NotBlank @Size(max = 128) String name, @Size(max = 512) String description,
                                      @Size(max = 32) String codec,
-                                     @Pattern(regexp = "DIRECT|GATEWAY", message = "nodeType 只能是 DIRECT 或 GATEWAY")
+                                     @Pattern(regexp = "DIRECT|GATEWAY", message = "{validation.product.nodeType}")
                                      String nodeType) {
     }
 

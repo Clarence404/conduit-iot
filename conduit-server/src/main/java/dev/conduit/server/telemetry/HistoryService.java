@@ -124,11 +124,11 @@ public class HistoryService {
      */
     static Resolved resolve(String identifier, PropertySpec spec, ColumnType column) {
         if (column == ColumnType.STRING || column == ColumnType.OTHER) {
-            throw ApiException.badRequest("文本测点不支持历史曲线: " + identifier);
+            throw ApiException.legacyBadRequest("文本测点不支持历史曲线: " + identifier);
         }
         if (spec != null) {
             if (spec.dataType() == DataType.TEXT) {
-                throw ApiException.badRequest("文本测点不支持历史曲线: " + identifier);
+                throw ApiException.legacyBadRequest("文本测点不支持历史曲线: " + identifier);
             }
             boolean state = spec.dataType() == DataType.BOOL || spec.dataType() == DataType.ENUM;
             return new Resolved(identifier, spec, spec.dataType(), state, column != null);
@@ -264,18 +264,18 @@ public class HistoryService {
             return call.get();
         } catch (UncheckedIOException e) {
             log.warn("InfluxDB unreachable during history query: {}", e.getMessage());
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, UNAVAILABLE);
+            throw ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, UNAVAILABLE);
         } catch (InfluxHttpException e) {
             if (e.fileLimitExceeded()) {
                 log.warn("History query exceeds the InfluxDB file scan limit: {}", e.getMessage());
-                throw new ApiException(HttpStatus.BAD_REQUEST, SCAN_LIMIT, SCAN_LIMIT_CODE);
+                throw ApiException.legacy(HttpStatus.BAD_REQUEST, SCAN_LIMIT, SCAN_LIMIT_CODE);
             }
             if (e.status() >= 500) {
                 log.warn("InfluxDB error during history query: {}", e.getMessage());
-                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, UNAVAILABLE);
+                throw ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, UNAVAILABLE);
             }
             log.error("History query rejected by InfluxDB", e);
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, QUERY_FAILED);
+            throw ApiException.legacy(HttpStatus.INTERNAL_SERVER_ERROR, QUERY_FAILED);
         }
     }
 }

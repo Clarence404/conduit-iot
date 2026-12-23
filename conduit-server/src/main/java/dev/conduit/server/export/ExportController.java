@@ -141,10 +141,10 @@ public class ExportController {
         ZoneId zone = ExportSupport.zone(tz);
         Duration width = HistoryExporter.parseBucket(bucket);
         if (deviceKey == null || deviceKey.isBlank()) {
-            throw ApiException.badRequest("deviceKey 不能为空");
+            throw ApiException.legacyBadRequest("deviceKey 不能为空");
         }
         if (from == null || to == null) {
-            throw ApiException.badRequest("from 与 to 必填");
+            throw ApiException.legacyBadRequest("from 与 to 必填");
         }
         HistoryRequest request = HistoryRequest.parse(properties, from, to, clock.millis());
         DeviceView device = devices.get(deviceKey);

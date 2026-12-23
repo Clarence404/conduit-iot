@@ -127,7 +127,7 @@ public final class LayoutValidator {
             throw invalid("widgets", "widgets 必须是数组");
         }
         if (widgets.size() > MAX_WIDGETS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "组件不能超过 " + MAX_WIDGETS + " 个", "TOO_MANY_WIDGETS")
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "组件不能超过 " + MAX_WIDGETS + " 个", "TOO_MANY_WIDGETS")
                     .with("path", "widgets");
         }
         Set<String> ids = new HashSet<>();
@@ -176,7 +176,7 @@ public final class LayoutValidator {
     /** 按 {@link #jsonbTextBytes} 判断是否超过 {@link #MAX_BYTES}，超过抛 400 {@code LAYOUT_TOO_LARGE}（path {@code $}）。 */
     static void requireWithinSize(JsonNode layout) {
         if (jsonbTextBytes(layout) > MAX_BYTES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "布局超过 256 KiB", "LAYOUT_TOO_LARGE").with("path", "$");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "布局超过 256 KiB", "LAYOUT_TOO_LARGE").with("path", "$");
         }
     }
 
@@ -588,13 +588,13 @@ public final class LayoutValidator {
     }
 
     private static ApiException invalid(String path, String reason) {
-        return new ApiException(HttpStatus.BAD_REQUEST, "布局不合法：" + path + " " + reason, "INVALID_LAYOUT")
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, "布局不合法：" + path + " " + reason, "INVALID_LAYOUT")
                 .with("path", path);
     }
 
     private static ApiException overlap(int index, String reason) {
         String path = "widgets[" + index + "]";
-        return new ApiException(HttpStatus.BAD_REQUEST, "布局不合法：" + path + " " + reason, "LAYOUT_OVERLAP")
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, "布局不合法：" + path + " " + reason, "LAYOUT_OVERLAP")
                 .with("path", path);
     }
 }

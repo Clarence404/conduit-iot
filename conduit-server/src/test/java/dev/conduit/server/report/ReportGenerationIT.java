@@ -311,7 +311,7 @@ class ReportGenerationIT extends IntegrationTestBase {
     /** 生成抛 503：attempts 递增、退避 1 / 2 / 4 / 8 分钟后退回 PENDING，第 5 次 FAILED(GENERATION_ERROR)。 */
     @Test
     void retryThenGenerationError() throws Exception {
-        failAlarmCount(new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "时序库暂不可用"));
+        failAlarmCount(ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "时序库暂不可用"));
         long s = schedule(ReportType.ALARM_SUMMARY, "{}");
         long r = run(s, ReportType.ALARM_SUMMARY, "{}", ScopeSnapshot.tenant());
 
@@ -339,7 +339,7 @@ class ReportGenerationIT extends IntegrationTestBase {
     /** 400 / 500 不重试：直接 FAILED(QUERY_ERROR)。 */
     @Test
     void badRequestIsQueryError() throws Exception {
-        failAlarmCount(new ApiException(HttpStatus.BAD_REQUEST, "bad"));
+        failAlarmCount(ApiException.legacy(HttpStatus.BAD_REQUEST, "bad"));
         long s = schedule(ReportType.ALARM_SUMMARY, "{}");
         long r = run(s, ReportType.ALARM_SUMMARY, "{}", ScopeSnapshot.tenant());
 

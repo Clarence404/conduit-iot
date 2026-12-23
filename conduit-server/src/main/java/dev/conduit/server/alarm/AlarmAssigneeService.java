@@ -114,7 +114,7 @@ public class AlarmAssigneeService {
         Device device = a == null ? null
                 : BatchAccess.withPermission(AlarmService.ACK, () -> devices.selectById(a.getDeviceId()));
         if (device == null) {
-            throw ApiException.notFound("告警不存在");
+            throw ApiException.legacyNotFound("告警不存在");
         }
         Site site = device.getSiteId() == null ? null
                 : AuthorizationContext.unscoped(() -> sites.selectById(device.getSiteId()));

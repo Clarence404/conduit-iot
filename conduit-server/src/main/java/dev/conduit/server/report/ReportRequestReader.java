@@ -67,7 +67,7 @@ public final class ReportRequestReader {
         while (names.hasNext()) {
             String name = names.next();
             if (!allowed.contains(name)) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "未知字段: params." + name, "UNKNOWN_FIELD");
+                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "未知字段: params." + name, "UNKNOWN_FIELD");
             }
         }
     }
@@ -149,6 +149,6 @@ public final class ReportRequestReader {
 
     /** 400 {@code INVALID_REPORT_PARAMS}，带 {@code path}。 */
     static ApiException invalid(String path, String detail) {
-        return new ApiException(HttpStatus.BAD_REQUEST, detail, "INVALID_REPORT_PARAMS").with("path", path);
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, detail, "INVALID_REPORT_PARAMS").with("path", path);
     }
 }

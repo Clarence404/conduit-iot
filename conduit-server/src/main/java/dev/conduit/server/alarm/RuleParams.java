@@ -203,12 +203,12 @@ public sealed interface RuleParams {
         for (Iterator<String> it = json.fieldNames(); it.hasNext(); ) {
             String name = it.next();
             if (!allowed.contains(name)) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "未知字段: params." + name, "UNKNOWN_FIELD");
+                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "未知字段: params." + name, "UNKNOWN_FIELD");
             }
         }
     }
 
     private static ApiException invalid(String message) {
-        return new ApiException(HttpStatus.BAD_REQUEST, message, "INVALID_RULE_PARAMS");
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, message, "INVALID_RULE_PARAMS");
     }
 }

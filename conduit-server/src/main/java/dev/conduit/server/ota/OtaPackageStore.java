@@ -73,10 +73,10 @@ public class OtaPackageStore {
                 }
             }
         } catch (IOException e) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "无法读取上传的文件", "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "无法读取上传的文件", "INVALID_REQUEST");
         }
         if (total == 0) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "固件文件不能为空", "EMPTY_FILE");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "固件文件不能为空", "EMPTY_FILE");
         }
         return new Written(total, HexFormat.of().formatHex(digest.digest()));
     }
@@ -115,7 +115,7 @@ public class OtaPackageStore {
     }
 
     private static ApiException tooLarge(long maxBytes) {
-        return new ApiException(HttpStatus.BAD_REQUEST, "固件文件不能超过 " + humanSize(maxBytes), "FILE_TOO_LARGE");
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, "固件文件不能超过 " + humanSize(maxBytes), "FILE_TOO_LARGE");
     }
 
     /** 上限的人读形式：整 MiB 时写「64 MiB」，否则写字节数。 */

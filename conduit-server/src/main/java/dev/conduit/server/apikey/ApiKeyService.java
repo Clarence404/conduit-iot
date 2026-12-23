@@ -127,15 +127,15 @@ public class ApiKeyService {
         ApiKeyTokens.Generated g = tx.execute(status -> {
             keys.lockTenant(tenant);
             if (keys.countActiveByUser(actor.userId()) >= MAX_PER_USER) {
-                throw new ApiException(HttpStatus.CONFLICT, "每个用户最多 " + MAX_PER_USER + " 把未吊销的密钥",
+                throw ApiException.legacy(HttpStatus.CONFLICT, "每个用户最多 " + MAX_PER_USER + " 把未吊销的密钥",
                         "TOO_MANY_API_KEYS");
             }
             if (keys.countActive() >= MAX_PER_TENANT) {
-                throw new ApiException(HttpStatus.CONFLICT, "本租户的未吊销密钥已达 " + MAX_PER_TENANT + " 把",
+                throw ApiException.legacy(HttpStatus.CONFLICT, "本租户的未吊销密钥已达 " + MAX_PER_TENANT + " 把",
                         "TOO_MANY_API_KEYS");
             }
             if (keys.existsActiveName(actor.userId(), name)) {
-                throw new ApiException(HttpStatus.CONFLICT, "已有同名的密钥", "API_KEY_NAME_EXISTS");
+                throw ApiException.legacy(HttpStatus.CONFLICT, "已有同名的密钥", "API_KEY_NAME_EXISTS");
             }
             return insertWithRetry(k);
         });
@@ -182,7 +182,7 @@ public class ApiKeyService {
         requireTenantUser(actor);
         ApiKey k = keys.selectById(id);
         if (k == null || k.getUserId() == null || k.getUserId() != actor.userId()) {
-            throw ApiException.notFound("资源不存在");
+            throw ApiException.legacyNotFound("资源不存在");
         }
         return k;
     }
@@ -230,7 +230,7 @@ public class ApiKeyService {
     public ApiKey requireInTenant(long id) {
         ApiKey k = keys.selectById(id);
         if (k == null) {
-            throw ApiException.notFound("资源不存在");
+            throw ApiException.legacyNotFound("资源不存在");
         }
         return k;
     }
@@ -274,7 +274,7 @@ public class ApiKeyService {
                 .eq(ApiKey::getId, k.getId())
                 .eq(ApiKey::getStatus, ACTIVE));
         if (changed == 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "密钥已吊销", "API_KEY_REVOKED");
+            throw ApiException.legacy(HttpStatus.CONFLICT, "密钥已吊销", "API_KEY_REVOKED");
         }
         log.info("API key revoked: keyId={} name={} access={} operator={}", k.getKeyId(), k.getName(), k.getAccess(),
                 actor.username());
@@ -310,7 +310,7 @@ public class ApiKeyService {
     private static void requireTenantUser(AuthPrincipal actor) {
         if (actor == null || Roles.PLATFORM_ADMIN.equals(actor.role()) || actor.impersonating()
                 || actor.tenantId() == null) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "平台管理员与代入身份不能创建 API 密钥", "API_KEY_NOT_ALLOWED");
+            throw ApiException.legacy(HttpStatus.FORBIDDEN, "平台管理员与代入身份不能创建 API 密钥", "API_KEY_NOT_ALLOWED");
         }
     }
 
@@ -350,6 +350,6 @@ public class ApiKeyService {
 
     /** 400 {@code INVALID_REQUEST}，带 {@code path}。 */
     private static ApiException invalid(String path, String detail) {
-        return new ApiException(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST").with("path", path);
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST").with("path", path);
     }
 }

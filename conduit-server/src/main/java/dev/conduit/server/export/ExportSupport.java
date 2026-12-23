@@ -49,7 +49,7 @@ public final class ExportSupport {
         try {
             return ZoneId.of(tz.strip());
         } catch (DateTimeException e) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "时区不合法: " + tz, "INVALID_TIMEZONE");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "时区不合法: " + tz, "INVALID_TIMEZONE");
         }
     }
 
@@ -108,7 +108,7 @@ public final class ExportSupport {
      * 行数超过上限：400 {@code EXPORT_TOO_LARGE}，带 {@code total} 与 {@code limit}。须在写出任何字节之前抛出。
      */
     public static ApiException tooLarge(long total, int limit) {
-        return new ApiException(HttpStatus.BAD_REQUEST,
+        return ApiException.legacy(HttpStatus.BAD_REQUEST,
                 "导出行数 " + total + " 超过上限 " + limit + "，请缩小筛选范围", "EXPORT_TOO_LARGE")
                 .with("total", total).with("limit", limit);
     }

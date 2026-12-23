@@ -56,7 +56,7 @@ public class AuthController {
         AppUser user = users.selectOne(new LambdaQueryWrapper<AppUser>().eq(AppUser::getUsername, request.username()));
         if (user == null || !encoder.matches(request.password(), user.getPasswordHash())) {
             log.debug("Login rejected: bad credentials");
-            throw ApiException.unauthorized("用户名或密码错误");
+            throw ApiException.legacyUnauthorized("用户名或密码错误");
         }
         sessions.requireActive(user);
         log.debug("Login succeeded for {} (role={})", user.getUsername(), user.getRole());
@@ -71,13 +71,13 @@ public class AuthController {
     public ResponseEntity<TokenResponse> refresh(
             @CookieValue(name = SessionService.REFRESH_COOKIE, required = false) String refreshToken) {
         if (refreshToken == null || refreshToken.isBlank()) {
-            throw ApiException.unauthorized("缺少刷新凭证");
+            throw ApiException.legacyUnauthorized("缺少刷新凭证");
         }
         AuthPrincipal principal;
         try {
             principal = jwt.parse(refreshToken, JwtService.TokenType.REFRESH);
         } catch (JwtException | IllegalArgumentException e) {
-            throw ApiException.unauthorized("刷新凭证无效");
+            throw ApiException.legacyUnauthorized("刷新凭证无效");
         }
         if (principal.impersonating()) {
             return refreshImpersonation(principal, refreshToken);
@@ -90,7 +90,7 @@ public class AuthController {
     private ResponseEntity<TokenResponse> refreshImpersonation(AuthPrincipal principal, String refreshToken) {
         AppUser admin = users.selectById(principal.impersonatorId());
         if (admin == null || !Roles.PLATFORM_ADMIN.equals(admin.getRole())) {
-            throw ApiException.unauthorized("用户不可用");
+            throw ApiException.legacyUnauthorized("用户不可用");
         }
         sessions.requireActive(admin);
         Tenant tenant = principal.tenantId() == null ? null : tenants.selectById(principal.tenantId());
@@ -133,11 +133,11 @@ public class AuthController {
     @PostMapping("/exit-tenant")
     public ResponseEntity<TokenResponse> exitTenant(@AuthenticationPrincipal AuthPrincipal principal) {
         if (!principal.impersonating()) {
-            throw ApiException.conflict("当前没有进入任何租户");
+            throw ApiException.legacyConflict("当前没有进入任何租户");
         }
         AppUser admin = users.selectById(principal.impersonatorId());
         if (admin == null || !Roles.PLATFORM_ADMIN.equals(admin.getRole())) {
-            throw ApiException.unauthorized("用户不可用");
+            throw ApiException.legacyUnauthorized("用户不可用");
         }
         sessions.requireActive(admin);
         Tenant tenant = tenants.selectById(principal.tenantId());

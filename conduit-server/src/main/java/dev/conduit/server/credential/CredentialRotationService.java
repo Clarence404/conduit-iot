@@ -120,8 +120,8 @@ public class CredentialRotationService {
         Attempt a = attempt(actor.username(), null, deviceKey, null);
         return switch (a.outcome().kind()) {
             case ISSUED -> RotationView.of(a.row());
-            case OFFLINE -> throw new ApiException(HttpStatus.CONFLICT, "设备不在线，不能在线轮换密钥", "DEVICE_OFFLINE");
-            case DISPATCH_FAILED -> throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+            case OFFLINE -> throw ApiException.legacy(HttpStatus.CONFLICT, "设备不在线，不能在线轮换密钥", "DEVICE_OFFLINE");
+            case DISPATCH_FAILED -> throw ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE,
                     "轮换下发失败，本次轮换已作废，请稍后重新发起", "CREDENTIAL_DISPATCH_FAILED");
         };
     }
@@ -161,7 +161,7 @@ public class CredentialRotationService {
         }
         // 子设备经网关在线（V0.4-D spec 8）：本期不支持经网关轮换密钥；直连在线照常
         if (DownlinkRouter.onlineViaGateway(state)) {
-            throw new ApiException(HttpStatus.CONFLICT, "子设备经网关接入，不支持此操作",
+            throw ApiException.legacy(HttpStatus.CONFLICT, "子设备经网关接入，不支持此操作",
                     DownlinkRouter.SUB_DEVICE_VIA_GATEWAY);
         }
         String productKey = productKey(device);
@@ -183,11 +183,11 @@ public class CredentialRotationService {
             // 批量：先锁任务行确认租约（锁顺序 任务行 → 设备行 → 轮换行），失效则回滚、不建记录
             fence.hold(batch);
             if (deviceMapper.lockById(device.getId()) == null) {
-                throw ApiException.notFound("设备不存在: " + device.getDeviceKey());
+                throw ApiException.legacyNotFound("设备不存在: " + device.getDeviceKey());
             }
             Device locked = deviceMapper.selectById(device.getId());
             if (locked == null) {
-                throw ApiException.notFound("设备不存在: " + device.getDeviceKey());
+                throw ApiException.legacyNotFound("设备不存在: " + device.getDeviceKey());
             }
             // require 之后状态可能已变：锁内复核
             requireRotatable(locked);
@@ -264,16 +264,16 @@ public class CredentialRotationService {
         Device device = devices.require(deviceKey);
         CredentialRotation cancelled = tx.execute(status -> {
             if (deviceMapper.lockById(device.getId()) == null) {
-                throw ApiException.notFound("设备不存在: " + deviceKey);
+                throw ApiException.legacyNotFound("设备不存在: " + deviceKey);
             }
             CredentialRotation row = find(device.getId(), rotationId);
             if (!CredentialRotation.ACTIVE_STATES.contains(row.getState())) {
-                throw new ApiException(HttpStatus.CONFLICT, "轮换已结束，不能取消", "ROTATION_STATE_CONFLICT");
+                throw ApiException.legacy(HttpStatus.CONFLICT, "轮换已结束，不能取消", "ROTATION_STATE_CONFLICT");
             }
             OffsetDateTime now = OffsetDateTime.now(clock);
             // 设备行已锁，状态不会在读后改变；仍带源状态条件
             if (rotations.finish(rotationId, CredentialRotation.CANCELLED, null, now) != 1) {
-                throw new ApiException(HttpStatus.CONFLICT, "轮换已结束，不能取消", "ROTATION_STATE_CONFLICT");
+                throw ApiException.legacy(HttpStatus.CONFLICT, "轮换已结束，不能取消", "ROTATION_STATE_CONFLICT");
             }
             rotations.clearPendingIfRotation(device.getId(), rotationId);
             row.setState(CredentialRotation.CANCELLED);
@@ -306,7 +306,7 @@ public class CredentialRotationService {
                 .eq(CredentialRotation::getId, rotationId)
                 .eq(CredentialRotation::getDeviceId, deviceId));
         if (row == null) {
-            throw ApiException.notFound("轮换不存在: " + rotationId);
+            throw ApiException.legacyNotFound("轮换不存在: " + rotationId);
         }
         return row;
     }
@@ -314,10 +314,10 @@ public class CredentialRotationService {
     /** 已退役 409 DEVICE_RETIRED，非启用 409 DEVICE_DISABLED。 */
     private static void requireRotatable(Device device) {
         if (Device.RETIRED.equals(device.getStatus())) {
-            throw new ApiException(HttpStatus.CONFLICT, "设备已退役，不能轮换密钥", "DEVICE_RETIRED");
+            throw ApiException.legacy(HttpStatus.CONFLICT, "设备已退役，不能轮换密钥", "DEVICE_RETIRED");
         }
         if (!Device.ENABLED.equals(device.getStatus())) {
-            throw new ApiException(HttpStatus.CONFLICT, "设备已停用，不能轮换密钥", "DEVICE_DISABLED");
+            throw ApiException.legacy(HttpStatus.CONFLICT, "设备已停用，不能轮换密钥", "DEVICE_DISABLED");
         }
     }
 
@@ -333,7 +333,7 @@ public class CredentialRotationService {
     private String productKey(Device device) {
         Product product = products.selectById(device.getProductId());
         if (product == null) {
-            throw ApiException.notFound("产品不存在");
+            throw ApiException.legacyNotFound("产品不存在");
         }
         return product.getProductKey();
     }

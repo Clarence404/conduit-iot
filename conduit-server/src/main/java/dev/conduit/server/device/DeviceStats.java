@@ -84,7 +84,7 @@ public class DeviceStats {
         }
         long n = devices.selectCount(count);
         if (n > maxDevices) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "范围内设备超过 " + maxDevices + " 台，请缩小范围",
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "范围内设备超过 " + maxDevices + " 台，请缩小范围",
                     "SCOPE_TOO_LARGE").with("maxDevices", maxDevices);
         }
         LambdaQueryWrapper<Device> q = new LambdaQueryWrapper<Device>().select(Device::getDeviceKey, Device::getStatus);

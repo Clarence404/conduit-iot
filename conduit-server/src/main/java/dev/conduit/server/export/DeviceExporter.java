@@ -118,7 +118,7 @@ public class DeviceExporter {
             } catch (DataAccessException e) {
                 if (filter.needsRedis()) {
                     log.warn("Redis unavailable for device export with presence filters", e);
-                    throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "在线状态暂不可用");
+                    throw ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "在线状态暂不可用");
                 }
                 log.warn("Redis unavailable for device export, presence columns left empty: {}", e.toString());
                 presenceAvailable = false;

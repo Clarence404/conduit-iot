@@ -127,7 +127,7 @@ public class DeviceImportService {
     public Object importCsv(AuthPrincipal actor, String productKey, byte[] file, boolean dryRun) {
         Product product = products.require(productKey);
         if (file.length > MAX_FILE_BYTES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "CSV 文件不能超过 1 MiB", "FILE_TOO_LARGE");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "CSV 文件不能超过 1 MiB", "FILE_TOO_LARGE");
         }
         Validation v = validate(product, DeviceCsvParser.parse(file));
         if (dryRun) {
@@ -147,23 +147,23 @@ public class DeviceImportService {
     private Validation validate(Product product, ParsedCsv csv) {
         List<String> header = csv.header();
         if (header.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "CSV 文件为空", "EMPTY_FILE");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "CSV 文件为空", "EMPTY_FILE");
         }
         List<String> unknown = header.stream().filter(c -> !COLUMNS.contains(c)).toList();
         if (!unknown.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST,
                     "CSV 含未声明的列：" + String.join("、", unknown) + "（可用列：name、siteCode、assetCode、deviceKey、gatewayKey）",
                     "UNKNOWN_COLUMN");
         }
         if (!header.contains("name")) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "CSV 缺少必填列 name", "MISSING_COLUMN");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "CSV 缺少必填列 name", "MISSING_COLUMN");
         }
         List<CsvRecord> records = csv.records();
         if (records.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "CSV 没有数据行", "EMPTY_FILE");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "CSV 没有数据行", "EMPTY_FILE");
         }
         if (records.size() > MAX_ROWS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "数据行不能超过 " + MAX_ROWS + " 行，请分多次导入", "TOO_MANY_ROWS");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "数据行不能超过 " + MAX_ROWS + " 行，请分多次导入", "TOO_MANY_ROWS");
         }
 
         int nameIdx = header.indexOf("name");
@@ -369,11 +369,11 @@ private void lockGatewaysAndRecount(List<ValidRow> rows) {
     }
     for (Map.Entry<Long, Integer> e : newChildren.entrySet()) {
         if (devices.lockById(e.getKey()) == null) {
-            throw new ApiException(HttpStatus.CONFLICT, "网关刚被删除，整批未导入，请重新预览", "GATEWAY_NOT_FOUND");
+            throw ApiException.legacy(HttpStatus.CONFLICT, "网关刚被删除，整批未导入，请重新预览", "GATEWAY_NOT_FOUND");
         }
         if (AuthorizationContext.unscoped(() -> devices.countChildren(e.getKey())) + e.getValue()
                     > GatewayBindingService.MAX_SUB_DEVICES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST,
                     "每台网关最多 " + GatewayBindingService.MAX_SUB_DEVICES + " 台子设备，整批未导入",
                     "TOO_MANY_SUB_DEVICES");
         }
@@ -381,6 +381,6 @@ private void lockGatewaysAndRecount(List<ValidRow> rows) {
 }
 
 private static ApiException keyConflict() {
-        return new ApiException(HttpStatus.CONFLICT, "设备 Key 刚被占用（并发导入或新建），整批未导入，请重新预览", "DEVICE_KEY_CONFLICT");
+        return ApiException.legacy(HttpStatus.CONFLICT, "设备 Key 刚被占用（并发导入或新建），整批未导入，请重新预览", "DEVICE_KEY_CONFLICT");
     }
 }

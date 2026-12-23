@@ -45,17 +45,17 @@ public class DeviceImportController {
         } else if ("false".equalsIgnoreCase(dryRun)) {
             dry = false;
         } else {
-            throw ApiException.badRequest("dryRun 只能是 true 或 false");
+            throw ApiException.legacyBadRequest("dryRun 只能是 true 或 false");
         }
         // 先看声明的大小，避免把超大文件读进内存（业务上限在服务内再判一次）
         if (file.getSize() > DeviceImportService.MAX_FILE_BYTES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "CSV 文件不能超过 1 MiB", "FILE_TOO_LARGE");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "CSV 文件不能超过 1 MiB", "FILE_TOO_LARGE");
         }
         byte[] bytes;
         try {
             bytes = file.getBytes();
         } catch (IOException e) {
-            throw ApiException.badRequest("无法读取上传的文件");
+            throw ApiException.legacyBadRequest("无法读取上传的文件");
         }
         Object result = service.importCsv(actor, productKey, bytes, dry);
         return ResponseEntity.status(dry ? HttpStatus.OK : HttpStatus.CREATED).body(result);

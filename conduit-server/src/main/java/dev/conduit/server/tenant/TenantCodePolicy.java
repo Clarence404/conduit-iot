@@ -20,7 +20,7 @@ public final class TenantCodePolicy {
      */
     public static String requireValid(String code) {
         if (code == null || !PATTERN.matcher(code).matches()) {
-            throw ApiException.badRequest("租户编码须为 2～32 位，小写字母开头，只能包含小写字母、数字和 -");
+            throw ApiException.legacyBadRequest("租户编码须为 2～32 位，小写字母开头，只能包含小写字母、数字和 -");
         }
         return code;
     }

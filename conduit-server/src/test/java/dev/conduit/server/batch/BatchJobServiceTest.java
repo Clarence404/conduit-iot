@@ -278,14 +278,14 @@ class BatchJobServiceTest {
     @Test
     void payloadErrorsBecome400KeepingOriginalCode() throws Exception {
         when(commands.validateParams(eq("pk1"), eq("nope"), any()))
-                .thenThrow(new ApiException(HttpStatus.NOT_FOUND, "服务不存在: nope", "SERVICE_NOT_FOUND"));
+                .thenThrow(ApiException.legacy(HttpStatus.NOT_FOUND, "服务不存在: nope", "SERVICE_NOT_FOUND"));
         assertThatThrownBy(() -> service.normalizePayload(BatchJobType.INVOKE_SERVICE, "pk1",
                 JSON.readTree("{\"service\":\"nope\"}")))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
                     assertThat(e.code()).isEqualTo("SERVICE_NOT_FOUND");
                 });
-        when(commands.validateParams(eq("pk1"), eq("setValve"), any())).thenThrow(ApiException.badRequest("参数 open：必填"));
+        when(commands.validateParams(eq("pk1"), eq("setValve"), any())).thenThrow(ApiException.legacyBadRequest("参数 open：必填"));
         assertThatThrownBy(() -> service.normalizePayload(BatchJobType.INVOKE_SERVICE, "pk1",
                 JSON.readTree("{\"service\":\"setValve\"}")))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("INVALID_PAYLOAD"));

@@ -161,7 +161,7 @@ class OtaUpgradeServiceTest {
     @Test
     void issueChecksInSpecOrder() {
         IssueRequest ok = new IssueRequest(31L, 60);
-        when(deviceService.require("nope")).thenThrow(ApiException.notFound("设备不存在: nope"));
+        when(deviceService.require("nope")).thenThrow(ApiException.legacyNotFound("设备不存在: nope"));
         assertThatThrownBy(() -> service().issue(admin, "nope", ok))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
 

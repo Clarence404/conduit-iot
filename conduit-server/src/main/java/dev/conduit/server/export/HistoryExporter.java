@@ -71,7 +71,7 @@ public class HistoryExporter {
         }
         Duration width = BUCKETS.get(bucket);
         if (width == null) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "bucket 须为 raw、1m、5m、15m、1h、1d 之一", "INVALID_BUCKET");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "bucket 须为 raw、1m、5m、15m、1h、1d 之一", "INVALID_BUCKET");
         }
         return width;
     }

@@ -49,18 +49,18 @@ public class SessionService {
      */
     public AppUser requireActive(AppUser user) {
         if (user == null) {
-            throw ApiException.unauthorized("用户不可用");
+            throw ApiException.legacyUnauthorized("用户不可用");
         }
         if (!AppUser.ACTIVE.equals(user.getStatus())) {
-            throw ApiException.unauthorized("账号已禁用");
+            throw ApiException.legacyUnauthorized("账号已禁用");
         }
         if (user.getTenantId() != null) {
             Tenant tenant = tenants.selectById(user.getTenantId());
             if (tenant == null) {
-                throw ApiException.unauthorized("所属租户不存在");
+                throw ApiException.legacyUnauthorized("所属租户不存在");
             }
             if (!Tenant.ACTIVE.equals(tenant.getStatus())) {
-                throw ApiException.unauthorized("所属租户已停用");
+                throw ApiException.legacyUnauthorized("所属租户已停用");
             }
         }
         return user;

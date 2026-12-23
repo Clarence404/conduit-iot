@@ -58,10 +58,10 @@ public class ThingModelService {
         ProductProperty created = tx.execute(status -> {
             productMapper.lockById(product.getId());
             if (findRow(product.getId(), request.identifier()) != null) {
-                throw ApiException.conflict("属性标识已存在: " + request.identifier());
+                throw ApiException.legacyConflict("属性标识已存在: " + request.identifier());
             }
             if (properties.countByProduct(product.getId()) >= PropertyRules.MAX_PROPERTIES) {
-                throw ApiException.conflict("每个产品最多 " + PropertyRules.MAX_PROPERTIES + " 个属性");
+                throw ApiException.legacyConflict("每个产品最多 " + PropertyRules.MAX_PROPERTIES + " 个属性");
             }
             ProductProperty row = newRow(product.getId(), request);
             properties.insert(row);
@@ -81,7 +81,7 @@ public class ThingModelService {
         PropertyRequest effective = request.withIdentifier(identifier);
         DataType requested = PropertyRules.parseType(effective.dataType());
         if (requested != null && requested != row.getDataType()) {
-            throw ApiException.conflict("数据类型不可修改");
+            throw ApiException.legacyConflict("数据类型不可修改");
         }
         requireValid(effective);
         PropertyRules.apply(effective, row);
@@ -116,7 +116,7 @@ public class ThingModelService {
     public List<PropertyView> importModel(String productKey, ThingModelDocument document, ImportMode mode) {
         Product product = products.require(productKey);
         if (document == null || document.properties() == null) {
-            throw ApiException.badRequest("文件缺少 properties 数组");
+            throw ApiException.legacyBadRequest("文件缺少 properties 数组");
         }
         List<ProductProperty> result = tx.execute(status -> {
             productMapper.lockById(product.getId());
@@ -170,7 +170,7 @@ public class ThingModelService {
     private static void requireValid(PropertyRequest request) {
         List<String> errors = PropertyRules.check(request);
         if (!errors.isEmpty()) {
-            throw ApiException.badRequest(String.join("；", errors));
+            throw ApiException.legacyBadRequest(String.join("；", errors));
         }
     }
 
@@ -196,7 +196,7 @@ public class ThingModelService {
     private ProductProperty requireRow(long productId, String identifier) {
         ProductProperty row = findRow(productId, identifier);
         if (row == null) {
-            throw ApiException.notFound("属性不存在: " + identifier);
+            throw ApiException.legacyNotFound("属性不存在: " + identifier);
         }
         return row;
     }

@@ -439,7 +439,7 @@ class PermissionGateFilterTest {
         filter.doFilter(new MockHttpServletRequest("GET","/api/v1/devices/dk-1"),notFound,mock(FilterChain.class));
         assertThat(notFound.getStatus()).isEqualTo(404);
         assertThat(mapper.readTree(notFound.getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).path("code").asText()).isEqualTo("NOT_FOUND");
-        assertThat(PermissionGateFilter.problemCode(new dev.conduit.server.web.ApiException(org.springframework.http.HttpStatus.FORBIDDEN,"x","CUSTOM_CODE"))).isEqualTo("CUSTOM_CODE");
-        assertThat(PermissionGateFilter.problemCode(new dev.conduit.server.web.ApiException(org.springframework.http.HttpStatus.CONFLICT,"x"))).isNull();
+        assertThat(PermissionGateFilter.problemCode(dev.conduit.server.web.ApiException.legacy(org.springframework.http.HttpStatus.FORBIDDEN,"x","CUSTOM_CODE"))).isEqualTo("CUSTOM_CODE");
+        assertThat(PermissionGateFilter.problemCode(dev.conduit.server.web.ApiException.legacy(org.springframework.http.HttpStatus.CONFLICT,"x"))).isNull();
     }
 }

@@ -186,7 +186,7 @@ public class AlarmRuleService {
         Fields f = fields(r, RuleType.valueOf(old.getType()));
         Product product = products.selectById(old.getProductId());
         if (r.productKey() != null && !r.productKey().equals(product.getProductKey())) {
-            throw ApiException.badRequest("规则所属产品不可修改");
+            throw ApiException.legacyBadRequest("规则所属产品不可修改");
         }
         Scope scope = resolveScope(r);
         RuleParams params = validateParams(f.type(), product.getProductKey(), r.params());
@@ -198,7 +198,7 @@ public class AlarmRuleService {
         int n = rules.update(e, new LambdaUpdateWrapper<AlarmRuleEntity>()
                 .eq(AlarmRuleEntity::getId, old.getId()).eq(AlarmRuleEntity::getVersion, old.getVersion()));
         if (n == 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "规则已被他人修改，请刷新后重试", "RULE_VERSION_CONFLICT");
+            throw ApiException.legacy(HttpStatus.CONFLICT, "规则已被他人修改，请刷新后重试", "RULE_VERSION_CONFLICT");
         }
         log.info("Alarm rule updated: id={} tenant={} type={} user={}", id, old.getTenantId(), f.type(),
                 actor.username());
@@ -216,14 +216,14 @@ public class AlarmRuleService {
                     .setSql("version = version + 1"));
             if (n == 0) {
                 // 读到之后规则被并发删除
-                throw ApiException.notFound("规则不存在");
+                throw ApiException.legacyNotFound("规则不存在");
             }
             log.info("Alarm rule {}: id={} tenant={} type={} user={}", enabled ? "enabled" : "disabled", id,
                     old.getTenantId(), old.getType(), actor.username());
         }
         AlarmRuleEntity latest = rules.selectById(id);
         if (latest == null) {
-            throw ApiException.notFound("规则不存在");
+            throw ApiException.legacyNotFound("规则不存在");
         }
         return view(latest);
     }
@@ -276,7 +276,7 @@ public class AlarmRuleService {
         for (String e : raw) {
             String v = e == null ? "" : e.strip();
             if (v.isEmpty() || v.length() > MAX_EMAIL_LENGTH || !EMAIL.matcher(v).matches()) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "邮箱格式不正确", "INVALID_EMAIL");
+                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "邮箱格式不正确", "INVALID_EMAIL");
             }
             unique.putIfAbsent(v.toLowerCase(java.util.Locale.ROOT), v);
         }
@@ -316,7 +316,7 @@ public class AlarmRuleService {
                     .eq(r.projectId() != null, Project::getId, r.projectId())
                     .eq(r.projectCode() != null, Project::getCode, r.projectCode()));
             if (p == null || !BatchAccess.allows(MANAGE, p.getId(), null)) {
-                throw ApiException.notFound("项目不存在");
+                throw ApiException.legacyNotFound("项目不存在");
             }
             return new Scope(p.getId(), null);
         }
@@ -325,12 +325,12 @@ public class AlarmRuleService {
                     .eq(r.siteId() != null, Site::getId, r.siteId())
                     .eq(r.siteCode() != null, Site::getCode, r.siteCode()));
             if (s == null || !BatchAccess.allows(MANAGE, s.getProjectId(), s.getId())) {
-                throw ApiException.notFound("站点不存在");
+                throw ApiException.legacyNotFound("站点不存在");
             }
             return new Scope(null, s.getId());
         }
         if (!BatchAccess.allows(MANAGE, null, null)) {
-            throw ApiException.notFound("无权创建覆盖该产品全部设备的规则");
+            throw ApiException.legacyNotFound("无权创建覆盖该产品全部设备的规则");
         }
         return new Scope(null, null);
     }
@@ -348,17 +348,17 @@ public class AlarmRuleService {
         ProductProfile profile = thingModels.find(productKey).orElse(null);
         PropertySpec spec = profile == null ? null : profile.properties().get(property);
         if (spec == null) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "属性不存在于产品物模型: " + property, "RULE_PROPERTY_INVALID");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "属性不存在于产品物模型: " + property, "RULE_PROPERTY_INVALID");
         }
         DataType dt = spec.dataType();
         boolean numeric = dt == DataType.DOUBLE || dt == DataType.INT;
         if (type == RuleType.DAILY ? !numeric : dt == DataType.TEXT) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "属性类型 " + dt + " 不适用于该规则类型", "RULE_PROPERTY_INVALID");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "属性类型 " + dt + " 不适用于该规则类型", "RULE_PROPERTY_INVALID");
         }
         RuleParams typed = RuleParams.parse(type, params, dt);
         if (typed instanceof RuleParams.ThresholdParams t && dt == DataType.ENUM
                 && !spec.enumLabels().containsKey(t.value().asLong())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "阈值不是该枚举属性已定义的枚举值",
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "阈值不是该枚举属性已定义的枚举值",
                     "INVALID_RULE_PARAMS");
         }
         return typed;
@@ -376,11 +376,11 @@ public class AlarmRuleService {
     }
 
     private static ApiException invalidRequest(String message) {
-        return new ApiException(HttpStatus.BAD_REQUEST, message, "INVALID_REQUEST");
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, message, "INVALID_REQUEST");
     }
 
     private static ApiException tooMany(String message) {
-        return new ApiException(HttpStatus.CONFLICT, message, "TOO_MANY_RULES");
+        return ApiException.legacy(HttpStatus.CONFLICT, message, "TOO_MANY_RULES");
     }
 
     // ---- 可见性与权限 ----
@@ -393,12 +393,12 @@ public class AlarmRuleService {
         AlarmRuleEntity e = rules.selectOne(visible(new LambdaQueryWrapper<AlarmRuleEntity>()
                 .eq(AlarmRuleEntity::getId, id)));
         if (e == null) {
-            throw ApiException.notFound("规则不存在");
+            throw ApiException.legacyNotFound("规则不存在");
         }
         if (MANAGE.equals(permission)) {
             AuthorizationContext.State auth = AuthorizationContext.current();
             if (auth != null && !canManage(auth, e, siteProjects(List.of(e)))) {
-                throw ApiException.notFound("规则不存在");
+                throw ApiException.legacyNotFound("规则不存在");
             }
         }
         return e;

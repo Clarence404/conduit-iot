@@ -50,11 +50,11 @@ public class ReportRunController {
         ReportRun run = runs.selectById(id);
         ReportSchedule schedule = run == null ? null : schedules.selectById(run.getScheduleId());
         if (schedule == null || !access.canDownloadRun(schedule, run.getDefinition())) {
-            throw ApiException.notFound("运行记录不存在");
+            throw ApiException.legacyNotFound("运行记录不存在");
         }
         byte[] content = runs.selectContent(id);
         if (content == null) {
-            throw new ApiException(HttpStatus.CONFLICT, "该运行没有可下载的文件", "REPORT_FILE_UNAVAILABLE");
+            throw ApiException.legacy(HttpStatus.CONFLICT, "该运行没有可下载的文件", "REPORT_FILE_UNAVAILABLE");
         }
         JsonNode name = run.getDefinition() == null ? null : run.getDefinition().get("name");
         String fileName = ReportFiles.fileName(name == null || name.isNull() ? schedule.getName() : name.asText(),

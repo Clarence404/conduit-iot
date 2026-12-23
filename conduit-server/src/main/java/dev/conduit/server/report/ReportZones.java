@@ -37,7 +37,7 @@ public final class ReportZones {
         boolean accepted = !(zone instanceof ZoneOffset)
                 && (id.equals("UTC") || id.equals("Etc/UTC") || (id.contains("/") && !id.startsWith("Etc/")));
         if (!accepted) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "时区须为地区名（如 Asia/Shanghai）或 UTC: " + tz.strip(),
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "时区须为地区名（如 Asia/Shanghai）或 UTC: " + tz.strip(),
                     "INVALID_TIMEZONE");
         }
         return zone;

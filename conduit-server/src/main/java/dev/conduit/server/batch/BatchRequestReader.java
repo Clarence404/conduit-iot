@@ -44,14 +44,14 @@ public final class BatchRequestReader {
         try {
             return json.treeToValue(body, type);
         } catch (JsonProcessingException | IllegalArgumentException e) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "请求字段类型不符", "INVALID_REQUEST");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "请求字段类型不符", "INVALID_REQUEST");
         }
     }
 
     /** 递归检查：对象中只能有 record 组件名；组件本身是 record 且值为对象时继续检查。 */
     private static void check(JsonNode node, Class<?> type, String path) {
         if (!node.isObject()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST,
                     (path.isEmpty() ? "请求体" : path.substring(0, path.length() - 1)) + " 必须是 JSON 对象",
                     "INVALID_REQUEST");
         }
@@ -61,7 +61,7 @@ public final class BatchRequestReader {
         while (names.hasNext()) {
             String name = names.next();
             if (!allowed.contains(name)) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "未知字段: " + path + name, "UNKNOWN_FIELD");
+                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "未知字段: " + path + name, "UNKNOWN_FIELD");
             }
         }
         for (RecordComponent c : components) {

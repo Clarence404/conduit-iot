@@ -107,7 +107,7 @@ public class LatestBatchService {
             online = presence.getAll(visible);
         } catch (DataAccessException e) {
             log.warn("Latest batch read failed: Redis unavailable ({} devices): {}", visible.size(), e.toString());
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "最新值暂不可用，请稍后重试", "LATEST_UNAVAILABLE");
+            throw ApiException.legacy(HttpStatus.SERVICE_UNAVAILABLE, "最新值暂不可用，请稍后重试", "LATEST_UNAVAILABLE");
         }
 
         List<DeviceLatest> items = new ArrayList<>(visible.size());
@@ -132,7 +132,7 @@ public class LatestBatchService {
             throw invalid("items 不能为空");
         }
         if (request.items().size() > MAX_ITEMS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "一次最多查询 " + MAX_ITEMS + " 项", "TOO_MANY_ITEMS");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "一次最多查询 " + MAX_ITEMS + " 项", "TOO_MANY_ITEMS");
         }
         Map<String, Set<String>> wanted = new LinkedHashMap<>();
         for (Item item : request.items()) {
@@ -147,7 +147,7 @@ public class LatestBatchService {
                 throw invalid("properties 不能为空");
             }
             if (properties.size() > MAX_PROPERTIES) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "每台设备最多查询 " + MAX_PROPERTIES + " 个属性",
+                throw ApiException.legacy(HttpStatus.BAD_REQUEST, "每台设备最多查询 " + MAX_PROPERTIES + " 个属性",
                         "TOO_MANY_PROPERTIES");
             }
             for (String p : properties) {
@@ -185,6 +185,6 @@ public class LatestBatchService {
     }
 
     private static ApiException invalid(String detail) {
-        return new ApiException(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST");
+        return ApiException.legacy(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST");
     }
 }

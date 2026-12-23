@@ -29,7 +29,7 @@ public final class EmailPolicy {
         }
         String v = email.strip();
         if (v.length() > MAX_LENGTH || !EMAIL.matcher(v).matches()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "邮箱格式不正确", "INVALID_EMAIL");
+            throw ApiException.legacy(HttpStatus.BAD_REQUEST, "邮箱格式不正确", "INVALID_EMAIL");
         }
         return v;
     }

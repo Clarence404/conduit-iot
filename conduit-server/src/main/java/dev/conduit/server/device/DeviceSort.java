@@ -24,6 +24,6 @@ public enum DeviceSort {
         if (value.equals("name")) {
             return NAME;
         }
-        throw new ApiException(HttpStatus.BAD_REQUEST, "sort 只能是 name", OrganizationScopeResolver.INVALID_FILTER);
+        throw ApiException.legacy(HttpStatus.BAD_REQUEST, "sort 只能是 name", OrganizationScopeResolver.INVALID_FILTER);
     }
 }

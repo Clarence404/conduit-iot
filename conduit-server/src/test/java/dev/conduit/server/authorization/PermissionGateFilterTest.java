@@ -414,4 +414,11 @@ class PermissionGateFilterTest {
         filter.doFilter(ok,new MockHttpServletResponse(),chain);
         verify(chain).doFilter(eq(ok),any());
     }
+    /** API 密钥管理（V0.7-A）：集合与单个密钥读写同码 apikey.manage。 */
+    @Test void apiKeyPathsMapToApiKeyManage() {
+        assertThat(PermissionGateFilter.permission("/api/v1/api-keys",true)).isEqualTo("apikey.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/api-keys",false)).isEqualTo("apikey.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/api-keys/5/revoke",false)).isEqualTo("apikey.manage");
+        assertThat(PermissionGateFilter.permission("/api/v1/api-keys/5/calls",true)).isEqualTo("apikey.manage");
+    }
 }

@@ -31,4 +31,14 @@ class PermissionCatalogTest {
             assertThat(has(role, "alarm.read") && has(role, "alarm.ack") && has(role, "rule.manage")).isTrue();
         }
     }
+
+    @Test
+    void apiKeyManageOnlyForTenantOwnerAndAdmin() {
+        assertThat(PermissionCatalog.ALL).contains("apikey.manage");
+        assertThat(has("TENANT_OWNER", "apikey.manage")).isTrue();
+        assertThat(has("TENANT_ADMIN", "apikey.manage")).isTrue();
+        assertThat(has("PROJECT_ADMIN", "apikey.manage")).isFalse();
+        assertThat(has("OPERATOR", "apikey.manage")).isFalse();
+        assertThat(has("VIEWER", "apikey.manage")).isFalse();
+    }
 }

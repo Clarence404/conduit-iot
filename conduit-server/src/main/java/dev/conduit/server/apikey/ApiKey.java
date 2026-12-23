@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
+import lombok.ToString;
 
 import java.time.Instant;
 
@@ -20,7 +21,8 @@ public class ApiKey {
     private Long userId;
     /** 公开标识，出现在密钥文本与界面。 */
     private String keyId;
-    /** SHA-256(secret) 小写十六进制；不对外返回、不记日志。 */
+    /** SHA-256(secret) 小写十六进制；不对外返回、不记日志（排除在 toString 之外）。 */
+    @ToString.Exclude
     private String secretHash;
     private String name;
     private ApiKeyAccess access;

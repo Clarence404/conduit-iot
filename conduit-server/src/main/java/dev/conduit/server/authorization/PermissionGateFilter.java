@@ -50,7 +50,9 @@ public class PermissionGateFilter extends OncePerRequestFilter {
             boolean allowed=scope.any(permission) && (read || scope.writable());
             boolean tenantOnly=path.startsWith("/api/v1/roles") || path.startsWith("/api/v1/users")
                     || (path.equals("/api/v1/projects") && "POST".equals(request.getMethod()))
-                    || (!read && (path.startsWith("/api/v1/products") || path.startsWith("/api/v1/customers")));
+                    || (!read && (path.startsWith("/api/v1/products") || path.startsWith("/api/v1/customers")))
+                    // API 密钥管理（V0.7-A）：读写都要求租户级持有 apikey.manage
+                    || path.startsWith("/api/v1/api-keys");
             if(tenantOnly) allowed=allowed && scope.tenantPermission(permission);
             if(authorization.enforcing()) {
                 if(!allowed) {
@@ -68,6 +70,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                             || path.matches("/api/v1/report-schedules/\\d+(?:/.*)?")
                             // 报表运行文件下载（V0.6-C）：运行不存在、越权或缺类型的数据权限统一 404
                             || path.matches("/api/v1/report-runs/\\d+(?:/.*)?")
+                            // API 密钥（V0.7-A）：单个密钥（吊销、调用记录）越权统一 404；列表是集合入口，403
+                            || path.matches("/api/v1/api-keys/\\d+(?:/.*)?")
                             || (path.equals("/api/v1/alarm-rules") && "POST".equals(request.getMethod()));
                     // 按写处理的 GET 在只读模式下被拒是全局模式所致、与资源存在性无关：403（持有权限时）
                     if(writeGet && scope.any(permission) && !scope.writable()) resource=false;
@@ -148,6 +152,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.equals("/api/v1/report-schedules") || path.startsWith("/api/v1/report-schedules/")) return read ? "report.read" : "report.manage";
         // 报表运行文件下载（V0.6-C）：report.read；计划范围与类型的数据权限在服务内判断
         if(path.equals("/api/v1/report-runs") || path.startsWith("/api/v1/report-runs/")) return read ? "report.read" : "report.manage";
+        // API 密钥管理（V0.7-A）：列表、吊销、调用记录读写同码 apikey.manage（加入 tenantOnly，要求租户级持有）
+        if(path.equals("/api/v1/api-keys") || path.startsWith("/api/v1/api-keys/")) return "apikey.manage";
         if(path.equals("/api/v1/overview")) return "device.read";
         if(path.equals("/api/v1/codecs")) return "product.read";
         return "__unregistered__";

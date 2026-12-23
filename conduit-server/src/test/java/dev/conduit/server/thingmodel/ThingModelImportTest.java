@@ -44,9 +44,9 @@ class ThingModelImportTest {
 
         assertThat(errors).extracting(ItemError::identifier).contains("Ua", "1bad", "Ib", null);
         assertThat(errors).filteredOn(e -> "Ua".equals(e.identifier()))
-                .extracting(ItemError::message).anySatisfy(m -> assertThat(m).contains("数据类型不可修改"));
+                .extracting(e -> String.valueOf(e.message().args().get(0))).anySatisfy(m -> assertThat(m).contains("数据类型不可修改"));
         assertThat(errors).filteredOn(e -> "Ib".equals(e.identifier()))
-                .extracting(ItemError::message).anySatisfy(m -> assertThat(m).contains("重复"));
+                .extracting(e -> String.valueOf(e.message().args().get(0))).anySatisfy(m -> assertThat(m).contains("重复"));
     }
 
     @Test
@@ -54,7 +54,7 @@ class ThingModelImportTest {
         assertThat(ThingModelImport.validate(List.of(p("e0", "DOUBLE"), p("n1", "DOUBLE")), existing(199),
                 ImportMode.MERGE)).isEmpty();
         assertThat(ThingModelImport.validate(List.of(p("n1", "DOUBLE"), p("n2", "DOUBLE")), existing(199),
-                ImportMode.MERGE)).extracting(ItemError::message).anySatisfy(m -> assertThat(m).contains("200"));
+                ImportMode.MERGE)).extracting(e -> String.valueOf(e.message().args().get(0))).anySatisfy(m -> assertThat(m).contains("200"));
     }
 
     @Test
@@ -66,6 +66,6 @@ class ThingModelImportTest {
         assertThat(ThingModelImport.validate(file, existing(200), ImportMode.REPLACE)).isEmpty();
         file.add(p("n200", "DOUBLE"));
         assertThat(ThingModelImport.validate(file, Map.of(), ImportMode.REPLACE))
-                .extracting(ItemError::message).anySatisfy(m -> assertThat(m).contains("200"));
+                .extracting(e -> String.valueOf(e.message().args().get(0))).anySatisfy(m -> assertThat(m).contains("200"));
     }
 }

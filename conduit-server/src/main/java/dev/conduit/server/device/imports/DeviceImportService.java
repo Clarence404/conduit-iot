@@ -26,6 +26,7 @@ import dev.conduit.server.security.SecretHasher;
 import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.tenant.system.DeviceKeyLookupMapper;
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.LocalizedMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -238,49 +239,49 @@ public class DeviceImportService {
                 preview.add(new PreviewRow(r.line(), name, siteCode, assetCode, key, gatewayKey));
             }
             if (name.isEmpty()) {
-                errors.add(new RowError(r.line(), "name", "名称不能为空"));
+                errors.add(new RowError(r.line(), "name", LocalizedMessage.of("message.legacy", "名称不能为空")));
             } else if (name.length() > MAX_NAME) {
-                errors.add(new RowError(r.line(), "name", "名称不能超过 " + MAX_NAME + " 个字符"));
+                errors.add(new RowError(r.line(), "name", LocalizedMessage.of("message.legacy", "名称不能超过 " + MAX_NAME + " 个字符")));
             } else if (name.chars().anyMatch(Character::isISOControl)) {
                 // NUL 等控制字符 PostgreSQL 拒绝存储（22021），提交时会变成没有行号的 409，所以在校验阶段就报行错误
-                errors.add(new RowError(r.line(), "name", "名称不能包含控制字符"));
+                errors.add(new RowError(r.line(), "name", LocalizedMessage.of("message.legacy", "名称不能包含控制字符")));
             }
             Site site = siteCode.isEmpty() ? defaultSite : siteByCode.get(siteCode);
             if (site == null) {
-                errors.add(new RowError(r.line(), "siteCode", SITE_UNAVAILABLE));
+                errors.add(new RowError(r.line(), "siteCode", LocalizedMessage.of("message.legacy", SITE_UNAVAILABLE)));
             }
             Asset asset = null;
             if (!assetCode.isEmpty()) {
                 asset = assetByCode.get(assetCode);
                 if (asset == null) {
-                    errors.add(new RowError(r.line(), "assetCode", "资产不存在或无权限"));
+                    errors.add(new RowError(r.line(), "assetCode", LocalizedMessage.of("message.legacy", "资产不存在或无权限")));
                 } else if (site != null && !asset.getSiteId().equals(site.getId())) {
-                    errors.add(new RowError(r.line(), "assetCode", "资产不属于所选站点"));
+                    errors.add(new RowError(r.line(), "assetCode", LocalizedMessage.of("message.legacy", "资产不属于所选站点")));
                     asset = null;
                 }
             }
             if (!key.isEmpty()) {
                 String violation = keyPolicy.checkCustom(key);
                 if (violation != null) {
-                    errors.add(new RowError(r.line(), "deviceKey", violation));
+                    errors.add(new RowError(r.line(), "deviceKey", LocalizedMessage.of("message.legacy", violation)));
                 } else if (!seenKeys.add(key)) {
-                    errors.add(new RowError(r.line(), "deviceKey", "设备 Key 在文件中重复"));
+                    errors.add(new RowError(r.line(), "deviceKey", LocalizedMessage.of("message.legacy", "设备 Key 在文件中重复")));
                 } else if (reserved.contains(key)) {
-                    errors.add(new RowError(r.line(), "deviceKey", "设备 Key 已被保留（曾属于已退役并删除的设备），不能复用"));
+                    errors.add(new RowError(r.line(), "deviceKey", LocalizedMessage.of("message.legacy", "设备 Key 已被保留（曾属于已退役并删除的设备），不能复用")));
                 } else if (occupied.contains(key)) {
-                    errors.add(new RowError(r.line(), "deviceKey", "设备 Key 已被占用"));
+                    errors.add(new RowError(r.line(), "deviceKey", LocalizedMessage.of("message.legacy", "设备 Key 已被占用")));
                 }
             }
             Device gateway = null;
             if (!gatewayKey.isEmpty()) {
                 gateway = gatewayByKey.get(gatewayKey);
                 if (Product.GATEWAY.equals(product.getNodeType())) {
-                    errors.add(new RowError(r.line(), "gatewayKey", "网关产品下的设备不能绑定到网关"));
+                    errors.add(new RowError(r.line(), "gatewayKey", LocalizedMessage.of("message.legacy", "网关产品下的设备不能绑定到网关")));
                     gateway = null;
                 } else if (gateway == null) {
-                    errors.add(new RowError(r.line(), "gatewayKey", "网关不存在或无权限"));
+                    errors.add(new RowError(r.line(), "gatewayKey", LocalizedMessage.of("message.legacy", "网关不存在或无权限")));
                 } else if (!Product.GATEWAY.equals(nodeTypeByProduct.get(gateway.getProductId()))) {
-                    errors.add(new RowError(r.line(), "gatewayKey", "该设备不是网关（所属产品不是网关类型）"));
+                    errors.add(new RowError(r.line(), "gatewayKey", LocalizedMessage.of("message.legacy", "该设备不是网关（所属产品不是网关类型）")));
                     gateway = null;
                 }
             }
@@ -291,7 +292,8 @@ public class DeviceImportService {
                             + acceptedChildren.getOrDefault(gateway.getId(), 0);
                     if (count >= GatewayBindingService.MAX_SUB_DEVICES) {
                         errors.add(new RowError(r.line(), "gatewayKey",
-                                "该网关的子设备已达上限 " + GatewayBindingService.MAX_SUB_DEVICES + " 台"));
+                                LocalizedMessage.of("message.legacy",
+                                        "该网关的子设备已达上限 " + GatewayBindingService.MAX_SUB_DEVICES + " 台")));
                         continue;
                     }
                     acceptedChildren.merge(gateway.getId(), 1, Integer::sum);

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.tenant.TenantContext;
+import dev.conduit.server.web.TestErrorMessages;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.AfterEach;
@@ -13,7 +14,6 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.nio.charset.StandardCharsets;
@@ -53,7 +53,7 @@ class ApiKeyAuthFilterTest {
     private MockHttpServletResponse run(RuntimeException thrown, FilterChain chain) throws Exception {
         ApiKeyAuthenticator authenticator = mock(ApiKeyAuthenticator.class);
         when(authenticator.authenticate(anyString(), any())).thenThrow(thrown);
-        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, Jackson2ObjectMapperBuilder.json().build(), new SimpleMeterRegistry(),
+        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, TestErrorMessages.problemWriter(), new SimpleMeterRegistry(),
                 Clock.systemUTC(), mock(ApiKeyRateLimiter.class), queue);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/devices");
         request.addHeader("Authorization", "Bearer " + TOKEN);
@@ -68,7 +68,7 @@ class ApiKeyAuthFilterTest {
         FilterChain chain = mock(FilterChain.class);
         MockHttpServletResponse response = run(new DataAccessResourceFailureException("db down"), chain);
         assertThat(response.getStatus()).isEqualTo(503);
-        assertThat(response.getContentType()).isEqualTo("application/problem+json");
+        assertThat(response.getContentType()).startsWith("application/problem+json");
         String body = response.getContentAsString(StandardCharsets.UTF_8);
         JsonNode problem = new ObjectMapper().readTree(body);
         assertThat(problem.path("code").asText()).isEqualTo("API_KEY_AUTH_UNAVAILABLE");
@@ -95,7 +95,7 @@ class ApiKeyAuthFilterTest {
                 new ApiKeyCaller(7, "abcdefghijkl", 42, ApiKeyAccess.FULL, 5)));
         ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
         when(limiter.check(any())).thenReturn(new ApiKeyRateLimiter.Decision(true, 5, 4));
-        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, Jackson2ObjectMapperBuilder.json().build(),
+        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, TestErrorMessages.problemWriter(),
                 new SimpleMeterRegistry(), Clock.fixed(Instant.ofEpochMilli(1000), ZoneOffset.UTC), limiter, queue);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/devices");
         request.setQueryString("keyword=x");
@@ -133,7 +133,7 @@ class ApiKeyAuthFilterTest {
         ApiKeyAuthenticator authenticator = mock(ApiKeyAuthenticator.class);
         when(authenticator.authenticate(anyString(), any()))
                 .thenReturn(new ApiKeyAuthenticator.Failed("bad_secret"));
-        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, Jackson2ObjectMapperBuilder.json().build(),
+        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, TestErrorMessages.problemWriter(),
                 new SimpleMeterRegistry(), Clock.systemUTC(), mock(ApiKeyRateLimiter.class), queue);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/devices");
         request.addHeader("Authorization", "Bearer " + TOKEN);
@@ -169,7 +169,7 @@ class ApiKeyAuthFilterTest {
                 new ApiKeyCaller(7, "abcdefghijkl", 42, access, 5), recentlyUsed));
         ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
         when(limiter.check(any())).thenReturn(decision);
-        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, Jackson2ObjectMapperBuilder.json().build(),
+        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, TestErrorMessages.problemWriter(),
                 new SimpleMeterRegistry(), Clock.systemUTC(), limiter, queue);
         MockHttpServletRequest request = new MockHttpServletRequest(method, path);
         request.addHeader("Authorization", "Bearer " + TOKEN);
@@ -210,7 +210,7 @@ class ApiKeyAuthFilterTest {
             doThrow(new IllegalStateException("touch")).when(authenticator).touch(anyLong(), any());
             ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
             when(limiter.check(any())).thenReturn(ALLOW);
-            ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, Jackson2ObjectMapperBuilder.json().build(),
+            ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, TestErrorMessages.problemWriter(),
                     new SimpleMeterRegistry(), Clock.systemUTC(), limiter, queue);
             MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/devices");
             request.addHeader("Authorization", "Bearer " + TOKEN);

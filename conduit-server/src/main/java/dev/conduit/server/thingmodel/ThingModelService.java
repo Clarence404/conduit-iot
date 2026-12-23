@@ -126,7 +126,7 @@ public class ThingModelService {
             existing.forEach((id, r) -> existingTypes.put(id, r.getDataType()));
             List<ItemError> errors = ThingModelImport.validate(document.properties(), existingTypes, mode);
             if (!errors.isEmpty()) {
-                throw new ItemErrorsException("物模型导入失败，共 " + errors.size() + " 处错误，未做任何修改", errors);
+                throw new ItemErrorsException("THING_MODEL_IMPORT_INVALID", null, new Object[] {errors.size()}, errors);
             }
             OffsetDateTime now = OffsetDateTime.now(clock);
             Set<String> inFile = new HashSet<>();

@@ -2,6 +2,7 @@ package dev.conduit.server.thingmodel;
 
 import dev.conduit.server.thingmodel.ThingModelDtos.PropertyRequest;
 import dev.conduit.server.web.ItemErrorsException.ItemError;
+import dev.conduit.server.web.LocalizedMessage;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -26,18 +27,18 @@ final class ThingModelImport {
         for (int i = 0; i < items.size(); i++) {
             PropertyRequest item = items.get(i);
             if (item == null) {
-                errors.add(new ItemError(null, "第 " + (i + 1) + " 项为空"));
+                errors.add(new ItemError(null, legacy("第 " + (i + 1) + " 项为空")));
                 continue;
             }
             String id = item.identifier();
-            PropertyRules.check(item).forEach(message -> errors.add(new ItemError(id, message)));
+            PropertyRules.check(item).forEach(message -> errors.add(new ItemError(id, legacy(message))));
             if (id != null && !identifiers.add(id)) {
-                errors.add(new ItemError(id, "标识重复"));
+                errors.add(new ItemError(id, legacy("标识重复")));
             }
             DataType requested = PropertyRules.parseType(item.dataType());
             DataType current = id == null ? null : existingTypes.get(id);
             if (current != null && requested != null && current != requested) {
-                errors.add(new ItemError(id, "数据类型不可修改（现为 " + current + "）"));
+                errors.add(new ItemError(id, legacy("数据类型不可修改（现为 " + current + "）")));
             }
         }
         int total;
@@ -49,8 +50,14 @@ final class ThingModelImport {
             total = union.size();
         }
         if (total > PropertyRules.MAX_PROPERTIES) {
-            errors.add(new ItemError(null, "导入后属性数为 " + total + "，超过上限 " + PropertyRules.MAX_PROPERTIES));
+            errors.add(new ItemError(null,
+                    legacy("导入后属性数为 " + total + "，超过上限 " + PropertyRules.MAX_PROPERTIES)));
         }
         return errors;
+    }
+
+    /** 迁移期：现成的中文说明原样输出（国际化 A Task 4 改为 {@code message.thingModel.<变体>}）。 */
+    private static LocalizedMessage legacy(String text) {
+        return LocalizedMessage.of("message.legacy", text);
     }
 }

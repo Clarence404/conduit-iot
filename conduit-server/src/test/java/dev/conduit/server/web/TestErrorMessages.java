@@ -2,6 +2,7 @@ package dev.conduit.server.web;
 
 import dev.conduit.server.config.I18nConfig;
 import org.springframework.context.MessageSource;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import java.time.Clock;
 
@@ -24,5 +25,10 @@ public final class TestErrorMessages {
     /** 基于正式目录的异常处理器。 */
     public static GlobalExceptionHandler handler() {
         return new GlobalExceptionHandler(create());
+    }
+
+    /** 基于正式目录、与应用相同 Jackson 配置（含 ProblemDetail 混入）的过滤器层 problem 写出器。 */
+    public static ProblemWriter problemWriter() {
+        return new ProblemWriter(Jackson2ObjectMapperBuilder.json().build(), create(), new ConduitLocaleResolver());
     }
 }

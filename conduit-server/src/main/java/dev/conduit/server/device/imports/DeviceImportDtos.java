@@ -1,5 +1,7 @@
 package dev.conduit.server.device.imports;
 
+import dev.conduit.server.web.LocalizedMessage;
+
 import java.util.List;
 
 /** 设备批量导入接口的响应对象集合。 */
@@ -13,9 +15,9 @@ public final class DeviceImportDtos {
      *
      * @param row     文件行号（表头为第 1 行）
      * @param column  出错的列名（name / siteCode / assetCode / deviceKey / gatewayKey）
-     * @param message 中文说明
+     * @param message 说明，序列化时按请求语言本地化
      */
-    public record RowError(int row, String column, String message) {
+    public record RowError(int row, String column, LocalizedMessage message) {
     }
 
     /**

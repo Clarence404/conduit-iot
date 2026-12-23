@@ -74,7 +74,7 @@ class ApiRateLimitIT extends ApiRateLimitTestSupport {
         MockHttpServletResponse rejected = responses.get(5);
         assertThat(rejected.getHeader("Retry-After")).isEqualTo("1");
         assertThat(rejected.getHeader("X-RateLimit-Limit")).isEqualTo("5");
-        assertThat(rejected.getContentType()).isEqualTo("application/problem+json");
+        assertThat(rejected.getContentType()).startsWith("application/problem+json");
         var problem = json.readTree(rejected.getContentAsString(StandardCharsets.UTF_8));
         assertThat(problem.path("code").asText()).isEqualTo("RATE_LIMITED");
         assertThat(problem.path("detail").asText()).isEqualTo("请求过于频繁");

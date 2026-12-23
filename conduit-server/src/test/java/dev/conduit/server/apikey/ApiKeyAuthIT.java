@@ -166,6 +166,21 @@ class ApiKeyAuthIT extends IntegrationTestBase {
         assertThat(authCount("ok") - okBefore).isEqualTo(1);
     }
 
+    /** 无效密钥的 401 按 Accept-Language 本地化（国际化 A）。 */
+    @Test
+    void invalidKeyEnglish() throws Exception {
+        String header = "Bearer cdk_" + ApiKeyTokens.generate(new SecureRandom()).keyId() + "_"
+                + ApiKeyTokens.generate(new SecureRandom()).secret();
+        mvc.perform(get("/api/v1/devices").header(HttpHeaders.AUTHORIZATION, header)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("API_KEY_INVALID"))
+                .andExpect(jsonPath("$.detail").value("API key is invalid, revoked or expired"));
+        mvc.perform(get("/api/v1/devices").header(HttpHeaders.AUTHORIZATION, header))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value("API 密钥无效、已吊销或已过期"));
+    }
+
     @Test
     void closedPath403() throws Exception {
         Key key = createKey(adminJwt, "FULL");

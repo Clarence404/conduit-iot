@@ -60,10 +60,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(e.status()).body(messages.problem(e, locale));
     }
 
-    /** 批量校验失败：400，并在 problem 的 errors 属性中列出逐项错误。 */
+    /** 批量校验失败：400，detail 按码与参数取目录文字，并在 problem 的 errors 属性中列出逐项错误（说明序列化时本地化）。 */
     @ExceptionHandler(ItemErrorsException.class)
-    ResponseEntity<ProblemDetail> handleItemErrors(ItemErrorsException e) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+    ResponseEntity<ProblemDetail> handleItemErrors(ItemErrorsException e, Locale locale) {
+        ProblemDetail problem = messages.problem(HttpStatus.BAD_REQUEST, e.code(), e.variant(), e.args(), locale);
         problem.setProperty("errors", e.errors());
         return ResponseEntity.badRequest().body(problem);
     }
@@ -74,11 +74,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return handleApi(dev.conduit.server.rules.runtime.RulesRuntimeService.conflict(e), locale);
     }
 
-    /** 设备批量导入的 CSV 有行错误：400 IMPORT_INVALID，ProblemDetail 带 errors:[{row, column, message}]。 */
+    /** 设备批量导入的 CSV 有行错误：400 IMPORT_INVALID（参数为错误数），ProblemDetail 带 errors:[{row, column, message}]。 */
     @ExceptionHandler(dev.conduit.server.device.imports.ImportInvalidException.class)
-    ResponseEntity<ProblemDetail> handleImportInvalid(dev.conduit.server.device.imports.ImportInvalidException e) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
-        problem.setProperty("code", "IMPORT_INVALID");
+    ResponseEntity<ProblemDetail> handleImportInvalid(dev.conduit.server.device.imports.ImportInvalidException e,
+                                                      Locale locale) {
+        ProblemDetail problem = messages.problem(HttpStatus.BAD_REQUEST,
+                dev.conduit.server.device.imports.ImportInvalidException.CODE, null,
+                new Object[] {e.errors().size()}, locale);
         problem.setProperty("errors", e.errors());
         return ResponseEntity.badRequest().body(problem);
     }

@@ -1,9 +1,9 @@
 package dev.conduit.server.authorization;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.apikey.OpenApiCatalog;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.ProblemWriter;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -30,8 +30,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
      */
     static final String REPORT_RECIPIENTS="/api/v1/report-schedules/recipients";
     private final AuthorizationService authorization;
-    private final ObjectMapper json;
-    public PermissionGateFilter(AuthorizationService authorization,ObjectMapper json) { this.authorization=authorization;this.json=json; }
+    private final ProblemWriter problems;
+    public PermissionGateFilter(AuthorizationService authorization,ProblemWriter problems) { this.authorization=authorization;this.problems=problems; }
     /** 每请求重新解析权限；资源越权404，集合/动作403；请求结束无论成功失败均清理上下文。 */
     @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain)
             throws ServletException,IOException {
@@ -83,23 +83,10 @@ public class PermissionGateFilter extends OncePerRequestFilter {
             } else if(!allowed) org.slf4j.LoggerFactory.getLogger(getClass()).info("Authorization shadow denied: user={} method={} path={} permission={}",actor.username(),request.getMethod(),path,permission);
         } catch(ApiException e) {
             if(!authorization.enforcing()) { chain.doFilter(request,response);return; }
-            var problem=org.springframework.http.ProblemDetail.forStatusAndDetail(e.status(),e.getMessage());
-            // 每个错误都带稳定错误码（V0.7-A 终审）：异常自带的码原样透传，否则 403 → FORBIDDEN、404 → NOT_FOUND
-            String code=problemCode(e);
-            if(code!=null) problem.setProperty("code",code);
-            e.properties().forEach(problem::setProperty);
-            response.setStatus(e.status().value());response.setContentType("application/problem+json");json.writeValue(response.getOutputStream(),problem);return;
+            // 每个错误都带稳定错误码：异常自带的码原样透传，否则补状态默认码（403 FORBIDDEN、404 NOT_FOUND）；detail 按请求语言
+            problems.write(request,response,e);return;
         }
         try { chain.doFilter(request,response); } finally { AuthorizationContext.clear(); }
-    }
-    /** 网关拒绝时写入 problem 的错误码：异常自带的码优先，否则按状态取通用码（403 FORBIDDEN、404 NOT_FOUND），其他状态不补。 */
-    static String problemCode(ApiException e) {
-        if(e.code()!=null) return e.code();
-        return switch(e.status()) {
-            case FORBIDDEN -> "FORBIDDEN";
-            case NOT_FOUND -> "NOT_FOUND";
-            default -> null;
-        };
     }
     /**
      * 请求是否按读处理（V0.7-A 抽出，与 API 密钥的只读判定共用）：GET / HEAD 为读，但单条告警候选人与报表收件人候选两个 GET

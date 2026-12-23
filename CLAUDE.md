@@ -89,9 +89,9 @@
 |---|---|
 | `conduit-common` | `MessageBus` 接口与 Redis Streams 实现（按设备分流写入、多流读取与按流确认）、槽哈希 `BusSlots`、总线布局 `BusLayout` / `BusLayoutHolder`、租约配额 `Shares`、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子 / 凭据 / OTA 四种条目，可带完整 topic `fullTopic`）与发送报告 `CommandDispatch`；设备 Key 规则 `DeviceKeyRules`（server 与 transport 共用）、网关报文死信 `recordRawDead` |
 | `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批、按布局分流写入总线，每 2 秒刷新布局并登记已切换；拆分网关批量报文 `up/sub/*`（每台子设备一条、整组写入后 PUBACK 与回执 `down/sub/ack`，坏报文进死信 `INVALID_GATEWAY_BATCH`）；消费下行流、经已连接的身份发布设备指令（条目带 `fullTopic` 时照它发布）、影子文档、加密的新密钥（`down/credential`）与升级通知（`down/ota`），识别轮换确认 `up/credential` 与固件版本 / 升级进度 `up/ota`；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
-| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；网关与子设备（节点类型、绑定接口与导入、流水线与规则运行时的绑定校验、在线来源 `via`、网关掉线级联、指令与影子经网关路由）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口）；规则与告警（规则接口与规则缓存、三个告警处理器、效果键恰好一次写库、告警查询与确认、清理任务、邮件发件箱发送与合并、收件人计算、用户告警邮箱）；资产工作台与仪表盘（组织树、设备与告警的范围筛选、批量调整归属、多设备最新值、范围设备统计、仪表盘增删改查与布局校验，范围判断经 `ScopeAccess`）；告警处理（指派与候选人、评论、手工关闭与重新打开、指派邮件，`AlarmWorkflowService`）与 CSV 导出（设备、告警、单设备历史，`export` 包）；报表计划（计划增删改查与启停、立即运行、定时入队、按负责人权限生成三类 CSV 报表、附件邮件发送与重试、运行文件下载，`report` 包）；开放 API（密钥创建 / 吊销 / 列表与调用记录接口、密钥认证过滤器 `ApiKeyAuthFilter` 与开放清单 `OpenApiCatalog`、Redis 每秒限流、调用审计异步写入与保留清理、按清单过滤的 OpenAPI 文档，`apikey` 包） |
+| `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；网关与子设备（节点类型、绑定接口与导入、流水线与规则运行时的绑定校验、在线来源 `via`、网关掉线级联、指令与影子经网关路由）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口）；规则与告警（规则接口与规则缓存、三个告警处理器、效果键恰好一次写库、告警查询与确认、清理任务、邮件发件箱发送与合并、收件人计算、用户告警邮箱）；资产工作台与仪表盘（组织树、设备与告警的范围筛选、批量调整归属、多设备最新值、范围设备统计、仪表盘增删改查与布局校验，范围判断经 `ScopeAccess`）；告警处理（指派与候选人、评论、手工关闭与重新打开、指派邮件，`AlarmWorkflowService`）与 CSV 导出（设备、告警、单设备历史，`export` 包）；报表计划（计划增删改查与启停、立即运行、定时入队、按负责人权限生成三类 CSV 报表、附件邮件发送与重试、运行文件下载，`report` 包）；开放 API（密钥创建 / 吊销 / 列表与调用记录接口、密钥认证过滤器 `ApiKeyAuthFilter` 与开放清单 `OpenApiCatalog`、Redis 每秒限流、调用审计异步写入与保留清理、按清单过滤的 OpenAPI 文档，`apikey` 包）；错误目录与本地化（`web` 包：`ApiException` 码 + 目录键 + 参数、`ErrorMessages` 按 `Accept-Language` 从 `i18n/messages_*.properties` 生成 `detail`、`GlobalExceptionHandler`、过滤器层共用的 `ProblemWriter`、`ConduitLocaleResolver`、逐行说明 `LocalizedMessage`，国际化 A） |
 | `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）、设备影子（按版本应用）、在线轮换密钥（解密、确认、新密钥重连、失败回退）与 OTA 升级（连上即上报版本、HTTP 下载校验、报进度、重连上报新版本）；间歇在线设备演示离线补发；演示网关（login、每 60 秒批量代报名下电表、处理经网关的指令与影子、间歇离线演示级联）；一台变压器温控器周期越限演示阈值告警 |
-| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则运行时」（布局、扩容、流与实例、设备自检）；「告警中心」「规则管理」、产品「规则」与设备「告警」标签、个人告警邮箱；产品节点类型、网关详情「子设备」标签、设备「接入方式」列与筛选；「资产」工作台、共享树形选择 `OrgTreeSelect`、设备「站点 / 资产」列与筛选，「仪表盘」列表 / 查看 / 编辑器 / 大屏（8 种组件，取数合并在 `useDashboardData`）；告警中心「指派给我」与批量指派 / 关闭、告警详情处理区与评论、菜单待处理徽标，设备列表 / 告警中心「导出 CSV」与历史「导出」弹框；「报表」列表 / 编辑对话框 / 详情（运行记录、下载、立即运行）；「系统管理 → API 密钥」（我的密钥 / 全部密钥、创建对话框与只显示一次的完整密钥、吊销、调用记录抽屉、下载 OpenAPI 文档、「接入说明」「在线文档」入口）；「系统管理 → 接入中心」（全部身份：快速开始、设备接入与系统接入两份文档的 markdown-it 渲染、接口文档标签以 swagger-ui 按需加载渲染开放清单文档并在线试调） |
+| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则运行时」（布局、扩容、流与实例、设备自检）；「告警中心」「规则管理」、产品「规则」与设备「告警」标签、个人告警邮箱；产品节点类型、网关详情「子设备」标签、设备「接入方式」列与筛选；「资产」工作台、共享树形选择 `OrgTreeSelect`、设备「站点 / 资产」列与筛选，「仪表盘」列表 / 查看 / 编辑器 / 大屏（8 种组件，取数合并在 `useDashboardData`）；告警中心「指派给我」与批量指派 / 关闭、告警详情处理区与评论、菜单待处理徽标，设备列表 / 告警中心「导出 CSV」与历史「导出」弹框；「报表」列表 / 编辑对话框 / 详情（运行记录、下载、立即运行）；「系统管理 → API 密钥」（我的密钥 / 全部密钥、创建对话框与只显示一次的完整密钥、吊销、调用记录抽屉、下载 OpenAPI 文档、「接入说明」「在线文档」入口）；「系统管理 → 接入中心」（全部身份：快速开始、设备接入与系统接入两份文档的 markdown-it 渲染、接口文档标签以 swagger-ui 按需加载渲染开放清单文档并在线试调）；中英文界面（vue-i18n 11.5.3，词条 `src/locales/zh-CN.ts` / `en.ts`，`src/i18n` 的 `setLocale`；顶栏与登录页语言菜单 `LanguageMenu`、个人设置语言选择，统一确认框 `confirmAction`，国际化 A） |
 | `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，2 个 server、3 个 transport，18 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、网关批量上报、规则流换主、S 翻倍、告警跨换主恰好一次、从旧单流升级）不丢数据、指令不重复执行、规则计数守恒、告警不重不漏 |
 | `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`distributed/` 三节点分布式部署、`demo/` 演示初始化脚本、`package.sh` 打包 |
 
@@ -124,6 +124,7 @@
 - 用户名 3～32 位，字母开头（字母、数字、`_-.`），全平台唯一。
 - 密码固定为 8～64 位、含字母和数字，BCrypt 存储。不支持租户级密码策略、锁定或 MFA（已决定不实施）；**登录失败不限流**。
 - 租户编码 `^[a-z][a-z0-9-]{1,31}$`，不可修改。
+- 界面语言 `app_user.locale`（国际化 A，Flyway V32，可空，check `zh-CN` / `en`）：`GET /auth/me` 与签发会话的响应带 `locale`；`PUT /api/v1/me` 只在请求体带该字段时修改（显式 null 清除，其他值 400 `INVALID_REQUEST`、`path = locale`），代入期间改的是平台管理员本人。只供界面恢复语言，服务端选语言不读它（见「国际化」）。
 
 *平台管理员与租户保护*
 - 启动时若没有平台管理员，按 `CONDUIT_PLATFORM_ADMIN_USERNAME`（默认 `sysadmin`）/ `_PASSWORD` 创建；密码为空只记 WARN。
@@ -142,7 +143,7 @@
 - 以 PostgreSQL 的 `user_session` 与 `app_user.authz_version` 校验：禁用、改权、登出、撤销会话在下一请求即失效。
 - refresh 在同一会话内按哈希比较并轮换；生产环境拒绝旧版无 `sid` 的令牌。
 - `Authorization: Bearer cdk_…` 是 API 密钥（V0.7-A）：`JwtAuthFilter` 一律跳过、不当 JWT 解析，由排在它之前的 `ApiKeyAuthFilter` 处理，见「开放 API」。
-- 未认证 401 problem 带 `code` = `UNAUTHENTICATED`，Security 层拒绝与权限网关 403 带 `FORBIDDEN`、网关 404 带 `NOT_FOUND`（V0.7-A 终审，见「开放 API」错误码）。
+- 未认证 401 problem 带 `code` = `UNAUTHENTICATED`，Security 层拒绝与权限网关 403 带 `FORBIDDEN`、网关 404 带 `NOT_FOUND`（V0.7-A 终审，见「开放 API」错误码）；`detail` 按请求语言取错误目录（国际化 A，经 `ProblemWriter`）。
 
 *强制改密码*
 - 适用：新用户、首个管理员、被重置密码。
@@ -839,7 +840,7 @@
 - 在线轮换不能用于已泄露的密钥（持有旧密钥的人也能解出新密钥并抢先提升），只能重置密钥（立即吊销、线下交付）。
 - 提升或重置后，若另一个请求恰好在清缓存的同一时刻回填身份缓存，旧密钥最长可在一个缓存 TTL（5 分钟）内仍被接受；窗口极窄、需并发未命中，与原有重置密钥的模式相同。
 - 平台不保存新密钥明文，不自动重发；下发失败直接作废（503），网络抖动时需重新发起。设备保存新密钥后又丢失，只能等轮换过期或人工取消，期间旧密钥仍可用。
-- 退役不踢在线会话；单台新建设备时名称含 NUL 等控制字符返回不带错误码的 409（原有行为，导入已按行错误拒绝），记入 `docs/backlog.md`。
+- 退役不踢在线会话；单台新建设备时名称含 NUL 等控制字符返回通用 409（数据库拒绝存储，国际化 A 起带 `code` = `CONFLICT`「操作与现有数据冲突」，没有专门的码；导入已按行错误拒绝），记入 `docs/backlog.md`。
 - V17 的批量轮换示例任务 `finished_at` 为迁移时刻减 2 天，与 V15 的示例任务一样约 88 天后被保留期清理，不会重建。
 
 *演示*
@@ -1138,16 +1139,16 @@
 - 分组侧栏按身份给出菜单；可折叠，宽度 < 820px 自动折叠；有浅色、深色两种风格。
 
 *顶栏*
-- 包含面包屑、外观设置、租户名、用户菜单。
+- 包含面包屑、外观设置、语言菜单（中文 / English，见「国际化」）、租户名、用户菜单。
 - 代入租户时固定显示提示条；需改密码时弹出不可关闭的对话框。
 
 *路由*
 - `meta.scope` / `meta.requires` 由守卫统一处理。
-- 浏览器标题为「<页面或对象名> · Conduit」。`/` 重定向到 `/home`，未知地址显示 404。
+- 浏览器标题为「<页面或对象名> · Conduit」；`ROUTE_META` 的标题与面包屑为词条键，渲染时按当前语言翻译。`/` 重定向到 `/home`，未知地址显示 404。
 
 *主题与偏好*
 - 主题：浅色 / 深色 / 跟随系统，深色基于 Element Plus 暗色变量。
-- 偏好存 `localStorage` 的 `conduit.ui`，读写失败时用默认值。ECharts 随主题重建。
+- 偏好存 `localStorage` 的 `conduit.ui`（含界面语言 `locale`），读写失败时用默认值。ECharts 随主题与语言重建。
 
 *设备详情*
 - 信息卡 + 指标卡片：前 8 个数值测点画 1 小时迷你趋势线。
@@ -1196,7 +1197,7 @@
 - 任何已认证身份可下载（含平台管理员与密钥，密钥访问同样限流、审计），未认证 401；权限网关跳过该路径。springdoc 自带的 `/api/v1/openapi.json.yaml` 内容同样经过过滤，但不享受单独放行：shadow 下租户用户 JWT 可取，密钥 403 `API_KEY_PATH_NOT_ALLOWED`，平台管理员 403，enforce 下权限网关失败关闭 403 `FORBIDDEN`。
 
 *错误码*（终审修复，所有者要求每个错误都带稳定的 `code`）
-- 权限网关拒绝的 problem：异常自带的码透传，否则 403 `FORBIDDEN`、404 `NOT_FOUND`（`PermissionGateFilter.problemCode`）；Spring Security 未认证 401 `UNAUTHENTICATED`「未认证或登录已过期」、拒绝 403 `FORBIDDEN`「无权限」。对 JWT 用户是新增字段，中文 `detail` 不变；业务层 `ApiException.notFound` 等不带码的异常仍由全局处理器原样返回（没有码），全系统错误码目录留给国际化子项目。前端 `apiKeyErrorMessage` 不单列这三个通用码，按状态码兜底为中文。
+- 权限网关拒绝的 problem：异常自带的码透传，否则 403 `FORBIDDEN`、404 `NOT_FOUND`（`PermissionGateFilter.problemCode`）；Spring Security 未认证 401 `UNAUTHENTICATED`「未认证或登录已过期」、拒绝 403 `FORBIDDEN`「无权限」。对 JWT 用户是新增字段，中文 `detail` 不变。国际化 A 起业务层错误也一律带码、`detail` 随 `Accept-Language`（见「国际化」）。前端 `apiKeyErrorMessage` 有码时直接显示后端 `detail`（`INVALID_REQUEST` 带已知字段 `path` 时加字段名前缀），无响应体时按状态码取词条兜底。
 
 *界面*
 - 「系统管理 → API 密钥」（`/api-keys`，`requires: 'apiKeys'`：所有租户用户，平台管理员与代入身份不显示也不能进入），标签「我的密钥」/「全部密钥」（租户级 `apikey.manage`，与 query `tab` 双向同步，前进 / 后退切换标签，无权时去掉残留的 `?tab=all`）；创建对话框（访问级别说明、限流上限取 `maxRateLimit`、有效期含不过期）、结果视图只显示一次完整密钥并在关闭前确认、吊销确认、调用记录抽屉（分页 20）、「下载 OpenAPI 文档」（axios Blob，`conduit-openapi.json`）与「接入说明」（curl 示例）。错误按码映射中文（`apiKeyErrorMessage`），不展示后端原始 `detail`。页头另有「接入说明」（接入中心「系统接入」标签）与「在线文档」（「接口文档」标签），原 curl 示例按钮改名「调用示例」。
@@ -1211,6 +1212,52 @@
 
 *已知限制*
 - 固定窗口秒边界 2 倍，租户合计不区分接口轻重；审计尽力而为；来源 IP 经代理时是代理地址、没有 IP 白名单；每请求一次 PostgreSQL 校验未压测，限流挡不住带（无效）密钥的洪水对数据库的查询；文档摘要不全、严格读取的请求体为空结构；没有签名、幂等键、OAuth2、细粒度作用域（roadmap V0.7 / `docs/backlog.md`）；集成账号出现在指派候选人等用户列表中。
+
+#### 国际化
+
+**国际化 A：界面与报错**（`2026-12-23-conduit-i18n-a-ui-errors-design.md`；后端 `dev.conduit.server.web` 与 `config.I18nConfig`，前端 `src/i18n`、`src/locales`；术语表 `docs/i18n-glossary.md`）
+
+*语言与解析*
+- 只有 `zh-CN`（缺省）与 `en`。后端只看请求头 `Accept-Language`（`ConduitLocaleResolver`，Bean 名 `localeResolver`）：权重最高的首选条目主语言为 `en`（`en`、`en-US`、`en-GB;q=0.8` 为首选）取英文，其余一切（缺失、`zh-TW`、`fr`、`*`、格式错误）取中文。直接解析请求头、不用 `request.getLocales()`（后者缺省值随部署主机语言变化）；不读账号保存的语言。不带该头的调用方（含现有脚本）得到中文，与之前一致。
+- 后台任务（邮件、报表、告警时间线）本期不按语言区分，仍为中文（国际化 B）。
+
+*错误目录*
+- 每个接口错误都带 `code`（problem 属性恒写入）；`detail` 由 `ErrorMessages` 按请求语言从 `i18n/messages_zh_CN.properties` / `messages_en.properties`（UTF-8，`ResourceBundleMessageSource`，不回落系统语言、始终按 MessageFormat 处理）生成。
+- `ApiException` 不再接受文字，只带码、目录键与参数：`of(status, code)`、`of(status, code, variant, args…)` 与按状态的便捷方法 `badRequest` / `notFound` / `conflict` / `forbidden` / `unauthorized` / `unavailable`（「码」与「码 + 变体 + 参数」两种重载）；`recode(source, status, code)` 换码时沿用原异常的键与参数（批量任务把单台调用的错误换成 `INVALID_PAYLOAD`）；`badRequestJoined(code, messages)` 把多条校验说明逐条本地化后以「；」/ `; ` 连接。`with(key, value)` 附加属性不变。`getMessage()` 为「码 键 参数」（供日志），不含本地化文字。
+- 目录键：`error.<CODE>`（单句）或 `error.<CODE>.<变体>`（同码多句，变体小驼峰英文，如 `error.INVALID_REQUEST.bodyEmpty`）；逐行 / 逐项说明 `message.<区域>.<变体>`；Bean Validation `validation.<名称>`（注解写 `{validation.xxx}`，`LocalValidatorFactoryBean` 走同一 `MessageSource`）。参数 `{0}`、`{1}`，只放原始值（数字、Key、编码、用户录入的名称、标识符）；需翻译的片段写进句子或拆成变体。数字参数按 `String.valueOf` 输出（不加千分位），集合参数中文以「、」、英文以 `, ` 连接；文本中的单引号一律写成 `''`。
+- 现有错误码一律保留原名；原本没有码的抛出点按语义新建 `<资源>_<原因>`（如 `SITE_NOT_FOUND`），通用「资源不存在」用 `NOT_FOUND`。enforce 下「范围外」与「不存在」用同一个码与同一句文字，不可借码探测资源是否存在。中文目录文字与迁移前的 `detail` 逐字相同（含动态部分）；英文用词以术语表为准、不含中文。
+- 状态默认码：`BAD_REQUEST`、`UNAUTHENTICATED`、`FORBIDDEN`、`NOT_FOUND`、`CONFLICT`、`TOO_MANY_REQUESTS`、`SERVICE_UNAVAILABLE`、`INTERNAL_ERROR`，另有 `METHOD_NOT_ALLOWED`（405）、`NOT_ACCEPTABLE`（406）、`PAYLOAD_TOO_LARGE`（413）、`UNSUPPORTED_MEDIA_TYPE`（415），其他状态为 `HTTP_<状态码>`（文字取 `error.HTTP_ERROR`）。
+- 缺键：`detail` 为码本身并记 WARN（同一码每小时最多一条），不抛异常。
+
+*全局处理与过滤器层*
+- `GlobalExceptionHandler`：业务异常按自带的状态、码、参数；请求体 Bean Validation 失败、请求体不可读 / 字段类型不符、缺查询参数、参数类型不符、方法校验 `ConstraintViolationException`（原为 500）统一 400 `INVALID_REQUEST`（带字段 `path`，现有严格读取器的 `UNKNOWN_FIELD` 不变）；其余 Spring MVC 标准异常（405、未映射路径 404、415 等）补状态默认码并换成目录文字；数据库约束冲突 409 `CONFLICT`（「操作与现有数据冲突」，唯一键「资源已存在」）；兜底 500 `INTERNAL_ERROR`（不暴露异常文本），但 Spring Security 异常、流式写出中途放弃与已提交的响应原样重抛。
+- 过滤器层不经 MVC：Spring Security 入口点与拒绝处理、`PasswordChangeGateFilter`、`PermissionGateFilter`、`ApiKeyAuthFilter` 一律经 `ProblemWriter`（按请求解析语言，取代 `SecurityConfig.writeProblem`）。problem 内容类型为 `application/problem+json;charset=UTF-8`。
+- MVC 之外（Servlet 容器转 `/error`、过滤器里意外抛出的异常）本期不统一，仍可能没有 `code`（`docs/backlog.md`）。
+- 逐行 / 逐项说明：批量导入行错误 `RowError.message`、物模型导入 `ItemErrorsException` 的逐项 `message` 是 `LocalizedMessage`（键 + 参数），由 `LocalizedMessageModule` 在 Jackson 序列化时按请求语言本地化（请求之外缺省中文），JSON 形状不变；预览（200）与错误（400）同一机制。逐项 `reason` 码不变。
+- 批量任务按码分支的逻辑（`BatchJobRound.payloadReason` / `rejectedByCall`、`BatchJobService` 的 `INVALID_PAYLOAD` 换码）只认基线已有的码集合 `LEGACY_REASON_CODES`，新码不改变明细原因与接口错误码（源码扫描测试冻结）。
+
+*前端*
+- `vue-i18n` 精确版本 `11.5.3`，`legacy: false`。词条 `src/locales/zh-CN.ts`（类型基准）与 `en.ts`（必须满足同一类型，编译期发现缺键），按模块分组（`common`、`errors`、`route`、`breadcrumb`、`menu` 与各业务模块），插值 `{name}`，复数用 vue-i18n 语法。非组件模块在调用时经 `t` 取文字，不得在模块顶层求值缓存（导入时求值会冻结语言）；枚举标签表用 `lazyLabels`。
+- `setLocale(locale)` 一次完成：vue-i18n 当前语言、`<html lang>`、Element Plus 语言包（`el-config-provider` 与应用级提供，编程式消息框也跟随）、全部 Axios 实例的 `Accept-Language`、本机偏好 `conduit.ui` 的 `locale` 字段。ECharts 用内置 `ZH` / `EN`（`utils/echarts` 的 `chartLocale()`），语言变化时与主题一样重建；日期、数字、相对时间用 `Intl` + 当前语言（`intlLocale()`），不再写死 `'zh-CN'`。
+- 语言入口：顶栏「外观设置」旁与登录页右上角的 `LanguageMenu`（「中文」「English」用自称、不翻译，`src/i18n/languages.ts`），个人设置中可改（与顶栏一样立即生效、单独保存，不随对话框「保存」提交）。切换立即生效、不刷新；已登录时同时 `PUT /api/v1/me {locale}`，失败提示「语言偏好保存失败」并保持已切换的语言（`useLanguageSwitch`）。启动按本机偏好；每次签发会话（登录、用 refresh Cookie 恢复、进入 / 退出租户、改密码）后账号 `locale` 非空即切换并写本机偏好，为空沿用本机；后台续期不改语言。
+- 错误展示：有 `code` 的响应直接显示后端 `detail`（`api/errors.ts` 的 `problemMessage`）；没有响应、无响应体、动态导入失败等取词条 `errors.*` 兜底。各模块的按码映射（如 `apiKeyErrorMessage`、`alarmErrorMessage`）只保留需要上下文的额外文字（字段名前缀等），码本身的文字以后端为准。
+- 确认框一律用 `utils/confirm.ts` 的 `confirmAction`（编程式 `ElMessageBox.confirm` 不在 `el-config-provider` 内，由它按当前语言补按钮文字；英文为「OK」/「Cancel」）。
+- 测试：vitest 全局 setup 固定 `zh-CN`，主要页面另有英文渲染用例。
+
+*守护测试*
+- 前端 `noHardcodedChinese.spec.ts`：`src` 下非测试的 `.vue` / `.ts` 去掉注释后不得含中文（中日韩表意文字与全角标点、全角字符），并禁止直接调用 `ElMessageBox.confirm`；永久豁免 `src/locales/zh-CN.ts`、`src/i18n/languages.ts`、`src/utils/keysCsvHeaders.ts`（浏览器内生成的密钥 CSV 表头与文件名，国际化 B 处理），测试文件（`*.spec.ts`、`*TestData.ts`、`src/test/**`）不检查；待迁移清单已清空且不得加回。`locales.spec.ts`：两份词条键路径相同、无空值、英文无中文、同键占位符相同。
+- 后端 `ApiExceptionUsageTest`（全部抛出点带码、不直接构造、码不含中文、每个字面码有目录文字、旧文字型工厂已删除）与 `MessageCatalogTest`（两份目录键一致、无空值、英文无中文、占位符一致、单引号转义、数字不加千分位、列表按语言连接）。
+
+*英文界面下仍为中文的部分*（国际化 B，见 `docs/roadmap-saas.md`）
+- 接入中心两份说明与「接口文档」标签（OpenAPI 文档）：英文界面下顶部提示 `This guide is currently available in Chinese only.`（中文界面不显示）。
+- 已存库的服务端中文：告警时间线备注（「重复开启已忽略」「手工关闭」「仍未达标（当日值 …）」等）、报表运行摘要、批量任务名称后缀「（批量 #id）」、仪表盘复制名称后缀「 副本」。
+- 邮件（告警、指派、邀请、报表）、CSV 导出与报表的表头和摘要、浏览器内生成的密钥 CSV；用户录入的数据与演示数据名称不翻译；日志、注释与不返回调用方的异常信息保持中文。
+
+*部署*
+- Flyway V32 只加 `app_user.locale`（无演示数据）；只改 server 与 web，一起升级；回滚到 V32 之前列留在库中不再使用（见两个部署包的 `UPGRADING.md`）。transport、EMQX、拓扑不变；`callAsSystemQuietly` 使用者仍是九处。
+
+*已知限制*
+- 后端只按 `Accept-Language` 选语言；Servlet 容器 `/error` 路径的错误仍可能没有 `code`；英文文案由开发方翻译，待所有者审校；英文下部分表单标签与列宽可能偏窄，待演示验收时逐页核对。
 
 #### 日志与部署
 
@@ -1297,7 +1344,7 @@
 
 当前路线见 `docs/roadmap-saas.md`：V0.3 SaaS 基座与安全边界 → V0.4 设备生命周期与控制 → V0.5 规则引擎与告警 → V0.6 资产与仪表盘 → V0.7 开放平台 → V0.8 云原生与高可用 → V0.9 商业化 → V1.0 SaaS GA。
 
-V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）；V0.4-D 网关与子设备（绑定、批量上报、级联离线、经网关下行，2026-12-14 已实施，2026-12-15 与 V0.5-B 合并，全量 e2e、演示核对与回归压测已于 2026-12-15 执行）。V0.5 拆为 V0.5-A 按设备分区与规则运行时（2026-12-10 已实施，回归压测见其测试报告）与 V0.5-B 规则与告警（阈值持续、离线超时、按日累计三类规则，告警开启 / 恢复 / 确认与邮件通知，2026-12-14 已实施）。V0.6 拆为 V0.6-A 资产工作台与仪表盘（2026-12-16 已实施，演示验收接口项通过、界面观感项待人工）与 V0.6-B 告警工作台与 CSV 导出（指派、评论、手工关闭与重新打开、设备 / 告警 / 历史导出，2026-12-16 已实施，演示验收接口项通过、界面观感项待人工），V0.6-C 报表计划（按日 / 周 / 月定时生成告警汇总、设备状态、遥测三类 CSV 报表，邮件附件发送，复用 V0.6-B 的 CSV 生成器，2026-12-22 已实施，演示验收接口项通过、界面观感项待人工）。V0.7 第一个子项目 V0.7-A 开放 API（API 密钥、开放清单、限流、调用审计、OpenAPI 文档，2026-12-23 已实施，演示验收接口项通过、界面观感项待人工）；紧随其后的是独立子项目国际化（vue-i18n zh-CN + en、后端错误按 `code` 翻译、全系统错误码目录与统一错误处理），之后为 V0.7-B Webhook 与数据转发、V0.7-C 配置导入导出。计算字段、跨设备关联、可视化规则链、Webhook 等第二批事项见 `docs/roadmap-saas.md` V0.5。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog.md`。
+V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命周期（2026-11-23 决定不实施）、D 计量配额、E 资源治理，F 工程与运维可与其他子项目并行。2026-11-25 起 V0.3 收尾：B4 审计、D、E、F 暂缓，主线转入 V0.4-A 设备控制，拆为 A1 单设备指令（2026-11-25 已实施）、A2 期望属性 / 设备影子（2026-12-03 已实施）、A3 批量任务（2026-12-03 已实施）；随后 V0.4-B 设备开通与凭据（批量导入、在线轮换密钥、退役，2026-12-04 已实施）与 V0.4-C OTA 固件升级（固件包、单台升级、批量升级，2026-12-04 已实施）；V0.4-D 网关与子设备（绑定、批量上报、级联离线、经网关下行，2026-12-14 已实施，2026-12-15 与 V0.5-B 合并，全量 e2e、演示核对与回归压测已于 2026-12-15 执行）。V0.5 拆为 V0.5-A 按设备分区与规则运行时（2026-12-10 已实施，回归压测见其测试报告）与 V0.5-B 规则与告警（阈值持续、离线超时、按日累计三类规则，告警开启 / 恢复 / 确认与邮件通知，2026-12-14 已实施）。V0.6 拆为 V0.6-A 资产工作台与仪表盘（2026-12-16 已实施，演示验收接口项通过、界面观感项待人工）与 V0.6-B 告警工作台与 CSV 导出（指派、评论、手工关闭与重新打开、设备 / 告警 / 历史导出，2026-12-16 已实施，演示验收接口项通过、界面观感项待人工），V0.6-C 报表计划（按日 / 周 / 月定时生成告警汇总、设备状态、遥测三类 CSV 报表，邮件附件发送，复用 V0.6-B 的 CSV 生成器，2026-12-22 已实施，演示验收接口项通过、界面观感项待人工）。V0.7 第一个子项目 V0.7-A 开放 API（API 密钥、开放清单、限流、调用审计、OpenAPI 文档，2026-12-23 已实施，演示验收接口项通过、界面观感项待人工）；紧随其后的独立子项目国际化分两期：国际化 A 界面与报错（vue-i18n zh-CN + en、语言存到账号、全系统错误码目录、`detail` 随 `Accept-Language`，2026-12-23 已实施，演示验收待部署后核对）；国际化 B（已存库的服务端中文改存码、OpenAPI 文档英文、邮件、CSV / 报表、接入说明英文版、后台任务按收件人语言）待排期。国际化 A 之后下一项为「平台密钥」（2026-12-23 所有者决定：只有平台管理员能创建、只能调平台接口——租户管理、平台总览、规则运行时、总线扩容、数据重放、接口文档，不能进入租户，只读 / 完整两档，有效期最长 90 天、不支持永不过期，限流与审计同租户密钥，界面在「系统管理」下），之后为 V0.7-B Webhook 与数据转发、V0.7-C 配置导入导出。计算字段、跨设备关联、可视化规则链、Webhook 等第二批事项见 `docs/roadmap-saas.md` V0.5。每个子项目都要有 spec 与 plan；延后事项记在 `docs/backlog.md`。
 
 ### 1.4 SaaS 升级约束（规划）
 
@@ -1332,7 +1379,8 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
   - **压测与排障前必须回读运行中的实际配置**，不以仓库内容为准。
   - 本地 VM 压测前，确认宿主机不紧张，并核对网卡的 `pkts rx OOB` 增量。
 - **界面**：
-  - 文案用中文。分页表格默认每页 10 条（可选 10 / 20 / 50 / 100），统一用 `useTable`；需要按错误码给中文提示时传可选的 `errorMessage`（如 API 密钥页的 `apiKeyErrorMessage`），缺省按 problem 的 `detail` 提示。
+  - 文案走词条（中英文）：界面文字一律写进 `src/locales/zh-CN.ts` 与 `en.ts`，新增文字须同时写两份词条（英文用词以 `docs/i18n-glossary.md` 为准），守护测试禁止在 `.vue` / `.ts` 中写死中文；确认框用 `confirmAction`。后端新增错误须带码，并在两份错误目录 `messages_zh_CN.properties` / `messages_en.properties` 中同时写文字（见「国际化」）。
+  - 分页表格默认每页 10 条（可选 10 / 20 / 50 / 100），统一用 `useTable`；需要给错误提示加上下文（如字段名前缀）时传可选的 `errorMessage`（如 API 密钥页的 `apiKeyErrorMessage`），缺省按 problem 的 `detail`（后端已按语言生成）提示。
   - 组件：`PageHeader`、`FilterBar`、`OnlineDot`、`el-tag`、`RelativeTime`；空状态用 `el-empty` + 引导按钮，首次加载显示骨架屏。
   - 入口要显眼：列表有操作列、全局面包屑、产品与设备可互相跳转。详情页的标签页与 query `tab` 同步。
   - 样式只用 CSS 变量（`--el-*` / `--cd-*`），深色主题下必须可读。
@@ -1415,6 +1463,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-16 V0.6-B：告警工作台与 CSV 导出，拓扑不变。指派 / 评论 / 手工关闭 / 重新打开不新增权限点、统一要求 `alarm.ack`；指派邮件为发件箱 `ASSIGNED` 行（`rule_id` 为空），不参与合并、只发被指派人、发送时复核；手工关闭不改规则处理器状态、不发通知，重新打开回到待确认；单条候选人在只读模式 403（唯一例外）；报表计划拆到 V0.6-C。导出同步流式、超上限（5 万 / 历史 20 万）整次 400 不截断、每实例并发 4、告警导出按（开启时刻，id）键集分页、纯数字单元格不加公式前缀、导出路径网关超时 300 秒（nginx，分布式部署另有 HAProxy `set-timeout`）；Flyway V28 只含表结构；server 与 web 一起升级，全部 server 升级完成前不要指派，回滚前把 PENDING 的 ASSIGNED 行标 SENT（`2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md`、`docs/test-reports/2026-12-16-v0.6b-alarm-workbench-export.md`）。
 - 2026-12-22 V0.6-C：报表计划，拓扑不变（server 内一个守护线程、PostgreSQL 三张表、SMTP 多一类邮件）。三类报表（告警汇总、设备状态、遥测）复用 V0.6-B 导出器的列与写行（导出器拆为「校验计数 + `writeRows`」，导出输出不变）；遥测以周期起点为原点查小时桶、周 / 月报在 Java 中按本地日加权归并（spike：InfluxDB 3.12 参数化原点可用）；定时运行以（计划，周期起点，周期终点）唯一保证恰好一次，错过的周期只补最近一个，修改 / 启用先补入已到期的运行，停用期间错过的周期重新启用后不补；生成与发送是两条独立的 `skip locked` 认领（租约 10 / 5 分钟，应用时钟），邮件至少一次，5 次后 FAILED，400 / 500 直接 `QUERY_ERROR`，非致命 Error 直接 `GENERATION_ERROR`；内容 gzip 存 `bytea`、未压缩 20 MiB / 附件 10 MiB 上限，无 SMTP 停在 READY、超过 48 小时不补发；负责人 = 创建 / 修改 / 启用者，失权自动停用计划（范围对象不在 `SCOPE_NOT_FOUND`、负责人看不到范围或缺权限 `OWNER_NO_ACCESS`），只读授权模式照常生成（`ScopeAccess.holds`）；收件人发送时按数据权限过滤、不看告警邮件开关；下载要求 `report.read` + 数据权限（同日最终审查修复：数据权限按运行快照范围判断，`FAILED(SEND_ERROR)` 可下载，自动停用按复核时负责人条件更新，自动停用的计划立即运行 409 `REPORT_SCHEDULE_DISABLED`，生成中断重新认领计次）；新权限点 `report.read` / `report.manage`；`callAsSystemQuietly` 使用者增至九处；`SCOPE_IN_USE` 同时数报表计划；Flyway V29 表结构、V30 演示（三条停用计划）；server 与 web 一起升级（`2026-12-16-conduit-v0.6c-report-schedules-design.md`、`docs/test-reports/2026-12-22-v0.6c-report-schedules.md`）。
 - 2026-12-23 V0.7-A：开放 API，拓扑不变（server 内一个认证过滤器与一个审计线程、PostgreSQL 两张表、Redis 限流键）。API 密钥挂在租户用户名下（不做独立应用账号与 OAuth2，集成用专用「集成账号」用户），权限 = 用户当前权限 ∩ 访问级别（只读 / 同用户权限两档，不做细粒度作用域）∩ 开放清单（白名单，身份、权限、密钥、平台接口不开放）；secret 只存 SHA-256（256 位随机数不用慢哈希），每请求回源不缓存，校验、最后使用、审计写入与清理用 `JdbcTemplate`（认证 / 审计例外，`callAsSystemQuietly` 仍九处），回源失败 503 `API_KEY_AUTH_UNAVAILABLE`；被要求改密码的用户其密钥暂停；平台管理员与代入身份不能创建密钥（代入可吊销）；过滤器在 `JwtAuthFilter` 之前、完全跳过 OTA 下载；只读密钥可调批量任务预览，导入预览按写；限流按密钥与租户自然秒固定窗口（Lua 取 Redis `TIME` 拼键，只适用于非 Cluster Redis），Redis 故障放行，被拒也计入密钥计数（超出密钥自身上限的不计入租户），403 不耗额度，租户上限为部署变量 `CONDUIT_API_TENANT_RATE_LIMIT`；审计异步批量、尽力而为、保留 30 天，不记查询串与请求体，401 不审计；OpenAPI 文档不分组、用 `OpenApiCustomizer` 按同一清单过滤、`servers` 固定 `/`、只强制 `@Tag`；签名、幂等键、IP 白名单不在本期（同日补充内置接口文档页：前端 swagger-ui-dist 5.36.0 渲染，`2026-12-23-conduit-v0.7a-api-docs-page-design.md`；随后并入登录用户可见的「接入中心」`/access`：快速开始、设备接入与系统接入两份文档在界面渲染、接口文档，两份接入文档改为面向外部读者措辞，`2026-12-23-conduit-v0.7a-access-center-design.md`）；新权限点 `apikey.manage`（租户级）；Flyway V31 只含表结构、无演示种子；平台管理员菜单「租户」更名「租户管理」；server 与 web 一起升级（`2026-12-23-conduit-v0.7a-open-api-design.md`、`docs/test-reports/2026-12-23-v0.7a-open-api.md`）。
+- 2026-12-23 国际化 A：界面与报错，拓扑不变（server 多一个错误目录、Flyway V32 一列）。后端为错误文字唯一来源（前端直接显示有码响应的 `detail`，不在前后端各存一份）；`ApiException` 只接受码、目录键与参数，码与文字键分开（`error.<CODE>[.<变体>]`）、码名不变，参数只放原始值、需翻译的片段写进句子或拆变体；每个错误都带 `code`（八个状态默认码另加 405 / 406 / 413 / 415 与 `HTTP_<状态码>`），中文目录与原 `detail` 逐字相同；语言只看 `Accept-Language` 首选主语言（`en` 为英文，其余与缺省为中文），不读账号保存值；Spring MVC 校验 / 解析错误统一 400 `INVALID_REQUEST`（带 `path`，中文 `detail`，原为英文无码），方法参数校验失败由 500 改为 400，problem 内容类型带 `charset=UTF-8`；逐行说明用 `LocalizedMessage` 在序列化时本地化；批量任务按码分支冻结为基线码集合；前端 vue-i18n 11.5.3 词条为 TS 对象（`zh-CN` 为类型基准）、语言菜单在顶栏与登录页、切换不刷新、保存到账号（`app_user.locale`，失败不回滚界面语言）、确认框统一 `confirmAction`（英文按钮 OK）；前后端守护测试阻止写死中文与无码异常；MVC 之外的 `/error` 路径、已存库的服务端中文、OpenAPI 文档、邮件、CSV / 报表、接入说明英文版归国际化 B；英文由开发方翻译并附术语表 `docs/i18n-glossary.md`；`callAsSystemQuietly` 使用者仍九处；server 与 web 一起升级；下一项为平台密钥（`2026-12-23-conduit-i18n-a-ui-errors-design.md`、`docs/test-reports/2026-12-23-i18n-a.md`）。
 - 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。
 - 2026-12-23 所有者决定：国际化作为 V0.7-A 之后紧接着的独立子项目——vue-i18n（zh-CN + en）覆盖全部界面文案、后端错误信息按 `code` 翻译、建立全系统错误码目录与统一错误处理；V0.7-A 本身不引入 i18n 基础设施（`roadmap-saas.md` V0.7）。
 

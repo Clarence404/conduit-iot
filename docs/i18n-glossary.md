@@ -2,11 +2,14 @@
 
 前端词条 `conduit-ui/src/locales/en.ts` 与后端错误目录 `conduit-server/src/main/resources/i18n/messages_en.properties` 的英文用词以本表为准。新增模块时在对应分组追加本模块术语；与本表冲突的旧译法直接改掉。
 
+状态：随国际化 A（2026-12-23）提交，英文由开发方翻译，**待所有者审校**；审校改动的术语须同时改两份英文（前端词条与后端目录）。国际化 B（邮件、CSV / 报表、接入说明英文版、OpenAPI 文档）沿用本表。
+
 约定：
 - 界面名词首字母大写只用于标题、菜单与按钮（如 "Batch jobs"），句中一律小写（"the batch job was cancelled"）。
 - 产品名 `Conduit IoT` 与协议、技术名词（MQTT、OTA、CSV、EMQX、InfluxDB、API）不翻译。
 - 语言名称用自称：「中文」「English」，不随界面语言翻译（`src/i18n/languages.ts`）。
 - 错误句式：「X 不存在」→ "X not found"；「…，请稍后重试」→ "…; please try again later"；分句用分号连接。
+- 确认框按钮「确定 / 取消」→ "OK" / "Cancel"（与 Element Plus 英文语言包一致）。
 
 ## 核心术语
 

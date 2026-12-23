@@ -464,3 +464,24 @@
 - OpenAPI 文档补全：控制器只有 `@Tag`，接口 `@Operation` 摘要与中文说明待补；以 `JsonNode` 严格读取的请求体（告警处理、告警规则、批量任务、设备批量调整归属、多设备最新值、仪表盘、报表计划）在文档中显示为空结构，需用 `@io.swagger.v3.oas.annotations.parameters.RequestBody` 指定请求类或写字段说明。
 - 限流按接口加权：租户合计上限现在导出与列表同算一次，可按接口轻重（导出、历史、批量）计权重或单独限额。
 - 带只读密钥的 `OPTIONS` 请求按写处理返回 403（浏览器预检不带 `Authorization`，影响可忽略）。
+
+## 2026-12-23 国际化 A 遗留
+
+设计层面的已知限制见国际化 A spec 第 10 节；国际化 B 的计划项（已存库的服务端中文、OpenAPI 文档、邮件、CSV / 报表、接入说明英文版）见 `docs/roadmap-saas.md` V0.7。以下为延后事项。
+
+**后端**
+- MVC 之外的错误仍可能没有 `code`、`detail` 不随语言：Servlet 容器转发到 `/error` 的错误（容器层拒绝、过滤器里意外抛出的异常等）由 Spring Boot 的 `BasicErrorController` 生成，不经 `GlobalExceptionHandler` / `ProblemWriter`（实施裁定 4，归国际化 B 统一）。
+- `ROLE_NOT_FOUND` 用在授权绑定的 400 上（绑定里的角色不存在），可考虑改为 `INVALID_BINDINGS` 的变体；租户停用登录的 401 `TENANT_DISABLED` 与其他接口的 409 同码不同状态（原有行为）。
+- 批量任务按码分支的冻结扫描只认字面码，经常量引用的码不在扫描内；`badRequestJoined` 在参数里放了调试用字符串；`ServiceRules` 派生的服务参数键没有目录存在性检查；目录中 `LAYOUT_OVERLAP` / `INVALID_LAYOUT` 的基础键未被使用。
+- 英文个别措辞待统一：「failed with 1 errors」单复数、"Only tenant admin passwords can be reset"、升级有效期 "upgrade validity"、代入提示等。
+
+**前端**
+- 日期选择器的 dayjs 区域：没有单独加载 `dayjs/locale/*`，月份 / 星期名与一周起始日是否随 Element Plus 语言切换未逐一核对，演示验收时确认。
+- 英文下部分列宽与表单标签宽度偏窄（告警状态列 110px、规则对话框标签 104px、时间线事件列、OTA 等对话框标签），待一次版面检查统一调整。
+- 组织页英文页头与菜单名称、「Screen」→「Big screen」、`onlineFoot` / `retiredFoot` 等英文措辞待润色；`yes` / `no` / `named` 等通用词条可并入 `common.*`。
+- 守护测试中的待迁移清单机制（`PENDING`、`pendingHasNoStaleEntries`）已无用，可删除。
+- 测试缺口：角色选项与编解码下拉的英文断言、个人设置语言选择、`SecretDialog` / 设备新建删除 / 告警面板的英文用例、历史曲线切换语言后的销毁重建；vitest 运行时的 stderr 警告（`AggregateError`、个别用例 `document is not defined`）来源待查，`ServiceDialog` 用例偶发超时。
+- 语言保存失败后再次选择同一语言不会重试保存（需先切到另一语言）。
+
+**文案**
+- 英文文案（前端词条、后端错误目录）由开发方翻译，用词见 `docs/i18n-glossary.md`，待所有者审校。

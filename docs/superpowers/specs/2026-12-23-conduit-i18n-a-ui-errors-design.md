@@ -20,7 +20,7 @@
 3. 语言切换：顶栏「外观设置」旁的语言菜单（中文 / English）、登录页右上角切换；登录后选择保存到账号（`app_user.locale`），未登录与保存前存本机偏好 `conduit.ui`。登录后以账号保存的语言为准（为空时沿用本机选择）。
 4. 每个请求带 `Accept-Language`（当前界面语言）。
 5. 后端错误码目录：所有 `ApiException` 都带稳定错误码与参数；`detail` 由 `MessageSource` 按请求语言（`Accept-Language`，支持 `zh-CN`、`en`，缺省 `zh-CN`）从目录生成。没有业务专用码的通用错误用状态默认码（`BAD_REQUEST`、`UNAUTHENTICATED`、`FORBIDDEN`、`NOT_FOUND`、`CONFLICT`、`TOO_MANY_REQUESTS`、`SERVICE_UNAVAILABLE`、`INTERNAL_ERROR`）。同时覆盖：Bean Validation 与请求体解析错误（`INVALID_REQUEST`，带字段 `path`）、Spring Security 的 401 / 403、权限网关、API 密钥过滤器、批量导入行错误与 `ItemErrorsException` 的逐条原因、数据库约束冲突兜底。
-6. 前端错误展示统一：有 `code` 的响应直接显示后端 `detail`（已按语言生成、目录中的文字可信）；没有响应（网络断开）、无响应体的 5xx、动态导入失败等由前端词条兜底。各模块现有的「按码映射中文」函数（如 `apiKeyErrorMessage`）改为：码的文字以后端目录为准，模块只保留需要上下文的额外文字（如字段名前缀），并全部走词条。
+6. 前端错误展示统一：有 `code` 的响应直接显示后端 `detail`（已按语言生成、目录中的文字可信）；没有响应（网络断开）、无响应体的 5xx、动态导入失败等由前端词条兜底。各模块现有的「按码映射中文」函数（如 `apiKeyErrorMessage`）改为：码的文字以后端目录为准，模块只保留后端 `detail` 不含的上下文额外文字（如字段名前缀），并全部走词条（终审裁定的统一规则：显示后端 `detail`；`alarmErrorMessage` 不再按码另给文字；`apiKeyErrorMessage` 的字段名前缀只在 `detail` 未含该字段名时加）。懒加载页面失败由 `router.onError` 提示词条 `errors.chunkLoad`。
 7. `GET /api/v1/auth/me` 返回 `locale`；`PUT /api/v1/me` 接受 `locale`（`zh-CN` / `en` / `null`，只在请求体带该字段时修改，同 `displayName` 规则；其他值 400 `INVALID_REQUEST`）。Flyway V32 只加 `app_user.locale varchar(8)`（可空，check 取值）。
 8. 守护测试：前端扫描 `src` 下非测试的 `.vue` / `.ts`，去掉注释后不得出现中文（白名单：词条文件 `src/locales/zh-CN.ts`、接入中心导入的 Markdown；迁移期间另有一个逐批收紧的待迁移文件清单，最后一批完成时清空）；词条键在两种语言中完全一致、无空值。后端扫描 `src/main/java`：`ApiException` 的构造与工厂调用都必须带错误码（源码级检查测试）；`messages_zh_CN.properties` 与 `messages_en.properties` 键集合一致、每个用到的码都有文字。
 
@@ -43,11 +43,11 @@
 - 码与文字键分开（构建检查补充，裁定）：同一个码常对应多条不同提示（如 `INVALID_REQUEST` 有 25 处、`invalid(path, detail)` 类辅助方法约 126 处调用），码名又必须保持不变。因此 `ApiException` 带三样东西：返回给客户端的 `code`、目录键 `messageKey`（缺省为 `error.<CODE>`，同码多句时为 `error.<CODE>.<变体>`，变体用小驼峰英文，如 `error.INVALID_REQUEST.bodyEmpty`）与参数 `args`。新工厂 `ApiException.of(HttpStatus, String code)`、`ApiException.of(HttpStatus, String code, String variant, Object... args)` 及按状态的便捷方法（`badRequest`、`notFound`、`conflict`、`forbidden`、`unauthorized`、`unavailable` 的「码 + 变体 + 参数」重载）。迁移期间旧的「中文 detail」构造与工厂改名为 `legacy…` 并标 `@Deprecated`，全部抛出点迁完后删除（避免三字符串重载歧义）。`with(key, value)` 附加属性不变。异常的 `getMessage()` 为码、键与参数（供日志），不含本地化文字。转交其他异常的文字（如 `BatchJobService` 用 `e.getMessage()` 换码重抛）改为转交原异常的键与参数。
 - 参数只放原始值（构建检查补充，裁定）：数字、Key、编码、用户录入的名称、标识符原样传入；需要翻译的句子片段（中文字段名、单位、枚举中文名、「、」连接的中文列表）一律写进目录句子本身——按字段 / 枚举拆成不同变体，或列表改为传标识符并以 `, ` 连接。不引入可再翻译的参数对象。
 - 现有错误码一律保留原名（客户端与测试依赖）；没有码的抛出点按语义新建码（`<资源>_<原因>`，如 `SITE_NOT_FOUND`），通用的「资源不存在」用 `NOT_FOUND`。
-- `GlobalExceptionHandler` 解析：`messageSource.getMessage("error." + code, args, locale)`；目录缺键时 `detail` 为码本身并记 WARN（每码每小时一次），不抛异常。`code` 永远写入 problem。
+- `GlobalExceptionHandler` 解析：`messageSource.getMessage("error." + code, args, locale)`；目录缺键时 `detail` 为码本身并记 WARN（每码每小时一次），不抛异常。`code` 永远写入 problem。MVC 层与过滤器层的错误响应内容类型一律 `application/problem+json;charset=UTF-8`（显式设置，不随 `Accept` 协商；终审修复）。
 - 中文目录文字与现有 `detail` 逐字相同（含动态部分），保证中文界面与现有测试不变；英文为对应翻译。
 - 过滤器层（Spring Security 入口点与拒绝处理、`PermissionGateFilter`、`PasswordChangeGateFilter`、`ApiKeyAuthFilter`、`ImpersonationLogFilter` 若有输出）同样按请求语言取目录文字（经共用的 `ProblemWriter`，取代 `SecurityConfig.writeProblem`）。
 - 语言解析：`AcceptHeaderLocaleResolver`，支持 `zh-CN`、`en`，其他与缺省为 `zh-CN`；不读账号保存的语言（界面已按账号语言发送 `Accept-Language`；后台任务不涉及本期）。
-- Bean Validation：注解上的中文 message 改为键（`{validation.xxx}`），`ValidationMessages` 走同一 `MessageSource`；请求体缺字段 / 类型不符 / JSON 无法解析统一 `INVALID_REQUEST`（带 `path`，现有严格读取器的 `UNKNOWN_FIELD` 不变）。
+- Bean Validation：注解上的中文 message 改为键（`{validation.xxx}`），`ValidationMessages` 走同一 `MessageSource`；内建约束（`@NotBlank`、`@Min` / `@Max`、`@Size`、`@Pattern` 等）同样写目录键，不用 Hibernate 自带消息包（它按 JVM 缺省语言回落，英文请求会拿到中文；终审修复）；请求体缺字段 / 类型不符 / JSON 无法解析统一 `INVALID_REQUEST`（带 `path`，现有严格读取器的 `UNKNOWN_FIELD` 不变）。
 - 批量导入行错误、`ItemErrorsException`、批量操作结果中的 `reason` 码保持码不变；其中返回给界面的说明文字（如导入行的 `message`）按请求语言生成。
 
 ## 5. 前端细节
@@ -86,6 +86,7 @@
 - 后端只按 `Accept-Language` 选语言，不读账号保存值（后台任务在 B 期按收件人语言处理）。
 - 告警时间线备注、报表摘要、批量后缀等已存库的服务端中文，以及接口文档页（OpenAPI）在英文界面下仍为中文（B 期）。
 - 英文文案由我翻译，术语表随词条一起提交（`docs/i18n-glossary.md`），后续可由所有者审校。
+- Spring MVC 之外抛出的错误（过滤器里意外抛出的异常经 Servlet 容器转 `/error`）尚不带 `code`，记入 `docs/backlog.md`。
 
 ## 11. 裁定汇总
 

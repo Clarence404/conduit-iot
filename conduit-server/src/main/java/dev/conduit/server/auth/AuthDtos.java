@@ -9,7 +9,8 @@ public final class AuthDtos {
     }
 
     /** 登录请求，用户名与密码均不可为空。 */
-    public record LoginRequest(@NotBlank String username, @NotBlank String password) {
+    public record LoginRequest(@NotBlank(message = "{validation.notBlank}") String username,
+                               @NotBlank(message = "{validation.notBlank}") String password) {
     }
 
     /**
@@ -119,6 +120,7 @@ public final class AuthDtos {
     }
 
     /** 修改自己的密码。 */
-    public record ChangePasswordRequest(@NotBlank String oldPassword, @NotBlank String newPassword) {
+    public record ChangePasswordRequest(@NotBlank(message = "{validation.notBlank}") String oldPassword,
+                                        @NotBlank(message = "{validation.notBlank}") String newPassword) {
     }
 }

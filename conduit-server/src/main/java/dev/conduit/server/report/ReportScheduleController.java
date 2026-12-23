@@ -57,8 +57,8 @@ public class ReportScheduleController {
     public PageView<ScheduleView> list(@RequestParam(required = false) String keyword,
                                        @RequestParam(required = false) String type,
                                        @RequestParam(required = false) Boolean enabled,
-                                       @RequestParam(defaultValue = "1") @Min(1) int page,
-                                       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+                                       @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                                       @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return service.list(keyword, type, enabled, page, size);
     }
 
@@ -119,8 +119,8 @@ public class ReportScheduleController {
 
     /** 运行记录分页（按创建时刻倒序），顶层带 channelConfigured。 */
     @GetMapping("/{id}/runs")
-    public RunPage runs(@PathVariable long id, @RequestParam(defaultValue = "1") @Min(1) int page,
-                        @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+    public RunPage runs(@PathVariable long id, @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                        @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return service.runs(id, page, size);
     }
 }

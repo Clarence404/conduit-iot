@@ -65,8 +65,8 @@ public class BatchJobController {
     public PageView<BatchJobView> list(@RequestParam(required = false) String state,
                                        @RequestParam(required = false) String type,
                                        @RequestParam(required = false) String productKey,
-                                       @RequestParam(defaultValue = "1") @Min(1) int page,
-                                       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+                                       @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                                       @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return service.list(state, type, productKey, page, size);
     }
 
@@ -79,8 +79,8 @@ public class BatchJobController {
     /** 设备明细，按执行顺序分页；state 可选。 */
     @GetMapping("/{id}/items")
     public PageView<BatchItemView> items(@PathVariable long id, @RequestParam(required = false) String state,
-                                         @RequestParam(defaultValue = "1") @Min(1) int page,
-                                         @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+                                         @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                                         @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return service.items(id, state, page, size);
     }
 

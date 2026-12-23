@@ -58,8 +58,8 @@ public class PlatformController {
     @GetMapping("/tenants")
     public PageView<TenantView> list(@RequestParam(required = false) String keyword,
                                      @RequestParam(required = false) String status,
-                                     @RequestParam(defaultValue = "1") @Min(1) int page,
-                                     @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+                                     @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                                     @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return tenants.list(keyword, status, page, size);
     }
 

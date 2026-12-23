@@ -40,8 +40,8 @@ public class MyApiKeyController {
     /** 本人的全部密钥（含已吊销），按创建时间倒序，缺省每页 10 条。 */
     @GetMapping
     public KeyPage list(@AuthenticationPrincipal AuthPrincipal actor,
-                        @RequestParam(defaultValue = "1") @Min(1) int page,
-                        @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+                        @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                        @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return service.listMine(actor, page, size);
     }
 
@@ -62,8 +62,8 @@ public class MyApiKeyController {
     @GetMapping("/{id}/calls")
     public PageView<CallView> calls(@AuthenticationPrincipal AuthPrincipal actor, @PathVariable long id,
                                     @RequestParam(required = false) String status,
-                                    @RequestParam(defaultValue = "1") @Min(1) int page,
-                                    @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+                                    @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                                    @RequestParam(defaultValue = "20") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return service.calls(service.requireMine(actor, id), status, page, size);
     }
 }

@@ -15,6 +15,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -32,6 +33,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
@@ -41,12 +43,15 @@ import java.util.stream.Collectors;
  * 国际化 A：每个错误都带 {@code code}，{@code detail} 由 {@link ErrorMessages} 按请求语言（{@link ConduitLocaleResolver}）
  * 从错误目录生成。参数校验、请求体不可读、缺参数与参数类型不符统一为 400 {@code INVALID_REQUEST}（带字段 {@code path}）；
  * 其余 Spring MVC 标准异常补状态默认码并换成目录文字；未预期的异常兜底为 500 {@code INTERNAL_ERROR}（不暴露异常文本）。
+ * 全部响应的内容类型为 {@code application/problem+json;charset=UTF-8}。
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
     private static final String INVALID_REQUEST = "INVALID_REQUEST";
+    /** 全部错误响应的内容类型 */
+    static final MediaType PROBLEM_JSON = new MediaType("application", "problem+json", StandardCharsets.UTF_8);
 
     private final ErrorMessages messages;
 
@@ -57,7 +62,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     /** 业务异常：按异常自带的状态、码与参数生成 problem，附加属性逐项写入。 */
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ProblemDetail> handleApi(ApiException e, Locale locale) {
-        return ResponseEntity.status(e.status()).body(messages.problem(e, locale));
+        return respond(e.status(), messages.problem(e, locale));
     }
 
     /** 批量校验失败：400，detail 按码与参数取目录文字，并在 problem 的 errors 属性中列出逐项错误（说明序列化时本地化）。 */
@@ -65,7 +70,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     ResponseEntity<ProblemDetail> handleItemErrors(ItemErrorsException e, Locale locale) {
         ProblemDetail problem = messages.problem(HttpStatus.BAD_REQUEST, e.code(), e.variant(), e.args(), locale);
         problem.setProperty("errors", e.errors());
-        return ResponseEntity.badRequest().body(problem);
+        return respond(HttpStatus.BAD_REQUEST, problem);
     }
 
     /** 总线布局切换被拒绝（并发竞争下 Redis 脚本的判定）：流条数不合法 400，其余 409，错误码写入 code。 */
@@ -82,7 +87,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 dev.conduit.server.device.imports.ImportInvalidException.CODE, null,
                 new Object[] {e.errors().size()}, locale);
         problem.setProperty("errors", e.errors());
-        return ResponseEntity.badRequest().body(problem);
+        return respond(HttpStatus.BAD_REQUEST, problem);
     }
 
     /**
@@ -94,7 +99,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleMaxUploadSizeExceededException(MaxUploadSizeExceededException ex,
                                                                           HttpHeaders headers, HttpStatusCode status,
                                                                           WebRequest request) {
-        return ResponseEntity.badRequest().body(
+        return respond(HttpStatus.BAD_REQUEST,
                 messages.problem(HttpStatus.BAD_REQUEST, "FILE_TOO_LARGE", "multipart", null, locale()));
     }
 
@@ -197,8 +202,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
                                                              HttpStatusCode statusCode, WebRequest request) {
         ResponseEntity<Object> response = super.handleExceptionInternal(ex, body, headers, statusCode, request);
-        if (response != null && response.getBody() instanceof ProblemDetail problem
-                && (problem.getProperties() == null || !problem.getProperties().containsKey("code"))) {
+        if (response == null || !(response.getBody() instanceof ProblemDetail problem)) {
+            return response;
+        }
+        if (problem.getProperties() == null || !problem.getProperties().containsKey("code")) {
             HttpStatus status = HttpStatus.resolve(response.getStatusCode().value());
             if (status != null) {
                 ProblemDetail localized = messages.problem(status, ErrorMessages.defaultCode(status), null, null, locale());
@@ -206,21 +213,25 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 problem.setProperty("code", localized.getProperties().get("code"));
             }
         }
-        return response;
+        // 保留基类写入的头（如 405 的 Allow），只把内容类型定为带 charset 的 problem+json
+        HttpHeaders out = new HttpHeaders();
+        out.putAll(response.getHeaders());
+        out.setContentType(PROBLEM_JSON);
+        return new ResponseEntity<>(problem, out, response.getStatusCode());
     }
 
     /** 数据库完整性约束冲突（如外键被引用）：409 CONFLICT，不向客户端暴露底层 SQL 错误。 */
     @ExceptionHandler(DataIntegrityViolationException.class)
     ResponseEntity<ProblemDetail> handleIntegrity(DataIntegrityViolationException e, Locale locale) {
-        return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(messages.problem(HttpStatus.CONFLICT, "CONFLICT", "integrity", null, locale));
+        return respond(HttpStatus.CONFLICT,
+                messages.problem(HttpStatus.CONFLICT, "CONFLICT", "integrity", null, locale));
     }
 
     /** 唯一键冲突：409 CONFLICT「资源已存在」。DuplicateKeyException 是 DataIntegrityViolationException 的子类，匹配更具体的处理器。 */
     @ExceptionHandler(DuplicateKeyException.class)
     ResponseEntity<ProblemDetail> handleDuplicate(DuplicateKeyException e, Locale locale) {
-        return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(messages.problem(HttpStatus.CONFLICT, "CONFLICT", "duplicate", null, locale));
+        return respond(HttpStatus.CONFLICT,
+                messages.problem(HttpStatus.CONFLICT, "CONFLICT", "duplicate", null, locale));
     }
 
     /**
@@ -238,13 +249,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             throw e;
         }
         log.error("Unhandled exception", e);
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(messages.problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", null, null, locale));
+        return respond(HttpStatus.INTERNAL_SERVER_ERROR,
+                messages.problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", null, null, locale));
     }
 
     /** 400 BAD_REQUEST（通用「请求不合法」）。 */
     private ResponseEntity<Object> badRequest() {
-        return ResponseEntity.badRequest().body(
+        return respond(HttpStatus.BAD_REQUEST,
                 messages.problem(HttpStatus.BAD_REQUEST, ErrorMessages.defaultCode(HttpStatus.BAD_REQUEST), null, null,
                         locale()));
     }
@@ -258,7 +269,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (path != null) {
             problem.setProperty("path", path);
         }
-        return ResponseEntity.badRequest().body(problem);
+        return respond(HttpStatus.BAD_REQUEST, problem);
+    }
+
+    /**
+     * 统一的错误响应：内容类型显式定为 {@code application/problem+json;charset=UTF-8}（与过滤器层 {@link ProblemWriter} 相同）。
+     * 不显式设置时 Spring MVC 按 Accept 协商出不带 charset 的 {@code application/problem+json}，客户端 Accept 为
+     * {@code text/csv} 等时还可能协商失败；预设内容类型后不再协商。
+     */
+    private static <T> ResponseEntity<T> respond(HttpStatusCode status, T body) {
+        return ResponseEntity.status(status).contentType(PROBLEM_JSON).body(body);
     }
 
     /** 当前请求语言：DispatcherServlet 按 {@link ConduitLocaleResolver} 设置。 */

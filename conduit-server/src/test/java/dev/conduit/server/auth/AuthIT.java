@@ -50,6 +50,23 @@ class AuthIT extends IntegrationTestBase {
         assertThat(result.getResponse().getContentType()).startsWith("application/problem+json");
     }
 
+    /** 登录请求体校验：内建约束文字来自目录，英文请求得到英文、不随 JVM 缺省语言；响应为带 charset 的 problem+json。 */
+    @Test
+    void blankLoginFieldLocalized() throws Exception {
+        mvc.perform(post("/api/v1/auth/login").header(HttpHeaders.ACCEPT_LANGUAGE, "en")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"\",\"password\":\"x\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json;charset=UTF-8"))
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.path").value("username"))
+                .andExpect(jsonPath("$.detail").value("username: must not be blank"));
+        mvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"admin\",\"password\":\" \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.path").value("password"))
+                .andExpect(jsonPath("$.detail").value("password：不能为空"));
+    }
+
     @Test
     void protectedEndpointRequiresToken() throws Exception {
         mvc.perform(get("/api/v1/auth/me"))

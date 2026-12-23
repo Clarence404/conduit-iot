@@ -197,6 +197,35 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.detail").value(containsString("must not be blank")));
     }
 
+    /**
+     * 内建约束的消息全部来自错误目录：部署主机 JVM 缺省语言为中文时，英文请求也得到英文（Hibernate 自带消息包按 JVM
+     * 缺省语言回落，不走目录时英文请求会拿到中文）；反之中文请求得到中文。
+     */
+    @Test
+    void builtInConstraintMessagesIgnoreJvmDefaultLocale() throws Exception {
+        Locale original = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.SIMPLIFIED_CHINESE);
+            en(post("/demo/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"\",\"password\":\"x\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                    .andExpect(jsonPath("$.path").value("username"))
+                    .andExpect(jsonPath("$.detail").value("username: must not be blank"));
+            en(get("/validated/page").param("page", "0"))
+                    .andExpect(jsonPath("$.detail").value("page: must be greater than or equal to 1"));
+            en(get("/builtin/size").param("size", "500"))
+                    .andExpect(jsonPath("$.detail").value("size: must be less than or equal to 100"));
+            Locale.setDefault(Locale.ENGLISH);
+            zh(post("/demo/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"u\",\"password\":\" \"}"))
+                    .andExpect(jsonPath("$.path").value("password"))
+                    .andExpect(jsonPath("$.detail").value("password：不能为空"));
+            zh(get("/builtin/size").param("size", "500"))
+                    .andExpect(jsonPath("$.detail").value("size：最大不能超过100"));
+        } finally {
+            Locale.setDefault(original);
+        }
+    }
+
     @Test
     void customValidationMessageLocalized() throws Exception {
         String body = "{\"name\":\"产品\",\"nodeType\":\"X\"}";
@@ -252,6 +281,34 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"))
                 .andExpect(jsonPath("$.detail").value("资源不存在"));
         en(get("/demo/nowhere")).andExpect(jsonPath("$.detail").value("Resource not found"));
+    }
+
+    /** 全部 MVC 错误响应的内容类型一致为 application/problem+json;charset=UTF-8（与过滤器层 ProblemWriter 相同），不论 Accept。 */
+    @Test
+    void problemContentTypeConsistent() throws Exception {
+        String[] paths = {"/demo/api", "/demo/integrity", "/demo/multipart", "/demo/param", "/demo/boom", "/demo/nowhere"};
+        for (String path : paths) {
+            for (String accept : new String[] {null, "application/json", "*/*", "text/csv"}) {
+                MockHttpServletRequestBuilder req = get(path);
+                if (accept != null) {
+                    req.header(HttpHeaders.ACCEPT, accept);
+                }
+                zh(req).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string(HttpHeaders.CONTENT_TYPE, "application/problem+json;charset=UTF-8"));
+            }
+        }
+        zh(post("/demo/user").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"\"}"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string(HttpHeaders.CONTENT_TYPE, "application/problem+json;charset=UTF-8"));
+        zh(post("/demo/api"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string(HttpHeaders.CONTENT_TYPE, "application/problem+json;charset=UTF-8"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .exists(HttpHeaders.ALLOW));
+        // 中文 detail 按 UTF-8 写出
+        byte[] body = zh(get("/demo/api")).andReturn().getResponse().getContentAsByteArray();
+        assertThat(new String(body, java.nio.charset.StandardCharsets.UTF_8)).contains("演示冲突");
     }
 
     @Test
@@ -421,6 +478,10 @@ class GlobalExceptionHandlerTest {
         void user(@Valid @RequestBody UserBody body) {
         }
 
+        @PostMapping("/demo/login")
+        void login(@Valid @RequestBody dev.conduit.server.auth.AuthDtos.LoginRequest body) {
+        }
+
         @PostMapping("/demo/product")
         void product(@Valid @RequestBody ProductDtos.SaveProductRequest body) {
         }
@@ -460,7 +521,7 @@ class GlobalExceptionHandlerTest {
     static class ValidatedController {
 
         @GetMapping("/validated/page")
-        public void page(@RequestParam @Min(1) int page) {
+        public void page(@RequestParam @Min(value = 1, message = "{validation.min1}") int page) {
         }
     }
 
@@ -469,7 +530,7 @@ class GlobalExceptionHandlerTest {
     static class BuiltInValidationController {
 
         @GetMapping("/builtin/size")
-        public void size(@RequestParam @Max(100) int size) {
+        public void size(@RequestParam @Max(value = 100, message = "{validation.max100}") int size) {
         }
     }
 
@@ -480,7 +541,7 @@ class GlobalExceptionHandlerTest {
         }
     }
 
-    record UserBody(@NotBlank String username) {
+    record UserBody(@NotBlank(message = "{validation.notBlank}") String username) {
     }
 
     record TypedBody(Integer count, Inner inner) {

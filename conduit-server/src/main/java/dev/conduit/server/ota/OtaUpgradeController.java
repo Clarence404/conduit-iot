@@ -45,8 +45,8 @@ public class OtaUpgradeController {
     /** 分页列出设备的升级记录，按时间倒序。 */
     @GetMapping
     public PageView<UpgradeView> list(@PathVariable String deviceKey,
-                                      @RequestParam(defaultValue = "1") @Min(1) int page,
-                                      @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+                                      @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                                      @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return service.list(deviceKey, page, size);
     }
 

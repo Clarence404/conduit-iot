@@ -191,6 +191,13 @@ describe('ApiKeysView', () => {
     expect(downloadOpenApi).toHaveBeenCalled()
   })
 
+  it('opens the in-app API docs page from 在线文档', async () => {
+    const { wrapper, router } = await mountView()
+    await wrapper.find('[data-test="open-api-docs"]').trigger('click')
+    await settle()
+    expect(router.currentRoute.value.path).toBe('/api-docs')
+  })
+
   it('shows the curl example in the integration guide', async () => {
     const { wrapper } = await mountView()
     expect(wrapper.find('[data-test="guide"]').exists()).toBe(false)

@@ -10,6 +10,7 @@ import { downloadBlob } from '@/utils/download'
 import {
   createApiKey,
   downloadOpenApi,
+  fetchOpenApi,
   listMyApiKeyCalls,
   listMyApiKeys,
   listTenantApiKeyCalls,
@@ -55,6 +56,13 @@ describe('api/apiKeys', () => {
     await downloadOpenApi()
     expect(http.get).toHaveBeenCalledWith('/api/v1/openapi.json', { params: {}, responseType: 'blob' })
     expect(downloadBlob).toHaveBeenCalledWith(blob, 'conduit-openapi.json')
+  })
+
+  it('fetches the OpenAPI document as JSON for the in-app docs page', async () => {
+    const spec = { openapi: '3.1.0', paths: {} }
+    vi.mocked(http.get).mockResolvedValue({ data: spec, headers: {} })
+    await expect(fetchOpenApi()).resolves.toEqual(spec)
+    expect(http.get).toHaveBeenCalledWith('/api/v1/openapi.json')
   })
 
   it('unwraps a blob error from the document download', async () => {

@@ -88,6 +88,15 @@ describe('accessRedirect', () => {
     expect(accessRedirect({ meta: ROUTE_META['api-keys'] }, user({ authorizationEnforced: true, permissions: [], tenantPermissions: [] }))).toBeNull()
   })
 
+  it('apiDocsRoute: everyone signed in may enter, including the platform admin and impersonation (V0.7-A 接口文档)', () => {
+    for (const u of [platform, admin, viewer, impersonating, user({ authorizationEnforced: true, permissions: [], tenantPermissions: [] })]) {
+      expect(accessRedirect({ meta: ROUTE_META['api-docs'] }, u)).toBeNull()
+    }
+    expect(ROUTE_META['api-docs'].title).toBe('接口文档')
+    expect(ROUTE_META['api-docs'].menu).toBe('/api-docs')
+    expect(ROUTE_META['api-docs'].breadcrumb.map((b) => b.label)).toEqual(['系统管理', '接口文档'])
+  })
+
   it('names the platform tenant page 租户管理 (V0.7-A)', () => {
     expect(ROUTE_META.tenants.title).toBe('租户管理')
     expect(ROUTE_META.tenants.breadcrumb.at(-1)?.label).toBe('租户管理')

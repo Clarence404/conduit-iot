@@ -1,7 +1,7 @@
 /**
  * API 密钥 REST 调用与类型（V0.7-A spec 9、10，与服务端 ApiKeyDtos / ApiCallDtos 一致）：
  * 自己的密钥 /api/v1/me/api-keys（列表、创建、吊销、调用记录；任何租户用户，平台管理员与代入 403 API_KEY_NOT_ALLOWED），
- * 本租户全部密钥 /api/v1/api-keys（列表、吊销、调用记录；需要租户级 apikey.manage），以及 OpenAPI 文档下载。
+ * 本租户全部密钥 /api/v1/api-keys（列表、吊销、调用记录；需要租户级 apikey.manage），以及 OpenAPI 文档的下载与取回（接口文档页）。
  * 完整密钥文本只在创建响应的 token 中出现一次，调用方只能放在局部状态里，不得写入 store 或 localStorage。
  * 中文错误提示见 utils/apiKeyErrors.apiKeyErrorMessage。
  */
@@ -129,6 +129,14 @@ export async function listTenantApiKeyCalls(id: number, query: ApiCallQuery): Pr
 
 /** OpenAPI 文档的保存文件名 */
 export const OPENAPI_FILENAME = 'conduit-openapi.json'
+
+/**
+ * 取 OpenAPI 文档（JSON 对象），供「接口文档」页交给 swagger-ui 渲染；经共用的 axios 实例（带当前令牌、401 自动刷新）。
+ * 与下载的是同一份按开放清单过滤的文档。失败时抛出 Axios 错误，由调用方按 apiKeyErrorMessage 提示。
+ */
+export async function fetchOpenApi(): Promise<Record<string, unknown>> {
+  return (await http.get<Record<string, unknown>>('/api/v1/openapi.json')).data
+}
 
 /**
  * 下载 OpenAPI 文档：经共用的 axios 实例以 Blob 取 /api/v1/openapi.json（令牌在请求头），保存为 conduit-openapi.json。

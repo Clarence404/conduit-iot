@@ -1,7 +1,8 @@
 /**
  * 侧栏菜单定义：按身份给出分组与菜单项（路径、名称、图标）。
- * 平台管理员：概览、系统管理（租户管理、数据重放、规则运行时）；租户管理员：概览、组织管理、设备接入、系统管理（用户、API 密钥）；
- * 代入的平台管理员的系统管理只有「用户」（代入不显示 API 密钥，V0.7-A）；只读用户：概览、组织管理、设备接入、系统管理（API 密钥）。
+ * 平台管理员：概览、系统管理（租户管理、数据重放、规则运行时、接口文档）；租户管理员：概览、组织管理、设备接入、系统管理（用户、API 密钥、接口文档）；
+ * 代入的平台管理员的系统管理只有「用户」「接口文档」（代入不显示 API 密钥，V0.7-A）；只读用户：概览、组织管理、设备接入、系统管理（API 密钥、接口文档）。
+ * 「接口文档」对所有身份都显示，总在「系统管理」末尾（V0.7-A 补充）。
  * 有资产查看权限（asset.read）的租户身份在「组织管理」最前另有「资产」工作台（V0.6-A）；有仪表盘查看权限（dashboard.read）的租户身份在「概览」的「首页」之后另有「仪表盘」（V0.6-A），有报表查看权限（report.read）的另有「报表」，紧随「仪表盘」（V0.6-C）。有批量任务查看权限的租户身份另有「设备控制 → 批量任务」，有告警查看权限的另有「告警 → 告警中心 / 规则管理」。
  */
 import type { Component } from 'vue'
@@ -51,6 +52,7 @@ export function menuGroupsFor(
           { path: '/tenants', label: '租户管理', icon: OfficeBuilding },
           { path: '/telemetry-replay', label: '数据重放', icon: RefreshRight },
           { path: '/rules-runtime', label: '规则运行时', icon: Cpu },
+          { path: '/api-docs', label: '接口文档', icon: Document },
         ],
       },
     ]
@@ -79,6 +81,7 @@ export function menuGroupsFor(
   const systemItems: MenuItem[] = []
   if (p.canManageUsers) systemItems.push({ path: '/users', label: '用户', icon: User })
   if (!p.isImpersonating) systemItems.push({ path: '/api-keys', label: 'API 密钥', icon: Key })
-  if (systemItems.length > 0) groups.push({ title: '系统管理', items: systemItems })
+  systemItems.push({ path: '/api-docs', label: '接口文档', icon: Document })
+  groups.push({ title: '系统管理', items: systemItems })
   return groups
 }

@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 主代码中文字面量守护（国际化 B）：返回给用户的文字一律放进错误目录 {@code i18n/messages_*.properties}，按语言取。
- * 注释、日志、异常构造（不返回调用方）与接口文档标签 {@code @Tag} 不检查；其余只允许 {@link #ALLOWED} 中的文件，各附理由。
+ * 注释、日志、异常构造（不返回调用方）与接口文档分组 {@code @Tag}（OpenApiConfig 按语言替换）不检查；其余只允许 {@link #ALLOWED} 中的文件，各附理由。
  */
 class NoHardcodedChineseTest {
 
@@ -44,11 +44,9 @@ class NoHardcodedChineseTest {
             Map.entry("batch/BatchContext.java", "同上"),
             Map.entry("replay/ReplayRunner.java", "同上"),
             Map.entry("report/ReportSendWorker.java", "同上"),
-            Map.entry("apikey/OpenApiConfig.java", "接口文档标题与介绍"),
             Map.entry("authorization/PermissionCatalog.java", "内置角色名，界面按角色键翻译"),
             Map.entry("pipeline/codec/FlatJsonDecoder.java", "编解码器名，界面按名称翻译"),
             Map.entry("pipeline/codec/StandardJsonDecoder.java", "同上"),
-            Map.entry("notification/MailText.java", "只进错误记录与日志的地址占位"),
             Map.entry("apikey/ApiAuditQueue.java", "指标说明"),
             Map.entry("apikey/ApiKeyAuthFilter.java", "指标说明"),
             Map.entry("apikey/ApiKeyAuthenticator.java", "指标说明"),

@@ -380,8 +380,8 @@ public class AlarmNotificationSender implements SmartLifecycle {
     }
 
     /**
-     * 计算收件人，按语言分组、每种语言成文一次并经通道发送；失败时记一次失败（退避或 FAILED）。某一组失败即停，
-     * 整条稍后重试：已发出的组会再收到一次（邮件至少一次，同 SMTP 按收件人部分失败时的既有行为）。
+     * 计算收件人，按语言分组、每种语言成文一次并经通道发送；失败时记一次失败（退避或 FAILED）。每组都要试到：
+     * 某一组一直被拒收不能让别的语言收不到。有任何一组失败则整条只记一次失败、稍后重试，已发出的组会再收到一次（邮件至少一次）。
      *
      * @param compose 按语言生成邮件
      * @return SENT、NO_RECIPIENTS（未发送，由调用方记 SENT）或 FAILED（已记失败）
@@ -397,10 +397,20 @@ public class AlarmNotificationSender implements SmartLifecycle {
         }
         Map<Localized, List<String>> byLanguage = new LinkedHashMap<>();
         to.forEach(r -> byLanguage.computeIfAbsent(texts.of(r.locale()), t -> new ArrayList<>()).add(r.email()));
+        RuntimeException failure = null;
         for (Map.Entry<Localized, List<String>> group : byLanguage.entrySet()) {
-            if (send(n, group.getValue(), compose.apply(group.getKey())) == Outcome.FAILED) {
-                return Outcome.FAILED;
+            Mail mail = compose.apply(group.getKey());
+            try {
+                channel.send(group.getValue(), mail.subject(), mail.body());
+                log.debug("Alarm notification {} ({}) sent to {} recipient(s)", n.getId(), n.getEvent(),
+                        group.getValue().size());
+            } catch (RuntimeException e) {
+                failure = failure == null ? e : failure;
             }
+        }
+        if (failure != null) {
+            recordFailure(n, failure);
+            return Outcome.FAILED;
         }
         return Outcome.SENT;
     }

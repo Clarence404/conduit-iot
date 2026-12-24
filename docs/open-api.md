@@ -108,22 +108,23 @@ curl -H "Authorization: Bearer cdk_<keyId>_<secret>" https://<平台地址>/api/
 ## 7. OpenAPI 文档
 
 - 地址 `GET /api/v1/openapi.json`（OpenAPI 3），登录用户的 JWT 或任一有效密钥都可下载；未认证 401。界面「API 密钥」页右上角「下载 OpenAPI 文档」保存为 `conduit-openapi.json`。
-- 在线文档：界面「系统管理 → 接入中心」的「接口文档」标签（「API 密钥」页右上角「在线文档」也可进入）以 swagger-ui 渲染同一份文档，按中文标签分组，平台管理员、租户用户与代入身份登录后都能看。
+- 在线文档：界面「系统管理 → 接入中心」的「接口文档」标签（「API 密钥」页右上角「在线文档」也可进入）以 swagger-ui 渲染同一份文档，按资源分组，平台管理员、租户用户与代入身份登录后都能看。
   - 在线试调（Try it out）以**当前登录身份**执行（请求自动带登录令牌，权限与界面一致）；在页面「Authorize」中填写完整的 `cdk_…` 密钥后改用密钥，可验证密钥的访问级别与开放清单。
   - 平台管理员没有租户，试调租户接口会得到 401 / 403：请先代入租户，或使用租户用户的密钥。
   - 试调请求不经界面的自动续期：登录过期（15 分钟）后试调返回 401，刷新页面即可。页面不保存令牌与填写的密钥，离开页面即失效。
 - 同一份内容的 YAML 形式 `GET /api/v1/openapi.json.yaml`（同样只含开放清单内的接口）只对租户用户的 JWT 开放：它不在开放清单内，**用密钥访问返回 403 `API_KEY_PATH_NOT_ALLOWED`**；平台管理员 403；平台启用细粒度授权（enforce）时一律 403 `FORBIDDEN`。集成方请用 JSON 地址。
 - 文档只包含第 3 节开放清单内的接口，与认证用同一份清单；安全方案为 HTTP Bearer（`cdk_…`），`servers` 固定为 `/`，导入后把服务器地址改成实际站点地址。
+- 标题、介绍与分组名同错误说明一样随请求头 `Accept-Language`（第 8 节），路径、参数与数据结构不随语言变化。
 - 导入 Postman：Import → 选择文件 → `conduit-openapi.json` → 生成集合；在集合的 Authorization 选 Bearer Token，填完整密钥。导入 Apifox：项目设置 → 导入数据 → OpenAPI / Swagger → 选择文件；在环境中设置前置 URL 与 Bearer 鉴权。
 - 文档的已知不足：
-  - 接口摘要与中文说明还不完整，按资源分组已覆盖开放清单内全部接口；
+  - 接口摘要与说明还不完整，按资源分组已覆盖开放清单内全部接口；
   - 服务端**严格读取**的请求体（未知字段 400 `UNKNOWN_FIELD` 的接口：告警处理、告警规则、批量任务、设备批量调整归属、多设备最新值、仪表盘、报表计划等）在文档中显示为没有字段的空结构，字段说明待补全，需要时向平台管理员索取。
 
 ## 8. 错误码
 
 错误响应为 `application/problem+json;charset=UTF-8`，**每个错误都带 `code`**，用它区分；`detail` 是给人看的说明，可能调整，不要据此判断。
 
-- `detail` 的语言随请求头 `Accept-Language`：首选语言为英文（`en`、`en-US`、`en-GB` 等排在第一位）时为英文，其余与不带该头时为中文。例如 `curl -H "Accept-Language: en" …` 得到英文 `detail`；码不随语言变化。
+- `detail` 的语言随请求头 `Accept-Language`：首选语言为英文（`en`、`en-US`、`en-GB` 等排在第一位）时为英文，其余与不带该头时为中文。例如 `curl -H "Accept-Language: en" …` 得到英文 `detail`；码不随语言变化。告警说明、恢复原因等系统文字与 CSV 导出的列名、状态同样随该头，不带时为中文；程序解析 CSV 请固定发送同一个值。
 - 请求参数或请求体不合格（缺字段、类型不符、JSON 无法解析、取值超出范围）为 400 `INVALID_REQUEST`，带出错字段 `path`；请求体含未声明的字段（严格读取的接口）为 400 `UNKNOWN_FIELD`。
 - 没有专门码的通用错误用按状态的通用码：`BAD_REQUEST`、`UNAUTHENTICATED`、`FORBIDDEN`、`NOT_FOUND`、`METHOD_NOT_ALLOWED`、`CONFLICT`、`UNSUPPORTED_MEDIA_TYPE`、`PAYLOAD_TOO_LARGE`、`TOO_MANY_REQUESTS`、`INTERNAL_ERROR`、`SERVICE_UNAVAILABLE` 等。
 

@@ -650,4 +650,30 @@ class AlarmNotificationSenderIT extends IntegrationTestBase {
         jdbc.update("update alarm_rule set created_by_name = 'gone' where id = ?", rule.id());
         assertThat(mapper.ruleCreatorLocale(rule.id())).isNull();
     }
+
+    /** 一种语言的收件人一直被拒收：另一种语言照常收到；整条每轮只记一次失败。 */
+    @Test
+    void rejectedLanguageGroupDoesNotBlockTheOther() {
+        for (String locale : List.of("en", "zh-CN")) {
+            String user = createUser(tenant, Roles.TENANT_ADMIN, false);
+            jdbc.update("update app_user set email = username || '@example.test', locale = ? where username = ?", locale, user);
+        }
+        for (String rejected : List.of("Alarm opened", "告警开启")) {
+            FakeChannel partial = new FakeChannel() {
+                @Override
+                public void send(List<String> to, String subject, String body) {
+                    if (subject.contains(rejected)) {
+                        throw new IllegalStateException("550 rejected");
+                    }
+                    super.send(to, subject, body);
+                }
+            };
+            jdbc.update("delete from alarm_notification where rule_id = ?", rule.id());
+            jdbc.update("delete from alarm where rule_id = ?", rule.id());
+            open();
+            drain(sender(partial));
+            assertThat(partial.sent.stream().filter(m -> m.body().contains(deviceKey))).as(rejected).hasSize(1);
+            assertThat(rows().getFirst()).containsEntry("status", "PENDING").containsEntry("attempts", 1);
+        }
+    }
 }

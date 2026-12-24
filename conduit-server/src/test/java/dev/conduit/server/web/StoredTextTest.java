@@ -53,7 +53,8 @@ class StoredTextTest {
     /** 中英文写法相同的、人写的、被旧版截断的：原样显示。 */
     @ParameterizedTest
     @ValueSource(strings = {"绕组温度 92 ℃ > 90 ℃", "sysadmin", "MANUAL", "offline", "现场处理完毕", "",
-            "绕组温度 65 ℃ 持续 3 分", "设备离线超过 很久 分钟", "仍未达标（当日值 12.5"})
+            "绕组温度 65 ℃ 持续 3 分", "绕组温度 65 ℃ 不满足 > 90 ℃ 持续 5 分",
+            "绕组温度 65 ℃ 不满足 > 90 ℃ 持", "设备离线超过 很久 分钟", "仍未达标（当日值 12.5"})
     void unknownTextIsReturnedAsIs(String stored) {
         assertThat(en.stored(stored)).isEqualTo(stored);
     }

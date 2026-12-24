@@ -12,8 +12,9 @@ import { accessRedirect } from '@/router/access'
 import { ROUTE_META } from '@/router/meta'
 import { canRead } from '@/utils/permissions'
 import { headingSlug } from '@/utils/docLinks'
-import { t } from '@/i18n'
-import deviceDoc from '../../../../docs/device-integration.md?raw'
+import { t, useLocaleRef } from '@/i18n'
+import deviceDocZh from '../../../../docs/device-integration.md?raw'
+import deviceDocEn from '../../../../docs/en/device-integration.md?raw'
 
 /** 接入中心的标签 */
 type Tab = 'device' | 'api' | 'docs'
@@ -34,8 +35,12 @@ const emit = defineEmits<{
 const router = useRouter()
 const auth = useAuthStore()
 
-/** 「设备接入」第 4 节（上报格式）的锚点：说明暂只有中文版，按文档的标题生成，两种界面语言相同 */
-const UPLINK_ANCHOR = headingSlug(deviceDoc.match(/^## (4\..*)$/m)?.[1] ?? '')
+const locale = useLocaleRef()
+
+/** 「设备接入」第 4 节（上报格式）的锚点：按当前语言那份说明的标题生成 */
+const uplinkAnchor = computed(() =>
+  headingSlug((locale.value === 'en' ? deviceDocEn : deviceDocZh).match(/^## (4\..*)$/m)?.[1] ?? ''),
+)
 
 /** 上报 topic 示例（花括号是文字本身，作为插值参数传入词条） */
 const UPLINK_TOPIC = 'conduit/{productKey}/{deviceKey}/up/property'
@@ -48,7 +53,7 @@ const deviceSteps = computed<Step[]>(() => [
   {
     title: t('access.step.report'),
     text: t('access.step.reportText', { topic: UPLINK_TOPIC }),
-    target: { tab: 'device', hash: UPLINK_ANCHOR, label: t('access.target.deviceSection4') },
+    target: { tab: 'device', hash: uplinkAnchor.value, label: t('access.target.deviceSection4') },
   },
   { title: t('access.step.view'), text: t('access.step.viewText'), target: { page: 'devices', label: t('access.target.devices') } },
 ])

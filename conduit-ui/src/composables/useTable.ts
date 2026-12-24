@@ -3,9 +3,10 @@
  * 请求序号（只有最后发出的请求能写入结果）与越界页码修正（删除等让总数变少、当前页已不存在时退到最后一页并重新加载）。
  * 取代各页面手写的 page/size/loading/requestSeq/clampPage 代码。
  */
-import { ref, type Ref } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { problemMessage } from '@/api/errors'
+import { useLocaleRef } from '@/i18n'
 import type { PageView } from '@/api/types'
 import { clampPage, DEFAULT_PAGE_SIZE } from '@/utils/pagination'
 import { createRequestSeq } from '@/utils/requestSeq'
@@ -97,6 +98,11 @@ export function useTable<T>(fetch: PageFetcher<T>, options: TableOptions = {}): 
     page.value = 1
     return load()
   }
+
+  // 告警说明、操作人后缀等由服务端按语言给出：切换语言后重新取当前页（还没加载过的不管）
+  watch(useLocaleRef(), () => {
+    if (loaded.value) void load()
+  })
 
   return { items, total, page, size, loading, loaded, failed, load, search, onSizeChange: search, onPageChange: load }
 }

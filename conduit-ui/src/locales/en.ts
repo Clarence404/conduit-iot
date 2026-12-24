@@ -47,7 +47,6 @@ const en: MessageSchema = {
   language: {
     menu: 'Language',
     saveFailed: 'Failed to save language preference',
-    chineseOnlyNotice: 'This guide is currently available in Chinese only.',
   },
   route: {
     home: 'Home',

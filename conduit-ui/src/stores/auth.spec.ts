@@ -132,8 +132,23 @@ describe('useAuthStore', () => {
     setLocale('en', { persist: false })
     vi.mocked(authApi.refresh).mockResolvedValue(session('t1', { locale: null }))
 
-    expect(await useAuthStore().restore()).toBe(true)
+    vi.mocked(meApi.update).mockResolvedValue(user({ locale: 'en' }))
+    const auth = useAuthStore()
+    expect(await auth.restore()).toBe(true)
+    await Promise.resolve()
 
     expect(currentLocale()).toBe('en')
+    // 后台邮件与报表按账号语言发：本机选了英文就存到账号
+    expect(meApi.update).toHaveBeenCalledWith({ locale: 'en' })
+    expect(auth.user?.locale).toBe('en')
+  })
+
+  it('does not save the default language nor before a required password change', async () => {
+    setLocale('zh-CN', { persist: false })
+    useAuthStore().setSession(session('t1', { locale: null }))
+    setLocale('en', { persist: false })
+    useAuthStore().setSession(session('t2', { locale: null, mustChangePassword: true }))
+    expect(meApi.update).not.toHaveBeenCalled()
+    setLocale('zh-CN', { persist: false })
   })
 })

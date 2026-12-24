@@ -47,7 +47,6 @@ const zhCN = {
   language: {
     menu: '语言',
     saveFailed: '语言偏好保存失败',
-    chineseOnlyNotice: '本说明暂只有中文版',
   },
   route: {
     home: '首页',

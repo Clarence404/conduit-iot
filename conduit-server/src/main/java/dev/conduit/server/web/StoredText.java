@@ -27,9 +27,10 @@ final class StoredText {
             rule("message.alarm.stillBelow", "仍未达标（当日值 (.+)）"),
             rule("message.alarm.stillNoData", "仍未达标（当日无数据）"),
             rule("message.alarm.noData", "无数据"),
-            // 阈值持续（ThresholdProcessor）：先认「不满足」，它的句尾同样可能带「持续 N 分钟」
+            // 阈值持续（ThresholdProcessor）：先认「不满足」，它的句尾同样可能带「持续 N 分钟」；
+            // 旧版截断成「… 持续 5 分」的句子不认，显示原文
             rule("message.alarm.notMetFor", "(.+?) 不满足 (.+) 持续 (\\d+) 分钟"),
-            rule("message.alarm.notMet", "(.+?) 不满足 (.+)"),
+            rule("message.alarm.notMet", "(.+?) 不满足 ((?!.* 持).+)"),
             rule("message.alarm.metFor", "(.+ (?:>|≥|<|≤|=|≠) .+) 持续 (\\d+) 分钟"),
             // 离线超时（OfflineProcessor）
             rule("message.alarm.offlineFor", "设备离线超过 (\\d+) 分钟"),

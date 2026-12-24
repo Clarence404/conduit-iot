@@ -1,6 +1,6 @@
 /**
  * 接入中心文档渲染的链接与锚点规则（V0.7-A 补充：接入中心）。
- * 界面里渲染的是仓库中的两份接入文档原文（device-integration.md、open-api.md），文档里的相对链接在界面中没有对应地址，按以下规则改写：
+ * 界面里渲染的是仓库中的两份接入文档原文（device-integration.md、open-api.md，英文版在 docs/en/ 下、文件名相同），文档里的相对链接在界面中没有对应地址，按以下规则改写：
  * 两份接入文档（可带 #锚点）→ 接入中心对应标签；已随构建打包的图片 → 打包后的资源地址；http(s) → 新窗口外链；
  * 其他一切（spec、测试报告、authorization.md、roadmap、javascript: 等）→ 纯文本，不出链接，避免在界面中出现 404 或不安全的链接。
  * 标题锚点与 GitHub 的规则一致，文档之间的 `xxx.md#锚点` 链接在仓库和界面里指向同一个标题。
@@ -20,6 +20,8 @@ export type DocLink =
 /** 文档中引用、随构建打包的图片：文档内相对路径 → 打包后的地址 */
 export const DOC_ASSETS: Readonly<Record<string, string>> = {
   'images/reliable-uplink.svg': reliableUplinkSvg,
+  // 英文版在 docs/en/ 下，引用同一张图
+  '../images/reliable-uplink.svg': reliableUplinkSvg,
 }
 
 /** 接入文档文件名 → 标签 */

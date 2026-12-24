@@ -40,7 +40,7 @@ class MessageKeyUsageTest {
     private static final Path ROOT = Path.of("src/main/java/dev/conduit/server");
     private static final String STR = "\"([^\"\\\\]*)\"";
 
-    private static final Pattern LITERAL_KEY = Pattern.compile("\"((?:error|message|mail|csv|summary)\\.[A-Za-z0-9_.]*[A-Za-z0-9_])\"");
+    private static final Pattern LITERAL_KEY = Pattern.compile("\"((?:error|message|mail|csv|summary|openapi)\\.[A-Za-z0-9_.]*[A-Za-z0-9_])\"");
     private static final Pattern PROPERTY_MESSAGE = Pattern.compile("(?<![\\w.])(?:PropertyRules\\s*\\.\\s*)?message\\s*\\(\\s*" + STR);
     private static final Pattern SUBJECT_MESSAGE = Pattern.compile("(Subject\\s*\\.\\s*PARAM|subject)\\s*\\.\\s*message\\s*\\(\\s*" + STR);
     private static final Pattern PROBLEM_WRITE = Pattern.compile(

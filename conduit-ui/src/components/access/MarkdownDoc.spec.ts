@@ -9,6 +9,8 @@ import ElementPlus from 'element-plus'
 import MarkdownDoc from './MarkdownDoc.vue'
 import deviceDoc from '../../../../docs/device-integration.md?raw'
 import apiDoc from '../../../../docs/open-api.md?raw'
+import deviceDocEn from '../../../../docs/en/device-integration.md?raw'
+import apiDocEn from '../../../../docs/en/open-api.md?raw'
 import { DOC_ASSETS, headingSlug } from '@/utils/docLinks'
 import { setLocale } from '@/i18n'
 import { stubScrollGeometry } from '@/test/scrollGeometry'
@@ -210,10 +212,9 @@ describe('MarkdownDoc', () => {
     expect(headingSlug('4. 上报格式')).toBe('4-上报格式')
   })
 
-  it('shows the Chinese-only notice and English outline title in English', () => {
+  it('shows the English outline title in English', () => {
     setLocale('en', { persist: false })
     const wrapper = render(SAMPLE)
-    expect(wrapper.find('[data-test="chinese-only"]').text()).toBe('This guide is currently available in Chinese only.')
     expect(wrapper.find('.toc-title').text()).toBe('On this page')
   })
 })

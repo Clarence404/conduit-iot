@@ -197,4 +197,30 @@ class OpenApiDocIT extends IntegrationTestBase {
         assertThat(used).containsExactlyInAnyOrderElementsOf(TAGS);
         doc.path("tags").forEach(tag -> assertThat(used).contains(tag.path("name").asText()));
     }
+
+    /** 标题、介绍与分组名随 Accept-Language；两种语言各自缓存、互不影响，路径与数据结构相同（国际化 B）。 */
+    @Test
+    void localizedByRequestLanguage() throws Exception {
+        String before = fetch(OpenApiCatalog.DOC_PATH, adminJwt).getContentAsString(StandardCharsets.UTF_8);
+        String english = mvc.perform(get(OpenApiCatalog.DOC_PATH).header(HttpHeaders.AUTHORIZATION, adminJwt)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String after = fetch(OpenApiCatalog.DOC_PATH, adminJwt).getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat(after).isEqualTo(before);
+        assertThat(english).doesNotContainPattern("[\\u3000-\\u303f\\u4e00-\\u9fff\\uff00-\\uffef]");
+        JsonNode en = json.readTree(english);
+        JsonNode zh = json.readTree(before);
+        assertThat(en.path("info").path("title").asText()).isEqualTo("Conduit IoT Open API");
+        assertThat(en.path("tags").findValuesAsText("name")).hasSameSizeAs(zh.path("tags").findValuesAsText("name"));
+        assertThat(paths(en)).containsExactlyElementsOf(paths(zh));
+        assertThat(en.path("components")).isEqualTo(zh.path("components"));
+
+        String platform = mvc.perform(get(PlatformApiCatalog.DOC_PATH)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(loginAsPlatformAdmin()))
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(platform).contains("Conduit IoT Platform API")
+                .doesNotContainPattern("[\\u3000-\\u303f\\u4e00-\\u9fff\\uff00-\\uffef]");
+    }
 }

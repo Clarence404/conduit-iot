@@ -271,7 +271,7 @@ defineExpose({ allFilters, searchAll })
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column :label="$t('common.actions')" width="160">
+              <el-table-column :label="$t('common.actions')" width="160" fixed="right">
                 <template #default="{ row }">
                   <el-button data-test="calls" link type="primary" @click="openCalls(row)">{{ $t('apiKey.calls') }}</el-button>
                   <el-button v-if="row.status === 'ACTIVE'" data-test="revoke" link type="danger" @click="revoke(row)">{{ $t('apiKey.revoke') }}</el-button>
@@ -354,7 +354,7 @@ defineExpose({ allFilters, searchAll })
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column :label="$t('common.actions')" width="160">
+              <el-table-column :label="$t('common.actions')" width="160" fixed="right">
                 <template #default="{ row }">
                   <el-button data-test="calls" link type="primary" @click="openCalls(row)">{{ $t('apiKey.calls') }}</el-button>
                   <el-button v-if="row.status === 'ACTIVE'" data-test="revoke" link type="danger" @click="revoke(row)">{{ $t('apiKey.revoke') }}</el-button>

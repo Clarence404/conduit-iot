@@ -220,7 +220,7 @@ onMounted(() => {
           <el-table-column :label="$t('common.createdAt')" width="180">
             <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column :label="$t('common.actions')" width="320">
+          <el-table-column :label="$t('common.actions')" width="320" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" :disabled="row.status !== 'ACTIVE'" @click="enter(row)">{{ $t('tenant.enter') }}</el-button>
               <el-button link type="primary" @click="openEdit(row)">{{ $t('common.edit') }}</el-button>

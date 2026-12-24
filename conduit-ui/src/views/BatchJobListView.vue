@@ -119,7 +119,7 @@ defineExpose({ filters, search })
           <el-table-column :label="$t('common.createdAt')" width="120">
             <template #default="{ row }"><RelativeTime :value="row.createdAt" /></template>
           </el-table-column>
-          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 230 : 210">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 230 : 210" fixed="right">
             <template #default="{ row }">
               <template v-if="canControl(row)">
                 <el-button v-if="row.state === 'RUNNING'" data-test="pause" link type="primary" @click="control(pause, row)">{{ $t('batch.action.pause') }}</el-button>

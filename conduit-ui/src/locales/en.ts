@@ -2294,6 +2294,7 @@ const en: MessageSchema = {
     onPresence: 'Device online and offline',
     lastResult: 'Last result',
     waiting: '{n} waiting',
+    nextProbe: 'Next try {time}',
     test: 'Test',
     records: 'Deliveries',
     more: 'More',

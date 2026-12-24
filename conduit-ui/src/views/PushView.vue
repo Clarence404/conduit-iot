@@ -18,6 +18,7 @@ import WebhookSecretDialog from '@/components/push/WebhookSecretDialog.vue'
 import { createVisiblePoller } from '@/composables/usePolling'
 import { t } from '@/i18n'
 import { confirmAction } from '@/utils/confirm'
+import { formatDateTime } from '@/utils/format'
 import { pushContentText, pushErrorText, pushHost } from '@/utils/push'
 
 const MAX = 10
@@ -144,6 +145,7 @@ async function more(w: Webhook, command: 'enable' | 'disable' | 'rotate' | 'remo
               <el-tag :type="TAG[row.health as PushHealth]" size="small" disable-transitions data-test="push-health">{{ $t(`push.health.${row.health as PushHealth}`) }}</el-tag>
               <span v-if="row.pending" class="cd-muted small waiting">{{ $t('push.waiting', { n: row.pending }) }}</span>
               <div v-if="row.lastError && row.enabled" class="cd-muted small">{{ pushErrorText(row.lastError, row.lastHttpStatus) }}</div>
+              <div v-if="row.health === 'ABNORMAL' && row.nextProbeAt" class="cd-muted small">{{ $t('push.nextProbe', { time: formatDateTime(row.nextProbeAt) }) }}</div>
             </template>
           </el-table-column>
           <el-table-column :label="$t('push.lastResult')" width="120">
@@ -190,7 +192,7 @@ async function more(w: Webhook, command: 'enable' | 'disable' | 'rotate' | 'remo
 }
 .more {
   margin-left: 12px;
-  vertical-align: baseline;
+  vertical-align: middle;
 }
 .error {
   margin-bottom: var(--cd-space-3);

@@ -86,6 +86,12 @@ async function resend(row?: Delivery): Promise<void> {
   }
 }
 
+/** 下次尝试时间：只在重试排期中显示；推送异常时不按单条排期（见列表的下次试探），已过的也不显示 */
+function nextAttempt(row: Delivery): string | null {
+  if (!row.nextAttemptAt || !row.attempts || props.webhook?.health === 'ABNORMAL') return null
+  return Date.parse(row.nextAttemptAt) > Date.now() ? row.nextAttemptAt : null
+}
+
 /** 能否重发：推送启用，且记录已失败或已放弃；测试消息不重发 */
 function canResend(row: Delivery): boolean {
   return Boolean(props.webhook?.enabled) && row.event !== 'test' && (row.status === 'FAILED' || row.status === 'ABANDONED')
@@ -93,7 +99,7 @@ function canResend(row: Delivery): boolean {
 </script>
 
 <template>
-  <el-drawer :model-value="modelValue" :title="title" size="860px" @update:model-value="(v: boolean) => emit('update:modelValue', v)">
+  <el-drawer :model-value="modelValue" :title="title" size="1000px" @update:model-value="(v: boolean) => emit('update:modelValue', v)">
     <div class="toolbar">
       <el-select v-model="status" data-test="delivery-status" clearable :placeholder="$t('push.deliveries.allStatus')" class="status" @change="search">
         <el-option v-for="s in STATUS" :key="s" :value="s" :label="$t(`push.deliveryStatus.${s}`)" />
@@ -120,7 +126,7 @@ function canResend(row: Delivery): boolean {
         <template #default="{ row }">
           <el-tag :type="TAG[row.status as DeliveryStatus]" size="small" disable-transitions>{{ $t(`push.deliveryStatus.${row.status as DeliveryStatus}`) }}</el-tag>
           <div v-if="row.error" class="cd-muted reason">{{ pushErrorText(row.error, row.httpStatus) }}</div>
-          <div v-if="row.nextAttemptAt && row.attempts" class="cd-muted reason">{{ $t('push.deliveries.next', { time: formatDateTime(row.nextAttemptAt) }) }}</div>
+          <div v-if="nextAttempt(row)" class="cd-muted reason">{{ $t('push.deliveries.next', { time: formatDateTime(nextAttempt(row)!) }) }}</div>
         </template>
       </el-table-column>
       <el-table-column :label="$t('push.deliveries.attempts')" prop="attempts" width="80" />

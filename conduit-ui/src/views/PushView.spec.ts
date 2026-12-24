@@ -115,14 +115,14 @@ describe('PushView', () => {
   it('shows host only, content, scope and why an address is abnormal', async () => {
     vi.mocked(webhookApi.list).mockResolvedValue([
       hook({ onPresence: true, severities: ['CRITICAL'] }),
-      hook({ id: 2, name: '大屏', health: 'ABNORMAL', lastError: 'HTTP_STATUS', lastHttpStatus: 503, pending: 36, scope: { type: 'PROJECT', code: 'p', name: '东区' } }),
+      hook({ id: 2, name: '大屏', health: 'ABNORMAL', lastError: 'HTTP_STATUS', lastHttpStatus: 503, pending: 36, nextProbeAt: '2026-12-24T09:05:00Z', scope: { type: 'PROJECT', code: 'p', name: '东区' } }),
     ])
     const text = (await mountView()).text()
     expect(text).toContain('mes.example.com')
     expect(text).not.toContain('t0ken')
     expect(text).toContain('告警开启与恢复、设备上下线')
     expect(text).toContain('紧急')
-    for (const s of ['异常', '等待 36 条', '对方返回 503', '东区', '全租户']) expect(text).toContain(s)
+    for (const s of ['异常', '等待 36 条', '对方返回 503', '再试', '东区', '全租户']) expect(text).toContain(s)
   })
 
   it('validates, creates and shows the secret once', async () => {

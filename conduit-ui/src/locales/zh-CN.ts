@@ -2294,6 +2294,7 @@ const zhCN = {
     onPresence: '设备上下线',
     lastResult: '最近一次',
     waiting: '等待 {n} 条',
+    nextProbe: '{time} 再试',
     test: '测试',
     records: '推送记录',
     more: '更多',

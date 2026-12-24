@@ -64,7 +64,7 @@ const workbench = computed<RouteLocationRaw>(() =>
             <router-link :to="{ name: 'device-detail', params: { deviceKey: row.deviceKey } }">{{ row.name }}</router-link>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('presence.online')" width="64">
+        <el-table-column :label="$t('presence.online')" width="88">
           <template #default="{ row }"><OnlineDot :online="row.online" /></template>
         </el-table-column>
         <el-table-column :label="$t('device.list.lastReport')" width="100">

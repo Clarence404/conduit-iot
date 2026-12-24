@@ -25,6 +25,10 @@ import FilterBar from '@/components/FilterBar.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
 import OrgTreeSelect from '@/components/org/OrgTreeSelect.vue'
 import { confirmAction } from '@/utils/confirm'
+import { useLocaleRef } from '@/i18n'
+
+/** 当前界面语言：英文文案较长，列宽与标签宽度按它取值 */
+const locale = useLocaleRef()
 
 const { t } = useI18n()
 const router = useRouter()
@@ -187,7 +191,7 @@ defineExpose({ form, submitCreate })
           <el-table-column :label="$t('dashboard.updatedAtColumn')" width="120">
             <template #default="{ row }"><RelativeTime :value="row.updatedAt" /></template>
           </el-table-column>
-          <el-table-column :label="$t('common.actions')" width="210">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 270 : 210">
             <template #default="{ row }">
               <el-button data-test="open" link type="primary" @click="open(row)">{{ $t('dashboard.open') }}</el-button>
               <el-button data-test="screen" link type="primary" @click="openScreen(row)">{{ $t('dashboard.screen') }}</el-button>
@@ -221,7 +225,7 @@ defineExpose({ form, submitCreate })
     </div>
 
     <el-dialog v-model="createVisible" :title="$t('dashboard.create')" width="480px" append-to-body>
-      <el-form label-width="64px" @submit.prevent="submitCreate">
+      <el-form :label-width="locale === 'en' ? '96px' : '64px'" @submit.prevent="submitCreate">
         <el-form-item :label="$t('common.name')" required>
           <el-input v-model="form.name" maxlength="64" show-word-limit :placeholder="$t('dashboard.namePlaceholder')" data-test="create-name" />
         </el-form-item>

@@ -10,6 +10,10 @@ import { usePermission } from '@/composables/usePermission'
 import PageHeader from '@/components/PageHeader.vue'
 import ProjectMembersDialog from '@/components/ProjectMembersDialog.vue'
 import { confirmAction } from '@/utils/confirm'
+import { useLocaleRef } from '@/i18n'
+
+/** 当前界面语言：英文文案较长，列宽与标签宽度按它取值 */
+const locale = useLocaleRef()
 
 type Kind = 'customer' | 'project' | 'site' | 'asset'
 type Row = CustomerView | ProjectView | SiteView | AssetView
@@ -113,7 +117,7 @@ onMounted(load)
       </el-table>
     </div>
     <el-dialog v-model="dialog" :title="$t(editing ? 'organization.edit' : 'organization.create', { kind: kindName })" width="520px">
-      <el-form label-width="90px">
+      <el-form :label-width="locale === 'en' ? '110px' : '90px'">
         <el-form-item :label="$t('organization.code')" required><el-input v-model="form.code" :disabled="!!editing" :placeholder="$t('organization.codePlaceholder')"/></el-form-item>
         <el-form-item :label="$t('common.name')" required><el-input v-model="form.name"/></el-form-item>
         <el-form-item v-if="active === 'project'" :label="$t('organization.customer')"><el-select v-model="form.customerCode" clearable :placeholder="$t('organization.internalProject')"><el-option v-for="x in customers" :key="x.code" :label="x.name" :value="x.code"/></el-select></el-form-item>

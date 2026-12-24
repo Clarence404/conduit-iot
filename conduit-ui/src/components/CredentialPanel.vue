@@ -220,7 +220,7 @@ onBeforeUnmount(() => {
     <el-skeleton v-if="!loaded" :rows="3" animated />
     <template v-else>
       <el-table v-loading="loading" data-test="rotation-table" :data="items" size="small">
-        <el-table-column :label="$t('credential.status')" width="130">
+        <el-table-column :label="$t('credential.status')" width="170">
           <template #default="{ row }">
             <el-tag :type="rotationStateMeta(row.state).tagType" size="small" disable-transitions>{{ rotationStateMeta(row.state).label }}</el-tag>
           </template>

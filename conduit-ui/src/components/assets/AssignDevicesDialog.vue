@@ -14,6 +14,10 @@ import { assignmentErrors, problemMessage } from '@/api/errors'
 import type { AssignBatchResult, DeviceView, OrgRef } from '@/api/types'
 import { invalidateOrgTree } from '@/utils/orgScope'
 import OrgTreeSelect from '@/components/org/OrgTreeSelect.vue'
+import { useLocaleRef } from '@/i18n'
+
+/** 当前界面语言：英文文案较长，列宽与标签宽度按它取值 */
+const locale = useLocaleRef()
 
 const props = defineProps<{ modelValue: boolean; devices: DeviceView[] }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; assigned: [result: AssignBatchResult] }>()
@@ -101,7 +105,7 @@ async function submit(): Promise<void> {
 <template>
   <el-dialog v-model="visible" :title="$t('assets.assign.title')" width="min(560px, 92vw)" :close-on-click-modal="false">
     <p class="assign__intro">{{ $t('assets.assign.intro', { n: devices.length }) }}</p>
-    <el-form label-width="96px" @submit.prevent="submit">
+    <el-form :label-width="locale === 'en' ? '120px' : '96px'" @submit.prevent="submit">
       <el-form-item :label="$t('assets.assign.targetSite')" required>
         <OrgTreeSelect v-model="site" :levels="['SITE']" :placeholder="$t('assets.assign.selectSite')" />
       </el-form-item>

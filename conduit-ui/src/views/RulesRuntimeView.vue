@@ -12,7 +12,8 @@ import { rulesRuntimeApi } from '@/api/rulesRuntime'
 import { problemCode, problemMessage } from '@/api/errors'
 import type { DeviceCounter, RulesRuntimeStatus, RuntimeStream } from '@/api/types'
 import { createVisiblePoller } from '@/composables/usePolling'
-import { intlLocale, t } from '@/i18n'
+import { t } from '@/i18n'
+import { formatDateTime } from '@/utils/format'
 import { confirmAction } from '@/utils/confirm'
 import PageHeader from '@/components/PageHeader.vue'
 
@@ -41,7 +42,7 @@ const switching = computed(() => layout.value?.prevEpoch != null)
 
 /** 毫秒时间戳的本地显示；没有值时显示「—」 */
 function formatTime(ms: number | null | undefined): string {
-  return ms == null ? '—' : new Date(ms).toLocaleString(intlLocale(), { hourCycle: 'h23' })
+  return formatDateTime(ms)
 }
 
 /** 积压：秒 + 百分比，如「2.0 秒（2.0%）」；还没有存档时显示「—」 */

@@ -156,8 +156,8 @@ onBeforeUnmount(() => {
   border-radius: var(--el-border-radius-base);
   padding: var(--cd-space-2) 0;
 }
-/* 隐藏 Servers 下拉（文档的 servers 固定为 /，没有可选项）；保留同一行的 Authorize 按钮 */
-.api-docs-card :deep(.schemes-server-container) {
+/* 隐藏 Servers 下拉（文档的 servers 固定为 /，没有可选项）；保留同一行的 Authorize 按钮。选择器写全路径，否则优先级低于 swagger-ui 自带的 display: flex */
+.api-docs-card :deep(.swagger-ui .scheme-container .schemes > .schemes-server-container) {
   display: none;
 }
 /* swagger-ui 自带的信息区外边距在卡片内偏大 */

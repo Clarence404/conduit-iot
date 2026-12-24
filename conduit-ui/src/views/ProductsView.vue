@@ -150,7 +150,7 @@ onMounted(() => {
             </template>
           </el-table-column>
           <el-table-column prop="productKey" :label="$t('product.list.productKey')" width="190" />
-          <el-table-column :label="$t('product.list.nodeType')" width="100">
+          <el-table-column :label="$t('product.list.nodeType')" :width="locale === 'en' ? 140 : 100">
             <template #default="{ row }">
               <el-tag data-test="node-type" :type="row.nodeType === 'GATEWAY' ? 'warning' : 'info'" size="small" disable-transitions>{{ nodeTypeLabel(row.nodeType) }}</el-tag>
             </template>
@@ -158,7 +158,7 @@ onMounted(() => {
           <el-table-column :label="$t('product.list.codec')" width="120">
             <template #default="{ row }">{{ codecLabel(codecs, row.codec) }}</template>
           </el-table-column>
-          <el-table-column prop="propertyCount" :label="$t('product.list.propertyCount')" width="90" />
+          <el-table-column prop="propertyCount" :label="$t('product.list.propertyCount')" :width="locale === 'en' ? 110 : 90" />
           <el-table-column :label="$t('product.list.deviceCount')" :width="locale === 'en' ? 190 : 150">
             <template #default="{ row }">
               <router-link
@@ -170,7 +170,7 @@ onMounted(() => {
           <el-table-column :label="$t('common.createdAt')" width="180">
             <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column :label="$t('common.actions')" width="230">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 290 : 230" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" @click="openDetail(row)">{{ $t('product.list.detail') }}</el-button>
               <el-button link type="primary" @click="openDetail(row, 'model')">{{ $t('product.list.thingModel') }}</el-button>

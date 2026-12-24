@@ -60,6 +60,10 @@ import WidgetConfigDrawer from '@/components/dashboard/WidgetConfigDrawer.vue'
 import WidgetView from '@/components/dashboard/WidgetView.vue'
 import OrgTreeSelect from '@/components/org/OrgTreeSelect.vue'
 import { confirmAction } from '@/utils/confirm'
+import { useLocaleRef } from '@/i18n'
+
+/** 当前界面语言：英文文案较长，列宽与标签宽度按它取值 */
+const locale = useLocaleRef()
 
 const props = defineProps<{ id: string }>()
 
@@ -609,7 +613,7 @@ defineExpose({ rangeKey, refresh, applyRange, applyRefresh, dirty })
     </template>
 
     <el-dialog v-model="settingsVisible" :title="$t('dashboard.settings')" width="520px" append-to-body>
-      <el-form label-width="96px" @submit.prevent="applySettings">
+      <el-form :label-width="locale === 'en' ? '140px' : '96px'" @submit.prevent="applySettings">
         <el-form-item :label="$t('common.name')" required>
           <el-input v-model="settingsForm.name" maxlength="64" show-word-limit data-test="settings-name" />
         </el-form-item>
@@ -689,7 +693,7 @@ defineExpose({ rangeKey, refresh, applyRange, applyRefresh, dirty })
   width: 140px;
 }
 .refresh-select {
-  width: 130px;
+  width: 170px;
 }
 .custom-range {
   width: 340px;

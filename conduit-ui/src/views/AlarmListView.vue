@@ -365,13 +365,13 @@ defineExpose({ filters, search })
               </span>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('alarm.column.ack')" width="120">
+          <el-table-column :label="$t('alarm.column.ack')" :width="locale === 'en' ? 160 : 120">
             <template #default="{ row }">
               <template v-if="row.ackedAt">{{ row.ackedByName ?? $t('alarm.list.acked') }}</template>
               <span v-else class="cd-muted">{{ $t('alarm.list.unacked') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('common.actions')" width="130" fixed="right">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 190 : 130" fixed="right">
             <template #default="{ row }">
               <el-button v-if="canAckAlarm && ackable(row)" data-test="row-ack" link type="primary" @click="openAck([row])">{{ $t('alarm.list.ack') }}</el-button>
               <el-button data-test="detail" link type="primary" @click="openDetail(row)">{{ $t('common.detail') }}</el-button>

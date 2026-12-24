@@ -340,7 +340,7 @@ onMounted(() => {
                 <el-table-column :label="$t('product.property.decimals')" width="100">
                   <template #default="{ row }">{{ row.decimals ?? '—' }}</template>
                 </el-table-column>
-                <el-table-column :label="$t('product.property.writable')" width="80">
+                <el-table-column :label="$t('product.property.writable')" width="100">
                   <template #default="{ row }">
                     <el-tag v-if="row.writable" type="success" size="small" disable-transitions>{{ $t('product.property.writable') }}</el-tag>
                     <span v-else class="cd-muted">—</span>

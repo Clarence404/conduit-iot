@@ -12,7 +12,8 @@ import { replayApi } from '@/api/replay'
 import { problemMessage } from '@/api/errors'
 import type { ReplayState, ReplayStatus } from '@/api/types'
 import { startPolling } from '@/composables/usePolling'
-import { intlLocale, t, useLocaleRef } from '@/i18n'
+import { t, useLocaleRef } from '@/i18n'
+import { formatDateTime } from '@/utils/format'
 import { lazyLabels } from '@/i18n/lazyLabels'
 import { confirmAction } from '@/utils/confirm'
 import PageHeader from '@/components/PageHeader.vue'
@@ -53,7 +54,7 @@ const STATE_TYPES: Record<ReplayState, 'info' | 'primary' | 'success' | 'danger'
 
 /** 毫秒时间戳的本地显示；没有值时显示「—」 */
 function formatTime(ms?: number): string {
-  return ms === undefined ? '—' : new Date(ms).toLocaleString(intlLocale(), { hourCycle: 'h23' })
+  return formatDateTime(ms)
 }
 
 /** 计数的显示；没有值时显示「—」 */

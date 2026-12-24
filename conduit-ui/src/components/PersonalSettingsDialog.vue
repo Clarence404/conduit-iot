@@ -16,9 +16,13 @@ import { emailProblem, passwordProblem } from '@/utils/accountRules'
 import { roleLabel } from '@/utils/permissions'
 import type { UpdateMeRequest } from '@/api/types'
 import { sessionsApi, type UserSession } from '@/api/sessions'
-import { intlLocale, isAppLocale } from '@/i18n'
+import { isAppLocale, useLocaleRef } from '@/i18n'
+import { formatDateTime } from '@/utils/format'
 import { LANGUAGE_OPTIONS } from '@/i18n/languages'
 import { useLanguageSwitch } from '@/composables/useLanguageSwitch'
+
+/** 当前界面语言：英文文案较长，列宽与标签宽度按它取值 */
+const uiLocale = useLocaleRef()
 
 const visible = defineModel<boolean>({ required: true })
 const { t } = useI18n()
@@ -176,7 +180,7 @@ async function savePassword() {
     <el-alert v-if="error" class="error" type="error" :title="error" show-icon :closable="false" />
     <el-tabs v-model="tab">
       <el-tab-pane :label="t('profile.tabProfile')" name="profile">
-        <el-form label-width="104px" @submit.prevent="saveProfile">
+        <el-form :label-width="uiLocale === 'en' ? '160px' : '104px'" @submit.prevent="saveProfile">
           <el-form-item :label="t('profile.username')">{{ auth.user?.username }}</el-form-item>
           <el-form-item :label="t('profile.role')">{{ auth.user ? roleLabel(auth.user.role) : '' }}</el-form-item>
           <el-form-item v-if="auth.user?.tenantName" :label="t('profile.tenant')">{{ auth.user.tenantName }}</el-form-item>
@@ -207,7 +211,7 @@ async function savePassword() {
           :closable="false"
           :title="t('profile.impersonatingNoPassword')"
         />
-        <el-form v-else label-width="96px" @submit.prevent="savePassword">
+        <el-form v-else :label-width="uiLocale === 'en' ? '170px' : '96px'" @submit.prevent="savePassword">
           <el-form-item :label="t('account.oldPassword')">
             <el-input v-model="pw.oldPassword" type="password" show-password autocomplete="current-password" />
           </el-form-item>
@@ -231,7 +235,7 @@ async function savePassword() {
         <div v-for="session in userSessions" :key="session.id" class="session-row">
           <div>
             <strong>{{ session.current ? t('profile.currentSession') : t('profile.otherSession') }}</strong>
-            <div>{{ t('profile.loginAt', { time: new Date(session.createdAt).toLocaleString(intlLocale()) }) }}</div>
+            <div>{{ t('profile.loginAt', { time: formatDateTime(session.createdAt) }) }}</div>
             <small>{{ session.revokedAt ? t('profile.revoked') : new Date(session.expiresAt) < new Date() ? t('profile.expired') : t('profile.active') }}</small>
           </div>
           <el-button v-if="!session.revokedAt" size="small" @click="revokeSession(session)">{{ t('profile.revoke') }}</el-button>

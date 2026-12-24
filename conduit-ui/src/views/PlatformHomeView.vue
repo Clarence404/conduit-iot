@@ -125,7 +125,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="section-head">
-        {{ $t('platformHome.throughput') }}
+        <span class="section-title">{{ $t('platformHome.throughput') }}</span>
         <span class="cd-muted">{{ $t('platformHome.throughputHint') }}</span>
       </div>
       <div class="tiles">
@@ -220,6 +220,9 @@ onBeforeUnmount(() => {
   margin-bottom: var(--cd-space-2);
   font-weight: 600;
   color: var(--el-text-color-primary);
+}
+.section-title {
+  flex-shrink: 0;
 }
 .section-head .cd-muted {
   font-size: 12px;

@@ -129,7 +129,7 @@ void load()
         <el-table-column :label="$t('alarmRule.panel.condition')" min-width="240" show-overflow-tooltip>
           <template #default="{ row }">{{ ruleSummary(row) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('alarmRule.panel.activeAlarms')" width="100">
+        <el-table-column :label="$t('alarmRule.panel.activeAlarms')" width="130">
           <template #default="{ row }">
             <router-link v-if="row.activeAlarmCount > 0" :to="{ name: 'alarms' }">{{ row.activeAlarmCount }}</router-link>
             <span v-else class="cd-muted">0</span>

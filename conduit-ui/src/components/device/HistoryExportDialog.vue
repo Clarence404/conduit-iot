@@ -16,9 +16,12 @@ import {
   type HistoryBucket,
 } from '@/api/exports'
 import { useExport } from '@/composables/useExport'
-import { t } from '@/i18n'
+import { t, useLocaleRef } from '@/i18n'
 import { rangeError, type TimeRange } from '@/utils/historyRange'
 import { MAX_SELECTED, type PropertyCandidate } from '@/utils/historyProperties'
+
+/** 当前界面语言：英文文案较长，列宽与标签宽度按它取值 */
+const locale = useLocaleRef()
 
 const props = defineProps<{
   modelValue: boolean
@@ -92,7 +95,7 @@ async function submit() {
     :close-on-click-modal="false"
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
-    <el-form label-width="80px" @submit.prevent>
+    <el-form :label-width="locale === 'en' ? '100px' : '80px'" @submit.prevent>
       <el-form-item :label="$t('historyExport.granularity')">
         <el-radio-group v-model="bucket" size="small">
           <el-radio-button v-for="b in HISTORY_BUCKETS" :key="b.value" :value="b.value" :data-test="`bucket-${b.value}`">

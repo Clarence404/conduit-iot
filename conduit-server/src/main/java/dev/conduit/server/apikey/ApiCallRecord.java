@@ -6,7 +6,7 @@ import java.time.Instant;
  * 一条待写入的 API 密钥调用记录（V0.7-A spec 第 8 节）。不含查询串、请求体、响应体与任何头。
  * <p>构造时把方法与来源 IP 截到列宽，避免一行超长让整批写入失败；路径由调用方先经 {@link #sanitizePath}。
  *
- * @param tenantId   密钥所属租户
+ * @param tenantId   密钥所属租户；平台密钥为 null，写入 platform_api_call_log
  * @param apiKeyId   密钥行 id
  * @param method     HTTP 方法
  * @param path       清洗过的请求路径（不含查询串）
@@ -15,7 +15,7 @@ import java.time.Instant;
  * @param clientIp   来源 IP
  * @param calledAt   调用时刻（应用时钟，过滤器入口）
  */
-public record ApiCallRecord(long tenantId, long apiKeyId, String method, String path, int status, int durationMs,
+public record ApiCallRecord(Long tenantId, long apiKeyId, String method, String path, int status, int durationMs,
                             String clientIp, Instant calledAt) {
 
     private static final int MAX_METHOD = 8;

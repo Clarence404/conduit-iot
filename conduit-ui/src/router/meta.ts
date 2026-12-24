@@ -172,6 +172,12 @@ export const ROUTE_META = {
     scope: 'platform',
     breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.rulesRuntime' }],
   },
+  'platform-api-keys': {
+    title: 'route.platformApiKeys',
+    menu: '/platform-api-keys',
+    scope: 'platform',
+    breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.platformApiKeys' }],
+  },
   users: {
     title: 'route.users',
     menu: '/users',

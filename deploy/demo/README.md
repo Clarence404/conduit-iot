@@ -7,6 +7,7 @@
 | `authorization-demo.py` | 项目 / 站点授权演示（A 可写 / B 只读 / C 不可见的账号与绑定） | 见 [`docs/authorization.md`](../../docs/authorization.md) |
 | `identity-demo.py` | 身份治理演示：待处理邀请与两条可查看会话 | 见 [`docs/identity-governance.md`](../../docs/identity-governance.md) |
 | `api-demo.py` | 开放 API 演示：现建只读 API 密钥并调用、演示 403 与 429、打印调用记录 | 见下文「开放 API 演示」与 [`docs/open-api.md`](../../docs/open-api.md) |
+| `platform-api-demo.py` | 平台密钥演示：现建只读平台密钥，演示读接口、403、429 与吊销后 401 | 见下文「平台密钥演示」与 [`docs/platform-api.md`](../../docs/platform-api.md) |
 | `import-demo.csv` | 设备批量导入示例（西北新能源，10 行，第 8 行故意出错） | 见 [`docs/device-integration.md`](../../docs/device-integration.md) 第 2 节 |
 
 口令一律从环境变量读取，不写进脚本或命令历史。动态数据（在线状态、曲线、指令回执等）由模拟器产生。
@@ -15,7 +16,7 @@
 
 不需要演示数据与脚本，任何演示账号都可以。
 - 登录页右上角语言菜单切到 English：登录页即为英文；登录后侧栏菜单、面包屑、浏览器标题、各页面、对话框、确认框（按钮 OK / Cancel）、Element Plus 分页与日期控件、图表工具提示均为英文，用户录入与演示数据的名称保持原样。
-- 新建一个与已有产品同名的产品：提示为英文（后端按 `Accept-Language: en` 生成）。
+- 新建一个与已有仪表盘同名的仪表盘：提示为英文（后端按 `Accept-Language: en` 生成）。
 - 顶栏语言菜单切回「中文」：界面立即恢复中文、与之前一致；刷新或换浏览器重新登录后保持账号保存的语言（个人设置里可看到当前语言）。
 - 接入中心的两份说明与「接口文档」标签在英文界面下顶部提示 `This guide is currently available in Chinese only.`。
 - 接口：同一个错误请求分别不带与带 `-H "Accept-Language: en"`，`code` 相同，`detail` 分别为中文与英文，例如用 API 密钥（见下文「开放 API 演示」）查询一台不存在的设备。
@@ -40,6 +41,22 @@ python3 deploy/demo/api-demo.py --base-url http://<docker-host>:8090 --username 
 | 调用记录 | 行内「调用记录」 | 时间倒序，状态 2xx 绿、403 / 429 橙，可按 2xx / 4xx 筛选 |
 | 「全部密钥」 | 租户管理员打开 | 多「所属用户」列，可吊销他人的密钥；只读成员看不到该标签 |
 | 「下载 OpenAPI 文档」 | 下载后导入 Postman / Apifox | 生成按资源分组的集合，只含开放接口（无 `/auth`、`/users`、`/api-keys` 等）；填 Bearer Token 后可调通设备列表 |
+
+## 平台密钥演示（V0.7-A 补充，`platform-api-demo.py`）
+
+没有演示种子（密钥明文不能入库），由脚本用平台管理员账号现建，结束时吊销；不修改租户、总线与重放任务。
+
+```bash
+export CONDUIT_DEMO_PASSWORD='<平台管理员口令>'
+python3 deploy/demo/platform-api-demo.py --base-url http://<docker-host>:8090 --username <平台管理员用户名>
+```
+
+| 入口 | 操作 | 预期现象 |
+|---|---|---|
+| 脚本输出 | 运行一次 | 全部「通过」：读接口 200，新建租户 403 `API_KEY_READ_ONLY`，停用 / 进入租户、密钥管理、租户接口 403 `API_KEY_PATH_NOT_ALLOWED`，连发出现 429，吊销后 401 |
+| 「系统管理 → 平台密钥」 | 平台管理员打开 | 有「平台演示（脚本）」，已吊销；行内「调用记录」含 200、403、429 |
+| 「创建密钥」 | 手工建一把 7 天的 | 有效期只有 7 / 30 / 60 / 90 天；列表里显示「7 天内到期」警示色 |
+| 「接入中心 → 接口文档」 | 平台管理员打开 | 上方可切换「平台接口 / 租户接口」；租户用户看不到切换 |
 
 ## 告警演示（V0.5-B，V23 + 模拟器）
 

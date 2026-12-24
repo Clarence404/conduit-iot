@@ -92,7 +92,7 @@ class ApiKeyAuthFilterTest {
         ApiKeyAuthenticator authenticator = mock(ApiKeyAuthenticator.class);
         when(authenticator.authenticate(anyString(), any())).thenReturn(new ApiKeyAuthenticator.Ok(
                 new AuthPrincipal(1, 42L, "u", Roles.TENANT_ADMIN),
-                new ApiKeyCaller(7, "abcdefghijkl", 42, ApiKeyAccess.FULL, 5)));
+                new ApiKeyCaller(7, "abcdefghijkl", 42L, ApiKeyAccess.FULL, 5)));
         ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
         when(limiter.check(any())).thenReturn(new ApiKeyRateLimiter.Decision(true, 5, 4));
         ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, TestErrorMessages.problemWriter(),
@@ -124,7 +124,7 @@ class ApiKeyAuthFilterTest {
     @Test
     void successRecorded() throws Exception {
         runAuthenticated(mock(FilterChain.class));
-        assertThat(queued()).isEqualTo(new ApiCallRecord(42, 7, "GET", "/api/v1/devices", 200, 0, "127.0.0.1",
+        assertThat(queued()).isEqualTo(new ApiCallRecord(42L, 7, "GET", "/api/v1/devices", 200, 0, "127.0.0.1",
                 Instant.ofEpochMilli(1000)));
     }
 
@@ -166,7 +166,7 @@ class ApiKeyAuthFilterTest {
         ApiKeyAuthenticator authenticator = mock(ApiKeyAuthenticator.class);
         when(authenticator.authenticate(anyString(), any())).thenReturn(new ApiKeyAuthenticator.Ok(
                 new AuthPrincipal(1, 42L, "u", Roles.TENANT_ADMIN),
-                new ApiKeyCaller(7, "abcdefghijkl", 42, access, 5), recentlyUsed));
+                new ApiKeyCaller(7, "abcdefghijkl", 42L, access, 5), recentlyUsed));
         ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
         when(limiter.check(any())).thenReturn(decision);
         ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, TestErrorMessages.problemWriter(),
@@ -206,7 +206,7 @@ class ApiKeyAuthFilterTest {
             ApiKeyAuthenticator authenticator = mock(ApiKeyAuthenticator.class);
             when(authenticator.authenticate(anyString(), any())).thenReturn(new ApiKeyAuthenticator.Ok(
                     new AuthPrincipal(1, 42L, "u", Roles.TENANT_ADMIN),
-                    new ApiKeyCaller(7, "abcdefghijkl", 42, ApiKeyAccess.FULL, 5)));
+                    new ApiKeyCaller(7, "abcdefghijkl", 42L, ApiKeyAccess.FULL, 5)));
             doThrow(new IllegalStateException("touch")).when(authenticator).touch(anyLong(), any());
             ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
             when(limiter.check(any())).thenReturn(ALLOW);

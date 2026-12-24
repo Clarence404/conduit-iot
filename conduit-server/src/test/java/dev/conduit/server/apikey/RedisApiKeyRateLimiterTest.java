@@ -22,10 +22,10 @@ class RedisApiKeyRateLimiterTest {
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private final RedisApiKeyRateLimiter limiter = new RedisApiKeyRateLimiter(redis, properties(), meters,
             Clock.systemUTC());
-    private final ApiKeyCaller caller = new ApiKeyCaller(1, "abcdefghijkl", 9, ApiKeyAccess.FULL, 5);
+    private final ApiKeyCaller caller = new ApiKeyCaller(1, "abcdefghijkl", 9L, ApiKeyAccess.FULL, 5);
 
     private static ApiKeyProperties properties() {
-        return new ApiKeyProperties(200, 20, new ApiKeyProperties.Audit(10000, Duration.ofDays(30),
+        return new ApiKeyProperties(200, 20, 100, new ApiKeyProperties.Audit(10000, Duration.ofDays(30),
                 Duration.ofSeconds(1), 500));
     }
 

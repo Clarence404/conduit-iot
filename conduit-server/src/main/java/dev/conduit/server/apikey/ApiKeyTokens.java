@@ -22,10 +22,14 @@ public final class ApiKeyTokens {
     /** 密钥文本前缀：便于秘密扫描工具识别，也让认证过滤器与 JWT 区分。 */
     public static final String PREFIX = "cdk_";
 
+    /** 平台密钥前缀：从文本即可与租户密钥区分。 */
+    public static final String PLATFORM_PREFIX = "cdp_";
+
     private static final char[] BASE32 = "abcdefghijklmnopqrstuvwxyz234567".toCharArray();
     private static final int KEY_ID_LENGTH = 12;
     private static final int SECRET_BYTES = 32;
     private static final Pattern TOKEN = Pattern.compile("^cdk_([a-z2-7]{12})_([A-Za-z0-9_-]{43})$");
+    private static final Pattern PLATFORM_TOKEN = Pattern.compile("^cdp_([a-z2-7]{12})_([A-Za-z0-9_-]{43})$");
     private static final int LOG_KEY_ID_MAX = 16;
 
     /**
@@ -56,8 +60,17 @@ public final class ApiKeyTokens {
     private ApiKeyTokens() {
     }
 
-    /** 用给定随机源生成一把新密钥。 */
+    /** 用给定随机源生成一把新的租户密钥。 */
     public static Generated generate(SecureRandom random) {
+        return generate(random, PREFIX);
+    }
+
+    /** 用给定随机源生成一把新的平台密钥（{@code cdp_}），其余格式同租户密钥。 */
+    public static Generated generatePlatform(SecureRandom random) {
+        return generate(random, PLATFORM_PREFIX);
+    }
+
+    private static Generated generate(SecureRandom random, String prefix) {
         long bits = random.nextLong();
         char[] id = new char[KEY_ID_LENGTH];
         for (int i = 0; i < KEY_ID_LENGTH; i++) {
@@ -67,7 +80,7 @@ public final class ApiKeyTokens {
         byte[] raw = new byte[SECRET_BYTES];
         random.nextBytes(raw);
         String secret = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-        return new Generated(keyId, secret, PREFIX + keyId + "_" + secret, hash(secret));
+        return new Generated(keyId, secret, prefix + keyId + "_" + secret, hash(secret));
     }
 
     /**
@@ -76,10 +89,19 @@ public final class ApiKeyTokens {
      * @return 不匹配（含 null、JWT 文本、长度不对、带填充）时为空
      */
     public static Optional<Parsed> parse(String token) {
+        return parse(token, TOKEN);
+    }
+
+    /** 严格解析平台密钥文本（{@code cdp_}，其余同 {@link #parse(String)}）；租户密钥文本返回空。 */
+    public static Optional<Parsed> parsePlatform(String token) {
+        return parse(token, PLATFORM_TOKEN);
+    }
+
+    private static Optional<Parsed> parse(String token, Pattern pattern) {
         if (token == null) {
             return Optional.empty();
         }
-        Matcher m = TOKEN.matcher(token);
+        Matcher m = pattern.matcher(token);
         return m.matches() ? Optional.of(new Parsed(m.group(1), m.group(2))) : Optional.empty();
     }
 

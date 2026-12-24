@@ -12,7 +12,7 @@ describe('menuGroupsFor', () => {
   it('gives the platform admin the overview and the tenant list', () => {
     expect(layout({ isPlatformAdmin: true, isImpersonating: false, canWrite: false, canManageUsers: false })).toEqual([
       '概览:/home',
-      '系统管理:/tenants,/telemetry-replay,/rules-runtime,/access',
+      '系统管理:/tenants,/telemetry-replay,/rules-runtime,/platform-api-keys,/access',
     ])
     expect(menuGroupsFor({ isPlatformAdmin: true, isImpersonating: false, canWrite: false, canManageUsers: false })[1].items[0].label).toBe('租户管理')
   })

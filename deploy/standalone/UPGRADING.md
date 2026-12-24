@@ -3,6 +3,18 @@
 部署方式见 [`README.md`](README.md)。常规升级：删除旧的 `artifacts/`，把新包解压到同一目录（`.env` 不在包内，会保留），`docker compose up -d --build`。
 **跨越下列任一版本时，按对应小节的顺序与额外步骤执行**；按时间倒序排列，从旧版本连跳多个版本时由旧到新逐节检查。
 
+## 升级到平台密钥（V0.7-A 补充，2026-12-24）
+
+只改 server 与 web，transport 与 EMQX 不变；Flyway V33 只含表结构（`platform_api_key`、`platform_api_call_log`）。使用说明见 `docs/platform-api.md`。
+
+**server 与 web 一起升级**，换上新包后 `cd deploy/standalone && docker compose up -d --build` 即可。不新增部署变量，nginx 不改。
+
+- 全部 server 升级完成之前不要发放平台密钥：旧版不认识 `Bearer cdp_…`，返回 401。
+- web 的 nginx 配置修正了直接打开或刷新「资产」页（`/assets`）跳到错误地址的问题；自行维护 nginx 配置的，把 `try_files $uri $uri/ /index.html` 改为 `try_files $uri /index.html`。
+- 经公网使用必须在入口配 TLS：密钥在请求头里明文传输。
+
+**回滚**：回滚 server 与 web。两张表留在库中不再使用，已发放的平台密钥全部失效；再次升级后，未过期、未吊销的恢复可用，不想恢复的先在新版吊销。
+
 ## 升级到国际化 A：界面与报错（2026-12-23）
 
 只改 server 与 web，transport 与 EMQX 不变；Flyway V32 只给 `app_user` 加一列 `locale`（可空，取值 `zh-CN` / `en`），没有演示数据。设计见 `docs/superpowers/specs/2026-12-23-conduit-i18n-a-ui-errors-design.md`，错误响应说明见 `docs/open-api.md` 第 8 节。

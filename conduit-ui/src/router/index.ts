@@ -166,6 +166,12 @@ export const routes: RouteRecordRaw[] = [
         meta: ROUTE_META['rules-runtime'],
       },
       {
+        path: 'platform-api-keys',
+        name: 'platform-api-keys',
+        component: () => import('@/views/PlatformApiKeysView.vue'),
+        meta: ROUTE_META['platform-api-keys'],
+      },
+      {
         path: 'users',
         name: 'users',
         component: () => import('@/views/UsersView.vue'),

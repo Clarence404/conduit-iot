@@ -8,6 +8,7 @@ import ElementPlus, { ElMessage } from 'element-plus'
 import ApiDocsPanel from './ApiDocsPanel.vue'
 import { downloadOpenApi, fetchOpenApi } from '@/api/apiKeys'
 import { loadSwaggerUI } from '@/utils/swaggerLoader'
+import type { UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { httpError } from '@/views/apiKeyTestData'
 import { setLocale } from '@/i18n'
@@ -30,11 +31,11 @@ const swaggerUI = vi.fn((opts: { domNode: HTMLElement }) => {
 
 const mounted: VueWrapper[] = []
 
-async function mountView() {
+async function mountView(user: Partial<UserView> = {}) {
   const router = createTestRouter()
   await router.push('/access?tab=docs')
   await router.isReady()
-  const wrapper = mount(ApiDocsPanel, { global: { plugins: [createTestPinia(), router, ElementPlus] }, attachTo: document.body })
+  const wrapper = mount(ApiDocsPanel, { global: { plugins: [createTestPinia(user), router, ElementPlus] }, attachTo: document.body })
   mounted.push(wrapper)
   await settle()
   return wrapper
@@ -73,6 +74,25 @@ describe('ApiDocsPanel', () => {
       showMutatedRequest: false,
     })
     expect(wrapper.find('[data-test="swagger"]').text()).toContain('rendered')
+  })
+
+  it('lets the platform admin switch between platform and tenant APIs, defaulting to platform', async () => {
+    const wrapper = await mountView({ role: 'PLATFORM_ADMIN', tenantCode: null, tenantName: null })
+    expect(fetchOpenApi).toHaveBeenLastCalledWith('platform')
+    expect(wrapper.find('[data-test="intro"]').text()).toContain('cdp_')
+    await wrapper.find('[data-test="download-openapi"]').trigger('click')
+    expect(downloadOpenApi).toHaveBeenLastCalledWith('platform')
+    await wrapper.find('[data-test="docs-scope"] input[value="tenant"]').setValue(true)
+    await settle()
+    expect(fetchOpenApi).toHaveBeenLastCalledWith('tenant')
+    expect(wrapper.find('[data-test="intro"]').text()).toBe(INTRO)
+    expect(swaggerUI).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows no switch to tenant users', async () => {
+    const wrapper = await mountView()
+    expect(wrapper.find('[data-test="docs-scope"]').exists()).toBe(false)
+    expect(fetchOpenApi).toHaveBeenLastCalledWith('tenant')
   })
 
   it('adds the login token to try-it-out requests that carry no Authorization', async () => {

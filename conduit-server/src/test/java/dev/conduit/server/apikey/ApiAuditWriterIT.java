@@ -97,7 +97,7 @@ class ApiAuditWriterIT extends IntegrationTestBase {
     @Test
     void queueFullDrops() {
         SimpleMeterRegistry meters = new SimpleMeterRegistry();
-        ApiAuditQueue small = new ApiAuditQueue(new ApiKeyProperties(200, 20,
+        ApiAuditQueue small = new ApiAuditQueue(new ApiKeyProperties(200, 20, 100,
                 new ApiKeyProperties.Audit(2, Duration.ofDays(30), Duration.ofSeconds(1), 500)), meters,
                 Clock.systemUTC());
         assertThat(small.offer(record(tenant, key, "/1", now()))).isTrue();
@@ -121,7 +121,7 @@ class ApiAuditWriterIT extends IntegrationTestBase {
 
     @Test
     void stopDrains() {
-        ApiKeyProperties props = new ApiKeyProperties(200, 20,
+        ApiKeyProperties props = new ApiKeyProperties(200, 20, 100,
                 new ApiKeyProperties.Audit(100, Duration.ofDays(30), Duration.ofHours(1), 2));
         ApiAuditQueue own = new ApiAuditQueue(props, new SimpleMeterRegistry(), Clock.systemUTC());
         ApiAuditWriter w = new ApiAuditWriter(jdbc, txManager, own, props, Clock.systemUTC());

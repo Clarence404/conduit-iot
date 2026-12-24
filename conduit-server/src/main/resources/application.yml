@@ -165,6 +165,8 @@ conduit:
     # 同一租户全部 API 密钥合计的每秒请求数上限（单把密钥上限取它与 1000 的较小值）；创建密钥时缺省的每秒请求数
     tenant-rate-limit: ${CONDUIT_API_TENANT_RATE_LIMIT:200}
     default-rate-limit: 20
+    # 全部平台密钥合计的每秒请求数上限
+    platform-rate-limit: 100
     # 调用审计：内存队列容量（满了丢弃）、批量写入间隔与条数、记录保留期
     audit:
       queue-capacity: 10000

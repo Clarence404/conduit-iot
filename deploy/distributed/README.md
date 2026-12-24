@@ -216,6 +216,10 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 - **回滚**（只能在旧单流尚未删除时）：停三台 transport → 等全部上行流的入库积压为 0（`check.py` 第 7 项显示「入库已排空：是」；有「lag 未知」的流不算排空，按提示比较 last-delivered-id 与 last-generated-id）→ 回滚三台 server → 回滚 transport → 在 Redis 主库删除 `conduit:bus:layout*`（布局与切换 / 封口记录）。之后再次升级前必须清空 V21 的规则运行时表（`rule_runtime_member`、`rule_stream_lease`、`rule_stream_checkpoint`、`rule_slot_state`、`rule_runtime_probe_effect`）与残留的新流，否则运行时会从过期存档续读、可能报一次 `gap`。完整说明见 `deploy/standalone/UPGRADING.md`「升级到按设备分区」与 spec 第 9 节。
 - 观测：redis-exporter 改为按模式检查 `conduit:stream:up:*`（另单独检查旧单流与死信流），Grafana「Redis 总线」面板按全部流求和并可按流展开。
 
+**平台密钥（V0.7-A 补充，2026-12-24）**
+- 只改 server 与 web（Flyway V33 两张新表，无演示数据）。逐台升级 server，三台都健康后再逐台升级 web，命令同下；不新增部署变量，HAProxy 不改。
+- 三台 server 全部升级完成之前不要发放平台密钥（旧版一律 401）。回滚后平台密钥失效，表留在库中。完整说明见 `deploy/standalone/UPGRADING.md`「升级到平台密钥」。
+
 **国际化 A：界面与报错（2026-12-23）**
 - 只改 server 与 web（Flyway V32 只给 `app_user` 加一列 `locale`，无演示数据）。逐台 `docker compose up -d --build --no-deps conduit-server`，三台都健康后再逐台 `docker compose up -d --build --no-deps conduit-web`；server 与 web 一起升级。不新增部署变量，HAProxy 与 nginx 不改（`Accept-Language` 原样透传）。
 - 行为变化：每个错误响应都带 `code`；`detail` 随请求头 `Accept-Language`（首选英文时英文，其余中文）；Spring MVC 校验 / 解析错误改为 400 `INVALID_REQUEST`（带 `path`、中文 `detail`），不合法的分页参数由 500 改为 400；problem 内容类型带 `charset=UTF-8`。滚动升级期间经 HAProxy 分到旧 server 的请求仍按旧行为返回（中文、部分无码），三台升级完再验收英文界面。

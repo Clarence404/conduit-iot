@@ -6,7 +6,7 @@ Conduit IoT 以建设面向工业、能源、园区与设备运营场景的生�
 
 当前产品路线：[`docs/roadmap-saas.md`](docs/roadmap-saas.md)。历史与专项设计文档：`docs/superpowers/specs/2026-10-14-conduit-v0.1-design.md`（V0.1）、`docs/superpowers/specs/2026-10-15-conduit-v0.2a-thing-model-design.md`（V0.2-A 物模型与编解码）、`docs/superpowers/specs/2026-10-15-conduit-v0.2b-history-design.md`（V0.2-B 历史查询与曲线）、`docs/superpowers/specs/2026-10-15-conduit-ui-refresh-design.md`（前端体验优化）、`docs/superpowers/specs/2026-10-16-conduit-v0.2c-tenants-users-design.md`（V0.2-C 多租户与用户管理）、`docs/superpowers/specs/2026-10-16-conduit-v0.2r-reliability-design.md`（V0.2-R 可靠性加固）、`docs/superpowers/specs/2026-10-20-conduit-reliable-uplink-design.md`（V0.2-R2 端到端可靠上报）、`docs/superpowers/specs/2026-11-25-conduit-v0.4a1-device-commands-design.md`（V0.4-A1 单设备指令）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a2-device-shadow-design.md`（V0.4-A2 设备影子）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a3-batch-jobs-design.md`（V0.4-A3 批量任务）、`docs/superpowers/specs/2026-12-04-conduit-v0.4b-device-provisioning-design.md`（V0.4-B 设备开通与凭据）、`docs/superpowers/specs/2026-12-04-conduit-v0.4c-ota-design.md`（V0.4-C OTA 固件升级）、`docs/superpowers/specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md`（V0.5-A 按设备分区与规则运行时）、`docs/superpowers/specs/2026-12-11-conduit-v0.5b-rules-alarms-design.md`（V0.5-B 规则与告警）、`docs/superpowers/specs/2026-12-14-conduit-v0.4d-gateway-subdevices-design.md`（V0.4-D 网关与子设备）、`docs/superpowers/specs/2026-12-15-conduit-v0.6a-assets-dashboards-design.md`（V0.6-A 资产工作台与仪表盘）、`docs/superpowers/specs/2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md`（V0.6-B 告警工作台与 CSV 导出）、`docs/superpowers/specs/2026-12-16-conduit-v0.6c-report-schedules-design.md`（V0.6-C 报表计划）、`docs/superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md`（V0.7-A 开放 API）、`docs/superpowers/specs/2026-12-23-conduit-i18n-a-ui-errors-design.md`（国际化 A 界面与报错）。
 
-设备接入指南（流程、连接参数、上报格式、接收平台指令、示例代码、排错）：[`docs/device-integration.md`](docs/device-integration.md)；第三方系统接入（API 密钥）：[`docs/open-api.md`](docs/open-api.md)。两份文档同时在平台界面「系统管理 → 接入中心」展示（登录后可见，另有快速开始与在线接口文档）。
+设备接入指南（流程、连接参数、上报格式、接收平台指令、示例代码、排错）：[`docs/device-integration.md`](docs/device-integration.md)；第三方系统接入（API 密钥）：[`docs/open-api.md`](docs/open-api.md)；平台运维脚本（平台密钥）：[`docs/platform-api.md`](docs/platform-api.md)。两份文档同时在平台界面「系统管理 → 接入中心」展示（登录后可见，另有快速开始与在线接口文档）。
 
 ## 架构
 
@@ -70,6 +70,8 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 **开放 API（V0.7-A）**：不改拓扑，外部系统经 web 入口（公网须配 TLS）以 `Authorization: Bearer cdk_<keyId>_<secret>` 调用 server 的 REST 接口。server 的 `ApiKeyAuthFilter` 排在 `JwtAuthFilter` 之前，每次请求按 keyId 回源 PostgreSQL 校验（只存 secret 的 SHA-256），认证为密钥所属用户后照常经过改密码闸门、权限网关与 SQL 范围过滤：密钥的权限 = 用户当前权限 ∩ 访问级别（只读 / 同用户权限）∩ 开放清单（`OpenApiCatalog`，身份、权限、密钥、平台接口不开放）。限流按密钥与按租户各一个自然秒计数（Redis，多实例共享，超出 429）；每次调用异步批量写调用审计（PostgreSQL `api_call_log`，保留 30 天）。OpenAPI 文档 `GET /api/v1/openapi.json` 由 springdoc 生成、按同一份清单过滤。新权限点 `apikey.manage`（本租户全部密钥）；PostgreSQL 多两张表（Flyway V31）。server 与 web 一起升级，见两个部署包的 `UPGRADING.md`；演示见 [`deploy/demo/README.md`](deploy/demo/README.md)「开放 API 演示」，设计见 [spec](docs/superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md)。
 
+**平台密钥（V0.7-A 补充）**：不改拓扑。平台管理员创建 `cdp_<keyId>_<secret>` 密钥（最长 90 天），供运维脚本调用平台接口。同一个 `ApiKeyAuthFilter` 按前缀分派：范围按 `PlatformApiCatalog` 逐个「方法 + 路径」登记（总览、租户列表 / 新建 / 改名、规则运行时、总线扩容、数据重放），停用 / 启用 / 删除 / 进入租户、重置管理员密码、租户用户名单都不开放；身份为创建人、不绑定租户，两类密钥互不通用。存 `platform_api_key` / `platform_api_call_log`（Flyway V33），文档 `GET /api/v1/openapi.json/platform` 只给平台管理员与平台密钥。说明见 [`docs/platform-api.md`](docs/platform-api.md)，设计见 [spec](docs/superpowers/specs/2026-12-24-conduit-v0.7a-platform-api-keys-design.md)。
+
 ### transport 身份池多活、共享订阅与内存持久会话
 
 - EMQX 使用**内存**持久会话（磁盘持久会话 `durable_sessions` 已关闭：压测证明它在积压下会静默楔死，恢复只能丢弃会话与积压，见 `docs/test-reports/2026-10-28-emqx-durable-session-wedge.md`）。
@@ -118,7 +120,7 @@ conduit/
 │   ├── rules/runtime/               规则运行时：流租约分配、逐流读取与按槽状态、存档与交接、内置自检处理器、平台接口（/api/v1/platform/rules-runtime）
 │   ├── alarm/                       规则与告警：规则接口与规则缓存、告警查询与确认、清理任务；processor/ 三个告警处理器，notify/ 邮件发件箱发送、合并与收件人
 │   ├── report/                      报表计划：计划接口、周期计算与定时入队、按负责人权限生成三类 CSV 报表、附件邮件发送与重试、运行文件下载、保留期清理
-│   ├── apikey/                      开放 API：API 密钥创建 / 吊销 / 列表接口、密钥认证过滤器与开放清单、Redis 限流、调用审计异步写入与保留清理、OpenAPI 文档过滤
+│   ├── apikey/                      开放 API：API 密钥创建 / 吊销 / 列表接口、密钥认证过滤器与开放清单、Redis 限流、调用审计异步写入与保留清理、OpenAPI 文档过滤；平台密钥（登记表、认证、管理接口）
 │   ├── replay/                      遥测重放任务（PostgreSQL 存任务，按流推进断点）
 │   │   └── codec/                   可插拔解码器（标准 JSON、扁平 JSON）
 │   ├── thingmodel/                  物模型：属性增删改查、导入导出、按产品缓存；服务定义增删改查

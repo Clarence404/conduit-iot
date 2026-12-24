@@ -2,17 +2,18 @@
 /**
  * API 密钥调用记录抽屉（V0.7-A spec 8、11）：时间、方法、路径、状态（2xx 成功色、4xx 警告色、5xx 危险色标签）、耗时、IP，
  * 按状态类别（2xx / 4xx / 5xx）筛选，useTable 服务端分页、每页 20 条。打开或换密钥时从第 1 页、全部状态重新加载。
- * source 决定走「我的密钥」还是「本租户密钥」的接口。加载失败时提示并在表格内显示apiKeyErrorMessage 给出的文案与「重试」。
+ * source 决定走「我的密钥」「本租户密钥」还是「平台密钥」的接口。加载失败时提示并在表格内显示apiKeyErrorMessage 给出的文案与「重试」。
  */
 import { computed, ref, watch } from 'vue'
 import { listMyApiKeyCalls, listTenantApiKeyCalls, type ApiCall, type ApiCallStatusClass, type ApiKey } from '@/api/apiKeys'
+import { listPlatformApiKeyCalls } from '@/api/platformApiKeys'
 import { useTable } from '@/composables/useTable'
 import { apiKeyErrorMessage } from '@/utils/apiKeyErrors'
 import { formatDateTime } from '@/utils/format'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { t } from '@/i18n'
 
-const props = defineProps<{ modelValue: boolean; apiKey: ApiKey | null; source: 'mine' | 'tenant' }>()
+const props = defineProps<{ modelValue: boolean; apiKey: ApiKey | null; source: 'mine' | 'tenant' | 'platform' }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
 /** 调用记录每页条数 */
@@ -28,6 +29,7 @@ const { items, total, page, size, loading, failed, load, search, onSizeChange, o
     const id = props.apiKey?.id
     if (id === undefined) return Promise.resolve({ items: [], total: 0, page: 1, size: s })
     const query = status.value ? { status: status.value, page: p, size: s } : { page: p, size: s }
+    if (props.source === 'platform') return listPlatformApiKeyCalls(id, query)
     return props.source === 'tenant' ? listTenantApiKeyCalls(id, query) : listMyApiKeyCalls(id, query)
   },
   { errorMessage: (e) => (errorText.value = apiKeyErrorMessage(e)) },

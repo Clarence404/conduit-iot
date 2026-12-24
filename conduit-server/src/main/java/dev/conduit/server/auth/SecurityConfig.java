@@ -5,6 +5,8 @@ import dev.conduit.server.apikey.ApiKeyAuthFilter;
 import dev.conduit.server.apikey.ApiKeyAuthenticator;
 import dev.conduit.server.apikey.ApiKeyRateLimiter;
 import dev.conduit.server.apikey.OpenApiCatalog;
+import dev.conduit.server.apikey.PlatformApiCatalog;
+import dev.conduit.server.apikey.PlatformApiKeyAuthenticator;
 import dev.conduit.server.authorization.AuthorizationService;
 import dev.conduit.server.authorization.PermissionGateFilter;
 import dev.conduit.server.tenant.TenantMapper;
@@ -47,7 +49,7 @@ import java.time.Clock;
  * </ul>
  * 未认证 401、无权限 403，均为 problem+json（经 {@link ProblemWriter} 按请求语言取目录文字）。过滤器顺序：ApiKeyAuthFilter → JwtAuthFilter → PasswordChangeGateFilter →
  * ImpersonationLogFilter → PermissionGateFilter → 路径矩阵。ApiKeyAuthFilter（V0.7-A）只处理 /api/v1/**（跳过固件下载）且
- * Authorization 为 {@code Bearer cdk_…} 的请求，认证为密钥所属用户后同样经过其后的全部过滤器与路径矩阵；JwtAuthFilter 跳过这类值。
+ * Authorization 为 {@code Bearer cdk_…} 的请求，认证为密钥所属用户后同样经过其后的全部过滤器与路径矩阵；平台密钥 {@code Bearer cdp_…} 同理，身份为创建它的平台管理员；JwtAuthFilter 跳过这类值。
  * 它不注册为 Bean（避免 Servlet 容器重复注册），在这里构造，协作者经本方法参数注入。
  */
 @Configuration(proxyBeanMethods = false)
@@ -58,6 +60,7 @@ public class SecurityConfig {
     SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwt, ProblemWriter problems,
                                             TenantMapper tenants, AuthorizationService authorization,
                                             UserSessionRegistry registry, ApiKeyAuthenticator apiKeys,
+                                            PlatformApiKeyAuthenticator platformKeys,
                                             MeterRegistry meters, Clock clock,
                                             ApiKeyRateLimiter apiKeyLimiter, ApiAuditQueue apiAudit) throws Exception {
         http
@@ -76,6 +79,11 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/**").hasRole(Roles.PLATFORM_ADMIN)
                         .requestMatchers("/api/v1/auth/**", "/api/v1/me", "/api/v1/me/**").authenticated()
                         .requestMatchers("/api/v1/platform/**").hasRole(Roles.PLATFORM_ADMIN)
+                        // 平台接口文档：只给平台管理员与平台密钥
+                        .requestMatchers(PlatformApiCatalog.DOC_PATH).hasRole(Roles.PLATFORM_ADMIN)
+                        // springdoc 自动开的其他分组地址（含 YAML 变体 openapi.json.yaml/platform）一律拒绝，
+                        // 否则会落到下面的通用规则、让租户用户取到平台接口文档
+                        .requestMatchers(OpenApiCatalog.DOC_PATH + "/*", OpenApiCatalog.DOC_PATH + ".yaml/*").denyAll()
                         // OpenAPI 文档（V0.7-A）：任何已认证身份（含平台管理员与 API 密钥），须在通用 /api/v1/** 规则之前
                         .requestMatchers(HttpMethod.GET, OpenApiCatalog.DOC_PATH).authenticated()
                         .requestMatchers("/api/v1/users", "/api/v1/users/**").access((authentication, context) ->
@@ -111,7 +119,7 @@ public class SecurityConfig {
                         .accessDeniedHandler((req, res, ex) ->
                                 problems.write(req, res, HttpStatus.FORBIDDEN, "FORBIDDEN")))
                 .addFilterBefore(new JwtAuthFilter(jwt, registry), UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(new ApiKeyAuthFilter(apiKeys, problems, meters, clock, apiKeyLimiter, apiAudit), JwtAuthFilter.class)
+                .addFilterBefore(new ApiKeyAuthFilter(apiKeys, platformKeys, problems, meters, clock, apiKeyLimiter, apiAudit), JwtAuthFilter.class)
                 .addFilterAfter(new PasswordChangeGateFilter(problems), JwtAuthFilter.class)
                 .addFilterAfter(new ImpersonationLogFilter(tenants), PasswordChangeGateFilter.class)
                 .addFilterAfter(new PermissionGateFilter(authorization, problems), ImpersonationLogFilter.class);

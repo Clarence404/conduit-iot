@@ -124,7 +124,7 @@
 - 用户名 3～32 位，字母开头（字母、数字、`_-.`），全平台唯一。
 - 密码固定为 8～64 位、含字母和数字，BCrypt 存储。不支持租户级密码策略、锁定或 MFA（已决定不实施）；**登录失败不限流**。
 - 租户编码 `^[a-z][a-z0-9-]{1,31}$`，不可修改。
-- 界面语言 `app_user.locale`（国际化 A，Flyway V32，可空，check `zh-CN` / `en`）：`GET /auth/me` 与签发会话的响应带 `locale`；`PUT /api/v1/me` 只在请求体带该字段时修改（显式 null 清除，其他值 400 `INVALID_REQUEST`、`path = locale`），代入期间改的是平台管理员本人。只供界面恢复语言，服务端选语言不读它（见「国际化」）。
+- 界面语言 `app_user.locale`（国际化 A，Flyway V32，可空，check `zh-CN` / `en`）：`GET /auth/me` 与签发会话的响应带 `locale`；`PUT /api/v1/me` 只在请求体带该字段时修改（显式 null 清除，其他值 400 `INVALID_REQUEST`、`path = locale`），代入期间改的是平台管理员本人。供界面恢复语言，后台邮件与报表也按它选语言；请求的语言只看 `Accept-Language`（见「国际化」）。
 
 *平台管理员与租户保护*
 - 启动时若没有平台管理员，按 `CONDUIT_PLATFORM_ADMIN_USERNAME`（默认 `sysadmin`）/ `_PASSWORD` 创建；密码为空只记 WARN。

@@ -1,7 +1,7 @@
 # 国际化 B：告警说明、邮件、导出、报表与文档
 
 - 日期：2026-12-24
-- 状态：已实施（2026-12-24），已部署测试机验收，待合并；[测试报告](../../test-reports/2026-12-24-i18n-b.md)、[计划](../plans/2026-12-24-conduit-i18n-b-content.md)；2026-12-24 所有者定「全部按界面配置的语言走」，去掉单独的语言选项
+- 状态：已实施（2026-12-24），已部署测试机验收并合入 main；[测试报告](../../test-reports/2026-12-24-i18n-b.md)、[计划](../plans/2026-12-24-conduit-i18n-b-content.md)；2026-12-24 所有者定「全部按界面配置的语言走」，去掉单独的语言选项
 - 前置：[国际化 A](2026-12-23-conduit-i18n-a-ui-errors-design.md)、[平台密钥](2026-12-24-conduit-v0.7a-platform-api-keys-design.md)（main `61d731b`）；术语表 [`docs/i18n-glossary.md`](../../i18n-glossary.md)
 
 ## 1. 目的

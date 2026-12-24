@@ -244,4 +244,40 @@ class ThingModelApiIT extends IntegrationTestBase {
         importModel(pk, "upsert", "{\"properties\":[]}").andExpect(status().isBadRequest());
         importModel(pk, "merge", "{}").andExpect(status().isBadRequest());
     }
+
+    /** 导入逐项错误与整体 detail 按请求语言本地化，中文与迁移前逐字相同（国际化 A）。 */
+    @Test
+    void importItemErrorsEnglish() throws Exception {
+        String pk = createProduct();
+        String body = "{\"properties\":[" + UA + "," + UA + "]}";
+        for (String[] expected : new String[][]{
+                {"zh-CN", "物模型导入失败，共 1 处错误，未做任何修改", "标识重复"},
+                {"en", "Thing model import failed with 1 errors; nothing was changed", "Duplicate identifier"}}) {
+            mvc.perform(put("/api/v1/products/{pk}/thing-model", pk).param("mode", "merge")
+                            .header(HttpHeaders.AUTHORIZATION, auth).header(HttpHeaders.ACCEPT_LANGUAGE, expected[0])
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("THING_MODEL_IMPORT_INVALID"))
+                    .andExpect(jsonPath("$.detail").value(expected[1]))
+                    .andExpect(jsonPath("$.errors[0].identifier").value("Ua"))
+                    .andExpect(jsonPath("$.errors[0].message").value(expected[2]));
+        }
+    }
+
+    /** 单个属性的多条校验错误按语言连接成一句（中文「；」，英文「; 」）。 */
+    @Test
+    void propertyValidationErrorsJoinedPerLanguage() throws Exception {
+        String pk = createProduct();
+        String bad = "{\"identifier\":\"a\",\"name\":\" \",\"dataType\":\"FLOAT\"}";
+        for (String[] expected : new String[][]{
+                {"zh-CN", "名称不能为空；数据类型必须是 DOUBLE、INT、BOOL、TEXT、ENUM 之一"},
+                {"en", "Name is required; Data type must be one of DOUBLE, INT, BOOL, TEXT, ENUM"}}) {
+            mvc.perform(post("/api/v1/products/{pk}/properties", pk).header(HttpHeaders.AUTHORIZATION, auth)
+                            .header(HttpHeaders.ACCEPT_LANGUAGE, expected[0])
+                            .contentType(MediaType.APPLICATION_JSON).content(bad))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_PROPERTY"))
+                    .andExpect(jsonPath("$.detail").value(expected[1]));
+        }
+    }
 }

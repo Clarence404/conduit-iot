@@ -119,7 +119,7 @@ public class AlarmRuleService {
     /** 创建规则，返回视图。错误码见类注释。 */
     public RuleView create(AuthPrincipal actor, SaveRuleRequest r) {
         Fields f = fields(r, null);
-        Product product = productService.require(requireText(r.productKey(), "产品不能为空"));
+        Product product = productService.require(requireProductKey(r.productKey()));
         Scope scope = resolveScope(r);
         RuleParams params = validateParams(f.type(), product.getProductKey(), r.params());
         long tenant = TenantContext.require();
@@ -137,12 +137,12 @@ public class AlarmRuleService {
             tenants.lockById(tenant);
             Long total = rules.selectCount(new LambdaQueryWrapper<AlarmRuleEntity>());
             if (total != null && total >= MAX_PER_TENANT) {
-                throw tooMany("本租户规则已达 " + MAX_PER_TENANT + " 条");
+                throw ApiException.of(HttpStatus.CONFLICT, "TOO_MANY_RULES", "perTenant", MAX_PER_TENANT);
             }
             Long onProduct = rules.selectCount(new LambdaQueryWrapper<AlarmRuleEntity>()
                     .eq(AlarmRuleEntity::getProductId, product.getId()));
             if (onProduct != null && onProduct >= MAX_PER_PRODUCT) {
-                throw tooMany("该产品的规则已达 " + MAX_PER_PRODUCT + " 条");
+                throw ApiException.of(HttpStatus.CONFLICT, "TOO_MANY_RULES", "perProduct", MAX_PER_PRODUCT);
             }
             rules.insert(e);
         });
@@ -186,7 +186,7 @@ public class AlarmRuleService {
         Fields f = fields(r, RuleType.valueOf(old.getType()));
         Product product = products.selectById(old.getProductId());
         if (r.productKey() != null && !r.productKey().equals(product.getProductKey())) {
-            throw ApiException.badRequest("规则所属产品不可修改");
+            throw ApiException.badRequest("RULE_PRODUCT_IMMUTABLE");
         }
         Scope scope = resolveScope(r);
         RuleParams params = validateParams(f.type(), product.getProductKey(), r.params());
@@ -198,7 +198,7 @@ public class AlarmRuleService {
         int n = rules.update(e, new LambdaUpdateWrapper<AlarmRuleEntity>()
                 .eq(AlarmRuleEntity::getId, old.getId()).eq(AlarmRuleEntity::getVersion, old.getVersion()));
         if (n == 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "规则已被他人修改，请刷新后重试", "RULE_VERSION_CONFLICT");
+            throw ApiException.of(HttpStatus.CONFLICT, "RULE_VERSION_CONFLICT");
         }
         log.info("Alarm rule updated: id={} tenant={} type={} user={}", id, old.getTenantId(), f.type(),
                 actor.username());
@@ -216,14 +216,14 @@ public class AlarmRuleService {
                     .setSql("version = version + 1"));
             if (n == 0) {
                 // 读到之后规则被并发删除
-                throw ApiException.notFound("规则不存在");
+                throw ruleNotFound();
             }
             log.info("Alarm rule {}: id={} tenant={} type={} user={}", enabled ? "enabled" : "disabled", id,
                     old.getTenantId(), old.getType(), actor.username());
         }
         AlarmRuleEntity latest = rules.selectById(id);
         if (latest == null) {
-            throw ApiException.notFound("规则不存在");
+            throw ruleNotFound();
         }
         return view(latest);
     }
@@ -241,25 +241,25 @@ public class AlarmRuleService {
     /** 字段格式校验；existingType 非空表示修改（请求里的类型可省略，给出则须相同）。 */
     private Fields fields(SaveRuleRequest r, RuleType existingType) {
         if (r == null) {
-            throw invalidRequest("请求体不能为空");
+            throw ApiException.badRequest("INVALID_REQUEST", "bodyEmpty");
         }
         String name = r.name() == null ? "" : r.name().strip();
         if (name.isEmpty() || name.codePointCount(0, name.length()) > MAX_NAME) {
-            throw invalidRequest("名称须为 1～" + MAX_NAME + " 个字符");
+            throw ApiException.badRequest("INVALID_REQUEST", "ruleNameLength", MAX_NAME);
         }
         RuleType type = r.type() == null && existingType != null ? existingType : parseType(r.type());
         if (existingType != null && type != existingType) {
-            throw invalidRequest("规则类型不可修改");
+            throw ApiException.badRequest("INVALID_REQUEST", "ruleTypeImmutable");
         }
         Severity severity;
         try {
             severity = Severity.valueOf(r.severity() == null ? "" : r.severity());
         } catch (IllegalArgumentException e) {
-            throw invalidRequest("级别只能是 CRITICAL、MAJOR、MINOR");
+            throw ApiException.badRequest("INVALID_REQUEST", "ruleSeverity");
         }
         String description = r.description() == null || r.description().isBlank() ? null : r.description().strip();
         if (description != null && description.codePointCount(0, description.length()) > MAX_DESCRIPTION) {
-            throw invalidRequest("说明不能超过 " + MAX_DESCRIPTION + " 个字符");
+            throw ApiException.badRequest("INVALID_REQUEST", "descriptionTooLong", MAX_DESCRIPTION);
         }
         return new Fields(name, type, severity, emails(r.extraEmails()), description);
     }
@@ -270,13 +270,13 @@ public class AlarmRuleService {
             return List.of();
         }
         if (raw.size() > MAX_EMAILS) {
-            throw invalidRequest("另填邮箱最多 " + MAX_EMAILS + " 个");
+            throw ApiException.badRequest("INVALID_REQUEST", "extraEmailsTooMany", MAX_EMAILS);
         }
         Map<String, String> unique = new LinkedHashMap<>();
         for (String e : raw) {
             String v = e == null ? "" : e.strip();
             if (v.isEmpty() || v.length() > MAX_EMAIL_LENGTH || !EMAIL.matcher(v).matches()) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "邮箱格式不正确", "INVALID_EMAIL");
+                throw ApiException.badRequest("INVALID_EMAIL");
             }
             unique.putIfAbsent(v.toLowerCase(java.util.Locale.ROOT), v);
         }
@@ -287,13 +287,13 @@ public class AlarmRuleService {
         try {
             return RuleType.valueOf(type == null ? "" : type);
         } catch (IllegalArgumentException e) {
-            throw invalidRequest("规则类型只能是 THRESHOLD、OFFLINE、DAILY");
+            throw ApiException.badRequest("INVALID_REQUEST", "ruleType");
         }
     }
 
-    private static String requireText(String v, String message) {
+    private static String requireProductKey(String v) {
         if (v == null || v.isBlank()) {
-            throw invalidRequest(message);
+            throw ApiException.badRequest("INVALID_REQUEST", "productRequired");
         }
         return v;
     }
@@ -306,17 +306,17 @@ public class AlarmRuleService {
         boolean project = r.projectId() != null || r.projectCode() != null;
         boolean site = r.siteId() != null || r.siteCode() != null;
         if (project && site) {
-            throw invalidRequest("项目与站点至多选一个");
+            throw ApiException.badRequest("INVALID_REQUEST", "projectSiteBoth");
         }
         if ((r.projectId() != null && r.projectCode() != null) || (r.siteId() != null && r.siteCode() != null)) {
-            throw invalidRequest("同一范围对象的 id 与编码只能填一个");
+            throw ApiException.badRequest("INVALID_REQUEST", "scopeIdAndCode");
         }
         if (project) {
             Project p = projects.selectOne(new LambdaQueryWrapper<Project>()
                     .eq(r.projectId() != null, Project::getId, r.projectId())
                     .eq(r.projectCode() != null, Project::getCode, r.projectCode()));
             if (p == null || !BatchAccess.allows(MANAGE, p.getId(), null)) {
-                throw ApiException.notFound("项目不存在");
+                throw ApiException.notFound("PROJECT_NOT_FOUND");
             }
             return new Scope(p.getId(), null);
         }
@@ -325,12 +325,12 @@ public class AlarmRuleService {
                     .eq(r.siteId() != null, Site::getId, r.siteId())
                     .eq(r.siteCode() != null, Site::getCode, r.siteCode()));
             if (s == null || !BatchAccess.allows(MANAGE, s.getProjectId(), s.getId())) {
-                throw ApiException.notFound("站点不存在");
+                throw ApiException.notFound("SITE_NOT_FOUND");
             }
             return new Scope(null, s.getId());
         }
         if (!BatchAccess.allows(MANAGE, null, null)) {
-            throw ApiException.notFound("无权创建覆盖该产品全部设备的规则");
+            throw ApiException.notFound("NOT_FOUND", "ruleTenantScope");
         }
         return new Scope(null, null);
     }
@@ -348,18 +348,17 @@ public class AlarmRuleService {
         ProductProfile profile = thingModels.find(productKey).orElse(null);
         PropertySpec spec = profile == null ? null : profile.properties().get(property);
         if (spec == null) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "属性不存在于产品物模型: " + property, "RULE_PROPERTY_INVALID");
+            throw ApiException.badRequest("RULE_PROPERTY_INVALID", "notFound", property);
         }
         DataType dt = spec.dataType();
         boolean numeric = dt == DataType.DOUBLE || dt == DataType.INT;
         if (type == RuleType.DAILY ? !numeric : dt == DataType.TEXT) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "属性类型 " + dt + " 不适用于该规则类型", "RULE_PROPERTY_INVALID");
+            throw ApiException.badRequest("RULE_PROPERTY_INVALID", "dataType", dt);
         }
         RuleParams typed = RuleParams.parse(type, params, dt);
         if (typed instanceof RuleParams.ThresholdParams t && dt == DataType.ENUM
                 && !spec.enumLabels().containsKey(t.value().asLong())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "阈值不是该枚举属性已定义的枚举值",
-                    "INVALID_RULE_PARAMS");
+            throw ApiException.badRequest("INVALID_RULE_PARAMS", "enumUndefined");
         }
         return typed;
     }
@@ -375,12 +374,9 @@ public class AlarmRuleService {
         e.setDescription(f.description());
     }
 
-    private static ApiException invalidRequest(String message) {
-        return new ApiException(HttpStatus.BAD_REQUEST, message, "INVALID_REQUEST");
-    }
-
-    private static ApiException tooMany(String message) {
-        return new ApiException(HttpStatus.CONFLICT, message, "TOO_MANY_RULES");
+    /** 规则不存在或对调用者不可见：同一码与文字，不暴露存在性。 */
+    private static ApiException ruleNotFound() {
+        return ApiException.notFound("RULE_NOT_FOUND");
     }
 
     // ---- 可见性与权限 ----
@@ -393,12 +389,12 @@ public class AlarmRuleService {
         AlarmRuleEntity e = rules.selectOne(visible(new LambdaQueryWrapper<AlarmRuleEntity>()
                 .eq(AlarmRuleEntity::getId, id)));
         if (e == null) {
-            throw ApiException.notFound("规则不存在");
+            throw ruleNotFound();
         }
         if (MANAGE.equals(permission)) {
             AuthorizationContext.State auth = AuthorizationContext.current();
             if (auth != null && !canManage(auth, e, siteProjects(List.of(e)))) {
-                throw ApiException.notFound("规则不存在");
+                throw ruleNotFound();
             }
         }
         return e;

@@ -278,14 +278,15 @@ class BatchJobServiceTest {
     @Test
     void payloadErrorsBecome400KeepingOriginalCode() throws Exception {
         when(commands.validateParams(eq("pk1"), eq("nope"), any()))
-                .thenThrow(new ApiException(HttpStatus.NOT_FOUND, "服务不存在: nope", "SERVICE_NOT_FOUND"));
+                .thenThrow(ApiException.notFound("SERVICE_NOT_FOUND", "named", "nope"));
         assertThatThrownBy(() -> service.normalizePayload(BatchJobType.INVOKE_SERVICE, "pk1",
                 JSON.readTree("{\"service\":\"nope\"}")))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
                     assertThat(e.code()).isEqualTo("SERVICE_NOT_FOUND");
                 });
-        when(commands.validateParams(eq("pk1"), eq("setValve"), any())).thenThrow(ApiException.badRequest("参数 open：必填"));
+        when(commands.validateParams(eq("pk1"), eq("setValve"), any())).thenThrow(ApiException.badRequestJoined("INVALID_PARAMS",
+                        java.util.List.of(dev.conduit.server.web.LocalizedMessage.of("message.paramValue.required", "open"))));
         assertThatThrownBy(() -> service.normalizePayload(BatchJobType.INVOKE_SERVICE, "pk1",
                 JSON.readTree("{\"service\":\"setValve\"}")))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("INVALID_PAYLOAD"));
@@ -444,7 +445,7 @@ class BatchJobServiceTest {
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(e.code()).isEqualTo("PACKAGE_DELETED");
-                    assertThat(e.getMessage()).contains("取消后用新包重建");
+                    assertThat(dev.conduit.server.web.TestErrorMessages.zh(e)).contains("取消后用新包重建");
                 });
     }
 

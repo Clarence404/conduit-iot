@@ -1,6 +1,6 @@
 package dev.conduit.server.authorization;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.conduit.server.web.TestErrorMessages;
 import dev.conduit.server.auth.AuthPrincipal;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.AfterEach;
@@ -28,7 +28,7 @@ class PermissionGateFilterTest {
         var chain=mock(FilterChain.class);
         var request=new MockHttpServletRequest("GET","/api/v1/devices");
         var response=new MockHttpServletResponse();
-        new PermissionGateFilter(service,new ObjectMapper()).doFilter(request,response,chain);
+        new PermissionGateFilter(service,TestErrorMessages.problemWriter()).doFilter(request,response,chain);
         verify(chain).doFilter(request,response);
         assertThat(AuthorizationContext.current()).isNull();
     }
@@ -39,7 +39,7 @@ class PermissionGateFilterTest {
         when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(new AuthorizedScope.Grant("TENANT_OWNER","TENANT",null,null,PermissionCatalog.ALL)),true));
         var chain=mock(FilterChain.class);
         var response=new MockHttpServletResponse();
-        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var filter=new PermissionGateFilter(service,TestErrorMessages.problemWriter());
         filter.doFilter(new MockHttpServletRequest("GET","/api/v1/future-resources"),response,chain);
         assertThat(response.getStatus()).isEqualTo(403);
         verifyNoInteractions(chain);
@@ -121,7 +121,7 @@ class PermissionGateFilterTest {
         var chain=mock(FilterChain.class);
         var request=new MockHttpServletRequest("GET","/api/v1/ota/download/u-01J");
         var response=new MockHttpServletResponse();
-        new PermissionGateFilter(service,new ObjectMapper()).doFilter(request,response,chain);
+        new PermissionGateFilter(service,TestErrorMessages.problemWriter()).doFilter(request,response,chain);
         verify(chain).doFilter(request,response);
         assertThat(response.getStatus()).isEqualTo(200);
         verify(service,never()).resolve(any());
@@ -147,7 +147,7 @@ class PermissionGateFilterTest {
         var viewer=new AuthorizedScope.Grant("VIEWER","TENANT",null,null,PermissionCatalog.ROLES.get("VIEWER").permissions());
         when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(viewer),true));
         var chain=mock(FilterChain.class);
-        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var filter=new PermissionGateFilter(service,TestErrorMessages.problemWriter());
         var response=new MockHttpServletResponse();
         filter.doFilter(new MockHttpServletRequest("POST","/api/v1/devices/dk1/commands"),response,chain);
         assertThat(response.getStatus()).isEqualTo(404);
@@ -200,7 +200,7 @@ class PermissionGateFilterTest {
         var operator=new AuthorizedScope.Grant("OPERATOR","PROJECT",2L,null,PermissionCatalog.ROLES.get("OPERATOR").permissions());
         when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(operator),true));
         var chain=mock(FilterChain.class);
-        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var filter=new PermissionGateFilter(service,TestErrorMessages.problemWriter());
         var cancel=new MockHttpServletResponse();
         filter.doFilter(new MockHttpServletRequest("POST","/api/v1/batch-jobs/5/cancel"),cancel,chain);
         assertThat(cancel.getStatus()).isEqualTo(404);
@@ -229,7 +229,7 @@ class PermissionGateFilterTest {
         when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(viewer),true));
         var chain=mock(FilterChain.class);
         var response=new MockHttpServletResponse();
-        new PermissionGateFilter(service,new ObjectMapper())
+        new PermissionGateFilter(service,TestErrorMessages.problemWriter())
                 .doFilter(new MockHttpServletRequest("POST","/api/v1/devices/assignment/batch"),response,chain);
         assertThat(response.getStatus()).isEqualTo(403);
         verifyNoInteractions(chain);
@@ -244,7 +244,7 @@ class PermissionGateFilterTest {
         var operator=new AuthorizedScope.Grant("OPERATOR","TENANT",null,null,PermissionCatalog.ROLES.get("OPERATOR").permissions());
         when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(operator),false));
         var chain=mock(FilterChain.class);
-        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var filter=new PermissionGateFilter(service,TestErrorMessages.problemWriter());
         var batch=new MockHttpServletRequest("POST","/api/v1/telemetry/latest/batch");
         filter.doFilter(batch,new MockHttpServletResponse(),chain);
         verify(chain,times(1)).doFilter(eq(batch),any());
@@ -267,7 +267,7 @@ class PermissionGateFilterTest {
         var operator=new AuthorizedScope.Grant("OPERATOR","TENANT",null,null,PermissionCatalog.ROLES.get("OPERATOR").permissions());
         var viewer=new AuthorizedScope.Grant("VIEWER","TENANT",null,null,PermissionCatalog.ROLES.get("VIEWER").permissions());
         var chain=mock(FilterChain.class);
-        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var filter=new PermissionGateFilter(service,TestErrorMessages.problemWriter());
         // 只读模式：候选人 403，集合读放行
         when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(operator),false));
         var readOnly=new MockHttpServletResponse();
@@ -311,7 +311,7 @@ class PermissionGateFilterTest {
         when(service.enforcing()).thenReturn(true);
         when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(),true));
         var chain=mock(FilterChain.class);
-        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var filter=new PermissionGateFilter(service,TestErrorMessages.problemWriter());
         for(String path:List.of("/api/v1/alarms/export","/api/v1/device-exports","/api/v1/telemetry/history/export")) {
             var response=new MockHttpServletResponse();
             filter.doFilter(new MockHttpServletRequest("GET",path),response,chain);
@@ -342,7 +342,7 @@ class PermissionGateFilterTest {
         var viewer=new AuthorizedScope.Grant("VIEWER","TENANT",null,null,PermissionCatalog.ROLES.get("VIEWER").permissions());
         when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(viewer),true));
         var chain=mock(FilterChain.class);
-        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var filter=new PermissionGateFilter(service,TestErrorMessages.problemWriter());
         for(String[] req:List.of(new String[]{"PUT","/api/v1/dashboards/5"},new String[]{"DELETE","/api/v1/dashboards/5"},
                 new String[]{"POST","/api/v1/dashboards/5/copy"})) {
             var response=new MockHttpServletResponse();
@@ -385,7 +385,7 @@ class PermissionGateFilterTest {
         var admin=new AuthorizedScope.Grant("TENANT_ADMIN","TENANT",null,null,PermissionCatalog.ROLES.get("TENANT_ADMIN").permissions());
         when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(viewer),true));
         var chain=mock(FilterChain.class);
-        var filter=new PermissionGateFilter(service,new ObjectMapper());
+        var filter=new PermissionGateFilter(service,TestErrorMessages.problemWriter());
         for(String[] req:List.of(new String[]{"PUT","/api/v1/report-schedules/5"},new String[]{"DELETE","/api/v1/report-schedules/5"},
                 new String[]{"POST","/api/v1/report-schedules/5/run"},new String[]{"POST","/api/v1/report-schedules/5/enable"})) {
             var response=new MockHttpServletResponse();
@@ -421,14 +421,14 @@ class PermissionGateFilterTest {
         assertThat(PermissionGateFilter.permission("/api/v1/api-keys/5/revoke",false)).isEqualTo("apikey.manage");
         assertThat(PermissionGateFilter.permission("/api/v1/api-keys/5/calls",true)).isEqualTo("apikey.manage");
     }
-    /** 网关拒绝的 problem 都带稳定错误码（V0.7-A 终审）：集合入口 403 FORBIDDEN、资源越权 404 NOT_FOUND、异常自带的码原样透传。 */
+    /** 网关拒绝的 problem 都带稳定错误码（V0.7-A 终审）：集合入口 403 FORBIDDEN、资源越权 404 NOT_FOUND（异常自带码的透传由 ProblemWriterTest / ErrorMessages 覆盖）。 */
     @Test void deniedProblemsCarryStableCode() throws Exception {
         var actor=actor();
         var service=mock(AuthorizationService.class);
         when(service.enforcing()).thenReturn(true);
         when(service.resolve(actor)).thenReturn(new AuthorizedScope(1L,List.of(),true));
         var mapper=org.springframework.http.converter.json.Jackson2ObjectMapperBuilder.json().build();
-        var filter=new PermissionGateFilter(service,mapper);
+        var filter=new PermissionGateFilter(service,TestErrorMessages.problemWriter());
         var forbidden=new MockHttpServletResponse();
         filter.doFilter(new MockHttpServletRequest("GET","/api/v1/devices"),forbidden,mock(FilterChain.class));
         assertThat(forbidden.getStatus()).isEqualTo(403);
@@ -439,7 +439,5 @@ class PermissionGateFilterTest {
         filter.doFilter(new MockHttpServletRequest("GET","/api/v1/devices/dk-1"),notFound,mock(FilterChain.class));
         assertThat(notFound.getStatus()).isEqualTo(404);
         assertThat(mapper.readTree(notFound.getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).path("code").asText()).isEqualTo("NOT_FOUND");
-        assertThat(PermissionGateFilter.problemCode(new dev.conduit.server.web.ApiException(org.springframework.http.HttpStatus.FORBIDDEN,"x","CUSTOM_CODE"))).isEqualTo("CUSTOM_CODE");
-        assertThat(PermissionGateFilter.problemCode(new dev.conduit.server.web.ApiException(org.springframework.http.HttpStatus.CONFLICT,"x"))).isNull();
     }
 }

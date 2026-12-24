@@ -6,7 +6,7 @@
  * 首次加载显示骨架屏，加载失败时可重试；「最后一个管理员」等保护规则由服务端返回 409 并提示。
  */
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { userApi } from '@/api/users'
 import { problemMessage } from '@/api/errors'
@@ -14,6 +14,8 @@ import type { AccountStatus, TenantRole, TenantUserView } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { usePermission } from '@/composables/usePermission'
 import { useTable } from '@/composables/useTable'
+import { t } from '@/i18n'
+import { confirmAction } from '@/utils/confirm'
 import { formatDateTime } from '@/utils/format'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { roleLabel, statusLabel } from '@/utils/permissions'
@@ -86,7 +88,7 @@ function openEdit(row: TenantUserView) {
 
 /** 新建或编辑成功：提示并刷新当前页 */
 function onSaved() {
-  ElMessage.success('已保存')
+  ElMessage.success(t('common.saved'))
   void load()
 }
 
@@ -108,11 +110,7 @@ async function toggleStatus(row: TenantUserView) {
   const disabling = row.status === 'ACTIVE'
   if (disabling) {
     try {
-      await ElMessageBox.confirm(
-        `禁用后，用户「${row.username}」已登录的会话会立即失效。确定禁用？`,
-        '禁用用户',
-        { type: 'warning' },
-      )
+      await confirmAction(t('userAdmin.disableConfirm', { name: row.username }), t('userAdmin.disableTitle'), { type: 'warning' })
     } catch {
       return
     }
@@ -120,7 +118,7 @@ async function toggleStatus(row: TenantUserView) {
   busy.value.add(row.username)
   try {
     await (disabling ? userApi.disable(row.username) : userApi.enable(row.username))
-    ElMessage.success(disabling ? '已禁用' : '已启用')
+    ElMessage.success(t(disabling ? 'userAdmin.disabledDone' : 'userAdmin.enabledDone'))
     await load()
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -132,13 +130,13 @@ async function toggleStatus(row: TenantUserView) {
 /** 删除用户（先确认），成功后刷新（删掉当前页最后一条时 useTable 自动退到上一页） */
 async function remove(row: TenantUserView) {
   try {
-    await ElMessageBox.confirm(`确定删除用户「${row.username}」？`, '删除用户', { type: 'warning' })
+    await confirmAction(t('userAdmin.deleteConfirm', { name: row.username }), t('userAdmin.deleteTitle'), { type: 'warning' })
   } catch {
     return
   }
   try {
     await userApi.remove(row.username)
-    ElMessage.success('已删除')
+    ElMessage.success(t('common.deleted'))
     await load()
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -152,30 +150,30 @@ onMounted(() => {
 
 <template>
   <div>
-    <PageHeader title="用户" subtitle="维护租户账号与资源授权；项目和站点权限在「资源权限」中分配。">
+    <PageHeader :title="$t('userAdmin.title')" :subtitle="$t('userAdmin.subtitle')">
       <template #actions>
-        <el-button v-if="can('role.manage', true)" @click="rolesVisible = true">角色管理</el-button>
-        <el-button v-if="can('member.manage', true)" @click="invitationsVisible = true">邮件邀请</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新建用户</el-button>
+        <el-button v-if="can('role.manage', true)" @click="rolesVisible = true">{{ $t('userAdmin.roleManagement') }}</el-button>
+        <el-button v-if="can('member.manage', true)" @click="invitationsVisible = true">{{ $t('userAdmin.invite') }}</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">{{ $t('userAdmin.create') }}</el-button>
       </template>
     </PageHeader>
     <InvitationManagementDialog v-model="invitationsVisible" />
 
     <div class="cd-panel">
       <FilterBar @search="search" @reset="reset">
-        <el-form-item label="关键字">
-          <el-input v-model="filters.keyword" placeholder="用户名或显示名称" clearable />
+        <el-form-item :label="$t('userAdmin.keyword')">
+          <el-input v-model="filters.keyword" :placeholder="$t('userAdmin.keywordPlaceholder')" clearable />
         </el-form-item>
-        <el-form-item label="角色">
-          <el-select v-model="filters.role" placeholder="全部" clearable class="filter-select">
-            <el-option label="租户管理员" value="TENANT_ADMIN" />
-            <el-option label="只读用户" value="TENANT_VIEWER" />
+        <el-form-item :label="$t('userAdmin.role')">
+          <el-select v-model="filters.role" :placeholder="$t('common.all')" clearable class="filter-select">
+            <el-option :label="roleLabel('TENANT_ADMIN')" value="TENANT_ADMIN" />
+            <el-option :label="roleLabel('TENANT_VIEWER')" value="TENANT_VIEWER" />
           </el-select>
         </el-form-item>
-        <el-form-item label="状态">
-          <el-select v-model="filters.status" placeholder="全部" clearable class="filter-select">
-            <el-option label="启用" value="ACTIVE" />
-            <el-option label="禁用" value="DISABLED" />
+        <el-form-item :label="$t('common.status')">
+          <el-select v-model="filters.status" :placeholder="$t('common.all')" clearable class="filter-select">
+            <el-option :label="$t('common.enabled')" value="ACTIVE" />
+            <el-option :label="$t('common.disabled')" value="DISABLED" />
           </el-select>
         </el-form-item>
       </FilterBar>
@@ -183,38 +181,38 @@ onMounted(() => {
       <el-skeleton v-if="!loaded" :rows="5" animated />
       <template v-else>
         <el-table v-loading="loading" :data="items">
-          <el-table-column label="用户名" min-width="180">
+          <el-table-column :label="$t('userAdmin.username')" min-width="180">
             <template #default="{ row }">
               {{ row.username }}
               <div v-if="row.displayName" class="cd-muted">{{ row.displayName }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="告警邮箱" min-width="200" show-overflow-tooltip>
+          <el-table-column :label="$t('userAdmin.alarmEmail')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="row.email">{{ row.email }}</span>
-              <span v-else class="cd-muted">未填写</span>
-              <el-tag v-if="row.email && row.alarmEmailEnabled === false" type="info" size="small" disable-transitions class="flag">已关闭告警邮件</el-tag>
+              <span v-else class="cd-muted">{{ $t('userAdmin.notFilled') }}</span>
+              <el-tag v-if="row.email && row.alarmEmailEnabled === false" type="info" size="small" disable-transitions class="flag">{{ $t('userAdmin.alarmEmailOff') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="兼容角色" width="120">
+          <el-table-column :label="$t('userAdmin.compatRole')" width="140">
             <template #default="{ row }">
               <el-tag :type="row.role === 'TENANT_ADMIN' ? 'primary' : 'info'" size="small">{{ roleLabel(row.role) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="160">
+          <el-table-column :label="$t('common.status')" width="200">
             <template #default="{ row }">
               <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">{{ statusLabel(row.status) }}</el-tag>
-              <el-tag v-if="row.mustChangePassword" type="warning" size="small" class="flag">待改密码</el-tag>
+              <el-tag v-if="row.mustChangePassword" type="warning" size="small" class="flag">{{ $t('userAdmin.pendingPassword') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="创建时间" width="180">
+          <el-table-column :label="$t('common.createdAt')" width="180">
             <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="350">
+          <el-table-column :label="$t('common.actions')" width="360">
             <template #default="{ row }">
-              <el-button v-if="can('role.manage', true)" link type="primary" @click="authorizing = row.username; authorizationVisible = true">资源权限</el-button>
-              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="primary" @click="openReset(row)">重置密码</el-button>
+              <el-button v-if="can('role.manage', true)" link type="primary" @click="authorizing = row.username; authorizationVisible = true">{{ $t('userAdmin.permissions') }}</el-button>
+              <el-button link type="primary" @click="openEdit(row)">{{ $t('common.edit') }}</el-button>
+              <el-button link type="primary" @click="openReset(row)">{{ $t('userAdmin.resetPassword') }}</el-button>
               <template v-if="!isSelf(row)">
                 <el-button
                   link
@@ -222,21 +220,21 @@ onMounted(() => {
                   :loading="busy.has(row.username)"
                   @click="toggleStatus(row)"
                 >
-                  {{ row.status === 'ACTIVE' ? '禁用' : '启用' }}
+                  {{ $t(row.status === 'ACTIVE' ? 'userAdmin.disable' : 'userAdmin.enable') }}
                 </el-button>
-                <el-button link type="danger" @click="remove(row)">删除</el-button>
+                <el-button link type="danger" @click="remove(row)">{{ $t('common.delete') }}</el-button>
               </template>
             </template>
           </el-table-column>
           <template #empty>
-            <el-empty v-if="failed" description="加载失败，点击重试">
-              <el-button type="primary" @click="load">重试</el-button>
+            <el-empty v-if="failed" :description="$t('common.loadFailed')">
+              <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
             </el-empty>
-            <el-empty v-else-if="applied.keyword || applied.role || applied.status" description="没有符合条件的用户">
-              <el-button @click="reset">重置筛选</el-button>
+            <el-empty v-else-if="applied.keyword || applied.role || applied.status" :description="$t('userAdmin.emptyFiltered')">
+              <el-button @click="reset">{{ $t('userAdmin.resetFilters') }}</el-button>
             </el-empty>
-            <el-empty v-else description="还没有其他用户，新建一个只读用户试试">
-              <el-button type="primary" @click="openCreate">新建用户</el-button>
+            <el-empty v-else :description="$t('userAdmin.emptyNone')">
+              <el-button type="primary" @click="openCreate">{{ $t('userAdmin.create') }}</el-button>
             </el-empty>
           </template>
         </el-table>

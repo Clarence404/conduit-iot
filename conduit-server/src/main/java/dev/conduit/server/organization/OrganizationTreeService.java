@@ -32,9 +32,6 @@ import java.util.stream.Collectors;
 @Service
 public class OrganizationTreeService {
 
-    /** 可见节点数超过上限。 */
-    public static final String TREE_TOO_LARGE = "TREE_TOO_LARGE";
-
     private static final Comparator<Project> PROJECT_ORDER =
             Comparator.comparing(Project::getName).thenComparing(Project::getCode);
 
@@ -99,8 +96,7 @@ public class OrganizationTreeService {
 
         int nodeCount = accessible.size() + placeholderInUse.size() + treeSites.size() + treeAssets.size();
         if (nodeCount > maxNodes) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "可见的组织节点超过 " + maxNodes + " 个，请改用搜索", TREE_TOO_LARGE);
+            throw ApiException.badRequest("TREE_TOO_LARGE", null, maxNodes);
         }
 
         Counts counts = Counts.of(ScopeAccess.withPermission("device.read", devices::countBySiteAndAsset));

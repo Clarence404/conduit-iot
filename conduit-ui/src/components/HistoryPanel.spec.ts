@@ -2,6 +2,7 @@
  * HistoryPanel 组件测试：默认查询、自动刷新、框选缩放重新查询并暂停刷新、重置缩放、乱序响应丢弃、空数据与聚合文案；
  * V0.6-B「导出」按钮只在 canExport 时显示，打开的导出对话框默认带当前曲线的测点与时间范围。
  */
+import { setLocale } from '@/i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
@@ -27,9 +28,10 @@ interface FakeChart {
   on: (name: string, handler: (params: unknown) => void) => void
 }
 
-const fake = vi.hoisted(() => ({ charts: [] as FakeChart[] }))
+const fake = vi.hoisted(() => ({ charts: [] as FakeChart[], locale: 'ZH' }))
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => fake.locale,
   echarts: {
     init: vi.fn((el: HTMLElement, _theme?: string) => {
       const chart: FakeChart = {
@@ -116,6 +118,7 @@ describe('HistoryPanel', () => {
     vi.setSystemTime(NOW)
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
     fake.charts.length = 0
+    fake.locale = 'ZH'
     vi.clearAllMocks()
     vi.mocked(thingModelApi.list).mockResolvedValue([
       prop('Ua', 'DOUBLE', 'A 相电压'),
@@ -425,6 +428,33 @@ describe('HistoryPanel', () => {
     expect(dialog.props('deviceKey')).toBe('dk1')
     expect(dialog.props('initialProperties')).toEqual(DEFAULT_IDS)
     expect(dialog.props('initialRange')).toEqual({ from: NOW - HOUR, to: NOW })
+    wrapper.unmount()
+  })
+
+  it('renders in English and creates charts with the English chart locale', async () => {
+    setLocale('en', { persist: false })
+    fake.locale = 'EN'
+    const wrapper = await mountPanel(true)
+
+    for (const s of ['Last 1 hour', 'Last 30 days', 'Reset zoom', 'Refresh', 'Export', 'Raw data', 'Refreshes every 30 seconds', 'A 相电压 (Ua)']) {
+      expect(wrapper.text()).toContain(s)
+    }
+    expect(vi.mocked(echarts.init).mock.calls[0][2]).toEqual({ locale: 'EN' })
+    wrapper.unmount()
+  })
+
+  it('shows the query failure and the stale time range in English', async () => {
+    setLocale('en', { persist: false })
+    const wrapper = await mountPanel()
+    vi.mocked(historyApi.query).mockRejectedValue(new Error('boom'))
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    await settle()
+
+    const alert = wrapper.find('.el-alert').text()
+    expect(alert).toContain('Query failed: boom')
+    expect(alert).toContain('Still showing the last successful result (')
+    expect(alert).toContain(' to ')
     wrapper.unmount()
   })
 })

@@ -117,7 +117,7 @@ class DeviceServiceTest {
         assertThatThrownBy(() -> service.list(new DeviceFilter(null, null, null, true, null, null, null), 1, 10))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.status().value()).isEqualTo(503);
-                    assertThat(e.getMessage()).isEqualTo("在线状态暂不可用");
+                    assertThat(e.messageKey()).isEqualTo("error.PRESENCE_UNAVAILABLE");
                 });
     }
 
@@ -142,7 +142,7 @@ class DeviceServiceTest {
                 new DeviceFilter(null, null, null, null, DeviceFilter.Reported.RECENT, null, null), 1, 10))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.status().value()).isEqualTo(503);
-                    assertThat(e.getMessage()).isEqualTo("在线状态暂不可用");
+                    assertThat(e.messageKey()).isEqualTo("error.PRESENCE_UNAVAILABLE");
                 });
     }
 }

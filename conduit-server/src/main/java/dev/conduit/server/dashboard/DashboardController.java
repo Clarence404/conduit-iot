@@ -48,8 +48,8 @@ public class DashboardController {
     /** 分页列出可见的仪表盘（不含布局），按更新时间倒序；keyword 按名称模糊匹配。 */
     @GetMapping
     public PageView<DashboardView> list(@RequestParam(required = false) String keyword,
-                                        @RequestParam(defaultValue = "1") @Min(1) int page,
-                                        @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+                                        @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                                        @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return service.list(keyword, page, size);
     }
 

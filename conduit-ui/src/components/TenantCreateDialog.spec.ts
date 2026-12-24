@@ -5,6 +5,7 @@ import ElementPlus from 'element-plus'
 import TenantCreateDialog from './TenantCreateDialog.vue'
 import { platformApi } from '@/api/platform'
 import type { TenantView } from '@/api/types'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/platform', () => ({ platformApi: { createTenant: vi.fn() } }))
 
@@ -112,6 +113,19 @@ describe('TenantCreateDialog', () => {
 
     expect(vm.form.password).toBe('')
     expect(vm.error).toBe('')
+    wrapper.unmount()
+  })
+
+  it('renders and validates in English', async () => {
+    setLocale('en', { persist: false })
+    const { wrapper, vm } = mountDialog()
+    fill(vm)
+    vm.form.name = ''
+    await vm.submit()
+    expect(vm.error).toBe('Enter a tenant name')
+    expect(document.body.textContent).toContain('New tenant')
+    expect(document.body.textContent).toContain('First admin')
+    expect(document.body.textContent).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
     wrapper.unmount()
   })
 })

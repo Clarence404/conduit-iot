@@ -1,6 +1,6 @@
 /**
  * AlarmHandleDialog 组件测试（V0.6-B spec 3.4、3.7）：关闭与重新打开共用，备注必填；关闭说明含
- * 「条件仍满足时，需先恢复正常才会再次告警」；提交后按结果提示并发出 done；TOO_MANY_IDS 显示中文错误。
+ * 「条件仍满足时，需先恢复正常才会再次告警」；提交后按结果提示并发出 done；TOO_MANY_IDS 显示后端 detail。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -81,11 +81,11 @@ describe('AlarmHandleDialog', () => {
     expect(refreshMyAlarmCount).toHaveBeenCalledTimes(1)
   })
 
-  it('shows TOO_MANY_IDS in Chinese', async () => {
+  it('shows the backend detail of TOO_MANY_IDS', async () => {
     const error = vi.spyOn(ElMessage, 'error')
     vi.mocked(closeAlarms).mockRejectedValue(
       new AxiosError('x', 'ERR_BAD_REQUEST', undefined, undefined, {
-        status: 400, data: { code: 'TOO_MANY_IDS', detail: 'x' }, statusText: '', headers: {}, config: {} as never,
+        status: 400, data: { code: 'TOO_MANY_IDS', detail: '一次最多关闭 100 条告警' }, statusText: '', headers: {}, config: {} as never,
       } as never),
     )
     const w = mountDialog('close')
@@ -93,7 +93,7 @@ describe('AlarmHandleDialog', () => {
     await typeNote('误报')
     submitButton().click()
     await settle()
-    expect(error).toHaveBeenCalledWith('一次最多处理 100 条告警')
+    expect(error).toHaveBeenCalledWith('一次最多关闭 100 条告警')
     expect(refreshMyAlarmCount).not.toHaveBeenCalled()
     expect(w.emitted('done')).toBeUndefined()
   })

@@ -4,6 +4,7 @@
  * 以及设备切换后旧设备的迟到响应（详情、最新值、保存编辑）被丢弃、新设备的最新值立即加载。
  * V0.6-B：历史标签的「导出」按设备行权限 telemetry.history.read 显示（没有行权限时回退到身份）。
  */
+import { setLocale } from '@/i18n'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
@@ -43,7 +44,8 @@ vi.mock('@/api/ota', () => ({
   firmwareApi: { list: vi.fn(), upload: vi.fn(), remove: vi.fn() },
   otaUpgradeApi: { issue: vi.fn(), list: vi.fn(), cancel: vi.fn() },
 }))
-vi.mock('@/utils/echarts', () => ({ echarts: { init: vi.fn(), connect: vi.fn(), disconnect: vi.fn() } }))
+vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH', echarts: { init: vi.fn(), connect: vi.fn(), disconnect: vi.fn() } }))
 
 function device(patch: Partial<DeviceView> = {}): DeviceView {
   return {
@@ -521,6 +523,39 @@ describe('DeviceDetailView', () => {
 
     expect(wrapper.find('[data-test="access-info"]').text()).toContain('直连')
     expect(wrapper.find('[data-test="via-gateway"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('renders tabs, info card and dialogs in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ gatewayKey: 'gw1', gatewayName: 'GW 1', onlineVia: 'gateway:gw1' }))
+    const { wrapper } = await mountAt('/devices/dk1')
+
+    const tabs = wrapper.findAll('.el-tabs__item').map((t) => t.text())
+    expect(tabs).toEqual(expect.arrayContaining(['Latest values', 'History', 'Control', 'Shadow', 'Credentials', 'Firmware', 'Alarms']))
+    const card = wrapper.find('.info-card').text()
+    expect(card).toContain('Product: ')
+    expect(card).toContain('Access: Via gateway GW 1')
+    expect(card).toContain('Last report: ')
+    expect(card).toContain('Connection parameters')
+    expect(wrapper.find('[data-test="via-gateway"]').text()).toBe('Via gateway')
+    expect(wrapper.find('.assignment-panel').text()).toContain('Organization assignment')
+    wrapper.findAll('button').find((b) => b.text() === 'Edit')!.trigger('click')
+    await settle()
+    expect(document.body.textContent).toContain('Edit device')
+    wrapper.findAll('button').find((b) => b.text() === 'Reassign')!.trigger('click')
+    await settle()
+    expect(document.body.textContent).toContain('Reassign organization')
+    wrapper.unmount()
+  })
+
+  it('shows the load failure result in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(deviceApi.get).mockRejectedValue(new Error('boom'))
+    const { wrapper } = await mountAt('/devices/dk1')
+
+    expect(wrapper.text()).toContain('Unable to load the device')
+    expect(wrapper.text()).toContain('Back to device list')
     wrapper.unmount()
   })
 })

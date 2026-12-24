@@ -1,6 +1,7 @@
 /** gateway 工具测试（V0.4-D）：子设备容量、在线来源解析、节点类型与接入方式、错误码中文 */
 import { describe, expect, it } from 'vitest'
-import { accessKind, gatewayErrorText, gatewayHidden, HIDDEN_GATEWAY_TEXT, isOnlineViaGateway, MAX_SUB_DEVICES, nodeTypeLabel, onlineViaGateway, remainingCapacity } from './gateway'
+import { setLocale } from '@/i18n'
+import { accessKind, gatewayErrorText, gatewayHidden, hiddenGatewayText, isOnlineViaGateway, MAX_SUB_DEVICES, nodeTypeLabel, onlineViaGateway, remainingCapacity } from './gateway'
 
 describe('gateway helpers', () => {
   it('computes the remaining capacity and never goes negative', () => {
@@ -44,14 +45,20 @@ describe('gateway helpers', () => {
     expect(gatewayHidden({ gatewayKey: 'gw1', hasGateway: true })).toBe(false)
     expect(gatewayHidden({ gatewayKey: null, hasGateway: false })).toBe(false)
     expect(gatewayHidden({})).toBe(false)
-    expect(HIDDEN_GATEWAY_TEXT).toBe('经网关（无权查看）')
+    expect(hiddenGatewayText()).toBe('经网关（无权查看）')
   })
 
-  it('maps error codes to Chinese and returns null otherwise', () => {
-    for (const code of ['NOT_A_GATEWAY', 'GATEWAY_CANNOT_BE_CHILD', 'ALREADY_BOUND', 'TOO_MANY_SUB_DEVICES', 'NODE_TYPE_LOCKED']) {
-      expect(gatewayErrorText(code)).toMatch(/[一-龥]/)
+  it('adds a context-only explanation for some codes and leaves the rest to the server detail', () => {
+    expect(gatewayErrorText('NOT_A_GATEWAY')).toBe('该设备所属产品不是网关产品，不能绑定子设备')
+    for (const code of ['GATEWAY_CANNOT_BE_CHILD', 'ALREADY_BOUND', 'TOO_MANY_SUB_DEVICES', 'NODE_TYPE_LOCKED', 'X']) {
+      expect(gatewayErrorText(code)).toBeNull()
     }
-    expect(gatewayErrorText('X')).toBeNull()
     expect(gatewayErrorText(null)).toBeNull()
+  })
+
+  it('labels follow the locale after switching', () => {
+    setLocale('en', { persist: false })
+    expect(hiddenGatewayText()).toBe('Via gateway (no access)')
+    expect(gatewayErrorText('NOT_A_GATEWAY')).toContain('not a gateway product')
   })
 })

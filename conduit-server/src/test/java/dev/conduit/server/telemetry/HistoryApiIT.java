@@ -4,6 +4,7 @@ import com.jayway.jsonpath.JsonPath;
 import dev.conduit.server.device.DeviceDtos.DeviceView;
 import dev.conduit.server.support.IntegrationTestBase;
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.TestErrorMessages;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -249,7 +250,7 @@ class HistoryApiIT extends IntegrationTestBase {
                     new HistoryRequest(List.of("Ua"), now - 3_600_000, now)))
                     .isInstanceOfSatisfying(ApiException.class, e -> {
                         assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-                        assertThat(e.getMessage()).isEqualTo("时序库暂不可用");
+                        assertThat(TestErrorMessages.zh(e)).isEqualTo("时序库暂不可用");
                     });
         }
     }

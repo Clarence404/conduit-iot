@@ -306,7 +306,7 @@ class CommandServiceTest {
         ApiException e = assertThrows(ApiException.class,
                 () -> service.issue(admin, "dk1", request("setValve", "{\"open\":true}")));
         assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND);
-        assertThat(e.getMessage()).isEqualTo("设备不存在: dk1");
+        assertThat(dev.conduit.server.web.TestErrorMessages.zh(e)).isEqualTo("设备不存在: dk1");
         verify(commands, never()).insert(any(DeviceCommand.class));
         verify(downlink, never()).publish(any());
     }

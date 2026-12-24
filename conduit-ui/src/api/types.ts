@@ -36,6 +36,8 @@ export interface UserView {
   email?: string | null
   /** 是否接收告警邮件（缺省按开启） */
   alarmEmailEnabled?: boolean
+  /** 账号保存的界面语言；未设置为 null（旧服务端不返回时为 undefined）。登录、刷新后非空即应用到界面 */
+  locale?: 'zh-CN' | 'en' | null
 }
 
 export interface TokenResponse {
@@ -576,6 +578,8 @@ export interface UpdateMeRequest {
   email?: string | null
   /** 告警邮件开关；不带表示不改 */
   alarmEmailEnabled?: boolean
+  /** 界面语言：只在出现时修改（null 清除） */
+  locale?: 'zh-CN' | 'en' | null
 }
 
 /** 修改自己的密码 */

@@ -10,6 +10,7 @@ import { downloadOpenApi, fetchOpenApi } from '@/api/apiKeys'
 import { loadSwaggerUI } from '@/utils/swaggerLoader'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { httpError } from '@/views/apiKeyTestData'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/apiKeys', () => ({
   fetchOpenApi: vi.fn(),
@@ -81,6 +82,15 @@ describe('ApiDocsPanel', () => {
     expect(intercept({ headers: { Authorization: 'Bearer cdk_x' } }).headers.Authorization).toBe('Bearer cdk_x')
   })
 
+  it('adds Accept-Language of the current UI language to try-it-out requests', async () => {
+    await mountView()
+    const intercept = lastOptions().requestInterceptor as (r: { headers: Record<string, string> }) => { headers: Record<string, string> }
+    expect(intercept({ headers: {} }).headers).toMatchObject({ Authorization: 'Bearer token', 'Accept-Language': 'zh-CN' })
+    setLocale('en', { persist: false })
+    expect(intercept({ headers: {} }).headers['Accept-Language']).toBe('en')
+    expect(lastOptions().showMutatedRequest).toBe(false)
+  })
+
   it('doesNotPersistToken', async () => {
     const before = Object.keys(localStorage)
     await mountView()
@@ -137,11 +147,11 @@ describe('ApiDocsPanel', () => {
 
   it('shows the mapped message when the download fails', async () => {
     const toast = vi.spyOn(ElMessage, 'error')
-    vi.mocked(downloadOpenApi).mockRejectedValueOnce(httpError(429, { code: 'RATE_LIMITED' }))
+    vi.mocked(downloadOpenApi).mockRejectedValueOnce(httpError(429, { code: 'RATE_LIMITED', detail: '请求过于频繁' }))
     const wrapper = await mountView()
     await wrapper.find('[data-test="download-openapi"]').trigger('click')
     await settle()
-    expect(toast).toHaveBeenCalledWith('请求过于频繁，请稍后再试')
+    expect(toast).toHaveBeenCalledWith('请求过于频繁')
   })
 
   it('clears the rendered node on unmount', async () => {
@@ -150,5 +160,14 @@ describe('ApiDocsPanel', () => {
     expect(node.innerHTML).not.toBe('')
     mounted.splice(0).forEach((w) => w.unmount())
     expect(node.innerHTML).toBe('')
+  })
+
+  it('renders in English with the Chinese-only notice', async () => {
+    setLocale('en', { persist: false })
+    const wrapper = await mountView()
+    expect(wrapper.find('[data-test="chinese-only"]').text()).toBe('This guide is currently available in Chinese only.')
+    expect(wrapper.find('[data-test="intro"]').text()).toContain('APIs open to API keys')
+    expect(wrapper.text()).toContain('Download OpenAPI document')
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
   })
 })

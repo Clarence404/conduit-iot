@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.conduit.server.web.ApiException;
-import org.springframework.http.HttpStatus;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
@@ -102,11 +101,11 @@ public final class LayoutValidator {
      */
     public static JsonNode validate(JsonNode layout) {
         if (layout == null || layout.isMissingNode() || layout.isNull()) {
-            throw invalid("$", "布局不能为空");
+            throw invalid("$", "empty");
         }
         requireWithinSize(layout);
         if (!layout.isObject()) {
-            throw invalid("$", "布局必须是 JSON 对象");
+            throw invalid("$", "notObject");
         }
         ObjectNode root = (ObjectNode) layout.deepCopy();
         rejectUnknown(root, TOP_FIELDS, "");
@@ -115,7 +114,7 @@ public final class LayoutValidator {
         if (root.has("schema")) {
             JsonNode schema = root.get("schema");
             if (!schema.isIntegralNumber() || !schema.canConvertToInt() || schema.intValue() != 1) {
-                throw invalid("schema", "schema 只能是 1");
+                throw invalid("schema", "schema");
             }
         } else {
             root.put("schema", 1);
@@ -124,10 +123,10 @@ public final class LayoutValidator {
 
         JsonNode widgets = root.get("widgets");
         if (widgets == null || !widgets.isArray()) {
-            throw invalid("widgets", "widgets 必须是数组");
+            throw invalid("widgets", "widgetsNotArray");
         }
         if (widgets.size() > MAX_WIDGETS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "组件不能超过 " + MAX_WIDGETS + " 个", "TOO_MANY_WIDGETS")
+            throw ApiException.badRequest("TOO_MANY_WIDGETS", null, MAX_WIDGETS)
                     .with("path", "widgets");
         }
         Set<String> ids = new HashSet<>();
@@ -136,7 +135,7 @@ public final class LayoutValidator {
             String path = "widgets[" + i + "]";
             JsonNode w = widgets.get(i);
             if (!w.isObject()) {
-                throw invalid(path, "组件必须是 JSON 对象");
+                throw invalid(path, "widgetNotObject");
             }
             boxes[i] = validateWidget((ObjectNode) w, path, ids);
         }
@@ -176,7 +175,7 @@ public final class LayoutValidator {
     /** 按 {@link #jsonbTextBytes} 判断是否超过 {@link #MAX_BYTES}，超过抛 400 {@code LAYOUT_TOO_LARGE}（path {@code $}）。 */
     static void requireWithinSize(JsonNode layout) {
         if (jsonbTextBytes(layout) > MAX_BYTES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "布局超过 256 KiB", "LAYOUT_TOO_LARGE").with("path", "$");
+            throw ApiException.badRequest("LAYOUT_TOO_LARGE").with("path", "$");
         }
     }
 
@@ -201,7 +200,7 @@ public final class LayoutValidator {
         if (root.has("settings")) {
             JsonNode s = root.get("settings");
             if (!s.isObject()) {
-                throw invalid("settings", "settings 必须是 JSON 对象");
+                throw invalid("settings", "settingsNotObject");
             }
             settings = (ObjectNode) s;
             rejectUnknown(settings, SETTINGS_FIELDS, "settings.");
@@ -217,7 +216,7 @@ public final class LayoutValidator {
         if (settings.has("refresh")) {
             JsonNode r = settings.get("refresh");
             if (!r.isTextual() || !REFRESH.contains(r.textValue())) {
-                throw invalid("settings.refresh", "refresh 只能是 off、10s、30s、1m、5m");
+                throw invalid("settings.refresh", "refresh");
             }
         } else {
             settings.put("refresh", "30s");
@@ -228,13 +227,13 @@ public final class LayoutValidator {
     private static void validateTimeRange(JsonNode tr) {
         String path = "settings.timeRange";
         if (!tr.isObject()) {
-            throw invalid(path, "timeRange 必须是 JSON 对象");
+            throw invalid(path, "timeRangeNotObject");
         }
         if (tr.has("preset")) {
             rejectUnknown(tr, Set.of("preset"), path + ".");
             JsonNode p = tr.get("preset");
             if (!p.isTextual() || !PRESETS.contains(p.textValue())) {
-                throw invalid(path + ".preset", "时间范围预设只能是 1h、6h、24h、7d、30d");
+                throw invalid(path + ".preset", "preset");
             }
             return;
         }
@@ -243,7 +242,7 @@ public final class LayoutValidator {
         long to = requireLong(tr, "to", path + ".to");
         long span = to - from;
         if (from < 0 || span < MIN_SPAN_MS || span > MAX_SPAN_MS) {
-            throw invalid(path, "自定义时间范围的跨度须在 1 分钟～30 天之间");
+            throw invalid(path, "customRange");
         }
     }
 
@@ -257,19 +256,19 @@ public final class LayoutValidator {
         stripNulls(w, "title");
         String id = requireText(w, "id", path + ".id");
         if (!WIDGET_ID.matcher(id).matches()) {
-            throw invalid(path + ".id", "组件 id 须为 1～32 位字母、数字、下划线或连字符");
+            throw invalid(path + ".id", "widgetId");
         }
         if (!ids.add(id)) {
-            throw invalid(path + ".id", "组件 id 重复：" + id);
+            throw invalid(path + ".id", "widgetIdDuplicate", id);
         }
         String type = requireText(w, "type", path + ".type");
         Set<String> allowed = CONFIG_FIELDS.get(type);
         if (allowed == null) {
-            throw invalid(path + ".type", "未知的组件类型");
+            throw invalid(path + ".type", "widgetType");
         }
         JsonNode title = w.get("title");
         if (title != null && (!title.isTextual() || length(title.textValue()) > MAX_TITLE)) {
-            throw invalid(path + ".title", "标题须为不超过 " + MAX_TITLE + " 字的文本");
+            throw invalid(path + ".title", "title", MAX_TITLE);
         }
         int x = requireInt(w, "x", path + ".x", 0, MAX_X);
         int y = requireInt(w, "y", path + ".y", 0, MAX_Y);
@@ -279,7 +278,7 @@ public final class LayoutValidator {
         JsonNode config = w.get("config");
         String cp = path + ".config";
         if (config == null || !config.isObject()) {
-            throw invalid(cp, "config 必须是 JSON 对象");
+            throw invalid(cp, "configNotObject");
         }
         ObjectNode c = (ObjectNode) config;
         rejectUnknown(c, allowed, cp + ".");
@@ -297,7 +296,7 @@ public final class LayoutValidator {
                 double min = requireNumber(c, "min", cp + ".min");
                 double max = requireNumber(c, "max", cp + ".max");
                 if (!(min < max)) {
-                    throw invalid(cp + ".max", "量程上限须大于下限");
+                    throw invalid(cp + ".max", "gaugeRange");
                 }
                 optionalDisplay(c, cp);
                 optionalThresholds(c, cp);
@@ -311,7 +310,7 @@ public final class LayoutValidator {
                     String ip = cp + ".deviceKeys[" + i + "]";
                     String key = keyValue(keys.get(i), ip);
                     if (!seen.add(key)) {
-                        throw invalid(ip, "设备重复：" + key);
+                        throw invalid(ip, "deviceDuplicate", key);
                     }
                 }
                 requireEnum(c, "sort", cp + ".sort", SORTS);
@@ -337,7 +336,7 @@ public final class LayoutValidator {
                         JsonNode s = sev.get(i);
                         String ip = cp + ".severities[" + i + "]";
                         if (!s.isTextual() || !SEVERITIES.contains(s.textValue()) || !seen.add(s.textValue())) {
-                            throw invalid(ip, "告警级别只能是 CRITICAL、MAJOR、MINOR，且不能重复");
+                            throw invalid(ip, "severities");
                         }
                     }
                 }
@@ -346,7 +345,7 @@ public final class LayoutValidator {
             case "TEXT" -> {
                 String text = requireText(c, "text", cp + ".text");
                 if (length(text) > MAX_TEXT) {
-                    throw invalid(cp + ".text", "文本不能超过 " + MAX_TEXT + " 字");
+                    throw invalid(cp + ".text", "textTooLong", MAX_TEXT);
                 }
             }
             default -> throw new IllegalStateException("未登记校验的组件类型：" + type);
@@ -361,7 +360,7 @@ public final class LayoutValidator {
             String sp = cp + ".series[" + i + "]";
             JsonNode s = series.get(i);
             if (!s.isObject()) {
-                throw invalid(sp, "序列必须是 JSON 对象");
+                throw invalid(sp, "seriesNotObject");
             }
             rejectUnknown(s, SERIES_FIELDS, sp + ".");
             stripNulls((ObjectNode) s, "label");
@@ -369,7 +368,7 @@ public final class LayoutValidator {
             requireIdentifier(s, "property", sp);
             JsonNode label = s.get("label");
             if (label != null && (!label.isTextual() || length(label.textValue()) > MAX_LABEL)) {
-                throw invalid(sp + ".label", "序列名称须为不超过 " + MAX_LABEL + " 字的文本");
+                throw invalid(sp + ".label", "seriesLabel", MAX_LABEL);
             }
         }
     }
@@ -379,7 +378,7 @@ public final class LayoutValidator {
         String sp = cp + ".scope";
         JsonNode scope = c.get("scope");
         if (scope == null || !scope.isObject()) {
-            throw invalid(sp, "scope 必须是 JSON 对象");
+            throw invalid(sp, "scopeNotObject");
         }
         rejectUnknown(scope, SCOPE_FIELDS, sp + ".");
         stripNulls((ObjectNode) scope, "code");
@@ -387,12 +386,12 @@ public final class LayoutValidator {
         JsonNode code = scope.get("code");
         if ("TENANT".equals(type)) {
             if (code != null) {
-                throw invalid(sp + ".code", "全租户范围不带 code");
+                throw invalid(sp + ".code", "scopeCodeForbidden");
             }
             return;
         }
         if (code == null || !code.isTextual() || !ORG_CODE.matcher(code.textValue()).matches()) {
-            throw invalid(sp + ".code", "范围编码须为 2～32 位小写字母、数字或连字符，以字母开头");
+            throw invalid(sp + ".code", "scopeCodeFormat");
         }
     }
 
@@ -404,7 +403,7 @@ public final class LayoutValidator {
             unit = null;
         }
         if (unit != null && (!unit.isTextual() || length(unit.textValue()) > MAX_UNIT)) {
-            throw invalid(cp + ".unit", "单位须为不超过 " + MAX_UNIT + " 字的文本");
+            throw invalid(cp + ".unit", "unit", MAX_UNIT);
         }
         if (c.has("decimals")) {
             requireInt(c, "decimals", cp + ".decimals", 0, MAX_DECIMALS);
@@ -419,12 +418,12 @@ public final class LayoutValidator {
         String tp = cp + ".thresholds";
         JsonNode t = c.get("thresholds");
         if (!t.isObject()) {
-            throw invalid(tp, "thresholds 必须是 JSON 对象");
+            throw invalid(tp, "thresholdsNotObject");
         }
         rejectUnknown(t, THRESHOLD_FIELDS, tp + ".");
         stripNulls((ObjectNode) t, "warning", "critical");
         if (!t.has("warning") && !t.has("critical")) {
-            throw invalid(tp, "阈值须至少给出 warning 或 critical 之一");
+            throw invalid(tp, "thresholdsEmpty");
         }
         if (t.has("warning")) {
             requireNumber(t, "warning", tp + ".warning");
@@ -451,10 +450,10 @@ public final class LayoutValidator {
             JsonNode p = list.get(i);
             String ip = path + "[" + i + "]";
             if (!p.isTextual() || !IDENTIFIER.matcher(p.textValue()).matches()) {
-                throw invalid(ip, "属性标识须以字母开头，只含字母、数字和下划线，最长 64 位");
+                throw invalid(ip, "propertyIdentifier");
             }
             if (!seen.add(p.textValue())) {
-                throw invalid(ip, "属性重复：" + p.textValue());
+                throw invalid(ip, "propertyDuplicate", p.textValue());
             }
         }
     }
@@ -464,14 +463,14 @@ public final class LayoutValidator {
         for (int i = 0; i < boxes.length; i++) {
             int[] a = boxes[i];
             if (a[0] + a[2] > COLUMNS) {
-                throw overlap(i, "组件超出网格右边界（x + w 不能大于 " + COLUMNS + "）");
+                throw overlap(i, "outOfGrid", COLUMNS);
             }
             for (int j = 0; j < i; j++) {
                 int[] b = boxes[j];
                 boolean disjoint = a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0]
                         || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1];
                 if (!disjoint) {
-                    throw overlap(i, "组件与 widgets[" + j + "] 重叠");
+                    throw overlap(i, "overlaps", j);
                 }
             }
         }
@@ -481,7 +480,7 @@ public final class LayoutValidator {
         for (Iterator<String> it = node.fieldNames(); it.hasNext(); ) {
             String name = it.next();
             if (!allowed.contains(name)) {
-                throw invalid(prefix + name, "未知字段");
+                throw invalid(prefix + name, "unknownField");
             }
         }
     }
@@ -489,7 +488,7 @@ public final class LayoutValidator {
     private static String requireText(JsonNode node, String field, String path) {
         JsonNode v = node.get(field);
         if (v == null || !v.isTextual() || v.textValue().isEmpty()) {
-            throw invalid(path, "必须是非空文本");
+            throw invalid(path, "nonEmptyText");
         }
         return v.textValue();
     }
@@ -497,7 +496,7 @@ public final class LayoutValidator {
     private static String requireEnum(JsonNode node, String field, String path, Set<String> values) {
         JsonNode v = node.get(field);
         if (v == null || !v.isTextual() || !values.contains(v.textValue())) {
-            throw invalid(path, "取值只能是 " + String.join("、", new TreeSet<>(values)));
+            throw invalid(path, "enumValue", new TreeSet<>(values));
         }
         return v.textValue();
     }
@@ -506,7 +505,7 @@ public final class LayoutValidator {
     private static int requireInt(JsonNode node, String field, String path, int min, int max) {
         JsonNode v = node.get(field);
         if (v == null || !v.isIntegralNumber() || !v.canConvertToInt() || v.intValue() < min || v.intValue() > max) {
-            throw invalid(path, "须为 " + min + "～" + max + " 的整数");
+            throw invalid(path, "intRange", min, max);
         }
         return v.intValue();
     }
@@ -515,7 +514,7 @@ public final class LayoutValidator {
     private static long requireLong(JsonNode node, String field, String path) {
         JsonNode v = node.get(field);
         if (v == null || !v.isIntegralNumber() || !v.canConvertToLong()) {
-            throw invalid(path, "须为毫秒时间戳（整数）");
+            throw invalid(path, "millis");
         }
         return v.longValue();
     }
@@ -524,7 +523,7 @@ public final class LayoutValidator {
     private static double requireNumber(JsonNode node, String field, String path) {
         JsonNode v = node.get(field);
         if (v == null || !v.isNumber() || !Double.isFinite(v.doubleValue())) {
-            throw invalid(path, "须为数字");
+            throw invalid(path, "number");
         }
         return v.doubleValue();
     }
@@ -532,7 +531,7 @@ public final class LayoutValidator {
     private static JsonNode requireArray(JsonNode node, String field, String path, int min, int max) {
         JsonNode v = node.get(field);
         if (v == null || !v.isArray() || v.size() < min || v.size() > max) {
-            throw invalid(path, "须为 " + min + "～" + max + " 项的数组");
+            throw invalid(path, "arraySize", min, max);
         }
         return v;
     }
@@ -547,13 +546,13 @@ public final class LayoutValidator {
      */
     private static String keyValue(JsonNode v, String path) {
         if (v == null || !v.isTextual()) {
-            throw invalid(path, "设备 Key 必须是文本");
+            throw invalid(path, "keyNotText");
         }
         String key = v.textValue();
         if (key.isEmpty() || length(key) > MAX_KEY
                 || key.codePoints().anyMatch(cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp)
                         || Character.isISOControl(cp))) {
-            throw invalid(path, "设备 Key 须为 1～" + MAX_KEY + " 个字符，不含空白与控制字符");
+            throw invalid(path, "keyFormat", MAX_KEY);
         }
         return key;
     }
@@ -561,7 +560,7 @@ public final class LayoutValidator {
     private static void requireProductKey(JsonNode node, String field, String parent) {
         JsonNode v = node.get(field);
         if (v == null || !v.isTextual() || !PRODUCT_KEY.matcher(v.textValue()).matches()) {
-            throw invalid(parent + "." + field, "须为 1～" + MAX_KEY + " 位字母、数字、下划线、点或连字符");
+            throw invalid(parent + "." + field, "productKey", MAX_KEY);
         }
     }
 
@@ -578,7 +577,7 @@ public final class LayoutValidator {
     private static void requireIdentifier(JsonNode node, String field, String parent) {
         JsonNode v = node.get(field);
         if (v == null || !v.isTextual() || !IDENTIFIER.matcher(v.textValue()).matches()) {
-            throw invalid(parent + "." + field, "属性标识须以字母开头，只含字母、数字和下划线，最长 64 位");
+            throw invalid(parent + "." + field, "propertyIdentifier");
         }
     }
 
@@ -587,14 +586,21 @@ public final class LayoutValidator {
         return s.codePointCount(0, s.length());
     }
 
-    private static ApiException invalid(String path, String reason) {
-        return new ApiException(HttpStatus.BAD_REQUEST, "布局不合法：" + path + " " + reason, "INVALID_LAYOUT")
-                .with("path", path);
+    /** 400 {@code INVALID_LAYOUT}：目录变体 {@code variant}，{0} 为 JSON 路径，其余参数依次为 {1}、{2}。 */
+    private static ApiException invalid(String path, String variant, Object... args) {
+        return ApiException.badRequest("INVALID_LAYOUT", variant, prepend(path, args)).with("path", path);
     }
 
-    private static ApiException overlap(int index, String reason) {
+    /** 400 {@code LAYOUT_OVERLAP}，路径为第 {@code index} 个组件。 */
+    private static ApiException overlap(int index, String variant, Object... args) {
         String path = "widgets[" + index + "]";
-        return new ApiException(HttpStatus.BAD_REQUEST, "布局不合法：" + path + " " + reason, "LAYOUT_OVERLAP")
-                .with("path", path);
+        return ApiException.badRequest("LAYOUT_OVERLAP", variant, prepend(path, args)).with("path", path);
+    }
+
+    private static Object[] prepend(String path, Object[] args) {
+        Object[] all = new Object[args.length + 1];
+        all[0] = path;
+        System.arraycopy(args, 0, all, 1, args.length);
+        return all;
     }
 }

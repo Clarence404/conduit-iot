@@ -49,18 +49,18 @@ public class SessionService {
      */
     public AppUser requireActive(AppUser user) {
         if (user == null) {
-            throw ApiException.unauthorized("用户不可用");
+            throw ApiException.unauthorized("USER_UNAVAILABLE");
         }
         if (!AppUser.ACTIVE.equals(user.getStatus())) {
-            throw ApiException.unauthorized("账号已禁用");
+            throw ApiException.unauthorized("ACCOUNT_DISABLED");
         }
         if (user.getTenantId() != null) {
             Tenant tenant = tenants.selectById(user.getTenantId());
             if (tenant == null) {
-                throw ApiException.unauthorized("所属租户不存在");
+                throw ApiException.unauthorized("TENANT_MISSING");
             }
             if (!Tenant.ACTIVE.equals(tenant.getStatus())) {
-                throw ApiException.unauthorized("所属租户已停用");
+                throw ApiException.unauthorized("TENANT_DISABLED");
             }
         }
         return user;
@@ -140,7 +140,8 @@ public class SessionService {
         return new UserView(principal.username(), user == null ? null : user.getDisplayName(), principal.role(),
                 tenant == null ? null : tenant.getCode(), tenant == null ? null : tenant.getName(), mustChange,
                 principal.impersonating() ? principal.username() : null,permissions,tenantPermissions,enforced,
-                user == null ? null : user.getEmail(), user == null || !Boolean.FALSE.equals(user.getAlarmEmailEnabled()));
+                user == null ? null : user.getEmail(), user == null || !Boolean.FALSE.equals(user.getAlarmEmailEnabled()),
+                user == null ? null : user.getLocale());
     }
 
     /** refresh Cookie：HttpOnly、SameSite=Strict、仅发往 /api/v1/auth；Secure 由配置决定（生产应开启）。 */

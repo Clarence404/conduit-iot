@@ -9,6 +9,7 @@ import ElementPlus from 'element-plus'
 import AlarmDetailView from './AlarmDetailView.vue'
 import { ackAlarms, alarmCandidates, commentAlarm, getAlarm } from '@/api/alarms'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 import { alarm, alarmDetail } from './alarmTestData'
 
 vi.mock('@/api/alarms', () => ({
@@ -182,5 +183,39 @@ describe('AlarmDetailView', () => {
     await settle()
     expect(commentAlarm).toHaveBeenCalledWith(1, '已到现场')
     expect(vi.mocked(getAlarm).mock.calls.length).toBeGreaterThan(before)
+  })
+})
+
+describe('AlarmDetailView in English', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setLocale('en', { persist: false })
+    vi.mocked(getAlarm).mockResolvedValue(
+      alarmDetail({
+        events: [
+          { kind: 'OPENED', at: '2026-12-11T01:00:00Z', value: '92.3', message: null, actorName: null, note: null },
+          { kind: 'NOTE', at: '2026-12-11T01:10:00Z', value: null, message: '重复开启已忽略', actorName: null, note: null },
+          { kind: 'ASSIGNED', at: '2026-12-11T01:20:00Z', value: 'ops', message: null, actorName: 'admin', note: '手工关闭' },
+        ],
+        notifications: [{ event: 'OPENED', status: 'PENDING', createdAt: '2026-12-11T01:00:00Z', sentAt: null, attempts: 0, lastError: null }],
+        channelConfigured: false,
+      }),
+    )
+    vi.mocked(alarmCandidates).mockResolvedValue([])
+    document.body.innerHTML = ''
+  })
+
+  it('renders headings, timeline kinds and notifications in English', async () => {
+    const wrapper = await mountView()
+    const text = wrapper.text()
+    for (const s of ['Acknowledge alarm', 'Timeline', 'Alarm opened', 'System note', 'Assigned', 'Assigned to ops', 'Notifications', 'Opened notification', 'Pending', 'Email channel is not configured', 'Not recovered yet', 'Post comment']) {
+      expect(text).toContain(s)
+    }
+  })
+
+  it('shows server-stored notes as they are', async () => {
+    const wrapper = await mountView()
+    expect(wrapper.text()).toContain('重复开启已忽略')
+    expect(wrapper.text()).toContain('Note: 手工关闭')
   })
 })

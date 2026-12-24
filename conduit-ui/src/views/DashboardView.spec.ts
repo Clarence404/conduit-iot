@@ -16,8 +16,10 @@ import { historyApi } from '@/api/history'
 import { deviceStatsApi } from '@/api/deviceStats'
 import type { UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
 }))
 vi.mock('@/api/dashboards', () => ({ dashboardApi: { get: vi.fn(), update: vi.fn(), copy: vi.fn(), remove: vi.fn(), create: vi.fn() } }))
@@ -311,5 +313,27 @@ describe('DashboardView', () => {
       expect(router.currentRoute.value.name).toBe('dashboard-screen')
       expect(router.currentRoute.value.params.id).toBe('1')
     })
+  })
+
+  it('renders the header, editor and settings in English', async () => {
+    document.body.innerHTML = ''
+    setLocale('en', { persist: false })
+    const b = board()
+    b.name = 'Plant'
+    b.description = 'West plant'
+    b.scope = { type: 'SITE', code: 'demo-site-1', name: 'East site' }
+    b.layout!.widgets = WIDGETS.map((w) => ({ ...w, title: `W ${w.id}` }))
+    vi.mocked(dashboardApi.get).mockResolvedValue(b)
+    vi.mocked(telemetryApi.latestBatch).mockResolvedValue({ items: [{ deviceKey: 'dk1', deviceName: 'One', online: true, values: [{ identifier: 'pac', name: 'Power', value: 41.37, ts: 1, unit: 'kW', decimals: 2, type: 'DOUBLE', enumLabel: null }] }], missing: [] })
+    const { wrapper } = await mountView('/dashboards/1?edit=1')
+    expect(wrapper.text()).toContain('Site: East site')
+    expect(wrapper.text()).toContain('Editing')
+    expect(wrapper.text()).toContain('Add widget')
+    expect(wrapper.text()).toContain('Updated')
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+    await wrapper.find('[data-test="board-settings"]').trigger('click')
+    await settle()
+    expect(document.body.textContent).toContain('Dashboard settings')
+    expect(document.body.textContent).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
   })
 })

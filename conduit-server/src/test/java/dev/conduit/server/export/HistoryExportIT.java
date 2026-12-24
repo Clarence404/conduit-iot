@@ -244,6 +244,23 @@ class HistoryExportIT extends IntegrationTestBase {
                 + "&to=" + now + "&tz=Mars/Base"))).isEqualTo("INVALID_TIMEZONE");
     }
 
+    /** 不合法的时区：英文 detail 带原始输入（国际化 A）；中文与迁移前逐字相同。 */
+    @Test
+    void invalidTimezoneEnglish() throws Exception {
+        String query = "deviceKey=" + key("a") + "&properties=" + pac + "&from=" + (now - 3_600_000) + "&to=" + now
+                + "&tz=Mars/X";
+        MockHttpServletResponse en = mvc.perform(get("/api/v1/telemetry/history/export?" + query)
+                        .header(HttpHeaders.AUTHORIZATION, admin).header(HttpHeaders.ACCEPT_LANGUAGE, "en"))
+                .andReturn().getResponse();
+        assertThat(en.getStatus()).isEqualTo(400);
+        assertThat(code(en)).isEqualTo("INVALID_TIMEZONE");
+        assertThat(JsonPath.<String>read(en.getContentAsString(StandardCharsets.UTF_8), "$.detail"))
+                .isEqualTo("Invalid time zone: Mars/X");
+        MockHttpServletResponse zh = export(admin, query);
+        assertThat(JsonPath.<String>read(zh.getContentAsString(StandardCharsets.UTF_8), "$.detail"))
+                .isEqualTo("时区不合法: Mars/X");
+    }
+
     @Test
     void missingFromTo400() throws Exception {
         String base = "deviceKey=" + key("a") + "&properties=" + pac;

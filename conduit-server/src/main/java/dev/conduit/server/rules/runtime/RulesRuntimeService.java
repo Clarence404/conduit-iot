@@ -195,14 +195,12 @@ public class RulesRuntimeService implements SmartLifecycle {
      * @throws ApiException 400 {@code INVALID_STREAM_COUNT}；409 {@code LAYOUT_SWITCH_IN_PROGRESS} / {@code RUNTIME_NOT_READY} / {@code LAYOUT_NOT_READY}
      */
     public LayoutView scale(Integer newStreams, String operator) {
-        BusLayout l = store.read().orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
-                "总线布局尚未初始化", "LAYOUT_NOT_READY"));
+        BusLayout l = store.read().orElseThrow(() -> ApiException.of(HttpStatus.CONFLICT, "LAYOUT_NOT_READY"));
         if (newStreams == null || newStreams > BusSlots.SLOTS || newStreams != l.streams() * 2L) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "流条数只能是当前 " + l.streams() + " 的 2 倍，且不超过 " + BusSlots.SLOTS, "INVALID_STREAM_COUNT");
+            throw ApiException.badRequest("INVALID_STREAM_COUNT", "notDouble", l.streams(), BusSlots.SLOTS);
         }
         if (l.prevEpoch() != null) {
-            throw new ApiException(HttpStatus.CONFLICT, "上一次布局切换尚未完成", "LAYOUT_SWITCH_IN_PROGRESS");
+            throw ApiException.of(HttpStatus.CONFLICT, "LAYOUT_SWITCH_IN_PROGRESS");
         }
         checkRuntimeReady(l);
         BusLayout switched;
@@ -217,12 +215,16 @@ public class RulesRuntimeService implements SmartLifecycle {
         return layoutView(switched);
     }
 
-    /** 把布局冲突异常映射为 REST 异常：流条数不合法 400，其余 409。 */
+    /**
+     * 把布局冲突异常映射为 REST 异常：流条数不合法 400，其余 409。
+     * 409 的码取自异常（Redis 脚本的判定），文字统一为「布局切换被拒绝：码」。
+     */
     public static ApiException conflict(LayoutConflictException e) {
         if ("INVALID_STREAM_COUNT".equals(e.code())) {
-            return new ApiException(HttpStatus.BAD_REQUEST, "流条数不合法", e.code());
+            return ApiException.badRequest("INVALID_STREAM_COUNT");
         }
-        return new ApiException(HttpStatus.CONFLICT, "布局切换被拒绝：" + e.code(), e.code());
+        ApiException rejected = ApiException.of(HttpStatus.CONFLICT, "CONFLICT", "layoutSwitchRejected", e.code());
+        return ApiException.recode(rejected, HttpStatus.CONFLICT, e.code());
     }
 
     /**
@@ -240,15 +242,13 @@ public class RulesRuntimeService implements SmartLifecycle {
                 l.epoch(), SCALE_MAX_CHECKPOINT_AGE_MS));
         for (StreamView s : streamsOf(l.epoch(), l.streams(), new HashMap<>())) {
             if (s.owner() == null) {
-                throw new ApiException(HttpStatus.CONFLICT, "流 " + s.index() + " 暂无持有者，请稍后再试", "RUNTIME_NOT_READY");
+                throw ApiException.of(HttpStatus.CONFLICT, "RUNTIME_NOT_READY", "noOwner", s.index());
             }
             if (!fresh.contains(s.index())) {
-                throw new ApiException(HttpStatus.CONFLICT, "流 " + s.index() + " 的规则处理超过 60 秒没有存档，请待其恢复后再试",
-                        "RUNTIME_NOT_READY");
+                throw ApiException.of(HttpStatus.CONFLICT, "RUNTIME_NOT_READY", "staleCheckpoint", s.index());
             }
             if (s.lagRatio() != null && s.lagRatio() > SCALE_MAX_LAG_RATIO) {
-                throw new ApiException(HttpStatus.CONFLICT, "流 " + s.index() + " 的规则处理积压超过保留窗口的 10 %，请待其追平后再试",
-                        "RUNTIME_NOT_READY");
+                throw ApiException.of(HttpStatus.CONFLICT, "RUNTIME_NOT_READY", "lagging", s.index());
             }
         }
     }

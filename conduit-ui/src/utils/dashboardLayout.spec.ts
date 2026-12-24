@@ -4,11 +4,12 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { LocationQuery } from 'vue-router'
-import { compact, moveWidget, nextWidgetId, overlaps, placeAtBottom, resizeWidget, resolveRange, snap, validateLayout, type Layout, type Widget } from './dashboardLayout'
+import { compact, moveWidget, nextWidgetId, overlaps, placeAtBottom, resizeWidget, resolveRange, snap, validateLayout, widgetTypeLabel, rangeLabel, refreshLabel, type Layout, type Widget } from './dashboardLayout'
 
 const NOW = 1_765_800_000_000
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
+import { setLocale } from '@/i18n'
 
 function text(id: string, x: number, y: number, w = 4, h = 2): Widget {
   return { id, type: 'TEXT', x, y, w, h, config: { text: 't' } }
@@ -157,5 +158,18 @@ describe('grid editing helpers', () => {
   it('nextWidgetId never collides', () => {
     expect(nextWidgetId([])).toBe('w-1')
     expect(nextWidgetId([{ ...ws[0], id: 'w-1' }, { ...ws[1], id: 'w-3' }])).toBe('w-4')
+  })
+
+  it('labels follow the locale after switching', () => {
+    expect(widgetTypeLabel('BAR')).toBe('柱状图')
+    expect(rangeLabel('1h')).toBe('最近 1 小时')
+    expect(refreshLabel('off')).toBe('不自动刷新')
+    const bad: Layout = { widgets: [{ id: 'a', type: 'TEXT', x: 0, y: 0, w: 1, h: 4, config: { text: 'x' } }] }
+    expect(validateLayout(bad)).toBe('widgets[0].w 须为 2～24 的整数')
+    setLocale('en', { persist: false })
+    expect(widgetTypeLabel('BAR')).toBe('Bar chart')
+    expect(rangeLabel('1h')).toBe('Last 1 hour')
+    expect(refreshLabel('off')).toBe('No auto refresh')
+    expect(validateLayout(bad)).toBe('widgets[0].w must be an integer from 2 to 24')
   })
 })

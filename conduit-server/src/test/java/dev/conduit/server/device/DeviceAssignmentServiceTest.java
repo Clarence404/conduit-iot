@@ -48,7 +48,7 @@ class DeviceAssignmentServiceTest {
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     org.assertj.core.api.Assertions.assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
                     org.assertj.core.api.Assertions.assertThat(e.code()).isEqualTo("ASSIGNMENT_CONFLICT");
-                    org.assertj.core.api.Assertions.assertThat(e.getMessage()).isEqualTo("设备正被其他操作修改，请重试");
+                    org.assertj.core.api.Assertions.assertThat(e.messageKey()).isEqualTo("error.ASSIGNMENT_CONFLICT");
                 });
         verifyNoInteractions(scopeCache);
     }

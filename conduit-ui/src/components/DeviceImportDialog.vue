@@ -8,27 +8,26 @@
  * - 换产品或换文件都重新预览；只有最后一次预览的结果能写入页面。成功导入后发出 imported，由父组件刷新列表。
  */
 import { computed, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
 import { deviceImportApi } from '@/api/deviceImports'
 import { importRowErrors, problemCode, problemMessage } from '@/api/errors'
 import type { ImportPreview, ImportResult, ImportRowError, ProductView } from '@/api/types'
 import { buildKeysCsv, importTemplateCsv, keysCsvFilename } from '@/utils/keysCsv'
 import { downloadText } from '@/utils/download'
 import { createRequestSeq } from '@/utils/requestSeq'
+import { TEMPLATE_FILENAME } from '@/utils/keysCsvHeaders'
+import { confirmAction } from '@/utils/confirm'
+import { t } from '@/i18n'
 
 const props = defineProps<{ products: ProductView[]; defaultProductKey?: string }>()
 const visible = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ imported: [count: number] }>()
-
-/** 关闭前的提示：明文密钥不会再出现 */
-const CLOSE_WARNING = '密钥只显示这一次，关闭后无法再查看。请确认已保存下载的密钥文件。'
 
 const productKey = ref('')
 const file = ref<File | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const preview = ref<ImportPreview | null>(null)
 const errors = ref<ImportRowError[]>([])
-/** 请求级错误（未知列、文件过大、并发冲突等）的中文说明 */
+/** 请求级错误（未知列、文件过大、并发冲突等）的说明 */
 const requestError = ref('')
 const previewing = ref(false)
 const submitting = ref(false)
@@ -67,7 +66,7 @@ watch(
 
 /** 下载导入模板（表头 + 两行中文示例） */
 function downloadTemplate() {
-  downloadText('设备导入模板.csv', importTemplateCsv())
+  downloadText(TEMPLATE_FILENAME, importTemplateCsv())
 }
 
 /** 选择文件后自动预览 */
@@ -81,7 +80,7 @@ function onProductChange() {
   void runPreview()
 }
 
-/** 预览所选文件：成功时显示合格数、行错误与前 20 行；请求级错误显示中文说明。迟到的旧结果被丢弃 */
+/** 预览所选文件：成功时显示合格数、行错误与前 20 行；请求级错误显示服务端说明。迟到的旧结果被丢弃 */
 async function runPreview() {
   preview.value = null
   errors.value = []
@@ -109,7 +108,7 @@ function downloadKeys() {
 
 /**
  * 整批导入：成功后显示结果并自动下载一次密钥文件；IMPORT_INVALID 把行错误放进错误表；
- * DEVICE_KEY_CONFLICT（并发占用）等请求级错误显示中文并要求重新预览。
+ * DEVICE_KEY_CONFLICT（并发占用）等请求级错误显示说明并要求重新预览。
  */
 async function submit() {
   if (!canSubmit.value || submitting.value || !file.value) return
@@ -123,7 +122,7 @@ async function submit() {
     if (rows.length > 0) {
       errors.value = rows
     } else {
-      requestError.value = problemCode(e) === 'DEVICE_KEY_CONFLICT' ? `${problemMessage(e)}（请重新选择文件预览）` : problemMessage(e)
+      requestError.value = problemCode(e) === 'DEVICE_KEY_CONFLICT' ? t('deviceImport.keyConflict', { message: problemMessage(e) }) : problemMessage(e)
     }
   } finally {
     submitting.value = false
@@ -134,7 +133,11 @@ async function submit() {
 async function close() {
   if (result.value) {
     try {
-      await ElMessageBox.confirm(CLOSE_WARNING, '关闭导入结果', { type: 'warning', confirmButtonText: '已保存，关闭', cancelButtonText: '返回' })
+      await confirmAction(t('deviceImport.closeWarning'), t('deviceImport.closeTitle'), {
+        type: 'warning',
+        confirmButtonText: t('deviceImport.savedClose'),
+        cancelButtonText: t('deviceImport.back'),
+      })
     } catch {
       return
     }
@@ -151,73 +154,71 @@ function beforeClose() {
 <template>
   <el-dialog
     :model-value="visible"
-    title="批量导入设备"
+    :title="$t('deviceImport.title')"
     width="min(760px, 94vw)"
     :close-on-click-modal="false"
     :before-close="beforeClose"
     @closed="clearState"
   >
     <template v-if="!result">
-      <el-form label-width="80px" @submit.prevent>
-        <el-form-item label="产品" required>
+      <el-form label-width="90px" @submit.prevent>
+        <el-form-item :label="$t('deviceImport.product')" required>
           <el-select v-model="productKey" class="product" @change="onProductChange">
             <el-option v-for="p in products" :key="p.productKey" :label="p.name" :value="p.productKey" />
           </el-select>
         </el-form-item>
-        <el-form-item label="CSV 文件" required>
+        <el-form-item :label="$t('deviceImport.file')" required>
           <input ref="fileInput" type="file" accept=".csv,text/csv" @change="onFileChange" />
-          <el-button link type="primary" data-test="download-template" class="template" @click="downloadTemplate">下载模板</el-button>
+          <el-button link type="primary" data-test="download-template" class="template" @click="downloadTemplate">{{ $t('deviceImport.downloadTemplate') }}</el-button>
         </el-form-item>
       </el-form>
-      <p class="cd-muted note">
-        列：name（必填）、siteCode（空 = 默认站点）、assetCode、deviceKey（空 = 平台生成；4～32 位字母数字及 _ . -，不能以 conduit 开头）、gatewayKey（可选，填网关的设备 Key，导入后即绑定为该网关的子设备；网关须已存在）。最多 1000 行，文件不超过 1 MiB。
-      </p>
+      <p class="cd-muted note">{{ $t('deviceImport.note') }}</p>
 
       <div v-loading="previewing" class="preview">
         <el-alert v-if="requestError" data-test="import-error" type="error" show-icon :closable="false" :title="requestError" />
         <template v-else-if="preview">
           <p data-test="import-summary" class="summary">
-            共 {{ preview.total }} 行，{{ preview.valid }} 行合格<span v-if="errors.length > 0" class="error">，{{ errors.length }} 处错误，修正后重新选择文件</span>
+            {{ $t('deviceImport.summary', { total: preview.total, valid: preview.valid }) }}<span v-if="errors.length > 0" class="error">{{ $t('deviceImport.summaryErrors', { n: errors.length }) }}</span>
           </p>
         </template>
         <el-table v-if="errors.length > 0" data-test="import-errors" :data="errors" size="small" max-height="240" class="errors">
-          <el-table-column prop="row" label="行号" width="80" />
-          <el-table-column prop="column" label="列" width="120" />
-          <el-table-column prop="message" label="说明" min-width="240" />
+          <el-table-column prop="row" :label="$t('deviceImport.rowNo')" width="80" />
+          <el-table-column prop="column" :label="$t('deviceImport.column')" width="120" />
+          <el-table-column prop="message" :label="$t('deviceImport.message')" min-width="240" />
         </el-table>
         <el-table v-if="preview && preview.preview.length > 0" data-test="import-preview" :data="preview.preview" size="small" max-height="240">
-          <el-table-column prop="row" label="行号" width="70" />
-          <el-table-column prop="name" label="名称" min-width="180" />
-          <el-table-column label="站点" width="130">
-            <template #default="{ row }">{{ row.siteCode ?? '默认站点' }}</template>
+          <el-table-column prop="row" :label="$t('deviceImport.rowNo')" width="70" />
+          <el-table-column prop="name" :label="$t('deviceImport.name')" min-width="180" />
+          <el-table-column :label="$t('deviceImport.site')" width="130">
+            <template #default="{ row }">{{ row.siteCode ?? $t('deviceImport.defaultSite') }}</template>
           </el-table-column>
-          <el-table-column label="资产" width="130">
+          <el-table-column :label="$t('deviceImport.asset')" width="130">
             <template #default="{ row }">{{ row.assetCode ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="设备 Key" min-width="150">
-            <template #default="{ row }">{{ row.deviceKey ?? '平台生成' }}</template>
+          <el-table-column :label="$t('deviceImport.deviceKey')" min-width="150">
+            <template #default="{ row }">{{ row.deviceKey ?? $t('deviceImport.generated') }}</template>
           </el-table-column>
         </el-table>
-        <p v-if="preview && preview.total > preview.preview.length" class="cd-muted">仅显示前 {{ preview.preview.length }} 行。</p>
-        <p v-if="!file && !requestError" class="cd-muted">选择文件后自动校验预览，不会创建设备。</p>
+        <p v-if="preview && preview.total > preview.preview.length" class="cd-muted">{{ $t('deviceImport.onlyFirst', { n: preview.preview.length }) }}</p>
+        <p v-if="!file && !requestError" class="cd-muted">{{ $t('deviceImport.chooseHint') }}</p>
       </div>
     </template>
 
     <div v-else data-test="import-result">
-      <el-result icon="success" :title="`已导入 ${result.created} 台设备`" sub-title="密钥文件已自动下载。" />
-      <el-alert type="warning" show-icon :closable="false" title="密钥只显示这一次，关闭后无法再查看，请立即保存密钥文件并妥善保管。" />
+      <el-result icon="success" :title="$t('deviceImport.imported', { n: result.created })" :sub-title="$t('deviceImport.downloaded')" />
+      <el-alert type="warning" show-icon :closable="false" :title="$t('deviceImport.secretAlert')" />
     </div>
 
     <template #footer>
       <template v-if="!result">
-        <el-button @click="close">取消</el-button>
+        <el-button @click="close">{{ $t('common.cancel') }}</el-button>
         <el-button data-test="import-submit" type="primary" :loading="submitting" :disabled="!canSubmit" @click="submit">
-          导入 {{ preview?.valid ?? 0 }} 台
+          {{ $t('deviceImport.submit', { n: preview?.valid ?? 0 }) }}
         </el-button>
       </template>
       <template v-else>
-        <el-button data-test="download-again" @click="downloadKeys">再次下载</el-button>
-        <el-button data-test="import-done" type="primary" @click="close">完成</el-button>
+        <el-button data-test="download-again" @click="downloadKeys">{{ $t('deviceImport.downloadAgain') }}</el-button>
+        <el-button data-test="import-done" type="primary" @click="close">{{ $t('deviceImport.done') }}</el-button>
       </template>
     </template>
   </el-dialog>

@@ -4,9 +4,11 @@
  * 确认后调用 POST /devices/{deviceKey}/retire，成功发出 retired（服务端返回的设备视图）并关闭，失败提示服务端原因。
  */
 import { computed, ref, watch } from 'vue'
+import { I18nT } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { deviceApi } from '@/api/devices'
 import { problemMessage } from '@/api/errors'
+import { t } from '@/i18n'
 import type { DeviceView } from '@/api/types'
 
 const props = defineProps<{ deviceKey: string; deviceName: string }>()
@@ -32,7 +34,7 @@ async function confirm() {
   submitting.value = true
   try {
     const updated = await deviceApi.retire(props.deviceKey)
-    ElMessage.success('设备已退役')
+    ElMessage.success(t('device.retire.done'))
     emit('retired', updated)
     visible.value = false
   } catch (e) {
@@ -44,16 +46,16 @@ async function confirm() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="退役设备" width="min(480px, 92vw)" :close-on-click-modal="false">
-    <el-alert type="error" show-icon :closable="false" title="不可撤销；设备将无法接入，记录与历史数据保留。" />
-    <p class="text">
-      退役「{{ deviceName }}」会清除它的密钥、结束进行中的密钥轮换；已连接的会话断开后无法再连。退役后不能启用、重置密钥或下发，只能查看和删除。
-    </p>
-    <p class="text">请输入设备 Key <code>{{ deviceKey }}</code> 确认：</p>
+  <el-dialog v-model="visible" :title="$t('device.retire.title')" width="min(480px, 92vw)" :close-on-click-modal="false">
+    <el-alert type="error" show-icon :closable="false" :title="$t('device.retire.alert')" />
+    <p class="text">{{ $t('device.retire.description', { name: deviceName }) }}</p>
+    <I18nT keypath="device.retire.prompt" tag="p" class="text" scope="global">
+      <template #key><code>{{ deviceKey }}</code></template>
+    </I18nT>
     <div data-test="retire-input"><el-input v-model="typed" :placeholder="deviceKey" @keyup.enter="confirm" /></div>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button data-test="retire-confirm" type="danger" :loading="submitting" :disabled="!matches" @click="confirm">退役</el-button>
+      <el-button @click="visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button data-test="retire-confirm" type="danger" :loading="submitting" :disabled="!matches" @click="confirm">{{ $t('device.retire.submit') }}</el-button>
     </template>
   </el-dialog>
 </template>

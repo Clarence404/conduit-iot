@@ -16,7 +16,7 @@ import type { DashboardTimeRange, LineConfig, LineSeries } from '@/api/dashboard
 import type { HistoryView, SeriesView } from '@/api/types'
 import type { DashboardRound } from '@/composables/useDashboardData'
 import { rangeToMs } from '@/utils/dashboardLayout'
-import { NO_ACCESS } from '@/utils/dashboardValue'
+import { noAccess } from '@/utils/dashboardValue'
 import { createRequestSeq } from '@/utils/requestSeq'
 import WidgetCard from '../WidgetCard.vue'
 import WidgetChart from '../WidgetChart.vue'
@@ -176,12 +176,12 @@ onMounted(() => void fetch())
 <template>
   <WidgetCard :title="title" :time="fetchedAt" :loading="loading" :error="failed" @retry="fetch">
     <template #extra>
-      <el-tag v-if="chart.unitOverflow" size="small" type="warning" data-test="unit-note" disable-transitions>单位超过两种，部分序列未显示</el-tag>
+      <el-tag v-if="chart.unitOverflow" size="small" type="warning" data-test="unit-note" disable-transitions>{{ $t('dashboard.widget.unitOverflow') }}</el-tag>
     </template>
     <div class="line">
       <WidgetChart :option="chart.option" />
     </div>
-    <div v-if="chart.missing.length" class="note" data-test="missing-note">{{ chart.missing.join('、') }}：{{ NO_ACCESS }}</div>
+    <div v-if="chart.missing.length" class="note" data-test="missing-note">{{ $t('dashboard.widget.missingNote', { keys: chart.missing.join($t('common.listSeparator')), reason: noAccess() }) }}</div>
   </WidgetCard>
 </template>
 

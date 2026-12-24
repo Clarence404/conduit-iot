@@ -4,6 +4,7 @@
  * 拒绝原因落在指定行而其余行提示同批被拒、每 5 秒轮询（假计时器）且卸载后停止；编辑期间轮询刷新后保存仍带打开时的版本（→ 409），
  * 版本更低的迟到轮询响应被丢弃，没有可写且有期望值的行时隐藏「重新下发」。
  */
+import { setLocale } from '@/i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
@@ -368,5 +369,50 @@ describe('ShadowPanel', () => {
     await vi.advanceTimersByTimeAsync(20_000)
     await flushPromises()
     expect(shadowApi.get).toHaveBeenCalledTimes(3)
+  })
+
+  it('renders states, reasons, rejection and editor in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(shadowApi.get).mockResolvedValue(
+      shadow({
+        status: 'PENDING',
+        reason: 'DEVICE_OFFLINE',
+        rejection: { version: 7, property: 'powerLimit', code: 3, message: '', at: new Date().toISOString() },
+        properties: [row({ name: 'Power limit', state: 'REJECTED' })],
+        available: [{ id: 'flag', name: 'Flag', type: 'BOOL', unit: null, min: null, max: null, decimals: null, enumItems: [] }],
+      }),
+    )
+    const { wrapper } = await mountPanel()
+
+    expect(wrapper.find('[data-test="status-tag"]').text()).toBe('Pending sync')
+    expect(wrapper.find('[data-test="status-reason"]').text()).toBe('Device is offline; sent when it comes online')
+    expect(wrapper.find('[data-test="row-state"]').text()).toBe('Rejected by device')
+    expect(wrapper.find('[data-test="row-note"]').text()).toBe('Rejected by device (error code 3)')
+    expect(wrapper.find('[data-test="versions"]').text()).toContain('Desired version 7 · Acknowledged 6')
+    expect(wrapper.find('[data-test="versions"]').text()).toContain('(attempt 2)')
+    expect(wrapper.find('[data-test="rejection"]').text()).toContain('Device rejected version 7: no reason given (error code 3,')
+    for (const s of ['Set desired value', 'Resend', 'Desired value', 'Reported value', 'Property', 'Clear']) {
+      expect(wrapper.text()).toContain(s)
+    }
+    await wrapper.find('[data-test="open-set"]').trigger('click')
+    wrapper.findAllComponents({ name: 'ElSelect' })[0].vm.$emit('update:modelValue', 'flag')
+    await settle()
+    const editor = wrapper.find('[data-test="editor"]').text()
+    expect(editor).toContain('Flag (flag)')
+    expect(editor).toContain('Yes (true)')
+    expect(editor).toContain('Cancel')
+    wrapper.unmount()
+  })
+
+  it('relabels shadow states after the language is switched', async () => {
+    const { wrapper } = await mountPanel()
+    expect(wrapper.find('[data-test="status-tag"]').text()).toBe('已同步')
+
+    setLocale('en', { persist: false })
+    await settle()
+
+    expect(wrapper.find('[data-test="status-tag"]').text()).toBe('Synced')
+    expect(wrapper.find('[data-test="row-state"]').text()).toBe('Synced')
+    wrapper.unmount()
   })
 })

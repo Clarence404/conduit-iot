@@ -149,7 +149,7 @@ class ReplayServiceTest {
 
         assertThatThrownBy(() -> service.start(new ReplayRequest(FROM, TO), "sysadmin"))
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("已有重放任务正在运行")
+                .satisfies(e -> assertThat(((ApiException) e).code()).isEqualTo("REPLAY_ALREADY_RUNNING"))
                 .satisfies(e -> assertThat(((ApiException) e).status()).isEqualTo(HttpStatus.CONFLICT));
     }
 
@@ -159,7 +159,7 @@ class ReplayServiceTest {
 
         assertThatThrownBy(() -> service.cancel())
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("没有正在运行的重放任务")
+                .satisfies(e -> assertThat(((ApiException) e).code()).isEqualTo("REPLAY_NOT_RUNNING"))
                 .satisfies(e -> assertThat(((ApiException) e).status()).isEqualTo(HttpStatus.CONFLICT));
     }
 

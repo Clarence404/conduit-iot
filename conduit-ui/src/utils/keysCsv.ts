@@ -4,6 +4,7 @@
  * 防止表格软件把名称当公式执行。文件只在浏览器内生成，不经服务器落盘。
  */
 import type { CreatedDevice } from '@/api/types'
+import { KEYS_FILE_PREFIX, TEMPLATE_EXAMPLES } from './keysCsvHeaders'
 
 const BOM = '\uFEFF'
 const CRLF = '\r\n'
@@ -33,12 +34,12 @@ export function buildKeysCsv(devices: CreatedDevice[]): string {
   ])
 }
 
-/** 密钥文件名：设备密钥-<产品名>-<yyyyMMddHHmmss>.csv（本地时间；产品名中文件名不允许的字符替换为下划线） */
+/** 密钥文件名：<前缀>-<产品名>-<yyyyMMddHHmmss>.csv（本地时间；产品名中文件名不允许的字符替换为下划线） */
 export function keysCsvFilename(productName: string, at: Date = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0')
   const ts = `${at.getFullYear()}${p(at.getMonth() + 1)}${p(at.getDate())}${p(at.getHours())}${p(at.getMinutes())}${p(at.getSeconds())}`
   const safe = productName.replace(/[\/:*?"<>|]/g, '_')
-  return `设备密钥-${safe}-${ts}.csv`
+  return `${KEYS_FILE_PREFIX}-${safe}-${ts}.csv`
 }
 
 /**
@@ -48,7 +49,6 @@ export function keysCsvFilename(productName: string, at: Date = new Date()): str
 export function importTemplateCsv(): string {
   return toCsv([
     ['name', 'siteCode', 'assetCode', 'deviceKey', 'gatewayKey'],
-    ['1号楼配电室 电表01', '', '', '', ''],
-    ['1号楼配电室 电表02（自定义 Key）', 'default', '', 'SN20261204001', ''],
+    ...TEMPLATE_EXAMPLES,
   ])
 }

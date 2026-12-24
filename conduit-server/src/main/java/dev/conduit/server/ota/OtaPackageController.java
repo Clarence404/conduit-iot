@@ -86,8 +86,8 @@ public class OtaPackageController {
     /** 分页列出产品的固件包，按上传时间倒序。 */
     @GetMapping
     public PageView<PackageView> list(@PathVariable String productKey,
-                                      @RequestParam(defaultValue = "1") @Min(1) int page,
-                                      @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+                                      @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                                      @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return service.list(productKey, page, size);
     }
 

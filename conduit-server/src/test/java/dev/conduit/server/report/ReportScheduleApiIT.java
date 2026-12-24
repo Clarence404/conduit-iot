@@ -286,6 +286,21 @@ class ReportScheduleApiIT extends IntegrationTestBase {
         expectError(update(admin, other, body("重名日报", b -> b.put("expectedVersion", 1))), 409, "REPORT_NAME_EXISTS");
     }
 
+    /** 重名：中文与迁移前逐字相同，英文为目录译文（国际化 A）。 */
+    @Test
+    void nameExistsEnglish() throws Exception {
+        createOk(body("英文重名"));
+        create(admin, body("英文重名")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REPORT_NAME_EXISTS"))
+                .andExpect(jsonPath("$.detail").value("报表名称已存在"));
+        mvc.perform(post("/api/v1/report-schedules").header(HttpHeaders.AUTHORIZATION, admin)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en")
+                        .contentType(MediaType.APPLICATION_JSON).content(body("英文重名").toString()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REPORT_NAME_EXISTS"))
+                .andExpect(jsonPath("$.detail").value("A report with this name already exists"));
+    }
+
     @Test
     void tooManySchedules409() throws Exception {
         for (int i = 0; i < 50; i++) {

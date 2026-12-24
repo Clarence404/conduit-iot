@@ -41,15 +41,15 @@ public final class PlatformDtos {
     }
 
     /** 新租户的首个管理员（首次登录须修改密码）。 */
-    public record AdminAccount(@NotBlank String username, String displayName, @NotBlank String password) {
+    public record AdminAccount(@NotBlank(message = "{validation.notBlank}") String username, String displayName, @NotBlank(message = "{validation.notBlank}") String password) {
     }
 
     /** 新建租户：编码、名称与首个管理员，同一事务创建。 */
-    public record CreateTenantRequest(@NotBlank String code, @NotBlank String name,
-                                      @Valid @NotNull AdminAccount admin) {
+    public record CreateTenantRequest(@NotBlank(message = "{validation.notBlank}") String code, @NotBlank(message = "{validation.notBlank}") String name,
+                                      @Valid @NotNull(message = "{validation.notNull}") AdminAccount admin) {
     }
 
     /** 修改租户名称（编码不可修改）。 */
-    public record UpdateTenantRequest(@NotBlank String name) {
+    public record UpdateTenantRequest(@NotBlank(message = "{validation.notBlank}") String name) {
     }
 }

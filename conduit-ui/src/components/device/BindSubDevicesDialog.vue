@@ -4,7 +4,7 @@
  * 可按产品与关键字筛选、翻页，多选（reserve-selection，跨页保留）后一次提交。
  * 容量：每台网关最多 200 台子设备，选中数超过剩余容量（200 - currentCount）时显示提示并禁用提交，不发请求。
  * 每次打开都清空选择（表格的 reserve-selection 另靠 clearSelection 清掉内部记录，对话框关闭后组件不销毁）。
- * 绑定成功后发出 bound 并关闭；失败按错误码给出中文（已绑定其他网关、超上限等）。
+ * 绑定成功后发出 bound 并关闭；失败显示服务端按当前语言给出的原因（需要补充说明的错误码见 utils/gateway）。
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -16,6 +16,7 @@ import type { DeviceView, ProductView } from '@/api/types'
 import { gatewayErrorText, MAX_SUB_DEVICES, remainingCapacity } from '@/utils/gateway'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { useTable } from '@/composables/useTable'
+import { t } from '@/i18n'
 
 const props = defineProps<{ modelValue: boolean; gatewayKey: string; currentCount: number }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; bound: [] }>()
@@ -77,7 +78,7 @@ async function submit() {
   submitting.value = true
   try {
     const res = await gatewayApi.bind(props.gatewayKey, selected.value.map((d) => d.deviceKey))
-    ElMessage.success(`已绑定 ${res.bound} 台子设备`)
+    ElMessage.success(t('subDevices.bound', { n: res.bound }))
     emit('bound')
     close()
   } catch (e) {
@@ -91,18 +92,18 @@ defineExpose({ productOptions, filters, search })
 </script>
 
 <template>
-  <el-dialog :model-value="modelValue" title="绑定子设备" width="min(760px, 94vw)" :close-on-click-modal="false" @update:model-value="emit('update:modelValue', $event)">
+  <el-dialog :model-value="modelValue" :title="$t('subDevices.bindTitle')" width="min(760px, 94vw)" :close-on-click-modal="false" @update:model-value="emit('update:modelValue', $event)">
     <el-form inline class="filters" @submit.prevent="search">
-      <el-form-item label="产品">
-        <el-select v-model="filters.productKey" clearable placeholder="全部直连产品" class="product-select" @change="search">
+      <el-form-item :label="$t('subDevices.product')">
+        <el-select v-model="filters.productKey" clearable :placeholder="$t('subDevices.allDirectProducts')" class="product-select" @change="search">
           <el-option v-for="p in productOptions" :key="p.productKey" :label="p.name" :value="p.productKey" />
         </el-select>
       </el-form-item>
-      <el-form-item label="关键字">
-        <el-input v-model="filters.keyword" placeholder="名称或设备 Key" clearable @keyup.enter="search" />
+      <el-form-item :label="$t('subDevices.keyword')">
+        <el-input v-model="filters.keyword" :placeholder="$t('subDevices.keywordPlaceholder')" clearable @keyup.enter="search" />
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" @click="search">查询</el-button>
+        <el-button type="primary" @click="search">{{ $t('subDevices.query') }}</el-button>
       </el-form-item>
     </el-form>
 
@@ -116,20 +117,20 @@ defineExpose({ productOptions, filters, search })
       @selection-change="selected = $event"
     >
       <el-table-column type="selection" width="44" reserve-selection />
-      <el-table-column label="名称" min-width="200">
+      <el-table-column :label="$t('common.name')" min-width="200">
         <template #default="{ row }">
           {{ row.name }}
           <div class="cd-muted">{{ row.deviceKey }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="产品" min-width="150">
+      <el-table-column :label="$t('subDevices.product')" min-width="150">
         <template #default="{ row }">{{ productNames.get(row.productKey) ?? row.productKey }}</template>
       </el-table-column>
       <template #empty>
-        <el-empty v-if="failed" description="加载失败" :image-size="48">
-          <el-button type="primary" @click="load">重试</el-button>
+        <el-empty v-if="failed" :description="$t('subDevices.loadFailed')" :image-size="48">
+          <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
         </el-empty>
-        <el-empty v-else description="没有可绑定的设备：需要是直连产品、且未绑定其他网关" :image-size="48" />
+        <el-empty v-else :description="$t('subDevices.nothingToBind')" :image-size="48" />
       </template>
     </el-table>
     <el-pagination
@@ -144,15 +145,15 @@ defineExpose({ productOptions, filters, search })
     />
 
     <p class="summary">
-      已选 {{ selected.length }} 台；本网关已绑定 {{ currentCount }} 台，还可再绑 {{ remaining }} 台（上限 {{ MAX_SUB_DEVICES }} 台）。
+      {{ $t('subDevices.selection', { selected: selected.length, current: currentCount, remaining, max: MAX_SUB_DEVICES }) }}
     </p>
     <p v-if="overCapacity" data-test="capacity-warning" class="over">
-      选中的设备超过本网关剩余容量：每台网关最多 {{ MAX_SUB_DEVICES }} 台子设备，还可再绑 {{ remaining }} 台，请减少选择。
+      {{ $t('subDevices.overCapacity', { max: MAX_SUB_DEVICES, remaining }) }}
     </p>
 
     <template #footer>
-      <el-button @click="close">取消</el-button>
-      <el-button type="primary" :disabled="!canSubmit" :loading="submitting" @click="submit">绑定{{ selected.length > 0 ? ` ${selected.length} 台` : '' }}</el-button>
+      <el-button @click="close">{{ $t('common.cancel') }}</el-button>
+      <el-button type="primary" :disabled="!canSubmit" :loading="submitting" @click="submit">{{ selected.length > 0 ? $t('subDevices.bindCount', { n: selected.length }) : $t('subDevices.bind') }}</el-button>
     </template>
   </el-dialog>
 </template>

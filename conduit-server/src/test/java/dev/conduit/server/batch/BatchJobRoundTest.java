@@ -329,22 +329,146 @@ class BatchJobRoundTest {
     @Test
     void callErrorsMapToItemStates() {
         assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE,
-                new ApiException(HttpStatus.CONFLICT, "停用", "DEVICE_DISABLED")))
+                ApiException.conflict("DEVICE_DISABLED", "command")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.SKIPPED, "DEVICE_DISABLED"));
         assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE,
-                new ApiException(HttpStatus.NOT_FOUND, "x", "SERVICE_NOT_FOUND")))
+                ApiException.notFound("SERVICE_NOT_FOUND", "named", "x")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.FAILED, "SERVICE_NOT_FOUND"));
-        assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE, ApiException.notFound("设备不存在")))
+        assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE,
+                ApiException.notFound("DEVICE_NOT_FOUND", "named", "k1")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.SKIPPED, "DEVICE_DELETED"));
-        assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE, ApiException.badRequest("参数不合格")))
+        assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE, paramError("{}")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.FAILED, "INVALID_PARAMS"));
         assertThat(BatchJobRound.rejectedByCall(BatchJobType.SET_DESIRED,
-                new ApiException(HttpStatus.BAD_REQUEST, "x", "PROPERTY_NOT_WRITABLE")))
+                ApiException.badRequest("PROPERTY_NOT_WRITABLE", null, "pac")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.FAILED, "PROPERTY_NOT_WRITABLE"));
-        assertThat(BatchJobRound.rejectedByCall(BatchJobType.SET_DESIRED, ApiException.badRequest("值不合格")))
+        assertThat(BatchJobRound.rejectedByCall(BatchJobType.SET_DESIRED,
+                ApiException.badRequest("INVALID_DESIRED", "notObject")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.FAILED, "INVALID_VALUE"));
         assertThat(BatchJobRound.payloadReason(BatchJobType.INVOKE_SERVICE,
-                new ApiException(HttpStatus.NOT_FOUND, "x", "SERVICE_NOT_FOUND"))).isEqualTo("SERVICE_NOT_FOUND");
+                ApiException.notFound("SERVICE_NOT_FOUND", "named", "x"))).isEqualTo("SERVICE_NOT_FOUND");
+    }
+
+    /**
+     * 国际化 A Review Focus 2：同一抛出点在迁移前（基线 dfdb580）与迁移后得到的明细原因相同。
+     * <p>迁移前的异常只剩状态与可空的码（旧工厂已删除），用 {@link Baseline} 表示；判断用基线的函数体
+     * {@link #baselinePayloadReason} / {@link #baselineRejectedByCall}（逐字复制自 dfdb580，只把 {@code e.code()} /
+     * {@code e.status()} 换成 {@code Baseline} 的字段），与当前实现逐一对照。每对左边是基线的形式，右边是迁移后的同一抛出点。
+     */
+    @Test
+    void payloadReasonUnchangedForNewlyCodedErrors() {
+        List<Object[]> pairs = List.of(
+                // 指令参数不合格（基线无码 → INVALID_PARAMS 联合说明）
+                new Object[] {old(HttpStatus.BAD_REQUEST, null), paramError("{}")},
+                new Object[] {old(HttpStatus.BAD_REQUEST, null), paramError("[1]")},
+                new Object[] {old(HttpStatus.BAD_REQUEST, null), ApiException.badRequest("SERVICE_REQUIRED")},
+                // 期望值不合格（基线无码 → INVALID_DESIRED）
+                new Object[] {old(HttpStatus.BAD_REQUEST, null), ApiException.badRequest("INVALID_DESIRED", "notObject")},
+                new Object[] {old(HttpStatus.BAD_REQUEST, null), ApiException.badRequestJoined("INVALID_DESIRED",
+                        List.of(dev.conduit.server.web.LocalizedMessage.of("message.desiredValue.max", "powerLimit", "100")))},
+                // 基线无码的 404（产品 / 设备不存在）→ 新码
+                new Object[] {old(HttpStatus.NOT_FOUND, null), ApiException.notFound("PRODUCT_NOT_FOUND", "named", "pk")},
+                new Object[] {old(HttpStatus.NOT_FOUND, null), ApiException.notFound("PRODUCT_NOT_FOUND")},
+                new Object[] {old(HttpStatus.NOT_FOUND, null), ApiException.notFound("DEVICE_NOT_FOUND", "named", "k1")},
+                // 以后任何新码同样不改变原因
+                new Object[] {old(HttpStatus.BAD_REQUEST, null), ApiException.badRequest("SOME_NEW_CODE")},
+                new Object[] {old(HttpStatus.CONFLICT, null), ApiException.conflict("SOME_NEW_CODE")},
+                new Object[] {old(HttpStatus.SERVICE_UNAVAILABLE, null), ApiException.unavailable("SOME_NEW_CODE")},
+                // 基线已有的码：迁移后仍原样
+                new Object[] {old(HttpStatus.BAD_REQUEST, "PROPERTY_NOT_WRITABLE"),
+                        ApiException.badRequest("PROPERTY_NOT_WRITABLE", null, "pac")},
+                new Object[] {old(HttpStatus.BAD_REQUEST, "TOO_MANY_PROPERTIES"),
+                        ApiException.badRequest("TOO_MANY_PROPERTIES", "perChange", 32)},
+                new Object[] {old(HttpStatus.BAD_REQUEST, "SHADOW_TOO_LARGE"), ApiException.badRequest("SHADOW_TOO_LARGE", "bytes")},
+                new Object[] {old(HttpStatus.NOT_FOUND, "SERVICE_NOT_FOUND"),
+                        ApiException.notFound("SERVICE_NOT_FOUND", "named", "reboot")},
+                new Object[] {old(HttpStatus.CONFLICT, "DEVICE_DISABLED"), ApiException.conflict("DEVICE_DISABLED", "desired")},
+                new Object[] {old(HttpStatus.CONFLICT, "DEVICE_RETIRED"), ApiException.conflict("DEVICE_RETIRED", "upgrade")},
+                new Object[] {old(HttpStatus.CONFLICT, "SUB_DEVICE_VIA_GATEWAY"), ApiException.conflict("SUB_DEVICE_VIA_GATEWAY")},
+                new Object[] {old(HttpStatus.BAD_REQUEST, "INVALID_REQUEST"),
+                        ApiException.badRequest("INVALID_REQUEST", "upgradePackageRequired")},
+                new Object[] {old(HttpStatus.NOT_FOUND, "PACKAGE_NOT_FOUND"), ApiException.notFound("PACKAGE_NOT_FOUND")});
+        for (Object[] pair : pairs) {
+            Baseline before = (Baseline) pair[0];
+            ApiException after = (ApiException) pair[1];
+            for (BatchJobType type : BatchJobType.values()) {
+                assertThat(BatchJobRound.payloadReason(type, after))
+                        .as("payloadReason %s %s", type, after.getMessage())
+                        .isEqualTo(baselinePayloadReason(type, before));
+                assertThat(BatchJobRound.rejectedByCall(type, after))
+                        .as("rejectedByCall %s %s", type, after.getMessage())
+                        .isEqualTo(baselineRejectedByCall(type, before));
+            }
+        }
+        // 基线中这些输入的原因（防止基线副本被一起改坏）
+        assertThat(BatchJobRound.payloadReason(BatchJobType.SET_DESIRED,
+                ApiException.badRequest("INVALID_DESIRED", "notObject"))).isEqualTo("INVALID_VALUE");
+        assertThat(BatchJobRound.payloadReason(BatchJobType.INVOKE_SERVICE, paramError("{}")))
+                .isEqualTo("INVALID_PARAMS");
+        assertThat(BatchJobRound.payloadReason(BatchJobType.SET_DESIRED,
+                ApiException.notFound("PRODUCT_NOT_FOUND", "named", "pk"))).isEqualTo("INVALID_VALUE");
+        assertThat(BatchJobRound.payloadReason(BatchJobType.SET_DESIRED,
+                ApiException.badRequest("PROPERTY_NOT_WRITABLE", null, "pac"))).isEqualTo("PROPERTY_NOT_WRITABLE");
+        assertThat(BatchJobRound.rejectedByCall(BatchJobType.INVOKE_SERVICE,
+                ApiException.notFound("DEVICE_NOT_FOUND", "named", "k1")).reason()).isEqualTo("DEVICE_DELETED");
+    }
+
+    /** 迁移前（基线 dfdb580）异常中按码分支用到的两项：状态与可空的码（旧文字型工厂不带码时为 null）。 */
+    private record Baseline(HttpStatus status, String code) {
+    }
+
+    private static Baseline old(HttpStatus status, String code) {
+        return new Baseline(status, code);
+    }
+
+    /** 基线 dfdb580 {@code BatchJobRound.payloadReason} 的函数体（{@code e} 换成 {@link Baseline}）。 */
+    private static String baselinePayloadReason(BatchJobType type, Baseline e) {
+        return switch (type) {
+            case INVOKE_SERVICE -> BatchJobRound.REASON_SERVICE_NOT_FOUND.equals(e.code()) ? BatchJobRound.REASON_SERVICE_NOT_FOUND
+                    : BatchJobRound.REASON_INVALID_PARAMS;
+            case SET_DESIRED, ROTATE_SECRET, UPGRADE_FIRMWARE -> e.code() != null
+                    && e.code().length() <= BatchResultTracker.MAX_REASON ? e.code() : BatchJobRound.REASON_INVALID_VALUE;
+        };
+    }
+
+    /** 基线 dfdb580 {@code BatchJobRound.rejectedByCall} 的函数体（{@code e} 换成 {@link Baseline}）。 */
+    private static BatchJobRound.Verdict baselineRejectedByCall(BatchJobType type, Baseline e) {
+        String code = e.code();
+        if (BatchJobItem.REASON_DEVICE_DISABLED.equals(code)) {
+            return new BatchJobRound.Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_DISABLED);
+        }
+        if (BatchJobItem.REASON_DEVICE_RETIRED.equals(code)) {
+            return new BatchJobRound.Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_RETIRED);
+        }
+        if (BatchJobItem.REASON_SUB_DEVICE_VIA_GATEWAY.equals(code)) {
+            return new BatchJobRound.Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_SUB_DEVICE_VIA_GATEWAY);
+        }
+        if (BatchJobRound.REASON_SERVICE_NOT_FOUND.equals(code)) {
+            return new BatchJobRound.Verdict(BatchItemState.FAILED, BatchJobRound.REASON_SERVICE_NOT_FOUND);
+        }
+        if (e.status() == HttpStatus.NOT_FOUND) {
+            return new BatchJobRound.Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_DELETED);
+        }
+        return switch (type) {
+            case INVOKE_SERVICE -> new BatchJobRound.Verdict(BatchItemState.FAILED, BatchJobRound.REASON_INVALID_PARAMS);
+            case SET_DESIRED, ROTATE_SECRET, UPGRADE_FIRMWARE -> new BatchJobRound.Verdict(BatchItemState.FAILED,
+                    code != null && code.length() <= BatchResultTracker.MAX_REASON ? code : BatchJobRound.REASON_INVALID_VALUE);
+        };
+    }
+
+    /** 指令参数校验的真实异常（迁移后为 INVALID_PARAMS）。 */
+    private static ApiException paramError(String params) {
+        try {
+            dev.conduit.server.command.CommandParamValidator.validate(
+                    List.of(new dev.conduit.server.thingmodel.ServiceParam("open", "开阀",
+                            dev.conduit.server.thingmodel.DataType.BOOL, true, null, null, null, null, null)),
+                    new ObjectMapper().readTree(params));
+        } catch (ApiException e) {
+            return e;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        throw new IllegalStateException("参数应不合格: " + params);
     }
 
     /** n 台到期设备（seq 1～n，deviceKey k1～kn），设备都存在且启用；认领与回写都成功。 */
@@ -546,7 +670,7 @@ class BatchJobRoundTest {
         when(rotations.issueForBatch(any(), eq("k2"), any()))
                 .thenReturn(new RotationOutcome(RotationOutcome.Kind.DISPATCH_FAILED, "r-2"));
         when(rotations.issueForBatch(any(), eq("k3"), any()))
-                .thenThrow(new ApiException(HttpStatus.CONFLICT, "已退役", "DEVICE_RETIRED"));
+                .thenThrow(ApiException.conflict("DEVICE_RETIRED", "rotate"));
         when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
         BatchRateLimiter limiter = limiter(10);
 
@@ -648,10 +772,10 @@ class BatchJobRoundTest {
     @Test
     void viaGatewayAnswerFromCallIsSkipped() {
         assertThat(BatchJobRound.rejectedByCall(BatchJobType.ROTATE_SECRET,
-                new ApiException(HttpStatus.CONFLICT, "经网关", "SUB_DEVICE_VIA_GATEWAY")))
+                ApiException.conflict("SUB_DEVICE_VIA_GATEWAY")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.SKIPPED, "SUB_DEVICE_VIA_GATEWAY"));
         assertThat(BatchJobRound.rejectedByCall(BatchJobType.UPGRADE_FIRMWARE,
-                new ApiException(HttpStatus.CONFLICT, "经网关", "SUB_DEVICE_VIA_GATEWAY")))
+                ApiException.conflict("SUB_DEVICE_VIA_GATEWAY")))
                 .isEqualTo(new BatchJobRound.Verdict(BatchItemState.SKIPPED, "SUB_DEVICE_VIA_GATEWAY"));
     }
 
@@ -682,7 +806,7 @@ class BatchJobRoundTest {
                 .thenReturn(new UpgradeOutcome(UpgradeOutcome.Kind.DISPATCH_FAILED, "u-3"));
         // 包在预检与调用之间被删除：退回待执行（下一轮暂停任务），不记终态
         when(upgrades.issueForBatch(any(), eq("k4"), anyLong(), anyInt(), any()))
-                .thenThrow(new ApiException(HttpStatus.NOT_FOUND, "固件包不存在", "PACKAGE_NOT_FOUND"));
+                .thenThrow(ApiException.notFound("PACKAGE_NOT_FOUND"));
         when(items.backToPending(anyLong(), any(), any())).thenReturn(1);
         when(items.transition(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
         BatchRateLimiter limiter = limiter(10);

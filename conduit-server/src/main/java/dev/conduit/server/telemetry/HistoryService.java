@@ -35,11 +35,6 @@ import java.util.function.Supplier;
 public class HistoryService {
 
     private static final Logger log = LoggerFactory.getLogger(HistoryService.class);
-    static final String UNAVAILABLE = "时序库暂不可用";
-    static final String QUERY_FAILED = "历史查询失败";
-    static final String SCAN_LIMIT = "查询范围超过时序库限制，请缩短时间范围";
-    /** 前端按此码区分「范围过大」与真正的服务故障，不匹配中文提示。 */
-    static final String SCAN_LIMIT_CODE = "HISTORY_SCAN_LIMIT";
 
     /**
      * 一个请求测点的解析结果。
@@ -124,11 +119,11 @@ public class HistoryService {
      */
     static Resolved resolve(String identifier, PropertySpec spec, ColumnType column) {
         if (column == ColumnType.STRING || column == ColumnType.OTHER) {
-            throw ApiException.badRequest("文本测点不支持历史曲线: " + identifier);
+            throw ApiException.badRequest("TEXT_PROPERTY_UNSUPPORTED", null, identifier);
         }
         if (spec != null) {
             if (spec.dataType() == DataType.TEXT) {
-                throw ApiException.badRequest("文本测点不支持历史曲线: " + identifier);
+                throw ApiException.badRequest("TEXT_PROPERTY_UNSUPPORTED", null, identifier);
             }
             boolean state = spec.dataType() == DataType.BOOL || spec.dataType() == DataType.ENUM;
             return new Resolved(identifier, spec, spec.dataType(), state, column != null);
@@ -255,7 +250,7 @@ public class HistoryService {
     }
 
     /**
-     * 执行一次 InfluxDB 调用并映射异常：文件扫描上限 → 400 + {@link #SCAN_LIMIT_CODE}（用户缩短范围即可成功，
+     * 执行一次 InfluxDB 调用并映射异常：文件扫描上限 → 400 + {@code HISTORY_SCAN_LIMIT}（用户缩短范围即可成功，
      * 不是故障）；不可达或其他 5xx → 503「时序库暂不可用」；其他 HTTP 错误 → 500「历史查询失败」。
      * 原始错误（可能含 SQL）只写日志，不返回给调用方。
      */
@@ -264,18 +259,18 @@ public class HistoryService {
             return call.get();
         } catch (UncheckedIOException e) {
             log.warn("InfluxDB unreachable during history query: {}", e.getMessage());
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, UNAVAILABLE);
+            throw ApiException.unavailable("TIMESERIES_UNAVAILABLE");
         } catch (InfluxHttpException e) {
             if (e.fileLimitExceeded()) {
                 log.warn("History query exceeds the InfluxDB file scan limit: {}", e.getMessage());
-                throw new ApiException(HttpStatus.BAD_REQUEST, SCAN_LIMIT, SCAN_LIMIT_CODE);
+                throw ApiException.badRequest("HISTORY_SCAN_LIMIT");
             }
             if (e.status() >= 500) {
                 log.warn("InfluxDB error during history query: {}", e.getMessage());
-                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, UNAVAILABLE);
+                throw ApiException.unavailable("TIMESERIES_UNAVAILABLE");
             }
             log.error("History query rejected by InfluxDB", e);
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, QUERY_FAILED);
+            throw ApiException.of(HttpStatus.INTERNAL_SERVER_ERROR, "HISTORY_QUERY_FAILED");
         }
     }
 }

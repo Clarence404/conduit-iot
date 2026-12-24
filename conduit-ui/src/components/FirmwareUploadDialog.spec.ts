@@ -11,6 +11,7 @@ import ElementPlus from 'element-plus'
 import { AxiosError, AxiosHeaders } from 'axios'
 import FirmwareUploadDialog from './FirmwareUploadDialog.vue'
 import { firmwareApi } from '@/api/ota'
+import { setLocale } from '@/i18n'
 import type { FirmwarePackageView, FirmwareStagingView } from '@/api/types'
 import { settle } from '@/test/viewTestUtils'
 
@@ -193,7 +194,7 @@ describe('FirmwareUploadDialog', () => {
     const calls = controlledStage()
     const { wrapper } = await mountDialog()
     const file = await chooseFile(wrapper)
-    calls[0]!.fail(apiError(400, 'FILE_TOO_LARGE', 'too large'))
+    calls[0]!.fail(apiError(400, 'FILE_TOO_LARGE', '固件文件不能超过 64 MiB'))
     await settle()
     expect(status(wrapper).text()).toContain('上传失败：固件文件不能超过 64 MiB')
     expect(hint(wrapper).text()).toContain('文件上传失败')
@@ -308,7 +309,7 @@ describe('FirmwareUploadDialog', () => {
 
   it('asks to choose the file again when the staging has expired', async () => {
     vi.mocked(firmwareApi.stage).mockResolvedValue(staged())
-    vi.mocked(firmwareApi.create).mockRejectedValue(apiError(404, 'STAGING_NOT_FOUND', 'gone'))
+    vi.mocked(firmwareApi.create).mockRejectedValue(apiError(404, 'STAGING_NOT_FOUND', '上传的文件已过期或不存在，请重新选择文件'))
     const { wrapper, vm } = await mountDialog()
     await chooseFile(wrapper)
     vm.form.version = '1.1.0'
@@ -318,5 +319,27 @@ describe('FirmwareUploadDialog', () => {
     expect(wrapper.find('[data-test="upload-error"]').text()).toContain('请重新选择文件')
     expect(status(wrapper).exists()).toBe(false)
     expect(hint(wrapper).text()).toContain('请先选择固件文件')
+  })
+
+  it('shows the front-end validation messages without Chinese in English', async () => {
+    setLocale('en', { persist: false })
+    const { wrapper, vm } = await mountDialog()
+    const ascii = /^[\x00-\x7F…·]+$/
+    expect(hint(wrapper).text()).toMatch(ascii)
+
+    await chooseFile(wrapper, 0)
+    expect(wrapper.find('[data-test="file-error"]').text()).toMatch(ascii)
+
+    vi.mocked(firmwareApi.stage).mockResolvedValue(staged())
+    await chooseFile(wrapper)
+    vm.form.version = '.bad version'
+    vm.form.sha256 = 'xyz'
+    vm.form.sign = 'MEUCIQ'
+    await settle()
+    for (const id of ['version-error', 'sha-error', 'sign-alg-error']) {
+      expect(wrapper.find(`[data-test="${id}"]`).text()).toMatch(ascii)
+    }
+    expect(status(wrapper).text()).toMatch(ascii)
+    expect(hint(wrapper).text()).toMatch(ascii)
   })
 })

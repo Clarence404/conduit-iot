@@ -3,7 +3,7 @@
  * 仪表盘组件配置抽屉（V0.6-A spec 5.3、5.6）：「添加组件」选类型 → 配置表单；点组件的「配置」修改，「删除组件」发出 remove。
  * - 设备只能从设备列表接口选（DevicePicker，只列看得到的设备）；属性取所选设备产品的物模型（PropertyPicker）；
  *   范围用共享组件 OrgTreeSelect（组件范围可到资产，提供「全租户」）；
- * - 前端按 spec 5.2 / 5.3 同一规则校验（validateLayout，服务端为准），另有必填项的中文提示；不合格时「保存」不可用并说明原因；
+ * - 前端按 spec 5.2 / 5.3 同一规则校验（validateLayout，服务端为准），另有必填项提示；不合格时「保存」不可用并说明原因；
  * - 折线最多两种单位：单位取各序列属性的物模型单位，出现第三种不能保存（取数时的兜底见 LineWidget）；单位还在读取或无法确定
  *   （设备查不到、属性已删除）时同样不能保存并说明；
  * - 文本限 2000 字、纯文本显示；可选的单位、小数位、标题留空即不写入布局（取物模型缺省）；
@@ -16,8 +16,9 @@ import type { DashboardTimeRange, DashboardWidget, WidgetThresholds, WidgetType 
 import { productApi } from '@/api/products'
 import type { OrgRef, ProductView, PropertyView } from '@/api/types'
 import { useDashboardData } from '@/composables/useDashboardData'
-import { WIDGET_TYPE_LABELS, nextWidgetId, placeAtBottom, validateLayout } from '@/utils/dashboardLayout'
+import { WIDGET_TYPES as TYPES, widgetTypeLabel, nextWidgetId, placeAtBottom, validateLayout } from '@/utils/dashboardLayout'
 import { clearPropertyCache, loadDeviceProperties } from '@/utils/deviceProperties'
+import { useI18n } from 'vue-i18n'
 import OrgTreeSelect from '@/components/org/OrgTreeSelect.vue'
 import DevicePicker from './DevicePicker.vue'
 import PropertyPicker from './PropertyPicker.vue'
@@ -45,12 +46,8 @@ const DEFAULT_SIZE: Record<WidgetType, [number, number]> = {
   ALARM_LIST: [12, 8],
   TEXT: [6, 4],
 }
-const TYPES = Object.keys(WIDGET_TYPE_LABELS) as WidgetType[]
-const SEVERITY_OPTIONS: { value: AlarmSeverity; label: string }[] = [
-  { value: 'CRITICAL', label: '紧急' },
-  { value: 'MAJOR', label: '重要' },
-  { value: 'MINOR', label: '次要' },
-]
+const { t } = useI18n()
+const SEVERITY_OPTIONS: readonly AlarmSeverity[] = ['CRITICAL', 'MAJOR', 'MINOR']
 const NUMERIC = ['DOUBLE', 'INT']
 const MAX_TEXT = 2000
 const MAX_SERIES = 8
@@ -290,51 +287,56 @@ const unitsLoading = computed(() => resolvedUnits.value.keys !== JSON.stringify(
 /** 折线用到的不同单位（按出现顺序；取不到的不计入） */
 const lineUnits = computed(() => [...new Set(resolvedUnits.value.units.filter((u): u is string => u !== null))])
 
-/** 表单错误：必填项中文提示 → 折线单位 → 与服务端同口径的布局校验；合法为 null */
+/** 折线用到的单位列表文字（无单位用词条） */
+function unitList(): string {
+  return lineUnits.value.map((u) => u || t('dashboard.drawer.noUnit')).join(t('common.listSeparator'))
+}
+
+/** 表单错误：必填项提示 → 折线单位 → 与服务端同口径的布局校验；合法为 null */
 const formError = computed<string | null>(() => {
   const type = form.type
-  if (!type) return '请选择组件类型'
-  if (isNew.value && !newPosition.value) return '看板下方已没有空位（最多到第 200 行），请先整理或删除组件'
-  if ([...form.title.trim()].length > 64) return '标题不能超过 64 字'
+  if (!type) return t('dashboard.drawer.error.chooseType')
+  if (isNew.value && !newPosition.value) return t('dashboard.drawer.error.noRoom')
+  if ([...form.title.trim()].length > 64) return t('dashboard.drawer.error.titleTooLong')
   switch (type) {
     case 'VALUE':
     case 'GAUGE':
-      if (!form.deviceKey) return '请选择设备'
-      if (!form.property) return '请选择属性'
+      if (!form.deviceKey) return t('dashboard.drawer.error.chooseDevice')
+      if (!form.property) return t('dashboard.drawer.error.chooseProperty')
       if (type === 'GAUGE') {
-        if (num(form.min) === undefined || num(form.max) === undefined) return '请填写量程下限与上限'
-        if (!(num(form.min)! < num(form.max)!)) return '量程上限须大于下限'
+        if (num(form.min) === undefined || num(form.max) === undefined) return t('dashboard.drawer.error.rangeRequired')
+        if (!(num(form.min)! < num(form.max)!)) return t('dashboard.drawer.error.maxGtMin')
       }
-      if (thresholds() && num(form.thrWarning) === undefined && num(form.thrCritical) === undefined) return '阈值须至少填写警告值或严重值之一'
+      if (thresholds() && num(form.thrWarning) === undefined && num(form.thrCritical) === undefined) return t('dashboard.drawer.error.thresholdRequired')
       break
     case 'LINE': {
-      if (form.series.length === 0) return '至少添加一条序列'
+      if (form.series.length === 0) return t('dashboard.drawer.error.seriesRequired')
       const i = form.series.findIndex((s) => !s.deviceKey || !s.property)
-      if (i >= 0) return `第 ${i + 1} 条序列未选择设备或属性`
+      if (i >= 0) return t('dashboard.drawer.error.seriesIncomplete', { n: i + 1 })
       // 单位未知时无法判断「最多两种单位」，不允许保存
-      if (unitsLoading.value) return '正在读取序列单位，稍候即可保存'
+      if (unitsLoading.value) return t('dashboard.drawer.error.unitsLoading')
       const unknown = resolvedUnits.value.units.findIndex((u) => u === null)
-      if (unknown >= 0) return `第 ${unknown + 1} 条序列的单位无法确定（设备不存在、无权查看或属性已删除），请改选或删除该序列`
+      if (unknown >= 0) return t('dashboard.drawer.error.unitUnknown', { n: unknown + 1 })
       if (lineUnits.value.length > 2) {
-        return `单位超过两种（${lineUnits.value.map((u) => u || '无单位').join('、')}），一张折线图最多两种单位，请删去或改选序列`
+        return t('dashboard.drawer.error.tooManyUnits', { units: unitList() })
       }
       break
     }
     case 'BAR':
-      if (form.deviceKeys.length === 0) return '请选择设备'
-      if (!form.property) return '请选择属性'
+      if (form.deviceKeys.length === 0) return t('dashboard.drawer.error.chooseDevice')
+      if (!form.property) return t('dashboard.drawer.error.chooseProperty')
       break
     case 'DEVICE_STATUS':
     case 'ALARM_LIST':
-      if (!form.scope) return '请选择范围'
+      if (!form.scope) return t('dashboard.drawer.error.chooseScope')
       break
     case 'DEVICE_TABLE':
-      if (!form.scope) return '请选择范围'
-      if (!form.productKey) return '请选择产品'
+      if (!form.scope) return t('dashboard.drawer.error.chooseScope')
+      if (!form.productKey) return t('dashboard.drawer.error.chooseProduct')
       break
     case 'TEXT':
-      if (!form.text) return '请填写文本'
-      if ([...form.text].length > MAX_TEXT) return `文本不能超过 ${MAX_TEXT} 字`
+      if (!form.text) return t('dashboard.drawer.error.textRequired')
+      if ([...form.text].length > MAX_TEXT) return t('dashboard.drawer.error.textTooLong', { max: MAX_TEXT })
       break
   }
   const error = built.value ? validateLayout({ widgets: [built.value] }) : null
@@ -410,7 +412,7 @@ defineExpose({ form, formError, built })
 </script>
 
 <template>
-  <el-drawer :model-value="modelValue" :title="isNew ? '添加组件' : '配置组件'" size="560px" @update:model-value="emit('update:modelValue', $event)">
+  <el-drawer :model-value="modelValue" :title="isNew ? $t('dashboard.addWidget') : $t('dashboard.drawer.configureTitle')" size="560px" @update:model-value="emit('update:modelValue', $event)">
     <div class="drawer-body">
       <div v-if="isNew" class="types">
         <button
@@ -422,134 +424,134 @@ defineExpose({ form, formError, built })
           :data-test="`type-${t}`"
           @click="selectType(t)"
         >
-          {{ WIDGET_TYPE_LABELS[t] }}
+          {{ widgetTypeLabel(t) }}
         </button>
       </div>
-      <div v-else class="cd-muted current-type">类型：{{ form.type ? WIDGET_TYPE_LABELS[form.type] : '' }}</div>
+      <div v-else class="cd-muted current-type">{{ $t('dashboard.drawer.typeLine', { type: form.type ? widgetTypeLabel(form.type) : '' }) }}</div>
 
       <el-form v-if="form.type" label-width="80px" class="config-form" @submit.prevent>
-        <el-form-item label="标题" data-test="title-input">
-          <el-input v-model="form.title" maxlength="64" show-word-limit placeholder="留空时自动取设备与属性名" />
+        <el-form-item :label="$t('dashboard.drawer.title')" data-test="title-input">
+          <el-input v-model="form.title" maxlength="64" show-word-limit :placeholder="$t('dashboard.drawer.titlePlaceholder')" />
         </el-form-item>
 
         <template v-if="form.type === 'VALUE' || form.type === 'GAUGE'">
-          <el-form-item label="设备" required>
+          <el-form-item :label="$t('dashboard.drawer.device')" required>
             <DevicePicker v-model="form.deviceKey" />
           </el-form-item>
-          <el-form-item label="属性" required>
+          <el-form-item :label="$t('dashboard.drawer.property')" required>
             <PropertyPicker v-model="form.property" :device-key="form.deviceKey" :numeric-only="form.type === 'GAUGE'" @meta="valueMeta = $event" />
           </el-form-item>
-          <el-form-item v-if="form.type === 'GAUGE'" label="量程" required>
-            <el-input-number v-model="form.min" :controls="false" placeholder="下限" class="num" />
-            <span class="sep">～</span>
-            <el-input-number v-model="form.max" :controls="false" placeholder="上限" class="num" />
+          <el-form-item v-if="form.type === 'GAUGE'" :label="$t('dashboard.drawer.gaugeRange')" required>
+            <el-input-number v-model="form.min" :controls="false" :placeholder="$t('dashboard.drawer.min')" class="num" />
+            <span class="sep">{{ $t('dashboard.drawer.rangeSeparator') }}</span>
+            <el-input-number v-model="form.max" :controls="false" :placeholder="$t('dashboard.drawer.max')" class="num" />
           </el-form-item>
-          <el-form-item label="单位">
-            <el-input v-model="form.unit" maxlength="16" placeholder="留空取物模型单位" class="short" />
+          <el-form-item :label="$t('dashboard.drawer.unit')">
+            <el-input v-model="form.unit" maxlength="16" :placeholder="$t('dashboard.drawer.unitPlaceholder')" class="short" />
           </el-form-item>
-          <el-form-item label="小数位">
-            <el-input-number v-model="form.decimals" :min="0" :max="6" :step="1" step-strictly placeholder="物模型" class="num" />
+          <el-form-item :label="$t('dashboard.drawer.decimals')">
+            <el-input-number v-model="form.decimals" :min="0" :max="6" :step="1" step-strictly :placeholder="$t('dashboard.drawer.decimalsPlaceholder')" class="num" />
           </el-form-item>
-          <el-form-item v-if="!valueMeta || NUMERIC.includes(valueMeta.dataType)" label="阈值">
+          <el-form-item v-if="!valueMeta || NUMERIC.includes(valueMeta.dataType)" :label="$t('dashboard.drawer.threshold')">
             <div class="thresholds">
-              <el-switch v-model="form.thrEnabled" active-text="越限变色" />
+              <el-switch v-model="form.thrEnabled" :active-text="$t('dashboard.drawer.thresholdColor')" />
               <template v-if="form.thrEnabled">
                 <el-select v-model="form.thrDirection" class="direction">
-                  <el-option label="高于时" value="ABOVE" />
-                  <el-option label="低于时" value="BELOW" />
+                  <el-option :label="$t('dashboard.drawer.above')" value="ABOVE" />
+                  <el-option :label="$t('dashboard.drawer.below')" value="BELOW" />
                 </el-select>
-                <el-input-number v-model="form.thrWarning" :controls="false" placeholder="警告值" class="num" />
-                <el-input-number v-model="form.thrCritical" :controls="false" placeholder="严重值" class="num" />
+                <el-input-number v-model="form.thrWarning" :controls="false" :placeholder="$t('dashboard.drawer.warning')" class="num" />
+                <el-input-number v-model="form.thrCritical" :controls="false" :placeholder="$t('dashboard.drawer.critical')" class="num" />
               </template>
             </div>
           </el-form-item>
         </template>
 
         <template v-else-if="form.type === 'LINE'">
-          <el-form-item label="序列" required>
+          <el-form-item :label="$t('dashboard.drawer.series')" required>
             <div class="series">
               <div v-for="(s, i) in form.series" :key="s.key" class="series-row" data-test="series-row">
                 <DevicePicker v-model="s.deviceKey" />
                 <div class="series-sub">
                   <PropertyPicker v-model="s.property" :device-key="s.deviceKey" />
-                  <el-input v-model="s.label" maxlength="64" placeholder="名称（可选）" />
-                  <el-button link type="danger" :disabled="form.series.length <= 1" @click="removeSeries(i)">删除</el-button>
+                  <el-input v-model="s.label" maxlength="64" :placeholder="$t('dashboard.drawer.seriesName')" />
+                  <el-button link type="danger" :disabled="form.series.length <= 1" @click="removeSeries(i)">{{ $t('common.delete') }}</el-button>
                 </div>
               </div>
-              <el-button :disabled="form.series.length >= MAX_SERIES" data-test="add-series" @click="addSeries">添加序列（{{ form.series.length }} / {{ MAX_SERIES }}）</el-button>
-              <div class="cd-muted hint">不同单位分左右两个纵轴，一张图最多两种单位{{ lineUnits.length ? `；当前：${lineUnits.map((u) => u || '无单位').join('、')}` : '' }}</div>
+              <el-button :disabled="form.series.length >= MAX_SERIES" data-test="add-series" @click="addSeries">{{ $t('dashboard.drawer.addSeries', { n: form.series.length, max: MAX_SERIES }) }}</el-button>
+              <div class="cd-muted hint">{{ lineUnits.length ? $t('dashboard.drawer.unitHintCurrent', { units: unitList() }) : $t('dashboard.drawer.unitHint') }}</div>
             </div>
           </el-form-item>
         </template>
 
         <template v-else-if="form.type === 'BAR'">
-          <el-form-item label="产品">
-            <el-select v-model="form.barProduct" clearable placeholder="全部产品（按产品筛选设备与属性）" class="full">
+          <el-form-item :label="$t('dashboard.drawer.product')">
+            <el-select v-model="form.barProduct" clearable :placeholder="$t('dashboard.drawer.barProductPlaceholder')" class="full">
               <el-option v-for="p in products" :key="p.productKey" :label="p.name" :value="p.productKey" />
             </el-select>
           </el-form-item>
-          <el-form-item label="设备" required>
-            <DevicePicker v-model="form.deviceKeys" multiple :multiple-limit="20" :product-key="form.barProduct" placeholder="选择 1～20 台设备" />
+          <el-form-item :label="$t('dashboard.drawer.device')" required>
+            <DevicePicker v-model="form.deviceKeys" multiple :multiple-limit="20" :product-key="form.barProduct" :placeholder="$t('dashboard.drawer.barDevicePlaceholder')" />
           </el-form-item>
-          <el-form-item label="属性" required>
+          <el-form-item :label="$t('dashboard.drawer.property')" required>
             <PropertyPicker v-model="form.property" :product-key="form.barProduct" :device-key="form.deviceKeys[0] ?? null" numeric-only />
           </el-form-item>
-          <el-form-item label="排序">
+          <el-form-item :label="$t('dashboard.drawer.sort')">
             <el-radio-group v-model="form.sort">
-              <el-radio value="NONE">按所选顺序</el-radio>
-              <el-radio value="DESC">从大到小</el-radio>
-              <el-radio value="ASC">从小到大</el-radio>
+              <el-radio value="NONE">{{ $t('dashboard.drawer.sortNone') }}</el-radio>
+              <el-radio value="DESC">{{ $t('dashboard.drawer.sortDesc') }}</el-radio>
+              <el-radio value="ASC">{{ $t('dashboard.drawer.sortAsc') }}</el-radio>
             </el-radio-group>
           </el-form-item>
-          <el-form-item label="单位">
-            <el-input v-model="form.unit" maxlength="16" placeholder="留空取物模型单位" class="short" />
+          <el-form-item :label="$t('dashboard.drawer.unit')">
+            <el-input v-model="form.unit" maxlength="16" :placeholder="$t('dashboard.drawer.unitPlaceholder')" class="short" />
           </el-form-item>
-          <el-form-item label="小数位">
-            <el-input-number v-model="form.decimals" :min="0" :max="6" :step="1" step-strictly placeholder="物模型" class="num" />
+          <el-form-item :label="$t('dashboard.drawer.decimals')">
+            <el-input-number v-model="form.decimals" :min="0" :max="6" :step="1" step-strictly :placeholder="$t('dashboard.drawer.decimalsPlaceholder')" class="num" />
           </el-form-item>
         </template>
 
         <template v-else-if="form.type === 'DEVICE_STATUS' || form.type === 'DEVICE_TABLE' || form.type === 'ALARM_LIST'">
-          <el-form-item label="范围" required>
-            <OrgTreeSelect v-model="form.scope" :levels="['PROJECT', 'SITE', 'ASSET']" allow-tenant placeholder="选择范围" />
+          <el-form-item :label="$t('dashboard.drawer.scope')" required>
+            <OrgTreeSelect v-model="form.scope" :levels="['PROJECT', 'SITE', 'ASSET']" allow-tenant :placeholder="$t('dashboard.drawer.selectScope')" />
           </el-form-item>
           <template v-if="form.type === 'DEVICE_TABLE'">
-            <el-form-item label="产品" required>
-              <el-select v-model="form.productKey" placeholder="选择产品" class="full" @change="form.properties = []">
+            <el-form-item :label="$t('dashboard.drawer.product')" required>
+              <el-select v-model="form.productKey" :placeholder="$t('dashboard.drawer.selectProduct')" class="full" @change="form.properties = []">
                 <el-option v-for="p in products" :key="p.productKey" :label="p.name" :value="p.productKey" />
               </el-select>
             </el-form-item>
-            <el-form-item label="属性列">
-              <PropertyPicker v-model="form.properties" :product-key="form.productKey" multiple :multiple-limit="6" placeholder="最多 6 个（可不选）" />
+            <el-form-item :label="$t('dashboard.drawer.propertyColumns')">
+              <PropertyPicker v-model="form.properties" :product-key="form.productKey" multiple :multiple-limit="6" :placeholder="$t('dashboard.drawer.propertyColumnsPlaceholder')" />
             </el-form-item>
-            <el-form-item label="台数">
+            <el-form-item :label="$t('dashboard.drawer.deviceCount')">
               <el-input-number v-model="form.limit" :min="1" :max="50" :step="1" step-strictly placeholder="20" class="num" />
-              <span class="cd-muted hint inline">按名称取前 N 台，缺省 20</span>
+              <span class="cd-muted hint inline">{{ $t('dashboard.drawer.deviceCountHint') }}</span>
             </el-form-item>
           </template>
           <template v-if="form.type === 'ALARM_LIST'">
-            <el-form-item label="级别">
+            <el-form-item :label="$t('dashboard.drawer.severity')">
               <el-checkbox-group v-model="form.severities">
-                <el-checkbox v-for="s in SEVERITY_OPTIONS" :key="s.value" :value="s.value">{{ s.label }}</el-checkbox>
+                <el-checkbox v-for="s in SEVERITY_OPTIONS" :key="s" :value="s">{{ $t(`alarm.severity.${s}`) }}</el-checkbox>
               </el-checkbox-group>
-              <span class="cd-muted hint inline">不选为全部级别</span>
+              <span class="cd-muted hint inline">{{ $t('dashboard.drawer.severityHint') }}</span>
             </el-form-item>
-            <el-form-item label="条数">
+            <el-form-item :label="$t('dashboard.drawer.limit')">
               <el-input-number v-model="form.limit" :min="1" :max="20" :step="1" step-strictly placeholder="10" class="num" />
             </el-form-item>
           </template>
         </template>
 
         <template v-else-if="form.type === 'TEXT'">
-          <el-form-item label="文本" required data-test="text-input">
-            <el-input v-model="form.text" type="textarea" :rows="6" :maxlength="MAX_TEXT" show-word-limit placeholder="纯文本，按原样换行显示" />
+          <el-form-item :label="$t('dashboard.drawer.text')" required data-test="text-input">
+            <el-input v-model="form.text" type="textarea" :rows="6" :maxlength="MAX_TEXT" show-word-limit :placeholder="$t('dashboard.drawer.textPlaceholder')" />
           </el-form-item>
         </template>
       </el-form>
 
       <el-alert v-if="formError" data-test="drawer-error" :title="formError" type="warning" :closable="false" show-icon />
 
-      <div v-if="form.type" class="preview-head cd-muted">预览</div>
+      <div v-if="form.type" class="preview-head cd-muted">{{ $t('dashboard.drawer.preview') }}</div>
       <div v-if="form.type" class="preview" data-test="widget-preview">
         <WidgetView
           v-if="built && !formError"
@@ -561,15 +563,15 @@ defineExpose({ form, formError, built })
           :refresh-ms="null"
           @retry="refreshNow"
         />
-        <el-empty v-else :image-size="48" description="完成配置后显示预览" />
+        <el-empty v-else :image-size="48" :description="$t('dashboard.drawer.previewEmpty')" />
       </div>
     </div>
     <template #footer>
       <div class="footer">
-        <el-button v-if="!isNew" data-test="drawer-remove" type="danger" plain @click="remove">删除组件</el-button>
+        <el-button v-if="!isNew" data-test="drawer-remove" type="danger" plain @click="remove">{{ $t('dashboard.deleteWidgetTitle') }}</el-button>
         <span class="spacer" />
-        <el-button @click="close">取消</el-button>
-        <el-button data-test="drawer-save" type="primary" :disabled="Boolean(formError)" @click="save">{{ isNew ? '添加' : '确定' }}</el-button>
+        <el-button @click="close">{{ $t('common.cancel') }}</el-button>
+        <el-button data-test="drawer-save" type="primary" :disabled="Boolean(formError)" @click="save">{{ isNew ? $t('dashboard.drawer.add') : $t('common.confirm') }}</el-button>
       </div>
     </template>
   </el-drawer>

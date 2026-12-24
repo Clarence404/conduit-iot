@@ -34,8 +34,8 @@ public final class UserDtos {
     }
 
     /** 新建用户；role 只能是 TENANT_ADMIN / TENANT_VIEWER，password 为初始密码（用户首次登录须修改）。 */
-    public record CreateUserRequest(@NotBlank String username, String displayName, @NotBlank String role,
-                                    @NotBlank String password) {
+    public record CreateUserRequest(@NotBlank(message = "{validation.notBlank}") String username, String displayName, @NotBlank(message = "{validation.notBlank}") String role,
+                                    @NotBlank(message = "{validation.notBlank}") String password) {
     }
 
     /**
@@ -44,7 +44,7 @@ public final class UserDtos {
      */
     public static final class UpdateUserRequest {
         private String displayName;
-        @NotBlank
+        @NotBlank(message = "{validation.notBlank}")
         private String role;
         private String email;
         private boolean emailPresent;
@@ -90,6 +90,6 @@ public final class UserDtos {
     }
 
     /** 重置密码：新的初始密码（用户下次登录须修改）。 */
-    public record PasswordRequest(@NotBlank String password) {
+    public record PasswordRequest(@NotBlank(message = "{validation.notBlank}") String password) {
     }
 }

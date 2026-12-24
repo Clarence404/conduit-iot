@@ -28,6 +28,7 @@ import type {
   ShadowView,
 } from '@/api/types'
 import { usePermission } from '@/composables/usePermission'
+import { t } from '@/i18n'
 import { formatDateTime } from '@/utils/format'
 import { formatRange } from '@/utils/thingModel'
 import RelativeTime from './RelativeTime.vue'
@@ -37,22 +38,17 @@ const props = defineProps<{ deviceKey: string; productKey: string; canCommand: b
 const POLL_INTERVAL_MS = 5000
 
 type TagType = 'success' | 'warning' | 'danger' | 'info'
-const STATUS_META: Record<ShadowStatus, { label: string; tagType: TagType }> = {
-  SYNCED: { label: '已同步', tagType: 'success' },
-  PENDING: { label: '待同步', tagType: 'warning' },
-  REJECTED: { label: '设备拒绝', tagType: 'danger' },
-  EMPTY: { label: '未设置期望值', tagType: 'info' },
+const STATUS_TAGS: Record<ShadowStatus, TagType> = { SYNCED: 'success', PENDING: 'warning', REJECTED: 'danger', EMPTY: 'info' }
+const ROW_STATE_TAGS: Record<ShadowPropertyState, TagType> = { SYNCED: 'success', PENDING: 'warning', REJECTED: 'danger', NOT_WRITABLE: 'info' }
+
+/** 状态标签（整台与单行共用词条 shadow.status.*，调用时取得，随界面语言） */
+function meta(state: ShadowStatus | ShadowPropertyState, tagType: TagType) {
+  return { label: t(`shadow.status.${state}`), tagType }
 }
-const ROW_STATE_META: Record<ShadowPropertyState, { label: string; tagType: TagType }> = {
-  SYNCED: { label: '已同步', tagType: 'success' },
-  PENDING: { label: '待同步', tagType: 'warning' },
-  REJECTED: { label: '设备拒绝', tagType: 'danger' },
-  NOT_WRITABLE: { label: '属性已不可写', tagType: 'info' },
-}
-const REASON_TEXT: Record<ShadowPendingReason, string> = {
-  DEVICE_OFFLINE: '设备离线，上线后自动下发',
-  AWAITING_ACK: '等待设备确认',
-  VALUE_MISMATCH: '上报值与期望不符',
+
+/** 待同步原因的文字 */
+function pendingText(reason: ShadowPendingReason): string {
+  return t(`shadow.reason.${reason}`)
 }
 
 const router = useRouter()
@@ -142,8 +138,8 @@ onBeforeUnmount(stopPolling)
 
 /* ---------- 显示 ---------- */
 
-const status = computed(() => (view.value?.status ? STATUS_META[view.value.status] : null))
-const reasonText = computed(() => (view.value?.status === 'PENDING' && view.value.reason ? REASON_TEXT[view.value.reason] : ''))
+const status = computed(() => (view.value?.status ? meta(view.value.status, STATUS_TAGS[view.value.status]) : null))
+const reasonText = computed(() => (view.value?.status === 'PENDING' && view.value.reason ? pendingText(view.value.reason) : ''))
 const rows = computed(() => view.value?.properties ?? [])
 const available = computed(() => view.value?.available ?? [])
 /** 至少一行可写且有期望值：重新下发才有内容可发 */
@@ -156,9 +152,9 @@ function valueText(def: Pick<ShadowRow, 'type' | 'unit' | 'enumItems' | 'decimal
   if (v === null || v === undefined) return '—'
   if (def.type === 'ENUM') {
     const item = def.enumItems.find((i) => i.value === v)
-    return item ? `${item.label}（${item.value}）` : String(v)
+    return item ? t('shadow.named', { name: item.label, identifier: item.value }) : String(v)
   }
-  if (def.type === 'BOOL') return v === true ? '是' : v === false ? '否' : String(v)
+  if (def.type === 'BOOL') return v === true ? t('shadow.yes') : v === false ? t('shadow.no') : String(v)
   if (typeof v === 'number') {
     const n = def.decimals !== null && def.decimals !== undefined ? v.toFixed(def.decimals) : String(v)
     return def.unit ? `${n} ${def.unit}` : n
@@ -168,17 +164,17 @@ function valueText(def: Pick<ShadowRow, 'type' | 'unit' | 'enumItems' | 'decimal
 
 /** 行的状态标签：属性已不可写以 writable 为准（没有读最新值权限时 state 为 null）；其余取 state，没有则不显示 */
 function rowMeta(row: ShadowRow) {
-  if (!row.writable) return ROW_STATE_META.NOT_WRITABLE
-  return row.state ? ROW_STATE_META[row.state] : null
+  if (!row.writable) return meta('NOT_WRITABLE', ROW_STATE_TAGS.NOT_WRITABLE)
+  return row.state ? meta(row.state, ROW_STATE_TAGS[row.state]) : null
 }
 
 /** 状态标签下的说明：待同步的原因，或设备拒绝的原因（指定行显示设备给出的原因，其余行提示同批被拒） */
 function rowNote(row: ShadowRow): string {
-  if (row.writable && row.state === 'PENDING' && row.reason) return REASON_TEXT[row.reason]
+  if (row.writable && row.state === 'PENDING' && row.reason) return pendingText(row.reason)
   if (row.writable && row.state === 'REJECTED') {
     const r = view.value?.rejection
-    if (r && r.property === row.id) return `${r.message || '设备拒绝'}（错误码 ${r.code}）`
-    return '同批修改被设备拒绝'
+    if (r && r.property === row.id) return t('shadow.rejectedRow', { message: r.message || t('shadow.status.REJECTED'), code: r.code })
+    return t('shadow.batchRejected')
   }
   return ''
 }
@@ -243,10 +239,10 @@ const canSave = computed(
 
 /** 下发结果的提示：SENT 已下发；DEVICE_OFFLINE 离线上线后自动下发；RETRY_PENDING 暂未成功将自动重试；其余（含 SUPERSEDED、UNCHANGED）按已保存 */
 function notify(dispatch: ShadowDispatch | null) {
-  if (dispatch === 'SENT') ElMessage.success('已下发')
-  else if (dispatch === 'DEVICE_OFFLINE') ElMessage.warning('设备离线，上线后自动下发')
-  else if (dispatch === 'RETRY_PENDING') ElMessage.warning('下发暂未成功，将自动重试')
-  else ElMessage.success('已保存')
+  if (dispatch === 'SENT') ElMessage.success(t('shadow.sent'))
+  else if (dispatch === 'DEVICE_OFFLINE') ElMessage.warning(t('shadow.reason.DEVICE_OFFLINE'))
+  else if (dispatch === 'RETRY_PENDING') ElMessage.warning(t('shadow.retryPending'))
+  else ElMessage.success(t('shadow.saved'))
 }
 
 /**
@@ -266,7 +262,7 @@ async function submit(desired: Record<string, unknown>, expectedVersion: number 
   } catch (e) {
     if (gen !== generation) return false
     if (problemCode(e) === 'SHADOW_VERSION_CONFLICT') {
-      ElMessage.warning('影子已被他人修改')
+      ElMessage.warning(t('shadow.conflict'))
       closeEditor()
       await load()
     } else {
@@ -317,25 +313,25 @@ function gotoModel() {
 <template>
   <div class="shadow-panel">
     <el-skeleton v-if="!loaded" :rows="4" animated />
-    <el-empty v-else-if="failed && !view" description="加载失败，点击重试">
-      <el-button type="primary" @click="() => load()">重试</el-button>
+    <el-empty v-else-if="failed && !view" :description="$t('common.loadFailed')">
+      <el-button type="primary" @click="() => load()">{{ $t('common.retry') }}</el-button>
     </el-empty>
-    <el-empty v-else-if="noWritable" description="该产品没有可写属性，设置可写属性后即可为设备设置期望值">
-      <el-button v-if="canManageProduct" data-test="goto-model" type="primary" @click="gotoModel">去设置可写属性</el-button>
+    <el-empty v-else-if="noWritable" :description="$t('shadow.emptyNoWritable')">
+      <el-button v-if="canManageProduct" data-test="goto-model" type="primary" @click="gotoModel">{{ $t('shadow.gotoModel') }}</el-button>
     </el-empty>
     <template v-else-if="view">
       <section class="summary">
         <el-tag v-if="status" data-test="status-tag" :type="status.tagType" disable-transitions>{{ status.label }}</el-tag>
         <span v-if="reasonText" data-test="status-reason" class="cd-muted">{{ reasonText }}</span>
         <span data-test="versions" class="cd-muted">
-          期望版本 {{ view.version }} · 设备已确认 {{ view.ackedVersion }}
+          {{ $t('shadow.versions', { version: view.version, acked: view.ackedVersion }) }}
           <template v-if="view.lastSentAt">
-            · 最近下发 <RelativeTime :value="view.lastSentAt" />（第 {{ view.sendAttempts }} 次）
+            {{ $t('shadow.lastSent') }} <RelativeTime :value="view.lastSentAt" />{{ $t('shadow.attempt', { n: view.sendAttempts }) }}
           </template>
         </span>
         <span class="spacer" />
-        <el-button v-if="canCommand" data-test="open-set" :disabled="available.length === 0" @click="openSet">设置期望值</el-button>
-        <el-button v-if="canCommand && canResync" data-test="resync" :loading="saving" @click="resync">重新下发</el-button>
+        <el-button v-if="canCommand" data-test="open-set" :disabled="available.length === 0" @click="openSet">{{ $t('shadow.set') }}</el-button>
+        <el-button v-if="canCommand && canResync" data-test="resync" :loading="saving" @click="resync">{{ $t('shadow.resend') }}</el-button>
       </section>
 
       <el-alert
@@ -344,27 +340,34 @@ function gotoModel() {
         type="error"
         show-icon
         :closable="false"
-        :title="`设备拒绝了版本 ${view.rejection.version}：${view.rejection.message || '未说明原因'}（错误码 ${view.rejection.code}，${formatDateTime(view.rejection.at)}）`"
+        :title="
+          $t('shadow.rejectionTitle', {
+            version: view.rejection.version,
+            message: view.rejection.message || $t('shadow.noReason'),
+            code: view.rejection.code,
+            time: formatDateTime(view.rejection.at),
+          })
+        "
       />
 
       <section v-if="canCommand && (picking || editing)" data-test="editor" class="editor">
         <el-select
           v-if="picking && !editing"
           data-test="pick-select"
-          placeholder="选择要设置的属性"
+          :placeholder="$t('shadow.pick')"
           class="pick"
           @update:model-value="pick"
         >
-          <el-option v-for="p in available" :key="p.id" :label="`${p.name}（${p.id}）`" :value="p.id" />
+          <el-option v-for="p in available" :key="p.id" :label="$t('shadow.named', { name: p.name, identifier: p.id })" :value="p.id" />
         </el-select>
         <template v-if="editing">
-          <span class="editor-label">{{ editing.name }}（{{ editing.id }}）</span>
+          <span class="editor-label">{{ $t('shadow.named', { name: editing.name, identifier: editing.id }) }}</span>
           <el-radio-group v-if="editing.type === 'BOOL'" v-model="editValue as boolean | undefined">
-            <el-radio :value="true">是（true）</el-radio>
-            <el-radio :value="false">否（false）</el-radio>
+            <el-radio :value="true">{{ $t('param.boolTrue') }}</el-radio>
+            <el-radio :value="false">{{ $t('param.boolFalse') }}</el-radio>
           </el-radio-group>
-          <el-select v-else-if="editing.type === 'ENUM'" v-model="editValue as number | undefined" placeholder="请选择" class="value-input">
-            <el-option v-for="item in editing.enumItems" :key="item.value" :label="`${item.label}（${item.value}）`" :value="item.value" />
+          <el-select v-else-if="editing.type === 'ENUM'" v-model="editValue as number | undefined" :placeholder="$t('param.choose')" class="value-input">
+            <el-option v-for="item in editing.enumItems" :key="item.value" :label="$t('shadow.named', { name: item.label, identifier: item.value })" :value="item.value" />
           </el-select>
           <template v-else-if="editing.type === 'INT' || editing.type === 'DOUBLE'">
             <el-input-number
@@ -381,28 +384,28 @@ function gotoModel() {
             <span v-if="numberHint(editing)" class="cd-muted">{{ numberHint(editing) }}</span>
           </template>
           <el-input v-else :model-value="editValue as string | undefined" class="value-input" @update:model-value="(v: string) => (editValue = v)" />
-          <el-button data-test="save" type="primary" :loading="saving" :disabled="!canSave" @click="save">保存</el-button>
+          <el-button data-test="save" type="primary" :loading="saving" :disabled="!canSave" @click="save">{{ $t('common.save') }}</el-button>
         </template>
-        <el-button data-test="cancel" @click="closeEditor">取消</el-button>
+        <el-button data-test="cancel" @click="closeEditor">{{ $t('common.cancel') }}</el-button>
       </section>
 
       <el-table :data="rows" row-key="id">
-        <el-table-column label="属性" min-width="170">
+        <el-table-column :label="$t('shadow.property')" min-width="170">
           <template #default="{ row }">
-            <div>{{ row.name ?? '（属性已删除）' }}</div>
+            <div>{{ row.name ?? $t('shadow.propertyDeleted') }}</div>
             <div class="cd-muted mono">{{ row.id }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="期望值" min-width="120">
+        <el-table-column :label="$t('shadow.desired')" min-width="120">
           <template #default="{ row }"><span data-test="desired">{{ valueText(row, row.desired) }}</span></template>
         </el-table-column>
-        <el-table-column v-if="view.reportedVisible" label="上报值" min-width="150">
+        <el-table-column v-if="view.reportedVisible" :label="$t('shadow.reported')" min-width="150">
           <template #default="{ row }">
             <span data-test="reported">{{ valueText(row, row.reported) }}</span>
             <div v-if="row.reportedTs" class="cd-muted"><RelativeTime :value="row.reportedTs" /></div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" min-width="200">
+        <el-table-column :label="$t('shadow.state')" min-width="200">
           <template #default="{ row }">
             <el-tag v-if="rowMeta(row)" data-test="row-state" :type="rowMeta(row)!.tagType" size="small" disable-transitions>
               {{ rowMeta(row)!.label }}
@@ -410,20 +413,20 @@ function gotoModel() {
             <div v-if="rowNote(row)" data-test="row-note" class="cd-muted note">{{ rowNote(row) }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="修改" min-width="150">
+        <el-table-column :label="$t('shadow.updated')" min-width="150">
           <template #default="{ row }">
             <div>{{ row.updatedBy ?? '—' }}</div>
             <div class="cd-muted"><RelativeTime :value="row.updatedAt" /></div>
           </template>
         </el-table-column>
-        <el-table-column v-if="canCommand" label="操作" width="120">
+        <el-table-column v-if="canCommand" :label="$t('common.actions')" width="120">
           <template #default="{ row }">
-            <el-button v-if="row.writable" data-test="row-edit" link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button data-test="row-clear" link type="danger" :disabled="saving" @click="clear(row)">清除</el-button>
+            <el-button v-if="row.writable" data-test="row-edit" link type="primary" @click="openEdit(row)">{{ $t('common.edit') }}</el-button>
+            <el-button data-test="row-clear" link type="danger" :disabled="saving" @click="clear(row)">{{ $t('shadow.clear') }}</el-button>
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty description="尚未设置期望值" :image-size="64" />
+          <el-empty :description="$t('shadow.empty')" :image-size="64" />
         </template>
       </el-table>
     </template>

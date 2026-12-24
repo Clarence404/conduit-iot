@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import dev.conduit.server.thingmodel.EnumItem;
 import dev.conduit.server.thingmodel.ServiceParam;
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.LocalizedMessage;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -16,8 +17,31 @@ import java.util.Map;
 /**
  * 指令参数校验：按服务定义的输入参数检查下发请求中的参数值，并规范化为后续可直接存储、下发的类型。
  * DOUBLE 只接受有限数字（不接受超出 double 范围的数字，舍入后溢出也拒绝）。无状态工具类。
+ * <p>国际化 A：错误说明是目录键 + 原始参数（{@link LocalizedMessage}），按请求语言生成文字；指令参数用
+ * {@code message.paramValue.*}（「参数 x：…」），期望值用 {@code message.desiredValue.*}（「属性 x：…」）。
  */
 public final class CommandParamValidator {
+
+    /** 错误说明的主语：决定目录键前缀。 */
+    public enum Subject {
+        /** 指令参数：「参数 {0}：…」。 */
+        PARAM("message.paramValue."),
+        /** 期望值属性：「属性 {0}：…」。 */
+        PROPERTY("message.desiredValue.");
+
+        private final String prefix;
+
+        Subject(String prefix) {
+            this.prefix = prefix;
+        }
+
+        LocalizedMessage message(String reason, String identifier, Object... more) {
+            Object[] args = new Object[more.length + 1];
+            args[0] = identifier;
+            System.arraycopy(more, 0, args, 1, more.length);
+            return LocalizedMessage.of(prefix + reason, args);
+        }
+    }
 
     /** TEXT 参数值的字符数上限，与回执 message 一致。 */
     static final int MAX_TEXT_LENGTH = 256;
@@ -34,7 +58,8 @@ public final class CommandParamValidator {
      * @param defs   服务的输入参数定义
      * @param params 请求中的参数
      * @return 按定义顺序、只含已提供参数的规范化映射（INT/ENUM 为 Long，DOUBLE 为 Double，BOOL 为 Boolean，TEXT 为 String）
-     * @throws ApiException 400，消息列出全部不合格参数，形如「参数 open：必须是布尔值；参数 x：未定义的参数」
+     * @throws ApiException 400 INVALID_PARAMS：不是 JSON 对象（变体 notObject），或列出全部不合格参数
+     *                      （{@link ApiException#badRequestJoined}，中文形如「参数 open：必须是布尔值；参数 x：未定义的参数」）
      */
     public static Map<String, Object> validate(List<ServiceParam> defs, JsonNode params) {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -42,31 +67,31 @@ public final class CommandParamValidator {
             params = JsonNodeFactory.instance.objectNode();
         }
         if (!params.isObject()) {
-            throw ApiException.badRequest("参数必须是 JSON 对象");
+            throw ApiException.badRequest("INVALID_PARAMS", "notObject");
         }
-        List<String> errors = new ArrayList<>();
+        List<LocalizedMessage> errors = new ArrayList<>();
         List<String> known = new ArrayList<>();
         for (ServiceParam def : defs) {
             known.add(def.identifier());
             JsonNode v = params.get(def.identifier());
             if (v == null || v.isNull()) {
                 if (def.required()) {
-                    errors.add(msg("参数 " + def.identifier(), "必填"));
+                    errors.add(Subject.PARAM.message("required", def.identifier()));
                 }
                 continue;
             }
-            Object value = convertValue(def, v, "参数 " + def.identifier(), errors);
+            Object value = convertValue(def, v, Subject.PARAM, errors);
             if (value != null) {
                 result.put(def.identifier(), value);
             }
         }
         params.fieldNames().forEachRemaining(name -> {
             if (!known.contains(name)) {
-                errors.add("参数 " + name + "：未定义的参数");
+                errors.add(Subject.PARAM.message("undefined", name));
             }
         });
         if (!errors.isEmpty()) {
-            throw ApiException.badRequest(String.join("；", errors));
+            throw ApiException.badRequestJoined("INVALID_PARAMS", errors);
         }
         return result;
     }
@@ -77,25 +102,26 @@ public final class CommandParamValidator {
      *
      * @param def     类型与约束（min / max / decimals / enumItems）
      * @param v       非 null、非 JSON null 的值
-     * @param subject 错误消息的主语，如「参数 open」「属性 valve」
-     * @param errors  不合格时追加形如「主语：原因」的错误
+     * @param subject 错误说明的主语（参数或属性），标识取 {@code def.identifier()}
+     * @param errors  不合格时追加形如「参数 open：必须是布尔值」的说明
      * @return 规范化后的值（INT/ENUM 为 Long，DOUBLE 为 Double，BOOL 为 Boolean，TEXT 为 String）；不合格返回 null
      */
-    public static Object convertValue(ServiceParam def, JsonNode v, String subject, List<String> errors) {
+    public static Object convertValue(ServiceParam def, JsonNode v, Subject subject, List<LocalizedMessage> errors) {
+        String id = def.identifier();
         if (v.isContainerNode()) {
-            errors.add(msg(subject, "不能是对象或数组"));
+            errors.add(subject.message("container", id));
             return null;
         }
         switch (def.dataType()) {
             case BOOL:
                 if (!v.isBoolean()) {
-                    errors.add(msg(subject, "必须是布尔值"));
+                    errors.add(subject.message("bool", id));
                     return null;
                 }
                 return v.booleanValue();
             case INT: {
                 if (!v.isIntegralNumber() || !v.canConvertToLong()) {
-                    errors.add(msg(subject, "必须是整数"));
+                    errors.add(subject.message("int", id));
                     return null;
                 }
                 long n = v.longValue();
@@ -105,7 +131,7 @@ public final class CommandParamValidator {
                 // 1e400 会解析为 Infinity 的 DoubleNode（decimalValue() 抛异常），400 位整数是 BigIntegerNode
                 // （doubleValue() 为 Infinity）；任何数值节点都要先确认能表示为有限 double
                 if (!v.isNumber() || !Double.isFinite(v.doubleValue())) {
-                    errors.add(msg(subject, "必须是数值"));
+                    errors.add(subject.message("number", id));
                     return null;
                 }
                 BigDecimal d = v.decimalValue();
@@ -114,30 +140,30 @@ public final class CommandParamValidator {
                 }
                 double out = d.doubleValue();
                 if (!Double.isFinite(out)) {
-                    errors.add(msg(subject, "必须是数值"));
+                    errors.add(subject.message("number", id));
                     return null;
                 }
                 return inRange(def, subject, d, errors) ? (Object) out : null;
             }
             case ENUM: {
                 if (!v.isIntegralNumber() || !v.canConvertToLong() || !isEnumValue(def, v.longValue())) {
-                    errors.add(msg(subject, "必须是枚举值之一"));
+                    errors.add(subject.message("enum", id));
                     return null;
                 }
                 return v.longValue();
             }
             case TEXT:
                 if (!v.isTextual()) {
-                    errors.add(msg(subject, "必须是文本"));
+                    errors.add(subject.message("text", id));
                     return null;
                 }
                 if (v.textValue().length() > MAX_TEXT_LENGTH) {
-                    errors.add(msg(subject, "不能超过 " + MAX_TEXT_LENGTH + " 个字符"));
+                    errors.add(subject.message("textTooLong", id, MAX_TEXT_LENGTH));
                     return null;
                 }
                 return v.textValue();
             default:
-                errors.add(msg(subject, "不支持的数据类型"));
+                errors.add(subject.message("unsupportedType", id));
                 return null;
         }
     }
@@ -155,13 +181,13 @@ public final class CommandParamValidator {
     }
 
     /** 检查上下限，越界时追加错误。 */
-    private static boolean inRange(ServiceParam def, String subject, BigDecimal v, List<String> errors) {
+    private static boolean inRange(ServiceParam def, Subject subject, BigDecimal v, List<LocalizedMessage> errors) {
         if (def.min() != null && v.compareTo(BigDecimal.valueOf(def.min())) < 0) {
-            errors.add(msg(subject, "不能小于 " + num(def.min())));
+            errors.add(subject.message("min", def.identifier(), num(def.min())));
             return false;
         }
         if (def.max() != null && v.compareTo(BigDecimal.valueOf(def.max())) > 0) {
-            errors.add(msg(subject, "不能大于 " + num(def.max())));
+            errors.add(subject.message("max", def.identifier(), num(def.max())));
             return false;
         }
         return true;
@@ -170,9 +196,5 @@ public final class CommandParamValidator {
     /** 边界值不带多余小数点，如 1 而不是 1.0。 */
     private static String num(double d) {
         return BigDecimal.valueOf(d).stripTrailingZeros().toPlainString();
-    }
-
-    private static String msg(String subject, String reason) {
-        return subject + "：" + reason;
     }
 }

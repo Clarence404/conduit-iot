@@ -9,7 +9,8 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { dashboardApi, type DashboardScopeView, type DashboardView } from '@/api/dashboards'
 import { problemMessage } from '@/api/errors'
@@ -23,7 +24,13 @@ import PageHeader from '@/components/PageHeader.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
 import OrgTreeSelect from '@/components/org/OrgTreeSelect.vue'
+import { confirmAction } from '@/utils/confirm'
+import { useLocaleRef } from '@/i18n'
 
+/** 当前界面语言：英文文案较长，列宽与标签宽度按它取值 */
+const locale = useLocaleRef()
+
+const { t } = useI18n()
 const router = useRouter()
 const auth = useAuthStore()
 
@@ -56,10 +63,10 @@ function canManageRow(row: Pick<DashboardView, 'permissions'>): boolean {
   return row.permissions ? row.permissions.includes('dashboard.manage') : canManage(auth.user, 'dashboard.manage')
 }
 
-/** 范围文案：全租户 / 项目：名称 / 站点：名称 */
+/** 范围文案：全租户 / 项目：名称 / 站点：名称（按当前语言） */
 function scopeLabel(s: DashboardScopeView): string {
-  if (s.type === 'TENANT') return '全租户'
-  return `${s.type === 'PROJECT' ? '项目' : '站点'}：${s.name ?? s.code ?? ''}`
+  if (s.type === 'TENANT') return t('org.tenantWide')
+  return t(s.type === 'PROJECT' ? 'dashboard.scopeProject' : 'dashboard.scopeSite', { name: s.name ?? s.code ?? '' })
 }
 
 function open(row: DashboardView) {
@@ -75,7 +82,7 @@ function openScreen(row: DashboardView) {
 async function copy(row: DashboardView) {
   try {
     const created = await dashboardApi.copy(row.id)
-    ElMessage.success(`已复制为「${created.name}」`)
+    ElMessage.success(t('dashboard.copied', { name: created.name }))
     await load()
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -85,13 +92,13 @@ async function copy(row: DashboardView) {
 /** 删除（确认后），成功后刷新列表 */
 async function remove(row: DashboardView) {
   try {
-    await ElMessageBox.confirm(`删除仪表盘「${row.name}」？删除后不可恢复。`, '删除仪表盘', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+    await confirmAction(t('dashboard.deleteConfirm', { name: row.name }), t('dashboard.deleteTitle'), { type: 'warning', confirmButtonText: t('common.delete') })
   } catch {
     return
   }
   try {
     await dashboardApi.remove(row.id)
-    ElMessage.success('已删除')
+    ElMessage.success(t('common.deleted'))
     await load()
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -121,15 +128,15 @@ async function submitCreate(): Promise<void> {
   const name = form.name.trim()
   const description = form.description.trim()
   if (!name || [...name].length > 64) {
-    formError.value = '名称须为 1～64 字'
+    formError.value = t('dashboard.nameLength')
     return
   }
   if ([...description].length > 256) {
-    formError.value = '说明不能超过 256 字'
+    formError.value = t('dashboard.descriptionLength')
     return
   }
   if (!form.scope || (form.scope.type === 'TENANT' && !canCreateTenantWide.value)) {
-    formError.value = '请选择项目或站点'
+    formError.value = t('dashboard.chooseScope')
     return
   }
   formError.value = ''
@@ -137,7 +144,7 @@ async function submitCreate(): Promise<void> {
   try {
     const created = await dashboardApi.create({ name, description: description || null, scope: dashboardScopeInput(form.scope) })
     createVisible.value = false
-    ElMessage.success('已创建')
+    ElMessage.success(t('dashboard.created'))
     await router.push({ name: 'dashboard-view', params: { id: created.id }, query: { edit: '1' } })
   } catch (e) {
     formError.value = problemMessage(e)
@@ -153,53 +160,53 @@ defineExpose({ form, submitCreate })
 
 <template>
   <div>
-    <PageHeader title="仪表盘" subtitle="把设备数值、曲线、状态与告警放到一张看板上，按看板设置的间隔自动刷新。">
+    <PageHeader :title="$t('dashboard.title')" :subtitle="$t('dashboard.subtitle')">
       <template #actions>
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        <el-button v-if="canCreate()" data-test="create" type="primary" :icon="Plus" @click="openCreate">新建仪表盘</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="load">{{ $t('dashboard.refresh') }}</el-button>
+        <el-button v-if="canCreate()" data-test="create" type="primary" :icon="Plus" @click="openCreate">{{ $t('dashboard.create') }}</el-button>
       </template>
     </PageHeader>
 
     <div class="cd-panel">
       <FilterBar @search="search" @reset="reset">
-        <el-form-item label="名称">
-          <el-input v-model="keyword" clearable placeholder="按名称搜索" class="filter-input" />
+        <el-form-item :label="$t('common.name')">
+          <el-input v-model="keyword" clearable :placeholder="$t('dashboard.searchByName')" class="filter-input" />
         </el-form-item>
       </FilterBar>
 
       <el-skeleton v-if="!loaded" :rows="5" animated />
       <template v-else>
         <el-table v-loading="loading" :data="items" row-key="id">
-          <el-table-column label="名称" min-width="200">
+          <el-table-column :label="$t('common.name')" min-width="200">
             <template #default="{ row }">
               <router-link :to="{ name: 'dashboard-view', params: { id: row.id } }">{{ row.name }}</router-link>
               <div v-if="row.description" class="cd-muted desc">{{ row.description }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="范围" min-width="140">
+          <el-table-column :label="$t('dashboard.scope')" min-width="140">
             <template #default="{ row }">{{ scopeLabel(row.scope) }}</template>
           </el-table-column>
-          <el-table-column label="组件数" width="80" prop="widgetCount" />
-          <el-table-column label="更新人" width="110" prop="updatedByName" />
-          <el-table-column label="更新时间" width="120">
+          <el-table-column :label="$t('dashboard.widgetCount')" width="80" prop="widgetCount" />
+          <el-table-column :label="$t('dashboard.updatedBy')" width="110" prop="updatedByName" />
+          <el-table-column :label="$t('dashboard.updatedAtColumn')" width="120">
             <template #default="{ row }"><RelativeTime :value="row.updatedAt" /></template>
           </el-table-column>
-          <el-table-column label="操作" width="210">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 270 : 210">
             <template #default="{ row }">
-              <el-button data-test="open" link type="primary" @click="open(row)">打开</el-button>
-              <el-button data-test="screen" link type="primary" @click="openScreen(row)">大屏</el-button>
+              <el-button data-test="open" link type="primary" @click="open(row)">{{ $t('dashboard.open') }}</el-button>
+              <el-button data-test="screen" link type="primary" @click="openScreen(row)">{{ $t('dashboard.screen') }}</el-button>
               <template v-if="canManageRow(row)">
-                <el-button data-test="copy" link type="primary" @click="copy(row)">复制</el-button>
-                <el-button data-test="delete" link type="danger" @click="remove(row)">删除</el-button>
+                <el-button data-test="copy" link type="primary" @click="copy(row)">{{ $t('common.copy') }}</el-button>
+                <el-button data-test="delete" link type="danger" @click="remove(row)">{{ $t('common.delete') }}</el-button>
               </template>
             </template>
           </el-table-column>
           <template #empty>
-            <el-empty v-if="failed" description="加载失败，点击重试">
-              <el-button type="primary" @click="load">重试</el-button>
+            <el-empty v-if="failed" :description="$t('common.loadFailed')">
+              <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
             </el-empty>
-            <el-empty v-else description="还没有仪表盘">
-              <el-button v-if="canCreate()" data-test="empty-create" type="primary" @click="openCreate">新建仪表盘</el-button>
+            <el-empty v-else :description="$t('dashboard.empty')">
+              <el-button v-if="canCreate()" data-test="empty-create" type="primary" @click="openCreate">{{ $t('dashboard.create') }}</el-button>
             </el-empty>
           </template>
         </el-table>
@@ -217,28 +224,28 @@ defineExpose({ form, submitCreate })
       </template>
     </div>
 
-    <el-dialog v-model="createVisible" title="新建仪表盘" width="480px" append-to-body>
-      <el-form label-width="64px" @submit.prevent="submitCreate">
-        <el-form-item label="名称" required>
-          <el-input v-model="form.name" maxlength="64" show-word-limit placeholder="如：电站总览" data-test="create-name" />
+    <el-dialog v-model="createVisible" :title="$t('dashboard.create')" width="480px" append-to-body>
+      <el-form :label-width="locale === 'en' ? '96px' : '64px'" @submit.prevent="submitCreate">
+        <el-form-item :label="$t('common.name')" required>
+          <el-input v-model="form.name" maxlength="64" show-word-limit :placeholder="$t('dashboard.namePlaceholder')" data-test="create-name" />
         </el-form-item>
-        <el-form-item label="说明">
+        <el-form-item :label="$t('dashboard.description')">
           <el-input v-model="form.description" type="textarea" :rows="2" maxlength="256" show-word-limit />
         </el-form-item>
-        <el-form-item label="范围">
+        <el-form-item :label="$t('dashboard.scope')">
           <OrgTreeSelect
             v-model="form.scope"
             :levels="['PROJECT', 'SITE']"
             :allow-tenant="canCreateTenantWide"
-            :placeholder="canCreateTenantWide ? '全租户' : '选择项目或站点'"
+            :placeholder="canCreateTenantWide ? $t('org.tenantWide') : $t('dashboard.selectProjectSite')"
           />
-          <div class="cd-muted hint">决定谁能看到这个仪表盘；组件里的数据仍按查看者自己的设备权限显示。</div>
+          <div class="cd-muted hint">{{ $t('dashboard.scopeHint') }}</div>
         </el-form-item>
         <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon />
       </el-form>
       <template #footer>
-        <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" data-test="create-submit" @click="submitCreate">创建并编辑</el-button>
+        <el-button @click="createVisible = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="creating" data-test="create-submit" @click="submitCreate">{{ $t('dashboard.createAndEdit') }}</el-button>
       </template>
     </el-dialog>
   </div>

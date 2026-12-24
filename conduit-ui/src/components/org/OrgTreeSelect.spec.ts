@@ -11,6 +11,7 @@ import { assetApi, organizationApi, projectApi, siteApi } from '@/api/organizati
 import type { OrgNodeType, OrgRef, OrgTreeNode } from '@/api/types'
 import { invalidateOrgTree } from '@/utils/orgScope'
 import { settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/organization', () => ({
   organizationApi: { tree: vi.fn() },
@@ -180,5 +181,30 @@ describe('OrgTreeSelect', () => {
     mountSelect({ levels: ['SITE'] })
     await settle()
     expect(organizationApi.tree).toHaveBeenCalledTimes(2)
+  })
+
+  it('labels the tenant option and placeholder in the current language', async () => {
+    const wrapper = mountSelect({ levels: ['PROJECT', 'SITE'], allowTenant: true })
+    await settle()
+    const vm = wrapper.vm as unknown as Vm
+    expect(find(vm.treeData, 'TENANT')!.label).toBe('全租户')
+    expect(wrapper.findComponent(ElTreeSelect).props('placeholder')).toBe('选择组织范围')
+    setLocale('en', { persist: false })
+    await settle()
+    expect(find(vm.treeData, 'TENANT')!.label).toBe('Entire tenant')
+    expect(wrapper.findComponent(ElTreeSelect).props('placeholder')).toBe('Select an organization scope')
+  })
+
+  it('searches the tenant option case-insensitively in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(organizationApi.tree).mockRejectedValue(new AxiosError('x', 'ERR_BAD_REQUEST', undefined, undefined, { status: 400, data: { code: 'TREE_TOO_LARGE' }, statusText: '', headers: {}, config: {} as never } as never))
+    vi.mocked(projectApi.list).mockResolvedValue([{ code: 'p1', name: 'North', customerCode: null, status: 'ACTIVE', createdAt: '' } as never])
+    const wrapper = mountSelect({ levels: ['PROJECT'], allowTenant: true })
+    await settle()
+    const vm = wrapper.vm as unknown as Vm
+    await vm.search('entire')
+    expect(vm.searchOptions.map((o) => o.label)).toEqual(['Entire tenant'])
+    await vm.search('nor')
+    expect(vm.searchOptions.map((o) => o.label)).toEqual(['Project · North (p1)'])
   })
 })

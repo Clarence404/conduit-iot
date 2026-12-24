@@ -40,16 +40,16 @@ public record HistoryRequest(List<String> properties, long from, long to) {
     public static HistoryRequest parse(String properties, Long from, Long to, long nowMs) {
         List<String> ids = parseProperties(properties);
         if ((from == null) != (to == null)) {
-            throw ApiException.badRequest("from 与 to 须同时提供");
+            throw ApiException.badRequest("INVALID_REQUEST", "historyRangeBoth");
         }
         long start = from == null ? nowMs - DEFAULT_SPAN_MS : from;
         long end = to == null ? nowMs : to;
         if (start >= end) {
-            throw ApiException.badRequest("from 须小于 to");
+            throw ApiException.badRequest("INVALID_REQUEST", "historyRangeOrder");
         }
         long span = end - start;
         if (span < MIN_SPAN_MS || span > MAX_SPAN_MS) {
-            throw ApiException.badRequest("时间跨度须在 1 分钟到 30 天之间");
+            throw ApiException.badRequest("INVALID_REQUEST", "historySpan");
         }
         return new HistoryRequest(ids, start, end);
     }
@@ -57,18 +57,18 @@ public record HistoryRequest(List<String> properties, long from, long to) {
     /** 拆分、去空白、去重（保留首次出现的位置）并校验每个标识与个数。 */
     private static List<String> parseProperties(String properties) {
         if (properties == null || properties.isBlank()) {
-            throw ApiException.badRequest("properties 不能为空");
+            throw ApiException.badRequest("INVALID_REQUEST", "propertiesEmpty");
         }
         Set<String> ids = new LinkedHashSet<>();
         for (String token : properties.split(",", -1)) {
             String id = token.trim();
             if (!HistoryQueryBuilder.IDENTIFIER.matcher(id).matches() || RESERVED.contains(id)) {
-                throw ApiException.badRequest("测点标识不合法: " + id);
+                throw ApiException.badRequest("INVALID_REQUEST", "pointIdentifier", id);
             }
             ids.add(id);
         }
         if (ids.size() > MAX_PROPERTIES) {
-            throw ApiException.badRequest("最多查询 " + MAX_PROPERTIES + " 个测点");
+            throw ApiException.badRequest("TOO_MANY_PROPERTIES", "history", MAX_PROPERTIES);
         }
         return List.copyOf(ids);
     }

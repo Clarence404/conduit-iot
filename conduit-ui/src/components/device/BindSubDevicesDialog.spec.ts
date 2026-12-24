@@ -10,6 +10,7 @@ import { gatewayApi } from '@/api/gateway'
 import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
 import type { DeviceView } from '@/api/types'
+import { setLocale } from '@/i18n'
 import { settle } from '@/test/viewTestUtils'
 
 vi.mock('@/api/gateway', () => ({ gatewayApi: { list: vi.fn(), bind: vi.fn(), unbind: vi.fn() } }))
@@ -131,6 +132,15 @@ describe('BindSubDevicesDialog', () => {
     expect(document.body.textContent).toContain('已选 0 台')
     expect(rowChecks().every((c) => !c.checked)).toBe(true)
     expect(submitButton().disabled).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    const wrapper = await mountDialog(3)
+    expect(document.body.querySelector('.el-dialog__title')!.textContent).toBe('Bind sub-devices')
+    expect(document.body.textContent).toContain('0 selected; 3 already bound to this gateway, 197 more allowed (limit 200).')
+    expect([...document.body.querySelectorAll('.el-dialog__footer button')].map((b) => b.textContent?.trim())).toEqual(['Cancel', 'Bind'])
     wrapper.unmount()
   })
 })

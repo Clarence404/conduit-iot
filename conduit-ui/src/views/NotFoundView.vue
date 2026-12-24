@@ -11,9 +11,9 @@ function goHome() {
 </script>
 
 <template>
-  <el-result icon="warning" title="页面不存在" sub-title="地址可能输错了，或者页面已被移除。">
+  <el-result icon="warning" :title="$t('notFound.title')" :sub-title="$t('notFound.subtitle')">
     <template #extra>
-      <el-button type="primary" @click="goHome">回到首页</el-button>
+      <el-button type="primary" @click="goHome">{{ $t('notFound.home') }}</el-button>
     </template>
   </el-result>
 </template>

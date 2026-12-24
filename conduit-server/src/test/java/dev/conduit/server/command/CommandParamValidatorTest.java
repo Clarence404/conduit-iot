@@ -6,6 +6,7 @@ import dev.conduit.server.thingmodel.DataType;
 import dev.conduit.server.thingmodel.EnumItem;
 import dev.conduit.server.thingmodel.ServiceParam;
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.TestErrorMessages;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -29,8 +30,8 @@ class CommandParamValidatorTest {
     }
 
     private static String error(List<ServiceParam> defs, String params) {
-        return assertThrows(ApiException.class, () -> CommandParamValidator.validate(defs, json(params)))
-                .getMessage();
+        return TestErrorMessages.zh(
+                assertThrows(ApiException.class, () -> CommandParamValidator.validate(defs, json(params))));
     }
 
     @Test

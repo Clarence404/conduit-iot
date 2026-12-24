@@ -1,6 +1,7 @@
 package dev.conduit.server.device.imports;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import dev.conduit.common.device.DeviceKeyRules;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.device.Device;
@@ -26,6 +27,7 @@ import dev.conduit.server.security.SecretHasher;
 import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.tenant.system.DeviceKeyLookupMapper;
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.LocalizedMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -73,8 +75,6 @@ public class DeviceImportService {
     static final int MAX_NAME = 128;
     /** 允许的列名（小写）。 */
     private static final Set<String> COLUMNS = Set.of("name", "sitecode", "assetcode", "devicekey", "gatewaykey");
-
-    static final String SITE_UNAVAILABLE = "站点不存在或无权限";
 
     private final ProductService products;
     private final SiteMapper sites;
@@ -127,7 +127,7 @@ public class DeviceImportService {
     public Object importCsv(AuthPrincipal actor, String productKey, byte[] file, boolean dryRun) {
         Product product = products.require(productKey);
         if (file.length > MAX_FILE_BYTES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "CSV 文件不能超过 1 MiB", "FILE_TOO_LARGE");
+            throw ApiException.badRequest("FILE_TOO_LARGE", "csv");
         }
         Validation v = validate(product, DeviceCsvParser.parse(file));
         if (dryRun) {
@@ -147,23 +147,21 @@ public class DeviceImportService {
     private Validation validate(Product product, ParsedCsv csv) {
         List<String> header = csv.header();
         if (header.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "CSV 文件为空", "EMPTY_FILE");
+            throw ApiException.badRequest("EMPTY_FILE", "csv");
         }
         List<String> unknown = header.stream().filter(c -> !COLUMNS.contains(c)).toList();
         if (!unknown.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "CSV 含未声明的列：" + String.join("、", unknown) + "（可用列：name、siteCode、assetCode、deviceKey、gatewayKey）",
-                    "UNKNOWN_COLUMN");
+            throw ApiException.badRequest("UNKNOWN_COLUMN", null, unknown);
         }
         if (!header.contains("name")) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "CSV 缺少必填列 name", "MISSING_COLUMN");
+            throw ApiException.badRequest("MISSING_COLUMN");
         }
         List<CsvRecord> records = csv.records();
         if (records.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "CSV 没有数据行", "EMPTY_FILE");
+            throw ApiException.badRequest("EMPTY_FILE", "noRows");
         }
         if (records.size() > MAX_ROWS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "数据行不能超过 " + MAX_ROWS + " 行，请分多次导入", "TOO_MANY_ROWS");
+            throw ApiException.badRequest("TOO_MANY_ROWS", null, MAX_ROWS);
         }
 
         int nameIdx = header.indexOf("name");
@@ -238,49 +236,49 @@ public class DeviceImportService {
                 preview.add(new PreviewRow(r.line(), name, siteCode, assetCode, key, gatewayKey));
             }
             if (name.isEmpty()) {
-                errors.add(new RowError(r.line(), "name", "名称不能为空"));
+                errors.add(new RowError(r.line(), "name", LocalizedMessage.of("message.import.nameRequired")));
             } else if (name.length() > MAX_NAME) {
-                errors.add(new RowError(r.line(), "name", "名称不能超过 " + MAX_NAME + " 个字符"));
+                errors.add(new RowError(r.line(), "name", LocalizedMessage.of("message.import.nameTooLong", MAX_NAME)));
             } else if (name.chars().anyMatch(Character::isISOControl)) {
                 // NUL 等控制字符 PostgreSQL 拒绝存储（22021），提交时会变成没有行号的 409，所以在校验阶段就报行错误
-                errors.add(new RowError(r.line(), "name", "名称不能包含控制字符"));
+                errors.add(new RowError(r.line(), "name", LocalizedMessage.of("message.import.nameControlChars")));
             }
             Site site = siteCode.isEmpty() ? defaultSite : siteByCode.get(siteCode);
             if (site == null) {
-                errors.add(new RowError(r.line(), "siteCode", SITE_UNAVAILABLE));
+                errors.add(new RowError(r.line(), "siteCode", LocalizedMessage.of("message.import.siteUnavailable")));
             }
             Asset asset = null;
             if (!assetCode.isEmpty()) {
                 asset = assetByCode.get(assetCode);
                 if (asset == null) {
-                    errors.add(new RowError(r.line(), "assetCode", "资产不存在或无权限"));
+                    errors.add(new RowError(r.line(), "assetCode", LocalizedMessage.of("message.import.assetUnavailable")));
                 } else if (site != null && !asset.getSiteId().equals(site.getId())) {
-                    errors.add(new RowError(r.line(), "assetCode", "资产不属于所选站点"));
+                    errors.add(new RowError(r.line(), "assetCode", LocalizedMessage.of("message.import.assetNotInSite")));
                     asset = null;
                 }
             }
             if (!key.isEmpty()) {
-                String violation = keyPolicy.checkCustom(key);
+                DeviceKeyRules.Violation violation = keyPolicy.checkCustom(key);
                 if (violation != null) {
-                    errors.add(new RowError(r.line(), "deviceKey", violation));
+                    errors.add(new RowError(r.line(), "deviceKey", LocalizedMessage.of(keyViolationKey(violation))));
                 } else if (!seenKeys.add(key)) {
-                    errors.add(new RowError(r.line(), "deviceKey", "设备 Key 在文件中重复"));
+                    errors.add(new RowError(r.line(), "deviceKey", LocalizedMessage.of("message.import.keyDuplicate")));
                 } else if (reserved.contains(key)) {
-                    errors.add(new RowError(r.line(), "deviceKey", "设备 Key 已被保留（曾属于已退役并删除的设备），不能复用"));
+                    errors.add(new RowError(r.line(), "deviceKey", LocalizedMessage.of("message.import.keyReserved")));
                 } else if (occupied.contains(key)) {
-                    errors.add(new RowError(r.line(), "deviceKey", "设备 Key 已被占用"));
+                    errors.add(new RowError(r.line(), "deviceKey", LocalizedMessage.of("message.import.keyTaken")));
                 }
             }
             Device gateway = null;
             if (!gatewayKey.isEmpty()) {
                 gateway = gatewayByKey.get(gatewayKey);
                 if (Product.GATEWAY.equals(product.getNodeType())) {
-                    errors.add(new RowError(r.line(), "gatewayKey", "网关产品下的设备不能绑定到网关"));
+                    errors.add(new RowError(r.line(), "gatewayKey", LocalizedMessage.of("message.import.gatewayProductCannotBind")));
                     gateway = null;
                 } else if (gateway == null) {
-                    errors.add(new RowError(r.line(), "gatewayKey", "网关不存在或无权限"));
+                    errors.add(new RowError(r.line(), "gatewayKey", LocalizedMessage.of("message.import.gatewayUnavailable")));
                 } else if (!Product.GATEWAY.equals(nodeTypeByProduct.get(gateway.getProductId()))) {
-                    errors.add(new RowError(r.line(), "gatewayKey", "该设备不是网关（所属产品不是网关类型）"));
+                    errors.add(new RowError(r.line(), "gatewayKey", LocalizedMessage.of("message.import.notGateway")));
                     gateway = null;
                 }
             }
@@ -291,7 +289,8 @@ public class DeviceImportService {
                             + acceptedChildren.getOrDefault(gateway.getId(), 0);
                     if (count >= GatewayBindingService.MAX_SUB_DEVICES) {
                         errors.add(new RowError(r.line(), "gatewayKey",
-                                "该网关的子设备已达上限 " + GatewayBindingService.MAX_SUB_DEVICES + " 台"));
+                                LocalizedMessage.of("message.import.gatewayFull",
+                                        GatewayBindingService.MAX_SUB_DEVICES)));
                         continue;
                     }
                     acceptedChildren.merge(gateway.getId(), 1, Integer::sum);
@@ -300,6 +299,14 @@ public class DeviceImportService {
             }
         }
         return new Validation(records.size(), errors, valid, preview);
+    }
+
+    /** Key 格式违规类型到行错误目录键。 */
+    private static String keyViolationKey(DeviceKeyRules.Violation violation) {
+        return switch (violation) {
+            case FORMAT -> "message.import.keyFormat";
+            case RESERVED_PREFIX -> "message.import.keyReservedPrefix";
+        };
     }
 
     /** 取单元格；列不存在（表头没有该列）按空串。 */
@@ -369,18 +376,17 @@ private void lockGatewaysAndRecount(List<ValidRow> rows) {
     }
     for (Map.Entry<Long, Integer> e : newChildren.entrySet()) {
         if (devices.lockById(e.getKey()) == null) {
-            throw new ApiException(HttpStatus.CONFLICT, "网关刚被删除，整批未导入，请重新预览", "GATEWAY_NOT_FOUND");
+            throw ApiException.conflict("GATEWAY_NOT_FOUND");
         }
         if (AuthorizationContext.unscoped(() -> devices.countChildren(e.getKey())) + e.getValue()
                     > GatewayBindingService.MAX_SUB_DEVICES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "每台网关最多 " + GatewayBindingService.MAX_SUB_DEVICES + " 台子设备，整批未导入",
-                    "TOO_MANY_SUB_DEVICES");
+            throw ApiException.of(HttpStatus.BAD_REQUEST, "TOO_MANY_SUB_DEVICES", "importAll",
+                    GatewayBindingService.MAX_SUB_DEVICES);
         }
     }
 }
 
 private static ApiException keyConflict() {
-        return new ApiException(HttpStatus.CONFLICT, "设备 Key 刚被占用（并发导入或新建），整批未导入，请重新预览", "DEVICE_KEY_CONFLICT");
+        return ApiException.conflict("DEVICE_KEY_CONFLICT");
     }
 }

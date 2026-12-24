@@ -9,6 +9,7 @@
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElTree } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { Search } from '@element-plus/icons-vue'
 import { assetApi, projectApi, siteApi } from '@/api/organization'
 import { problemMessage } from '@/api/errors'
@@ -23,6 +24,7 @@ export interface SelectedNode {
   path: string[]
 }
 
+const { t } = useI18n()
 const props = defineProps<{ modelValue: string | null }>()
 const emit = defineEmits<{ 'update:modelValue': [key: string]; resolve: [node: SelectedNode | null] }>()
 
@@ -45,7 +47,6 @@ interface SearchResult {
   code: string
 }
 
-const TYPE_LABELS: Record<OrgNodeType, string> = { PROJECT: '项目', SITE: '站点', ASSET: '资产' }
 /** 搜索模式最多显示的结果数 */
 const SEARCH_LIMIT = 50
 
@@ -55,6 +56,11 @@ const nodes = ref<OrgTreeNode[]>([])
 const errorText = ref('')
 const keyword = ref('')
 const treeRef = ref<InstanceType<typeof ElTree>>()
+
+/** 树节点的悬停提示「类型：名称（编码）」 */
+function nodeTitle(type: OrgNodeType, name: string, code: string): string {
+  return t('assets.tree.nodeTitle', { type: t(`org.nodeType.${type}`), name, code })
+}
 
 function toItem(n: OrgTreeNode): TreeItem {
   return {
@@ -215,16 +221,16 @@ defineExpose({ reload: load })
   <div class="asset-tree">
     <el-skeleton v-if="mode === 'loading'" :rows="6" animated />
     <div v-else-if="mode === 'error'" class="asset-tree__error">
-      <el-empty :description="`组织树加载失败：${errorText}`" :image-size="64">
-        <el-button type="primary" @click="load">重试</el-button>
+      <el-empty :description="$t('org.treeFailed', { error: errorText })" :image-size="64">
+        <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
       </el-empty>
     </div>
     <template v-else-if="mode === 'search'">
       <div data-test="org-search">
-        <el-input v-model="searchText" :prefix-icon="Search" clearable placeholder="输入项目、站点或资产的名称 / 编码" />
+        <el-input v-model="searchText" :prefix-icon="Search" clearable :placeholder="$t('assets.tree.searchPlaceholder')" />
       </div>
-      <p class="asset-tree__hint">组织对象较多，未显示树；输入关键字搜索后点选。</p>
-      <p v-if="errorText" class="asset-tree__failed">搜索失败：{{ errorText }}</p>
+      <p class="asset-tree__hint">{{ $t('assets.tree.searchHint') }}</p>
+      <p v-if="errorText" class="asset-tree__failed">{{ $t('assets.tree.searchFailed', { error: errorText }) }}</p>
       <div v-loading="searching" class="asset-tree__results">
         <button
           v-for="r in results"
@@ -235,16 +241,16 @@ defineExpose({ reload: load })
           :class="{ 'is-active': r.key === modelValue }"
           @click="pick(r)"
         >
-          <el-tag size="small" effect="plain">{{ TYPE_LABELS[r.type] }}</el-tag>
+          <el-tag size="small" effect="plain">{{ $t(`org.nodeType.${r.type}`) }}</el-tag>
           <span class="asset-tree__result-name">{{ r.name }}</span>
           <span class="cd-muted">{{ r.code }}</span>
         </button>
-        <p v-if="searchText.trim() && !searching && !results.length && !errorText" class="asset-tree__hint">没有匹配的组织对象</p>
+        <p v-if="searchText.trim() && !searching && !results.length && !errorText" class="asset-tree__hint">{{ $t('assets.tree.noMatch') }}</p>
       </div>
     </template>
     <template v-else>
       <div data-test="tree-filter">
-        <el-input v-model="keyword" :prefix-icon="Search" clearable placeholder="按名称或编码过滤" />
+        <el-input v-model="keyword" :prefix-icon="Search" clearable :placeholder="$t('assets.tree.filterPlaceholder')" />
       </div>
       <el-tree
         ref="treeRef"
@@ -262,14 +268,14 @@ defineExpose({ reload: load })
           <span
             class="asset-tree__node"
             :class="{ 'is-placeholder': !data.accessible }"
-            :title="data.accessible ? `${TYPE_LABELS[data.type as OrgNodeType]}：${data.label}（${data.code}）` : '无权查看该项目，只显示其下有权限的站点'"
+            :title="data.accessible ? nodeTitle(data.type, data.label, data.code) : $t('assets.tree.placeholderTitle')"
           >
             <span class="asset-tree__label">{{ data.label }}</span>
             <span v-if="data.count !== null" data-test="node-count" class="asset-tree__count">{{ data.count }}</span>
           </span>
         </template>
         <template #empty>
-          <el-empty description="还没有可见的组织对象" :image-size="64" />
+          <el-empty :description="$t('assets.tree.empty')" :image-size="64" />
         </template>
       </el-tree>
     </template>

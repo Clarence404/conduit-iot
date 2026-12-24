@@ -15,12 +15,12 @@ const emit = defineEmits<{ search: []; reset: []; toggle: [] }>()
   <el-form inline class="filter-bar" @submit.prevent="emit('search')">
     <slot />
     <el-form-item class="buttons">
-      <el-button type="primary" native-type="submit" :icon="Search">查询</el-button>
-      <el-button :icon="RefreshLeft" @click="emit('reset')">重置</el-button>
-      <el-tooltip v-if="$slots.more" :disabled="!locked" content="有生效的更多筛选条件，无法收起；重置后可收起" placement="top">
+      <el-button type="primary" native-type="submit" :icon="Search">{{ $t('filter.search') }}</el-button>
+      <el-button :icon="RefreshLeft" @click="emit('reset')">{{ $t('filter.reset') }}</el-button>
+      <el-tooltip v-if="$slots.more" :disabled="!locked" :content="$t('filter.moreLocked')" placement="top">
         <span class="toggle-wrap">
           <el-button link type="primary" data-test="more-toggle" :disabled="locked" @click="emit('toggle')">
-            更多筛选<template v-if="moreCount">({{ moreCount }})</template>
+            {{ $t('filter.more') }}<template v-if="moreCount">({{ moreCount }})</template>
             <el-icon class="el-icon--right"><ArrowUp v-if="expanded" /><ArrowDown v-else /></el-icon>
           </el-button>
         </span>

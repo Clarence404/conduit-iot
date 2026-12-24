@@ -2,11 +2,13 @@ package dev.conduit.server.thingmodel;
 
 import dev.conduit.server.thingmodel.ThingModelDtos.EnumItemRequest;
 import dev.conduit.server.thingmodel.ThingModelDtos.PropertyRequest;
+import dev.conduit.server.web.TestErrorMessages;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,7 +28,7 @@ class PropertyRulesTest {
     }
 
     private static String errors(PropertyRequest r) {
-        return String.join("|", PropertyRules.check(r));
+        return PropertyRules.check(r).stream().map(TestErrorMessages::zh).collect(Collectors.joining("|"));
     }
 
     @Test

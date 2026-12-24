@@ -49,18 +49,18 @@ public class UserSessionRegistry {
 
     /** 先比较再更新，防止已轮换过的刷新令牌被重复使用。 */
     public void rotate(AuthPrincipal principal, String oldRefresh, String newRefresh, Instant expiresAt) {
-        if (!valid(principal) || principal.sessionId() == null) throw ApiException.unauthorized("刷新凭证无效");
+        if (!valid(principal) || principal.sessionId() == null) throw ApiException.unauthorized("REFRESH_TOKEN_INVALID");
         int changed = jdbc.update("""
                 update user_session set refresh_hash=?,last_used_at=?,expires_at=?
                 where id=? and user_id=? and refresh_hash=? and revoked_at is null and expires_at>?
                 """, hash(newRefresh), java.sql.Timestamp.from(clock.instant()),
                 java.sql.Timestamp.from(expiresAt), principal.sessionId(), principal.userId(),
                 hash(oldRefresh), java.sql.Timestamp.from(clock.instant()));
-        if (changed != 1) throw ApiException.unauthorized("刷新凭证无效");
+        if (changed != 1) throw ApiException.unauthorized("REFRESH_TOKEN_INVALID");
     }
 
     public void replaceRefresh(AuthPrincipal principal, String refresh, Instant expiresAt) {
-        if (!valid(principal)) throw ApiException.unauthorized("会话已失效");
+        if (!valid(principal)) throw ApiException.unauthorized("SESSION_EXPIRED");
         jdbc.update("update user_session set refresh_hash=?,last_used_at=?,expires_at=? where id=? and user_id=?",
                 hash(refresh), java.sql.Timestamp.from(clock.instant()), java.sql.Timestamp.from(expiresAt),
                 principal.sessionId(), principal.userId());

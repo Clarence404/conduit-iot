@@ -125,20 +125,20 @@ public class BatchJobService {
      */
     static Params validate(CreateBatchJobRequest r) {
         if (r == null) {
-            throw ApiException.badRequest("请求体不能为空");
+            throw ApiException.badRequest("INVALID_REQUEST", "bodyEmpty");
         }
         String name = r.name() == null ? "" : r.name().strip();
         int length = name.codePointCount(0, name.length());
         if (length < 1 || length > MAX_NAME) {
-            throw ApiException.badRequest("任务名称须为 1～" + MAX_NAME + " 个字符");
+            throw ApiException.badRequest("INVALID_REQUEST", "batchJobNameLength", MAX_NAME);
         }
         BatchJobType type = parseType(r.type(), null);
         if (r.productKey() == null || r.productKey().isBlank()) {
-            throw ApiException.badRequest("产品不能为空");
+            throw ApiException.badRequest("INVALID_REQUEST", "productRequired");
         }
         // ROTATE_SECRET 的载荷缺省或 {}，其余形态由 normalizePayload 报 INVALID_PAYLOAD
         if (type != BatchJobType.ROTATE_SECRET && (r.payload() == null || !r.payload().isObject())) {
-            throw ApiException.badRequest("payload 必须是 JSON 对象");
+            throw ApiException.badRequest("INVALID_REQUEST", "payloadNotObject");
         }
         return new Params(name, type, r.productKey(),
                 range("rate", r.rate(), 10, 1, 100),
@@ -159,14 +159,14 @@ public class BatchJobService {
             return defaultType;
         }
         return Arrays.stream(BatchJobType.values()).filter(t -> t.name().equals(name)).findFirst()
-                .orElseThrow(() -> ApiException.badRequest("任务类型只能是 "
-                        + Arrays.stream(BatchJobType.values()).map(Enum::name).collect(Collectors.joining("、"))));
+                .orElseThrow(() -> ApiException.badRequest("INVALID_REQUEST", "batchJobType",
+                        Arrays.stream(BatchJobType.values()).map(Enum::name).toList()));
     }
 
     private static int range(String field, Integer value, int defaultValue, int min, int max) {
         int v = value == null ? defaultValue : value;
         if (v < min || v > max) {
-            throw ApiException.badRequest(field + " 须在 " + min + "～" + max + " 之间");
+            throw ApiException.badRequest("INVALID_REQUEST", "fieldRange", field, min, max);
         }
         return v;
     }
@@ -180,7 +180,7 @@ public class BatchJobService {
      */
     public PreviewView preview(PreviewRequest request) {
         if (request == null || request.productKey() == null || request.productKey().isBlank()) {
-            throw ApiException.badRequest("产品不能为空");
+            throw ApiException.badRequest("INVALID_REQUEST", "productRequired");
         }
         BatchJobType type = parseType(request.type(), BatchJobType.SET_DESIRED);
         String permission = type.targetPermission();
@@ -220,20 +220,18 @@ public class BatchJobService {
         String permission = p.type().targetPermission();
         int count = resolver.count(product, scope, permission);
         if (count == 0) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "圈选范围内没有可执行的启用设备", "NO_TARGET_DEVICES");
+            throw ApiException.badRequest("NO_TARGET_DEVICES");
         }
         if (count > props.maxTargets()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "目标设备 " + count + " 台，超过上限 " + props.maxTargets() + " 台", "TOO_MANY_TARGETS");
+            throw ApiException.badRequest("TOO_MANY_TARGETS", null, count, props.maxTargets());
         }
         List<Device> targets = resolver.devices(product, scope, permission);
         if (targets.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "圈选范围内没有可执行的启用设备", "NO_TARGET_DEVICES");
+            throw ApiException.badRequest("NO_TARGET_DEVICES");
         }
         // 计数与取设备是两次查询，其间可能新增设备：按实际取到的台数再判一次上限
         if (targets.size() > props.maxTargets()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "目标设备 " + targets.size() + " 台，超过上限 " + props.maxTargets() + " 台", "TOO_MANY_TARGETS");
+            throw ApiException.badRequest("TOO_MANY_TARGETS", null, targets.size(), props.maxTargets());
         }
         long tenant = TenantContext.require();
         OffsetDateTime now = now();
@@ -271,8 +269,7 @@ public class BatchJobService {
             Long active = jobs.selectCount(new LambdaQueryWrapper<BatchJob>()
                     .in(BatchJob::getState, BatchJobState.RUNNING, BatchJobState.PAUSED));
             if (active != null && active >= props.maxActivePerTenant()) {
-                throw new ApiException(HttpStatus.CONFLICT,
-                        "本租户进行中（含已暂停）的批量任务已达 " + props.maxActivePerTenant() + " 个", "TOO_MANY_ACTIVE_JOBS");
+                throw ApiException.conflict("TOO_MANY_ACTIVE_JOBS", null, props.maxActivePerTenant());
             }
             jobs.insert(job);
             List<BatchJobItem> rows = new ArrayList<>(targets.size());
@@ -316,7 +313,8 @@ public class BatchJobService {
                     List<String> clears = desired.entrySet().stream().filter(e -> e.getValue() == null)
                             .map(Map.Entry::getKey).toList();
                     if (!clears.isEmpty()) {
-                        throw ApiException.badRequest("批量设期望值不能清除属性: " + String.join(", ", clears));
+                        // 迁移前中文即以「, 」连接：作为一个原始参数传入
+                        throw ApiException.badRequest("INVALID_PAYLOAD", "desiredClear", String.join(", ", clears));
                     }
                     ObjectNode values = out.putObject("desired");
                     desired.forEach(values::set);
@@ -330,25 +328,23 @@ public class BatchJobService {
                 }
                 case ROTATE_SECRET -> {
                     if (payload != null && !payload.isNull() && !(payload.isObject() && payload.isEmpty())) {
-                        throw new ApiException(HttpStatus.BAD_REQUEST, "批量轮换密钥不接受载荷参数",
-                                "INVALID_PAYLOAD");
+                        throw ApiException.badRequest("INVALID_PAYLOAD", "rotateNoPayload");
                     }
                 }
                 case UPGRADE_FIRMWARE -> {
                     UpgradePayload upgrade = BatchRequestReader.read(json, payload, UpgradePayload.class);
                     if (upgrade == null || upgrade.packageId() == null) {
-                        throw new ApiException(HttpStatus.BAD_REQUEST, "请选择固件包", "INVALID_PAYLOAD");
+                        throw ApiException.badRequest("INVALID_PAYLOAD", "packageRequired");
                     }
                     int minutes = upgrade.timeoutMinutes() == null ? OtaUpgradeService.DEFAULT_TIMEOUT_MINUTES
                             : upgrade.timeoutMinutes();
                     if (minutes < OtaUpgradeService.MIN_TIMEOUT_MINUTES || minutes > OtaUpgradeService.MAX_TIMEOUT_MINUTES) {
-                        throw new ApiException(HttpStatus.BAD_REQUEST, "升级有效期须在 "
-                                + OtaUpgradeService.MIN_TIMEOUT_MINUTES + "～" + OtaUpgradeService.MAX_TIMEOUT_MINUTES
-                                + " 分钟之间", "INVALID_PAYLOAD");
+                        throw ApiException.badRequest("INVALID_PAYLOAD", "upgradeTimeout",
+                                OtaUpgradeService.MIN_TIMEOUT_MINUTES, OtaUpgradeService.MAX_TIMEOUT_MINUTES);
                     }
                     Product product = productService.require(productKey);
                     if (packages.findForProduct(product.getId(), upgrade.packageId()).isEmpty()) {
-                        throw new ApiException(HttpStatus.BAD_REQUEST, "固件包不存在或不属于该产品", "PACKAGE_NOT_FOUND");
+                        throw ApiException.badRequest("PACKAGE_NOT_FOUND", "batch");
                     }
                     out.put("packageId", upgrade.packageId());
                     out.put("timeoutMinutes", minutes);
@@ -356,7 +352,10 @@ public class BatchJobService {
             }
             return out;
         } catch (ApiException e) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, e.getMessage(), e.code() == null ? "INVALID_PAYLOAD" : e.code());
+            // 保留原异常的目录键与参数（detail 仍按请求语言生成）；码只认基线已有的码（BatchJobRound.LEGACY_REASON_CODES），
+            // 国际化 A 新补的码（INVALID_DESIRED、INVALID_PARAMS、SERVICE_REQUIRED、PRODUCT_NOT_FOUND 等）仍报 INVALID_PAYLOAD
+            String code = BatchJobRound.legacyCode(e);
+            throw ApiException.recode(e, HttpStatus.BAD_REQUEST, code == null ? "INVALID_PAYLOAD" : code);
         }
     }
 
@@ -368,8 +367,7 @@ public class BatchJobService {
      */
     private void requireOtaConfigured(BatchJobType type) {
         if (type == BatchJobType.UPGRADE_FIRMWARE && !otaProps.downloadConfigured()) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "平台未配置固件下载地址（conduit.ota.download-base-url），不能创建批量升级", "OTA_NOT_CONFIGURED");
+            throw ApiException.unavailable("OTA_NOT_CONFIGURED", "batch");
         }
     }
 
@@ -381,8 +379,10 @@ public class BatchJobService {
      * @param productKey 可选，按产品标识筛选
      */
     public PageView<BatchJobView> list(String state, String type, String productKey, int page, int size) {
-        BatchJobState stateFilter = parse(BatchJobState.class, state, "任务状态");
-        BatchJobType typeFilter = parse(BatchJobType.class, type, "任务类型");
+        BatchJobState stateFilter = parse(BatchJobState.class, state,
+                v -> ApiException.badRequest("INVALID_REQUEST", "jobStateFilter", v));
+        BatchJobType typeFilter = parse(BatchJobType.class, type,
+                v -> ApiException.badRequest("INVALID_REQUEST", "jobTypeFilter", v));
         LambdaQueryWrapper<BatchJob> q = new LambdaQueryWrapper<BatchJob>()
                 .eq(stateFilter != null, BatchJob::getState, stateFilter)
                 .eq(typeFilter != null, BatchJob::getType, typeFilter)
@@ -427,7 +427,8 @@ public class BatchJobService {
      */
     public PageView<BatchItemView> items(long id, String state, int page, int size) {
         BatchJob job = requireVisible(id, BatchAccess.READ);
-        BatchItemState stateFilter = parse(BatchItemState.class, state, "设备状态");
+        BatchItemState stateFilter = parse(BatchItemState.class, state,
+                v -> ApiException.badRequest("INVALID_REQUEST", "itemStateFilter", v));
         LambdaQueryWrapper<BatchJobItem> q = new LambdaQueryWrapper<BatchJobItem>()
                 .eq(BatchJobItem::getJobId, job.getId())
                 .eq(stateFilter != null, BatchJobItem::getState, stateFilter)
@@ -455,7 +456,7 @@ public class BatchJobService {
     public BatchJobView pause(AuthPrincipal actor, long id) {
         BatchJob job = requireVisible(id, BatchAccess.MANAGE);
         if (jobs.pause(job.getId(), now()) == 0) {
-            throw stateConflict("只有运行中的任务可以暂停");
+            throw ApiException.conflict("JOB_STATE_CONFLICT", "pause");
         }
         log.info("Batch job paused: id={} tenant={} user={}", job.getId(), job.getTenantId(), actor.username());
         return controlled(job.getId());
@@ -473,10 +474,9 @@ public class BatchJobService {
             BatchJob current = jobs.selectById(job.getId());
             if (current != null && current.getState() == BatchJobState.PAUSED
                     && current.getPauseReason() == PauseReason.PACKAGE_DELETED) {
-                throw new ApiException(HttpStatus.CONFLICT, "固件包已删除，任务无法继续，请取消后用新包重建",
-                        "PACKAGE_DELETED");
+                throw ApiException.conflict("PACKAGE_DELETED");
             }
-            throw stateConflict("只有已暂停的任务可以继续");
+            throw ApiException.conflict("JOB_STATE_CONFLICT", "resume");
         }
         log.info("Batch job resumed: id={} tenant={} user={} previousReason={}", job.getId(), job.getTenantId(),
                 actor.username(), job.getPauseReason());
@@ -509,7 +509,7 @@ public class BatchJobService {
             return null;
         });
         if (skipped == null) {
-            throw stateConflict("只有运行中或已暂停的任务可以取消");
+            throw ApiException.conflict("JOB_STATE_CONFLICT", "cancel");
         }
         log.info("Batch job cancelled: id={} tenant={} user={} finalizedBy={} skipped={}", job.getId(),
                 job.getTenantId(), actor.username(), skipped < 0 ? "executor" : "api", Math.max(skipped, 0));
@@ -524,7 +524,7 @@ public class BatchJobService {
     private BatchJobView controlled(long id) {
         BatchJob job = jobs.selectById(id);
         if (job == null) {
-            throw ApiException.notFound("批量任务不存在: " + id);
+            throw jobNotFound(id);
         }
         return view(job, productNames(List.of(job)).get(job.getProductId()));
     }
@@ -533,21 +533,24 @@ public class BatchJobService {
     private BatchJob requireVisible(long id, String permission) {
         BatchJob job = jobs.selectById(id);
         if (job == null || !BatchAccess.allows(permission, job.getScopeProjectId(), job.getScopeSiteId())) {
-            throw ApiException.notFound("批量任务不存在: " + id);
+            throw jobNotFound(id);
         }
         return job;
     }
 
-    private static ApiException stateConflict(String message) {
-        return new ApiException(HttpStatus.CONFLICT, message, "JOB_STATE_CONFLICT");
+    /** 批量任务不存在与范围外共用的 404（不泄露任务是否存在）。 */
+    private static ApiException jobNotFound(long id) {
+        return ApiException.notFound("BATCH_JOB_NOT_FOUND", null, id);
     }
 
-    private static <E extends Enum<E>> E parse(Class<E> type, String value, String label) {
+    /** 解析筛选枚举；空白为 null，非法值抛 {@code unknown} 给出的 400（「未知的任务状态: X」等）。 */
+    private static <E extends Enum<E>> E parse(Class<E> type, String value,
+                                               java.util.function.Function<String, ApiException> unknown) {
         if (value == null || value.isBlank()) {
             return null;
         }
         return Arrays.stream(type.getEnumConstants()).filter(e -> e.name().equals(value)).findFirst()
-                .orElseThrow(() -> ApiException.badRequest("未知的" + label + ": " + value));
+                .orElseThrow(() -> unknown.apply(value));
     }
 
     private Map<Long, String> productNames(List<BatchJob> list) {

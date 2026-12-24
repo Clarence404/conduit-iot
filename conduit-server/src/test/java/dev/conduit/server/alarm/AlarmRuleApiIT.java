@@ -170,6 +170,53 @@ class AlarmRuleApiIT extends IntegrationTestBase {
                 """.formatted(productKey)).andExpect(status().isCreated());
     }
 
+    /** 版本冲突：中文与迁移前一致，英文按 Accept-Language 生成（国际化 A）。 */
+    @Test
+    void versionConflictEnglish() throws Exception {
+        long id = createdId(threshold("油温过高", ""));
+        // 直接改库制造并发修改：update 读到旧版本后条件 UPDATE 落空
+        jdbc.execute("""
+                create or replace function bump_rule_version() returns trigger as $$
+                begin
+                    if new.name = 'race' then return null; end if;
+                    return new;
+                end $$ language plpgsql""");
+        jdbc.execute("create trigger bump_rule_version before update on alarm_rule "
+                + "for each row execute function bump_rule_version()");
+        try {
+            update(id, threshold("race", "")).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("RULE_VERSION_CONFLICT"))
+                    .andExpect(jsonPath("$.detail").value("规则已被他人修改，请刷新后重试"));
+            mvc.perform(put("/api/v1/alarm-rules/{id}", id).header(HttpHeaders.AUTHORIZATION, admin)
+                            .header(HttpHeaders.ACCEPT_LANGUAGE, "en")
+                            .contentType(MediaType.APPLICATION_JSON).content(threshold("race", "")))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("RULE_VERSION_CONFLICT"))
+                    .andExpect(jsonPath("$.detail")
+                            .value("The rule was modified by someone else; refresh and try again"));
+        } finally {
+            jdbc.execute("drop trigger bump_rule_version on alarm_rule");
+            jdbc.execute("drop function bump_rule_version()");
+        }
+    }
+
+    /** 参数错误：英文 detail 不含中文（国际化 A）。 */
+    @Test
+    void invalidParamsEnglish() throws Exception {
+        String body = threshold("a", "").replace("\"durationMinutes\":3", "\"durationMinutes\":1441");
+        create(admin, body).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("durationMinutes 须是 0～1440 的整数"));
+        String response = mvc.perform(post("/api/v1/alarm-rules").header(HttpHeaders.AUTHORIZATION, admin)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_RULE_PARAMS"))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String detail = JsonPath.read(response, "$.detail");
+        assertThat(detail).isEqualTo("durationMinutes must be an integer between 0 and 1440")
+                .doesNotContainPattern("\\p{IsHan}");
+    }
+
     @Test
     void fiftyFirstRuleOnProductIs409() throws Exception {
         for (int i = 0; i < 50; i++) {

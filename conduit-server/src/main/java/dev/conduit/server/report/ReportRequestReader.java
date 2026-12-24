@@ -8,7 +8,6 @@ import dev.conduit.server.report.ReportParams.AlarmSummaryParams;
 import dev.conduit.server.report.ReportParams.DeviceStatusParams;
 import dev.conduit.server.report.ReportParams.TelemetryParams;
 import dev.conduit.server.web.ApiException;
-import org.springframework.http.HttpStatus;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -67,7 +66,7 @@ public final class ReportRequestReader {
         while (names.hasNext()) {
             String name = names.next();
             if (!allowed.contains(name)) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "未知字段: params." + name, "UNKNOWN_FIELD");
+                throw ApiException.badRequest("UNKNOWN_FIELD", null, "params." + name);
             }
         }
     }
@@ -80,7 +79,7 @@ public final class ReportRequestReader {
     public static ReportParams params(ObjectMapper json, ReportType type, JsonNode params) {
         JsonNode p = params == null || params.isNull() || params.isMissingNode() ? json.createObjectNode() : params;
         if (!p.isObject()) {
-            throw invalid("params", "params 必须是 JSON 对象");
+            throw invalid("params", "notObject");
         }
         checkParamFields(type, p);
         return switch (type) {
@@ -95,7 +94,7 @@ public final class ReportRequestReader {
             return Set.of();
         }
         if (!node.isArray()) {
-            throw invalid("params.severities", "severities 必须是数组");
+            throw invalid("params.severities", "severitiesNotArray");
         }
         Set<Severity> out = EnumSet.noneOf(Severity.class);
         for (int i = 0; i < node.size(); i++) {
@@ -109,7 +108,7 @@ public final class ReportRequestReader {
                 }
             }
             if (s == null) {
-                throw invalid("params.severities[" + i + "]", "级别只能是 CRITICAL、MAJOR、MINOR");
+                throw invalid("params.severities[" + i + "]", "severity");
             }
             out.add(s);
         }
@@ -119,36 +118,53 @@ public final class ReportRequestReader {
     private static TelemetryParams telemetry(JsonNode p) {
         JsonNode pk = p.get("productKey");
         if (pk == null || !pk.isTextual() || pk.asText().isBlank() || pk.asText().length() > MAX_TEXT) {
-            throw invalid("params.productKey", "必须指定产品");
+            throw invalid("params.productKey", "productRequired");
         }
-        List<String> devices = texts(p.get("deviceKeys"), "params.deviceKeys", MAX_DEVICES, "设备");
-        List<String> properties = texts(p.get("properties"), "params.properties", MAX_PROPERTIES, "测点");
+        List<String> devices = texts(p.get("deviceKeys"), "params.deviceKeys", MAX_DEVICES, DEVICE_TEXTS);
+        List<String> properties = texts(p.get("properties"), "params.properties", MAX_PROPERTIES, PROPERTY_TEXTS);
         return new TelemetryParams(pk.asText().strip(), devices, properties);
     }
 
+    /**
+     * 字符串列表三种错误各自的目录变体（{@code error.INVALID_REPORT_PARAMS.<变体>}）：个数不在 1～max、空白、重复。
+     * 「设备」「测点」是需要翻译的片段，按列表拆成不同变体，而不是作为参数传入。
+     */
+    record TextVariants(String count, String blank, String duplicate) {
+    }
+
+    /** 设备 Key 列表的错误变体。 */
+    static final TextVariants DEVICE_TEXTS = new TextVariants("deviceCount", "deviceBlank", "deviceDuplicate");
+    /** 测点列表的错误变体。 */
+    static final TextVariants PROPERTY_TEXTS = new TextVariants("propertyCount", "propertyBlank", "propertyDuplicate");
+
     /** 1～max 个不重复的非空字符串。 */
-    private static List<String> texts(JsonNode node, String path, int max, String what) {
+    private static List<String> texts(JsonNode node, String path, int max, TextVariants variants) {
         if (node == null || !node.isArray() || node.isEmpty() || node.size() > max) {
-            throw invalid(path, what + "须为 1～" + max + " 个");
+            throw invalid(path, variants.count(), max);
         }
         List<String> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < node.size(); i++) {
             JsonNode v = node.get(i);
             if (v == null || !v.isTextual() || v.asText().isBlank() || v.asText().length() > MAX_TEXT) {
-                throw invalid(path + "[" + i + "]", what + "不能为空");
+                throw invalid(path + "[" + i + "]", variants.blank());
             }
             String s = v.asText().strip();
             if (!seen.add(s)) {
-                throw invalid(path + "[" + i + "]", what + "重复: " + s);
+                throw invalid(path + "[" + i + "]", variants.duplicate(), s);
             }
             out.add(s);
         }
         return out;
     }
 
-    /** 400 {@code INVALID_REPORT_PARAMS}，带 {@code path}。 */
-    static ApiException invalid(String path, String detail) {
-        return new ApiException(HttpStatus.BAD_REQUEST, detail, "INVALID_REPORT_PARAMS").with("path", path);
+    /**
+     * 400 {@code INVALID_REPORT_PARAMS}，带 {@code path}。
+     *
+     * @param variant 目录变体（{@code error.INVALID_REPORT_PARAMS.<变体>}）
+     * @param args    句子参数，只放原始值
+     */
+    static ApiException invalid(String path, String variant, Object... args) {
+        return ApiException.badRequest("INVALID_REPORT_PARAMS", variant, args).with("path", path);
     }
 }

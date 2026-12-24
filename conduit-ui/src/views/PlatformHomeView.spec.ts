@@ -6,6 +6,7 @@ import PlatformHomeView from './PlatformHomeView.vue'
 import { platformApi } from '@/api/platform'
 import type { PlatformOverview } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/platform', () => ({ platformApi: { overview: vi.fn() } }))
 
@@ -185,5 +186,18 @@ describe('PlatformHomeView', () => {
 
     expect(tile(wrapper, 'tps')).toContain('0')
     expect(tile(wrapper, 'tps')).toContain('近 60 秒平均')
+  })
+
+  it('renders in English with grouped numbers', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(platformApi.overview).mockResolvedValue(overview({ topTenants: [{ code: 'east', name: 'East', deviceCount: 150, onlineCount: 80 }] }))
+    const { wrapper } = await mountView()
+    expect(wrapper.find('h2').text()).toBe('Platform Home')
+    expect(tile(wrapper, 'tenants')).toContain('Enabled 2 · Disabled 1')
+    expect(tile(wrapper, 'tps')).toContain('1,234.5')
+    expect(tile(wrapper, 'tps')).toContain('60-second average')
+    expect(tile(wrapper, 'ingested')).toContain('1,234,567')
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+    wrapper.unmount()
   })
 })

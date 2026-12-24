@@ -24,7 +24,6 @@ import dev.conduit.server.web.ApiException;
 import dev.conduit.server.web.PageView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -135,11 +134,9 @@ public class OtaUpgradeService {
         Attempt a = attempt(actor == null ? null : actor.username(), null, deviceKey, packageId, timeout, null);
         return switch (a.outcome().kind()) {
             case ISSUED -> UpgradeView.of(a.row());
-            case OFFLINE -> throw new ApiException(HttpStatus.CONFLICT, "设备不在线，不能发起升级", "DEVICE_OFFLINE");
-            case ALREADY_AT_VERSION -> throw new ApiException(HttpStatus.CONFLICT, "设备已是目标版本，无需升级",
-                    "ALREADY_AT_VERSION");
-            case DISPATCH_FAILED -> throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "升级通知下发失败，本次升级已作废，请稍后重新发起", "OTA_DISPATCH_FAILED");
+            case OFFLINE -> throw ApiException.conflict("DEVICE_OFFLINE", "upgrade");
+            case ALREADY_AT_VERSION -> throw ApiException.conflict("ALREADY_AT_VERSION");
+            case DISPATCH_FAILED -> throw ApiException.unavailable("OTA_DISPATCH_FAILED");
         };
     }
 
@@ -175,11 +172,10 @@ public class OtaUpgradeService {
         Device device = devices.require(deviceKey);
         // 字段校验先于状态：缺包 id 不论设备状态都是 400
         if (packageId == null) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "请选择固件包", "INVALID_REQUEST");
+            throw ApiException.badRequest("INVALID_REQUEST", "upgradePackageRequired");
         }
         if (!props.downloadConfigured()) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "平台未配置固件下载地址（conduit.ota.download-base-url），不能发起升级", "OTA_NOT_CONFIGURED");
+            throw ApiException.unavailable("OTA_NOT_CONFIGURED", "upgrade");
         }
         requireUpgradable(device);
         Optional<Presence> state = presence.get(device.getDeviceKey());
@@ -188,8 +184,7 @@ public class OtaUpgradeService {
         }
         // 子设备经网关在线（V0.4-D spec 8）：本期不支持经网关升级固件；直连在线照常
         if (DownlinkRouter.onlineViaGateway(state)) {
-            throw new ApiException(HttpStatus.CONFLICT, "子设备经网关接入，不支持此操作",
-                    DownlinkRouter.SUB_DEVICE_VIA_GATEWAY);
+            throw ApiException.conflict("SUB_DEVICE_VIA_GATEWAY");
         }
         OtaPackage pkg = packageService.findForProduct(device.getProductId(), packageId)
                 .orElseThrow(OtaPackageService::packageNotFound);
@@ -198,8 +193,7 @@ public class OtaUpgradeService {
         }
         int minutes = timeout == null ? DEFAULT_TIMEOUT_MINUTES : timeout;
         if (minutes < MIN_TIMEOUT_MINUTES || minutes > MAX_TIMEOUT_MINUTES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "升级有效期须在 " + MIN_TIMEOUT_MINUTES + "～" + MAX_TIMEOUT_MINUTES + " 分钟之间", "INVALID_REQUEST");
+            throw ApiException.badRequest("INVALID_REQUEST", "upgradeTimeout", MIN_TIMEOUT_MINUTES, MAX_TIMEOUT_MINUTES);
         }
         String productKey = productKey(device);
 
@@ -218,11 +212,11 @@ public class OtaUpgradeService {
             // 批量：先锁任务行确认租约（锁顺序 任务行 → 设备行 → 包行 → 升级行），失效则回滚、不建记录
             fence.hold(batch);
             if (deviceMapper.lockById(device.getId()) == null) {
-                throw ApiException.notFound("设备不存在: " + device.getDeviceKey());
+                throw deviceNotFound(device.getDeviceKey());
             }
             Device locked = deviceMapper.selectById(device.getId());
             if (locked == null) {
-                throw ApiException.notFound("设备不存在: " + device.getDeviceKey());
+                throw deviceNotFound(device.getDeviceKey());
             }
             // require 之后状态与版本可能已变：锁内复核
             requireUpgradable(locked);
@@ -305,7 +299,7 @@ public class OtaUpgradeService {
         Device device = devices.require(deviceKey);
         OtaUpgrade cancelled = tx.execute(status -> {
             if (deviceMapper.lockById(device.getId()) == null) {
-                throw ApiException.notFound("设备不存在: " + deviceKey);
+                throw deviceNotFound(deviceKey);
             }
             OtaUpgrade row = find(device.getId(), upgradeId);
             if (!OtaUpgrade.ACTIVE_STATES.contains(row.getState())) {
@@ -365,29 +359,34 @@ public class OtaUpgradeService {
                 .eq(OtaUpgrade::getId, upgradeId)
                 .eq(OtaUpgrade::getDeviceId, deviceId));
         if (row == null) {
-            throw ApiException.notFound("升级不存在: " + upgradeId);
+            throw ApiException.notFound("UPGRADE_NOT_FOUND", null, upgradeId);
         }
         return row;
     }
 
     private static ApiException stateConflict() {
-        return new ApiException(HttpStatus.CONFLICT, "升级已结束，不能取消", "UPGRADE_STATE_CONFLICT");
+        return ApiException.conflict("UPGRADE_STATE_CONFLICT");
+    }
+
+    /** 事务内锁不到设备行时的 404，与 {@code DeviceService.require} 同码同文。 */
+    private static ApiException deviceNotFound(String deviceKey) {
+        return ApiException.notFound("DEVICE_NOT_FOUND", "named", deviceKey);
     }
 
     /** 已退役 409 DEVICE_RETIRED，非启用 409 DEVICE_DISABLED。 */
     private static void requireUpgradable(Device device) {
         if (Device.RETIRED.equals(device.getStatus())) {
-            throw new ApiException(HttpStatus.CONFLICT, "设备已退役，不能升级固件", "DEVICE_RETIRED");
+            throw ApiException.conflict("DEVICE_RETIRED", "upgrade");
         }
         if (!Device.ENABLED.equals(device.getStatus())) {
-            throw new ApiException(HttpStatus.CONFLICT, "设备已停用，不能升级固件", "DEVICE_DISABLED");
+            throw ApiException.conflict("DEVICE_DISABLED", "upgrade");
         }
     }
 
     private String productKey(Device device) {
         Product product = products.selectById(device.getProductId());
         if (product == null) {
-            throw ApiException.notFound("产品不存在");
+            throw ApiException.notFound("PRODUCT_NOT_FOUND");
         }
         return product.getProductKey();
     }

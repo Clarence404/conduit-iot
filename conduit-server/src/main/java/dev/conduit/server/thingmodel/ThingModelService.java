@@ -10,6 +10,7 @@ import dev.conduit.server.thingmodel.ThingModelDtos.ThingModelDocument;
 import dev.conduit.server.web.ApiException;
 import dev.conduit.server.web.ItemErrorsException;
 import dev.conduit.server.web.ItemErrorsException.ItemError;
+import dev.conduit.server.web.LocalizedMessage;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -58,10 +59,10 @@ public class ThingModelService {
         ProductProperty created = tx.execute(status -> {
             productMapper.lockById(product.getId());
             if (findRow(product.getId(), request.identifier()) != null) {
-                throw ApiException.conflict("属性标识已存在: " + request.identifier());
+                throw ApiException.conflict("PROPERTY_EXISTS", null, request.identifier());
             }
             if (properties.countByProduct(product.getId()) >= PropertyRules.MAX_PROPERTIES) {
-                throw ApiException.conflict("每个产品最多 " + PropertyRules.MAX_PROPERTIES + " 个属性");
+                throw ApiException.conflict("TOO_MANY_PROPERTIES", "perProduct", PropertyRules.MAX_PROPERTIES);
             }
             ProductProperty row = newRow(product.getId(), request);
             properties.insert(row);
@@ -81,7 +82,7 @@ public class ThingModelService {
         PropertyRequest effective = request.withIdentifier(identifier);
         DataType requested = PropertyRules.parseType(effective.dataType());
         if (requested != null && requested != row.getDataType()) {
-            throw ApiException.conflict("数据类型不可修改");
+            throw ApiException.conflict("PROPERTY_TYPE_IMMUTABLE");
         }
         requireValid(effective);
         PropertyRules.apply(effective, row);
@@ -116,7 +117,7 @@ public class ThingModelService {
     public List<PropertyView> importModel(String productKey, ThingModelDocument document, ImportMode mode) {
         Product product = products.require(productKey);
         if (document == null || document.properties() == null) {
-            throw ApiException.badRequest("文件缺少 properties 数组");
+            throw ApiException.badRequest("INVALID_REQUEST", "propertiesArrayMissing");
         }
         List<ProductProperty> result = tx.execute(status -> {
             productMapper.lockById(product.getId());
@@ -126,7 +127,7 @@ public class ThingModelService {
             existing.forEach((id, r) -> existingTypes.put(id, r.getDataType()));
             List<ItemError> errors = ThingModelImport.validate(document.properties(), existingTypes, mode);
             if (!errors.isEmpty()) {
-                throw new ItemErrorsException("物模型导入失败，共 " + errors.size() + " 处错误，未做任何修改", errors);
+                throw new ItemErrorsException("THING_MODEL_IMPORT_INVALID", null, new Object[] {errors.size()}, errors);
             }
             OffsetDateTime now = OffsetDateTime.now(clock);
             Set<String> inFile = new HashSet<>();
@@ -165,12 +166,12 @@ public class ThingModelService {
     }
 
     /**
-     * 校验不通过时把全部错误用「；」拼成一条 400。
+     * 校验不通过时把全部错误合成一条 400 {@code INVALID_PROPERTY}（按请求语言用分号连接）。
      */
     private static void requireValid(PropertyRequest request) {
-        List<String> errors = PropertyRules.check(request);
+        List<LocalizedMessage> errors = PropertyRules.check(request);
         if (!errors.isEmpty()) {
-            throw ApiException.badRequest(String.join("；", errors));
+            throw ApiException.badRequestJoined("INVALID_PROPERTY", errors);
         }
     }
 
@@ -196,7 +197,7 @@ public class ThingModelService {
     private ProductProperty requireRow(long productId, String identifier) {
         ProductProperty row = findRow(productId, identifier);
         if (row == null) {
-            throw ApiException.notFound("属性不存在: " + identifier);
+            throw ApiException.notFound("PROPERTY_NOT_FOUND", "named", identifier);
         }
         return row;
     }

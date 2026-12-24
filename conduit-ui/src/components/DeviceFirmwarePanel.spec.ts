@@ -4,6 +4,7 @@
  * 离线时「升级固件」禁用并提示、「取消升级」确认框写明不撤回设备上已开始的安装、退役设备与只读身份不显示操作、
  * 失败记录显示设备回执、发起时接口错误码显示中文。
  */
+import { setLocale } from '@/i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
@@ -276,6 +277,31 @@ describe('DeviceFirmwarePanel', () => {
     await wrapper.find('[data-test="upgrade-submit"]').trigger('click')
     await settle()
     expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('经网关接入'))
+    wrapper.unmount()
+  })
+
+  it('renders in English with the upgrade dialog and the cancel prompt', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(otaUpgradeApi.list).mockResolvedValue(page([upgrade('TIMED_OUT', { reason: 'NO_ACK' })]))
+    vi.mocked(firmwareApi.list).mockResolvedValue(page([pkg(1, '1.0.0'), pkg(2, '1.1.0')]))
+    vi.mocked(ElMessageBox.confirm).mockRejectedValue('cancel')
+    const wrapper = await mountPanel(device({ activeUpgrade: active() }))
+
+    for (const s of ['Current firmware version: ', 'Version changed: ', 'Upgrade in progress: ', 'Upgrading to ', 'Downloading', 'Result unknown', 'Device did not respond', 'Device reply']) {
+      expect(wrapper.text()).toContain(s)
+    }
+    await button(wrapper, 'Cancel upgrade')!.trigger('click')
+    await settle()
+    const [message, title, options] = vi.mocked(ElMessageBox.confirm).mock.calls[0]
+    expect(message).toContain('is not revoked')
+    expect(title).toBe('Cancel upgrade')
+    expect(options).toMatchObject({ confirmButtonText: 'Cancel upgrade', cancelButtonText: 'Back' })
+
+    await button(wrapper, 'Upgrade firmware')!.trigger('click')
+    await settle()
+    for (const s of ['(already this version)', 'Validity', 'minutes', 'Start upgrade']) {
+      expect(document.body.textContent).toContain(s)
+    }
     wrapper.unmount()
   })
 })

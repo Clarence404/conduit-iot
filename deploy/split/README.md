@@ -53,7 +53,7 @@ compose 在本机解析文件，但挂载路径指向 EMQX 主机的磁盘，所
 ```bash
 cd deploy/split/app
 cp .env.example .env
-# 必改：EMQX_REMOTE_HOST=<EMQX 主机地址>，以及全部「必须改」的口令（四个与 EMQX 主机一致）
+# 必改：EMQX_REMOTE_HOST=<EMQX 主机地址>，以及全部「必须改」的口令（四个与 EMQX 主机一致）；登录账号演示缺省口令 123456，对外使用须改
 docker compose up -d --remove-orphans
 docker compose --profile metrics up -d          # 可选：观测栈
 ```

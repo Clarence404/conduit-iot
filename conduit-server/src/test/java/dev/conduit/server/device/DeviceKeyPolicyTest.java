@@ -54,7 +54,7 @@ class DeviceKeyPolicyTest {
 
     @Test
     void conduitPrefixIsRejectedCaseInsensitively() {
-        assertThat(policy.checkCustom("Conduit-x")).contains("conduit");
+        assertThat(policy.checkCustom("Conduit-x")).isEqualTo(dev.conduit.common.device.DeviceKeyRules.Violation.RESERVED_PREFIX);
         assertThat(policy.checkCustom("CONDUIT1")).isNotNull();
         assertThat(policy.checkCustom("my-conduit")).isNull();
     }

@@ -110,14 +110,24 @@ class ProductApiIT extends IntegrationTestBase {
     void oversizedPageIsBadRequest() throws Exception {
         mvc.perform(get("/api/v1/products").param("size", "1000").header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+                .andExpect(content().contentType("application/problem+json;charset=UTF-8"))
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.path").value("size"))
+                .andExpect(jsonPath("$.detail").value("size：最大不能超过100"));
+        mvc.perform(get("/api/v1/products").param("size", "1000").header(HttpHeaders.AUTHORIZATION, auth)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en"))
+                .andExpect(jsonPath("$.detail").value("size: must be less than or equal to 100"));
     }
 
     @Test
     void zeroPageIsBadRequest() throws Exception {
-        mvc.perform(get("/api/v1/products").param("page", "0").header(HttpHeaders.AUTHORIZATION, auth))
+        mvc.perform(get("/api/v1/products").param("page", "0").header(HttpHeaders.AUTHORIZATION, auth)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en"))
                 .andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+                .andExpect(content().contentType("application/problem+json;charset=UTF-8"))
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.path").value("page"))
+                .andExpect(jsonPath("$.detail").value("page: must be greater than or equal to 1"));
     }
 
     @Test
@@ -202,5 +212,26 @@ class ProductApiIT extends IntegrationTestBase {
                         + "values (?, ?, (select id from site where tenant_id = ? and is_default), ?, '计数测试设备', ?, ?, ?)",
                 tenantId, productId, tenantId, deviceKey, secretHasher.hash("secret-" + deviceKey, salt), salt, status);
         return deviceKey;
+    }
+
+    /** 有设备后改节点类型：稳定码 NODE_TYPE_LOCKED，中英文 detail（国际化 A）。 */
+    @Test
+    void nodeTypeLockedEnglish() throws Exception {
+        String pk = createProduct("Locked");
+        mvc.perform(post("/api/v1/devices").header(HttpHeaders.AUTHORIZATION, auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"productKey\":\"" + pk + "\",\"name\":\"d1\"}"))
+                .andExpect(status().isCreated());
+        for (String[] expected : new String[][]{
+                {"zh-CN", "产品下已有设备，不能修改节点类型"},
+                {"en", "The product already has devices; its node type cannot be changed"}}) {
+            mvc.perform(put("/api/v1/products/{pk}", pk).header(HttpHeaders.AUTHORIZATION, auth)
+                            .header(HttpHeaders.ACCEPT_LANGUAGE, expected[0])
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"Locked\",\"nodeType\":\"GATEWAY\"}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("NODE_TYPE_LOCKED"))
+                    .andExpect(jsonPath("$.detail").value(expected[1]));
+        }
     }
 }

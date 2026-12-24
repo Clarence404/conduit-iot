@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.web.ApiException;
-import org.springframework.http.HttpStatus;
 
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
@@ -44,16 +43,15 @@ public final class BatchRequestReader {
         try {
             return json.treeToValue(body, type);
         } catch (JsonProcessingException | IllegalArgumentException e) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "请求字段类型不符", "INVALID_REQUEST");
+            throw ApiException.badRequest("INVALID_REQUEST", "fieldTypeMismatch");
         }
     }
 
     /** 递归检查：对象中只能有 record 组件名；组件本身是 record 且值为对象时继续检查。 */
     private static void check(JsonNode node, Class<?> type, String path) {
         if (!node.isObject()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
-                    (path.isEmpty() ? "请求体" : path.substring(0, path.length() - 1)) + " 必须是 JSON 对象",
-                    "INVALID_REQUEST");
+            throw path.isEmpty() ? ApiException.badRequest("INVALID_REQUEST", "bodyNotObject")
+                    : ApiException.badRequest("INVALID_REQUEST", "fieldNotObject", path.substring(0, path.length() - 1));
         }
         RecordComponent[] components = type.getRecordComponents();
         Set<String> allowed = Arrays.stream(components).map(RecordComponent::getName).collect(Collectors.toSet());
@@ -61,7 +59,7 @@ public final class BatchRequestReader {
         while (names.hasNext()) {
             String name = names.next();
             if (!allowed.contains(name)) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "未知字段: " + path + name, "UNKNOWN_FIELD");
+                throw ApiException.badRequest("UNKNOWN_FIELD", null, path + name);
             }
         }
         for (RecordComponent c : components) {

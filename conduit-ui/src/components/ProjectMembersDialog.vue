@@ -1,12 +1,15 @@
 <script setup lang="ts">
 /** 项目成员委派：仅编辑当前项目绑定，服务端禁止修改租户/其他项目权限。 */
 import { ref, watch } from 'vue'
+import { builtinRoleName } from '@/utils/permissions'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { authorizationApi, type Binding, type RoleDefinition } from '@/api/authorization'
 import { siteApi } from '@/api/organization'
 import type { SiteView } from '@/api/types'
 import { problemMessage } from '@/api/errors'
 
+const { t } = useI18n()
 const visible = defineModel<boolean>({ required: true })
 const props = defineProps<{ projectCode: string; projectName: string }>()
 const members = ref<{ username: string; display_name: string; status: string }[]>([])
@@ -53,36 +56,36 @@ async function save() {
   saving.value = true; error.value = ''
   try {
     await authorizationApi.replaceProjectBindings(props.projectCode, target, bindings.value)
-    ElMessage.success('项目成员授权已保存')
+    ElMessage.success(t('projectMembers.saved'))
     await load()
   } catch (e) { error.value = problemMessage(e) }
   finally { saving.value = false }
 }
 </script>
 <template>
-  <el-dialog v-model="visible" :title="`项目成员 · ${projectName}`" width="780px" :close-on-click-modal="false">
-    <el-alert title="仅修改此项目的绑定。给兼容账号首次添加项目授权，会接管其旧角色权限；空列表将撤销此项目授权。" type="warning" :closable="false" />
+  <el-dialog v-model="visible" :title="$t('projectMembers.title', { name: projectName })" width="780px" :close-on-click-modal="false">
+    <el-alert :title="$t('projectMembers.alert')" type="warning" :closable="false" />
     <el-alert v-if="error" :title="error" type="error" :closable="false" style="margin-top:8px" />
     <div v-loading="loading" style="min-height:100px;margin-top:12px">
       <template v-if="!editing">
-        <el-button :disabled="!ready || roles.length === 0" type="primary" @click="add">添加现有用户</el-button>
+        <el-button :disabled="!ready || roles.length === 0" type="primary" @click="add">{{ $t('projectMembers.addUser') }}</el-button>
         <el-table :data="members" style="margin-top:12px">
-          <el-table-column prop="username" label="用户名" />
-          <el-table-column prop="display_name" label="姓名" />
-          <el-table-column prop="status" label="状态" width="100" />
-          <el-table-column label="操作" width="110"><template #default="{row}"><el-button link type="primary" @click="edit(row.username)">管理授权</el-button></template></el-table-column>
+          <el-table-column prop="username" :label="$t('projectMembers.username')" />
+          <el-table-column prop="display_name" :label="$t('projectMembers.displayName')" />
+          <el-table-column prop="status" :label="$t('projectMembers.status')" width="100" />
+          <el-table-column :label="$t('common.actions')" width="110"><template #default="{row}"><el-button link type="primary" @click="edit(row.username)">{{ $t('projectMembers.manage') }}</el-button></template></el-table-column>
         </el-table>
       </template>
       <template v-else>
-        <el-input v-model="username" :disabled="members.some(m => m.username === username)" placeholder="输入租户内已有用户名" style="margin-bottom:12px" />
+        <el-input v-model="username" :disabled="members.some(m => m.username === username)" :placeholder="$t('projectMembers.usernamePlaceholder')" style="margin-bottom:12px" />
         <div v-for="(b, index) in bindings" :key="index" class="binding">
-          <el-select v-model="b.roleKey" aria-label="角色" @change="b.scopeType = 'PROJECT'; b.siteCode = null"><el-option v-for="r in roles" :key="r.role_key" :value="r.role_key" :label="r.name" /></el-select>
-          <el-select v-model="b.scopeType" aria-label="范围" @change="b.siteCode = null"><el-option v-for="s in (roles.find(r => r.role_key === b.roleKey)?.scope_mask.split(',').filter(s => s !== 'TENANT') ?? [])" :key="s" :value="s" :label="s === 'PROJECT' ? '整个项目' : '指定站点'" /></el-select>
-          <el-select v-if="b.scopeType === 'SITE'" v-model="b.siteCode" aria-label="站点"><el-option v-for="s in sites" :key="s.code" :value="s.code" :label="s.name" /></el-select>
-          <el-button link type="danger" @click="bindings.splice(index,1)">移除</el-button>
+          <el-select v-model="b.roleKey" :aria-label="$t('projectMembers.role')" @change="b.scopeType = 'PROJECT'; b.siteCode = null"><el-option v-for="r in roles" :key="r.role_key" :value="r.role_key" :label="builtinRoleName(r)" /></el-select>
+          <el-select v-model="b.scopeType" :aria-label="$t('projectMembers.scope')" @change="b.siteCode = null"><el-option v-for="s in (roles.find(r => r.role_key === b.roleKey)?.scope_mask.split(',').filter(s => s !== 'TENANT') ?? [])" :key="s" :value="s" :label="s === 'PROJECT' ? $t('projectMembers.wholeProject') : $t('projectMembers.siteScope')" /></el-select>
+          <el-select v-if="b.scopeType === 'SITE'" v-model="b.siteCode" :aria-label="$t('projectMembers.site')"><el-option v-for="s in sites" :key="s.code" :value="s.code" :label="s.name" /></el-select>
+          <el-button link type="danger" @click="bindings.splice(index,1)">{{ $t('projectMembers.remove') }}</el-button>
         </div>
-        <el-button :disabled="roles.length === 0" @click="bindings.push(newBinding())">添加授权</el-button>
-        <div class="actions"><el-button @click="editing = false">返回</el-button><el-button type="primary" :disabled="!ready" :loading="saving" @click="save">保存</el-button></div>
+        <el-button :disabled="roles.length === 0" @click="bindings.push(newBinding())">{{ $t('projectMembers.addBinding') }}</el-button>
+        <div class="actions"><el-button @click="editing = false">{{ $t('projectMembers.back') }}</el-button><el-button type="primary" :disabled="!ready" :loading="saving" @click="save">{{ $t('common.save') }}</el-button></div>
       </template>
     </div>
   </el-dialog>

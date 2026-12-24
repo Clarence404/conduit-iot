@@ -4,6 +4,7 @@
  */
 import type { DataType, HistoryView, PointView, PropertyView } from '@/api/types'
 import { formatValue } from './connection'
+import { t } from '@/i18n'
 
 /** 趋势线上的一个点：[时间毫秒, 数值] */
 export type SparkPoint = [number, number | null]
@@ -42,7 +43,7 @@ function stateText(p: PointView): string {
     return p.enumLabel
   }
   if (typeof p.value === 'boolean') {
-    return p.value ? '是' : '否'
+    return p.value ? t('history.yes') : t('history.no')
   }
   return formatValue(p.value)
 }

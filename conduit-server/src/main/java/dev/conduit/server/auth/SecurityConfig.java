@@ -1,6 +1,5 @@
 package dev.conduit.server.auth;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.apikey.ApiAuditQueue;
 import dev.conduit.server.apikey.ApiKeyAuthFilter;
 import dev.conduit.server.apikey.ApiKeyAuthenticator;
@@ -9,19 +8,17 @@ import dev.conduit.server.apikey.OpenApiCatalog;
 import dev.conduit.server.authorization.AuthorizationService;
 import dev.conduit.server.authorization.PermissionGateFilter;
 import dev.conduit.server.tenant.TenantMapper;
+import dev.conduit.server.web.ProblemWriter;
 import io.micrometer.core.instrument.MeterRegistry;
-import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ProblemDetail;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
-import java.io.IOException;
 import java.time.Clock;
 
 /**
@@ -48,7 +45,7 @@ import java.time.Clock;
  *   <li>GET /api/v1/ota/download/**（V0.4-C 固件下载）公开：设备没有 JWT，由下载接口凭升级通知里的一次性令牌鉴权，
  *       令牌无效、升级已结束或过期一律 404；权限网关同样放行该路径。</li>
  * </ul>
- * 未认证 401、无权限 403，均为 problem+json。过滤器顺序：ApiKeyAuthFilter → JwtAuthFilter → PasswordChangeGateFilter →
+ * 未认证 401、无权限 403，均为 problem+json（经 {@link ProblemWriter} 按请求语言取目录文字）。过滤器顺序：ApiKeyAuthFilter → JwtAuthFilter → PasswordChangeGateFilter →
  * ImpersonationLogFilter → PermissionGateFilter → 路径矩阵。ApiKeyAuthFilter（V0.7-A）只处理 /api/v1/**（跳过固件下载）且
  * Authorization 为 {@code Bearer cdk_…} 的请求，认证为密钥所属用户后同样经过其后的全部过滤器与路径矩阵；JwtAuthFilter 跳过这类值。
  * 它不注册为 Bean（避免 Servlet 容器重复注册），在这里构造，协作者经本方法参数注入。
@@ -58,7 +55,7 @@ public class SecurityConfig {
 
     /** 构建过滤链（规则见类注释）。 */
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwt, ObjectMapper objectMapper,
+    SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwt, ProblemWriter problems,
                                             TenantMapper tenants, AuthorizationService authorization,
                                             UserSessionRegistry registry, ApiKeyAuthenticator apiKeys,
                                             MeterRegistry meters, Clock clock,
@@ -110,30 +107,14 @@ public class SecurityConfig {
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint((req, res, ex) ->
-                                writeProblem(res, objectMapper, HttpStatus.UNAUTHORIZED, "未认证或登录已过期", "UNAUTHENTICATED"))
+                                problems.write(req, res, HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED"))
                         .accessDeniedHandler((req, res, ex) ->
-                                writeProblem(res, objectMapper, HttpStatus.FORBIDDEN, "无权限", "FORBIDDEN")))
+                                problems.write(req, res, HttpStatus.FORBIDDEN, "FORBIDDEN")))
                 .addFilterBefore(new JwtAuthFilter(jwt, registry), UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(new ApiKeyAuthFilter(apiKeys, objectMapper, meters, clock, apiKeyLimiter, apiAudit), JwtAuthFilter.class)
-                .addFilterAfter(new PasswordChangeGateFilter(objectMapper), JwtAuthFilter.class)
+                .addFilterBefore(new ApiKeyAuthFilter(apiKeys, problems, meters, clock, apiKeyLimiter, apiAudit), JwtAuthFilter.class)
+                .addFilterAfter(new PasswordChangeGateFilter(problems), JwtAuthFilter.class)
                 .addFilterAfter(new ImpersonationLogFilter(tenants), PasswordChangeGateFilter.class)
-                .addFilterAfter(new PermissionGateFilter(authorization,objectMapper), ImpersonationLogFilter.class);
+                .addFilterAfter(new PermissionGateFilter(authorization, problems), ImpersonationLogFilter.class);
         return http.build();
-    }
-
-    /**
-     * 直接向响应写入 RFC 7807 problem+json（过滤器层异常不经过 MVC 异常处理器）。
-     *
-     * @param code 非空时写入 ProblemDetail 的 code 属性（如 PASSWORD_CHANGE_REQUIRED）
-     */
-    public static void writeProblem(HttpServletResponse response, ObjectMapper objectMapper,
-                             HttpStatus status, String detail, String code) throws IOException {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
-        if (code != null) {
-            problem.setProperty("code", code);
-        }
-        response.setStatus(status.value());
-        response.setContentType("application/problem+json");
-        objectMapper.writeValue(response.getOutputStream(), problem);
     }
 }

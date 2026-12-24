@@ -9,6 +9,9 @@ import router from './index'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api/auth'
 import type { TokenResponse, UserView } from '@/api/types'
+import { nextTick } from 'vue'
+import { setLocale } from '@/i18n'
+import { ElMessage } from 'element-plus'
 
 vi.mock('@/api/auth', () => ({ authApi: { login: vi.fn(), refresh: vi.fn(), logout: vi.fn(), exitTenant: vi.fn() } }))
 vi.mock('@/api/me', () => ({ meApi: { update: vi.fn(), changePassword: vi.fn() } }))
@@ -118,5 +121,33 @@ describe('router guard (real router)', () => {
     // 有 dashboard.read：进入大屏
     await router.push('/login')
     expect(await visit('/dashboards/1/screen', { authorizationEnforced: true, permissions: ['dashboard.read'], tenantPermissions: [] })).toBe('/dashboards/1/screen')
+  })
+
+  it('documentTitleFollowsLocale', async () => {
+    setLocale('en', { persist: false })
+    await visit('/products', {})
+    await nextTick()
+    expect(document.title).toBe('Products · Conduit')
+
+    setLocale('zh-CN', { persist: false })
+    await nextTick()
+    expect(document.title).toBe('产品 · Conduit')
+  })
+
+  it('showsChunkLoadMessageWhenLazyRouteFails', async () => {
+    const toast = vi.spyOn(ElMessage, 'error').mockImplementation(() => ({ close: () => {} }) as never)
+    router.addRoute({
+      path: '/chunk-broken',
+      name: 'chunk-broken',
+      meta: { public: true },
+      component: () => Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/x.js')),
+    })
+    try {
+      await router.push('/chunk-broken').catch(() => undefined)
+      expect(toast).toHaveBeenCalledWith('页面资源加载失败，请刷新页面重试')
+    } finally {
+      router.removeRoute('chunk-broken')
+      toast.mockRestore()
+    }
   })
 })

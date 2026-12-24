@@ -121,7 +121,11 @@ curl -H "Authorization: Bearer cdk_<keyId>_<secret>" https://<平台地址>/api/
 
 ## 8. 错误码
 
-错误响应为 `application/problem+json`，用其中的 `code` 字段区分；`detail` 是给人看的中文说明，可能调整，不要据此判断。
+错误响应为 `application/problem+json;charset=UTF-8`，**每个错误都带 `code`**，用它区分；`detail` 是给人看的说明，可能调整，不要据此判断。
+
+- `detail` 的语言随请求头 `Accept-Language`：首选语言为英文（`en`、`en-US`、`en-GB` 等排在第一位）时为英文，其余与不带该头时为中文。例如 `curl -H "Accept-Language: en" …` 得到英文 `detail`；码不随语言变化。
+- 请求参数或请求体不合格（缺字段、类型不符、JSON 无法解析、取值超出范围）为 400 `INVALID_REQUEST`，带出错字段 `path`；请求体含未声明的字段（严格读取的接口）为 400 `UNKNOWN_FIELD`。
+- 没有专门码的通用错误用按状态的通用码：`BAD_REQUEST`、`UNAUTHENTICATED`、`FORBIDDEN`、`NOT_FOUND`、`METHOD_NOT_ALLOWED`、`CONFLICT`、`UNSUPPORTED_MEDIA_TYPE`、`PAYLOAD_TOO_LARGE`、`TOO_MANY_REQUESTS`、`INTERNAL_ERROR`、`SERVICE_UNAVAILABLE` 等。
 
 | 状态 | `code` | 含义 |
 |---|---|---|
@@ -135,7 +139,7 @@ curl -H "Authorization: Bearer cdk_<keyId>_<secret>" https://<平台地址>/api/
 | 401 | `UNAUTHENTICATED` | 「未认证或登录已过期」：请求根本没有可识别的凭据（不带 `Authorization`，或带的不是 `Bearer cdk_…` 而又不是有效登录令牌） |
 | 429 | `RATE_LIMITED` | 「请求过于频繁」，超过密钥或租户的每秒上限，带 `Retry-After: 1` |
 | 400 | — | 路径含 `..`、编码的分隔符、分号等变形，被防火墙在认证之前拒绝 |
-| 其他 | 各接口自己的码 | 与登录用户调用相同（409 状态冲突、400 参数错误等）；个别业务层的 404 目前还没有码，按 HTTP 状态处理 |
+| 其他 | 各接口自己的码 | 与登录用户调用相同（409 状态冲突、400 参数错误等） |
 
 管理密钥时（`/api/v1/me/api-keys`、`/api/v1/api-keys`，只能用 JWT）另有：
 

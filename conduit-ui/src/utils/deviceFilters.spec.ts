@@ -1,4 +1,5 @@
 /** deviceFilters 工具测试：路由 query 解析（含非法值忽略）、序列化、接口参数、日期与毫秒互转、更多筛选计数 */
+import { setLocale } from '@/i18n'
 import { describe, expect, it } from 'vitest'
 import {
   dayRangeToMillis,
@@ -137,6 +138,14 @@ describe('device status (V0.4-B RETIRED)', () => {
     expect(deviceStatusMeta('ENABLED')).toEqual({ label: '启用', tagType: 'success', effect: 'light' })
     expect(deviceStatusMeta('DISABLED')).toEqual({ label: '禁用', tagType: 'info', effect: 'light' })
     expect(deviceStatusMeta('RETIRED')).toEqual({ label: '已退役', tagType: 'info', effect: 'plain' })
+    expect(DEVICE_STATUS_OPTIONS.map((o) => o.label)).toEqual(['启用', '禁用', '已退役'])
+  })
+
+  it('labels follow the locale after switching', () => {
+    setLocale('en', { persist: false })
+    expect(DEVICE_STATUS_OPTIONS.map((o) => o.label)).toEqual(['Enabled', 'Disabled', 'Retired'])
+    expect(deviceStatusMeta('RETIRED').label).toBe('Retired')
+    setLocale('zh-CN', { persist: false })
     expect(DEVICE_STATUS_OPTIONS.map((o) => o.label)).toEqual(['启用', '禁用', '已退役'])
   })
 

@@ -12,6 +12,7 @@ import { deviceApi } from '@/api/devices'
 import { invalidateOrgTree } from '@/utils/orgScope'
 import type { DeviceView } from '@/api/types'
 import { settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/devices', () => ({ deviceApi: { assignBatch: vi.fn() } }))
 vi.mock('@/utils/orgScope', async (orig) => ({ ...(await orig<typeof import('@/utils/orgScope')>()), invalidateOrgTree: vi.fn() }))
@@ -152,5 +153,29 @@ describe('AssignDevicesDialog', () => {
     expect(wrapper.emitted('update:modelValue')![0]).toEqual([false])
     expect(ElMessage.success).toHaveBeenCalledWith(expect.stringContaining('1 台未变化'))
     wrapper.unmount()
+  })
+
+  it('renders in English and relabels per-device reasons with the language', async () => {
+    document.body.innerHTML = ''
+    setLocale('en', { persist: false })
+    vi.mocked(deviceApi.assignBatch).mockRejectedValue(httpError(400, { code: 'ASSIGNMENT_INVALID', detail: 'x', errors: [{ deviceKey: 'dk1', code: 'DEVICE_RETIRED' }] }))
+    const wrapper = mount(AssignDevicesDialog, {
+      props: { modelValue: true, devices: [{ ...device('dk1'), name: 'Inverter' }] },
+      global: { plugins: [ElementPlus], stubs: { OrgTreeSelect: OrgTreeSelectStub } },
+      attachTo: document.body,
+    })
+    await settle()
+    await pick(wrapper, 's1')
+    const btn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('Reassign'))!
+    btn.click()
+    await settle()
+    expect(document.body.textContent).toContain('Reassign devices')
+    expect(document.body.textContent).toContain('The device is retired')
+    expect(document.body.textContent).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+    setLocale('zh-CN', { persist: false })
+    await settle()
+    expect(document.body.textContent).toContain('设备已退役')
+    wrapper.unmount()
+    document.body.innerHTML = ''
   })
 })

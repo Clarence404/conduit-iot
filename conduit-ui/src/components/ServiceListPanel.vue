@@ -5,13 +5,15 @@
  * 首次加载显示骨架屏；加载失败显示可重试的空状态；没有服务时引导新增。只在子标签激活时挂载，挂载即加载。
  */
 import { onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { serviceApi } from '@/api/services'
 import { problemMessage } from '@/api/errors'
 import type { ServiceParam, ServiceView } from '@/api/types'
 import { dataTypeLabel, formatRange } from '@/utils/thingModel'
 import { PAGE_SIZES, pageSlice } from '@/utils/pagination'
 import { useTable } from '@/composables/useTable'
+import { t } from '@/i18n'
+import { confirmAction } from '@/utils/confirm'
 import ServiceDialog from './ServiceDialog.vue'
 
 const props = defineProps<{ productKey: string; canWrite: boolean }>()
@@ -45,14 +47,14 @@ async function load() {
 
 /** 参数摘要，如「open 布尔、percent 整数 0 ~ 100 %」；没有参数为「无」 */
 function paramsSummary(params: ServiceParam[]): string {
-  if (params.length === 0) return '无'
+  if (params.length === 0) return t('product.service.none')
   return params
     .map((p) => {
       const range = p.min !== null || p.max !== null ? ` ${formatRange(p.min, p.max)}` : ''
       const unit = p.unit ? ` ${p.unit}` : ''
-      return `${p.identifier} ${dataTypeLabel(p.dataType)}${range}${unit}${p.required ? '' : '（可选）'}`
+      return `${p.identifier} ${dataTypeLabel(p.dataType)}${range}${unit}${p.required ? '' : t('product.service.optional')}`
     })
-    .join('、')
+    .join(t('product.service.separator'))
 }
 
 function openCreate() {
@@ -68,15 +70,17 @@ function openEdit(row: ServiceView) {
 /** 删除服务：先确认（已下发的指令记录保留）再请求，成功后刷新列表 */
 async function remove(row: ServiceView) {
   try {
-    await ElMessageBox.confirm(`确定删除服务「${row.name}（${row.identifier}）」？已下发的指令记录会保留。`, '删除服务', {
-      type: 'warning',
-    })
+    await confirmAction(
+      t('product.service.deleteConfirm', { name: row.name, identifier: row.identifier }),
+      t('product.service.deleteTitle'),
+      { type: 'warning' },
+    )
   } catch {
     return
   }
   try {
     await serviceApi.remove(props.productKey, row.identifier)
-    ElMessage.success('已删除')
+    ElMessage.success(t('common.deleted'))
     await load()
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -89,35 +93,35 @@ onMounted(load)
 <template>
   <div>
     <div class="toolbar">
-      <span class="cd-muted">共 {{ services.length }} 个服务；设备详情的「控制」标签按服务定义生成下发表单</span>
-      <el-button v-if="canWrite" type="primary" @click="openCreate">新增服务</el-button>
+      <span class="cd-muted">{{ $t('product.service.count', { count: services.length }, services.length) }}</span>
+      <el-button v-if="canWrite" type="primary" @click="openCreate">{{ $t('product.service.add') }}</el-button>
     </div>
     <el-skeleton v-if="!loadedOnce" :rows="4" animated />
     <template v-else>
       <el-table v-loading="fetching" :data="items">
-        <el-table-column prop="identifier" label="标识" width="160" />
-        <el-table-column prop="name" label="名称" min-width="120" />
-        <el-table-column label="输入参数" min-width="240" show-overflow-tooltip>
+        <el-table-column prop="identifier" :label="$t('product.property.identifier')" width="160" />
+        <el-table-column prop="name" :label="$t('common.name')" min-width="120" />
+        <el-table-column :label="$t('product.service.inputParams')" min-width="240" show-overflow-tooltip>
           <template #default="{ row }">{{ paramsSummary(row.inputParams) }}</template>
         </el-table-column>
-        <el-table-column label="超时" width="90">
-          <template #default="{ row }">{{ row.timeoutSeconds }} 秒</template>
+        <el-table-column :label="$t('product.service.timeout')" width="90">
+          <template #default="{ row }">{{ $t('product.service.seconds', { n: row.timeoutSeconds }) }}</template>
         </el-table-column>
-        <el-table-column label="描述" min-width="160" show-overflow-tooltip>
+        <el-table-column :label="$t('common.description')" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">{{ row.description ?? '—' }}</template>
         </el-table-column>
-        <el-table-column v-if="canWrite" label="操作" width="140">
+        <el-table-column v-if="canWrite" :label="$t('common.actions')" width="140">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="danger" @click="remove(row)">删除</el-button>
+            <el-button link type="primary" @click="openEdit(row)">{{ $t('common.edit') }}</el-button>
+            <el-button link type="danger" @click="remove(row)">{{ $t('common.delete') }}</el-button>
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty v-if="failed" description="加载失败，点击重试">
-            <el-button type="primary" @click="load">重试</el-button>
+          <el-empty v-if="failed" :description="$t('common.loadFailed')">
+            <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
           </el-empty>
-          <el-empty v-else :description="canWrite ? '暂无服务：定义服务后可在设备详情的「控制」标签下发指令' : '暂无服务'">
-            <el-button v-if="canWrite" type="primary" @click="openCreate">新增服务</el-button>
+          <el-empty v-else :description="canWrite ? $t('product.service.emptyWritable') : $t('product.service.empty')">
+            <el-button v-if="canWrite" type="primary" @click="openCreate">{{ $t('product.service.add') }}</el-button>
           </el-empty>
         </template>
       </el-table>

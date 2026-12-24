@@ -332,4 +332,25 @@ class DashboardApiIT extends IntegrationTestBase {
                 .contains("operator=" + adminName);
         assertThat(output.getAll()).doesNotContain(marker);
     }
+
+    /** 布局重叠：400 LAYOUT_OVERLAP，英文 detail 不含中文，path 属性不变（国际化 A）。 */
+    @Test
+    void layoutErrorEnglish() throws Exception {
+        String body = """
+                {"name":"重叠","scope":{"type":"TENANT"},"layout":{"widgets":[
+                  {"id":"a","type":"TEXT","x":0,"y":0,"w":6,"h":4,"config":{"text":"1"}},
+                  {"id":"b","type":"TEXT","x":1,"y":1,"w":6,"h":4,"config":{"text":"2"}}]}}
+                """;
+        for (String[] expected : new String[][]{
+                {"zh-CN", "布局不合法：widgets[1] 组件与 widgets[0] 重叠"},
+                {"en", "Invalid layout: widgets[1] overlaps widgets[0]"}}) {
+            mvc.perform(post("/api/v1/dashboards").header(HttpHeaders.AUTHORIZATION, admin)
+                            .header(HttpHeaders.ACCEPT_LANGUAGE, expected[0])
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("LAYOUT_OVERLAP"))
+                    .andExpect(jsonPath("$.path").value("widgets[1]"))
+                    .andExpect(jsonPath("$.detail").value(expected[1]));
+        }
+    }
 }

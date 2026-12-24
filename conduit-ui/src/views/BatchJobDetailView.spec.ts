@@ -7,6 +7,7 @@ import { mount } from '@vue/test-utils'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import BatchJobDetailView from './BatchJobDetailView.vue'
 import { batchJobApi } from '@/api/batchJobs'
+import { setLocale } from '@/i18n'
 import type { Role } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { counts, item, job } from './batchTestData'
@@ -229,4 +230,35 @@ describe('BatchJobDetailView', () => {
     expect(wrapper.find('[data-test="retry-failed"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="pause-explain"]').exists()).toBe(true)
   })
+
+  it('renders the page, pause explanation and item reasons in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(batchJobApi.get).mockResolvedValue(
+      job({ type: 'UPGRADE_FIRMWARE', targetVersion: '1.1.0', payload: { packageId: 2, timeoutMinutes: 60 }, state: 'PAUSED', pauseReason: 'CANARY', canarySize: 10, counts: counts({ pending: 90, succeeded: 8, failed: 2 }) }),
+    )
+    vi.mocked(batchJobApi.items).mockResolvedValue({
+      items: [item({ state: 'SKIPPED', reason: 'OFFLINE_UNTIL_DEADLINE' }), item({ seq: 2, state: 'FAILED', reason: 'NO_ACK' })],
+      total: 2, page: 1, size: 10,
+    })
+    const { wrapper } = await mountView()
+    const text = wrapper.text()
+    for (const s of ['Upgrade firmware', 'Progress', 'Job information', 'Target version', 'Devices', 'Offline until the deadline',
+      'The device did not respond to the upgrade', 'Upgrade to 1.1.0 (per-device validity: 60 min)', 'Project: 华东示范项目', 'Resume', 'Cancel job']) {
+      expect(text).toContain(s)
+    }
+    expect(wrapper.find('[data-test="pause-explain"]').text()).toContain('First batch of 10 finished: 8 succeeded, 2 failed')
+    expect(wrapper.find('[data-test="state-tag"]').text()).toBe('Paused (canary)')
+  })
+
+
+  it('uses the singular in English and words platform-admin creation by the tenant being operated', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(batchJobApi.get).mockResolvedValue(job({ canarySize: 1, rate: 1, impersonated: true }))
+    const { wrapper } = await mountView()
+    const text = wrapper.text()
+    expect(text).toContain('1 device/s (up to 100 in flight)')
+    expect(text).toMatch(/First batch \(canary\)\s*1 device(?!s)/)
+    expect(text).toContain('(platform admin operating this tenant)')
+  })
+
 })

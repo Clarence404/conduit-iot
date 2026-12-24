@@ -2,6 +2,7 @@
  * LatestValuesPanel 组件测试：一次历史查询取前 8 个数值测点最近 1 小时的趋势、每 60 秒刷新；状态量卡片无趋势线；
  * 切到表格视图后保存偏好并停止趋势请求；物模型尚未加载完（modelReady=false）时不发趋势请求；点击卡片发出 open-history。
  */
+import { setLocale } from '@/i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus, { ElRadioGroup, ElTable } from 'element-plus'
@@ -16,6 +17,7 @@ import { settle } from '@/test/viewTestUtils'
 
 vi.mock('@/api/history', () => ({ historyApi: { query: vi.fn() } }))
 vi.mock('@/utils/echarts', () => ({
+  chartLocale: () => 'ZH',
   echarts: { init: vi.fn(() => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() })) },
 }))
 
@@ -151,5 +153,19 @@ describe('LatestValuesPanel', () => {
     await vi.advanceTimersByTimeAsync(180_000)
 
     expect(historyApi.query).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders in English and relabels boolean values after switching', async () => {
+    const wrapper = await mountPanel()
+    await wrapper.setProps({ values: [point('flag', 1, { value: true as unknown as number })] })
+    await settle()
+    expect(cardOf(wrapper, 'flag').text()).toContain('是')
+
+    setLocale('en', { persist: false })
+    await settle()
+
+    expect(cardOf(wrapper, 'flag').text()).toContain('Yes')
+    for (const s of ['Refreshes every 5 seconds', 'Cards', 'Table']) expect(wrapper.text()).toContain(s)
+    wrapper.unmount()
   })
 })

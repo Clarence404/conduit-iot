@@ -36,6 +36,8 @@ public class AppUser {
     private String email;
     /** 是否接收告警邮件，缺省 true。 */
     private Boolean alarmEmailEnabled;
+    /** 界面语言 zh-CN / en；null = 未选择（界面沿用本机偏好）。 */
+    private String locale;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

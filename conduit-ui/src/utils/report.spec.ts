@@ -4,8 +4,12 @@
  */
 import { describe, expect, it } from 'vitest'
 import { AxiosError, AxiosHeaders } from 'axios'
+import { setLocale } from '@/i18n'
 import {
   disabledReasonText,
+  FREQUENCY_OPTIONS,
+  REPORT_TYPE_LABELS,
+  SEVERITY_OPTIONS,
   frequencyText,
   reportErrorMessage,
   reportTimeZones,
@@ -77,9 +81,10 @@ describe('utils/report', () => {
   it('reportErrorMessage maps codes to Chinese', () => {
     expect(reportErrorMessage(apiError(409, { code: 'TOO_MANY_SCHEDULES', detail: 'x' }))).toContain('50')
     expect(reportErrorMessage(apiError(409, { code: 'REPORT_RUN_IN_PROGRESS', detail: 'x' }))).toContain('正在生成')
-    expect(reportErrorMessage(apiError(409, { code: 'REPORT_OWNER_MISSING', detail: 'x' }))).toContain('请先启用或编辑保存')
-    expect(reportErrorMessage(apiError(409, { code: 'REPORT_SCHEDULE_DISABLED', detail: 'x' })))
-      .toBe('计划已因负责人或范围失效停用，请编辑保存或重新启用')
+    // 与服务端 detail 同义的码直接显示 detail
+    for (const code of ['REPORT_OWNER_MISSING', 'REPORT_SCHEDULE_DISABLED', 'REPORT_NAME_EXISTS', 'SCOPE_NOT_FOUND', 'REPORT_FILE_UNAVAILABLE']) {
+      expect(reportErrorMessage(apiError(409, { code, detail: '服务端说明' }))).toBe('服务端说明')
+    }
     expect(reportErrorMessage(apiError(400, { code: 'INVALID_TIMEZONE', detail: 'x' }))).toContain('时区')
     expect(reportErrorMessage(apiError(409, { code: 'SCOPE_IN_USE', detail: '有 2 个仪表盘或报表计划以此为范围' }))).toBe('有 2 个仪表盘或报表计划以此为范围')
     expect(reportErrorMessage(apiError(400, { code: 'INVALID_REPORT_PARAMS', detail: '测点不存在', path: 'params.properties[0]' }))).toBe('测点不存在')
@@ -90,3 +95,18 @@ describe('utils/report', () => {
     expect(reportVersionConflict(apiError(409, { code: 'REPORT_NAME_EXISTS' }))).toBeNull()
   })
 })
+
+describe('report labels and locale', () => {
+  it('labels follow locale after switch', () => {
+    expect(REPORT_TYPE_LABELS.TELEMETRY).toBe('遥测')
+    setLocale('en', { persist: false })
+    expect(REPORT_TYPE_LABELS.TELEMETRY).toBe('Telemetry')
+    expect(SEVERITY_OPTIONS[0].label).toBe('Critical')
+    expect(FREQUENCY_OPTIONS[1].label).toBe('Weekly')
+    expect(frequencyText({ frequency: 'MONTHLY', weekday: null, sendTime: '07:05', timezone: 'UTC' })).toBe('Monthly on day 1 07:05 · UTC')
+    expect(scopeText({ type: 'SITE', code: 's1', name: '东区' })).toBe('Site: 东区')
+    expect(runStateText('SKIPPED')).toBe('Skipped')
+    expect(reportErrorMessage(apiError(409, { code: 'REPORT_RUN_IN_PROGRESS', detail: 'x' }))).toContain('try again later')
+  })
+})
+

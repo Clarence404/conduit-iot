@@ -9,6 +9,7 @@
  * 中文提示见 utils/report.reportErrorMessage。
  */
 import { http } from './client'
+import { t } from '@/i18n'
 import { fetchFile, type ExportFile } from './exports'
 import type { AlarmSeverity } from './alarms'
 import type { DashboardScopeInput, DashboardScopeView } from './dashboards'
@@ -219,5 +220,5 @@ export function reportRecipientCandidates(params: RecipientQuery): Promise<Recip
 
 /** 下载运行的 CSV 文件（Blob，文件名「<名称>-<周期标签>.csv」）；没有文件 409 REPORT_FILE_UNAVAILABLE */
 export function downloadReportRun(id: number): Promise<ExportFile> {
-  return fetchFile(`/api/v1/report-runs/${id}/file`, {}, `报表-${id}.csv`)
+  return fetchFile(`/api/v1/report-runs/${id}/file`, {}, t('report.fileFallback', { id }))
 }

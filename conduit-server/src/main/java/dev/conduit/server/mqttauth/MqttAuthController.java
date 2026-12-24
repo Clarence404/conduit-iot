@@ -37,7 +37,7 @@ public class MqttAuthController {
             @RequestBody MqttAuthRequest request) {
         if (token == null || props.token() == null || props.token().isBlank()
                 || !MqttAuthService.constantEquals(token, props.token())) {
-            throw ApiException.unauthorized("invalid internal token");
+            throw ApiException.unauthorized("INVALID_INTERNAL_TOKEN");
         }
         // 内部监听器（tcp:internal）的鉴权链在回调中带 X-Conduit-Listener: internal，只许 transport 连接
         boolean internal = "internal".equals(listener);

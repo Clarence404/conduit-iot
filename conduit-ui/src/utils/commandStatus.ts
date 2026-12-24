@@ -1,37 +1,36 @@
 /**
- * 设备指令的显示文案：状态标签与颜色（spec 7.2）、轮询用的终态判断、回执 / 参数 / 耗时 / 操作人的紧凑文本。
+ * 设备指令的显示文案：状态标签与颜色（spec 7.2，文字经词条 command.* 在调用时取得）、轮询用的终态判断、回执 / 参数 / 耗时 / 操作人的紧凑文本。
  * 状态含义见 spec 5.3：TIMED_OUT 是「结果未知」而不是失败，之后的证据仍可能把它改写为成功或失败。
  */
 import type { CommandStatus, CommandView } from '@/api/types'
+import { t } from '@/i18n'
 
 /** el-tag 的颜色类型 */
 export type TagType = 'success' | 'danger' | 'warning' | 'info' | 'primary'
 
-/** 状态的显示：中文标签与 el-tag 颜色 */
+/** 状态的显示：标签（按当前语言）与 el-tag 颜色 */
 export interface StatusMeta {
   label: string
   tagType: TagType
 }
 
-const STATUS: Record<CommandStatus, StatusMeta> = {
-  PENDING: { label: '待发送', tagType: 'primary' },
-  SENT: { label: '已发送', tagType: 'primary' },
-  SUCCEEDED: { label: '成功', tagType: 'success' },
-  FAILED: { label: '失败', tagType: 'danger' },
-  TIMED_OUT: { label: '结果未知', tagType: 'warning' },
-  NOT_SENT: { label: '未下发', tagType: 'info' },
+const STATUS_TAGS: Record<CommandStatus, TagType> = {
+  PENDING: 'primary',
+  SENT: 'primary',
+  SUCCEEDED: 'success',
+  FAILED: 'danger',
+  TIMED_OUT: 'warning',
+  NOT_SENT: 'info',
 }
 
-const REASONS: Record<string, string> = {
-  NO_SUBSCRIBER: '设备未订阅指令',
-  EXPIRED_BEFORE_SEND: '发送前已过期',
-  NO_DISPATCH_REPORT: '未收到发送报告',
-  TAKEOVER_UNKNOWN: '接手后无法确认',
-}
+/** 全部指令状态，顺序即筛选下拉的顺序 */
+export const COMMAND_STATUSES = Object.keys(STATUS_TAGS) as CommandStatus[]
 
-/** 原因代码的中文；未知代码原样返回 */
+const REASONS = ['NO_SUBSCRIBER', 'EXPIRED_BEFORE_SEND', 'NO_DISPATCH_REPORT', 'TAKEOVER_UNKNOWN']
+
+/** 原因代码的文字；未知代码原样返回 */
 export function reasonText(reason: string): string {
-  return REASONS[reason] ?? reason
+  return REASONS.includes(reason) ? t(`command.reason.${reason}`) : reason
 }
 
 /**
@@ -39,14 +38,15 @@ export function reasonText(reason: string): string {
  * @param failureReason NOT_SENT / TIMED_OUT 的原因，可空
  */
 export function statusMeta(status: CommandStatus, failureReason: string | null): StatusMeta {
-  const meta = STATUS[status]
-  if (!meta) {
+  const tagType = STATUS_TAGS[status]
+  if (!tagType) {
     return { label: status, tagType: 'info' }
   }
+  const label = t(`command.status.${status}`)
   if (status === 'NOT_SENT' && failureReason) {
-    return { label: `${meta.label}：${reasonText(failureReason)}`, tagType: meta.tagType }
+    return { label: t('command.statusWithReason', { status: label, reason: reasonText(failureReason) }), tagType }
   }
-  return { ...meta }
+  return { label, tagType }
 }
 
 /**
@@ -75,9 +75,9 @@ export function jsonText(value: unknown): string {
 export function replyText(c: CommandView): string {
   const parts: string[] = []
   if (c.replyCode === -1) {
-    parts.push('设备判定已过期，未执行')
+    parts.push(t('command.deviceExpired'))
   } else if (c.replyCode !== null && c.replyCode !== undefined) {
-    parts.push(`code ${c.replyCode}`)
+    parts.push(t('command.code', { code: c.replyCode }))
     if (c.replyMessage) parts.push(c.replyMessage)
     const data = jsonText(c.replyData)
     if (data !== '—') parts.push(data)
@@ -85,7 +85,7 @@ export function replyText(c: CommandView): string {
     parts.push(reasonText(c.failureReason))
   }
   if (c.lateReply && c.replyCode !== null && c.replyCode !== undefined) {
-    parts.push('超时后回执')
+    parts.push(t('command.lateReply'))
   }
   return parts.length ? parts.join(' · ') : '—'
 }
@@ -99,7 +99,7 @@ export function durationText(c: CommandView): string {
   if (!Number.isFinite(ms) || ms < 0) {
     return '—'
   }
-  return ms < 1000 ? `${ms} 毫秒` : `${(ms / 1000).toFixed(1)} 秒`
+  return ms < 1000 ? t('command.millis', { n: ms }) : t('command.seconds', { n: (ms / 1000).toFixed(1) })
 }
 
 /** 操作人：用户名快照，代入租户的平台管理员注明「（平台代入）」 */
@@ -107,5 +107,5 @@ export function operatorText(c: CommandView): string {
   if (!c.createdByName) {
     return '—'
   }
-  return c.impersonated ? `${c.createdByName}（平台代入）` : c.createdByName
+  return c.impersonated ? t('command.impersonated', { name: c.createdByName }) : c.createdByName
 }

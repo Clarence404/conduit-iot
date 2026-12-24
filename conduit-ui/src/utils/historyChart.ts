@@ -7,6 +7,7 @@ import type { EChartsCoreOption } from 'echarts/core'
 import type { HistoryPoint, SeriesView } from '@/api/types'
 import { formatDateTime } from './format'
 import type { TimeRange } from './historyRange'
+import { t } from '@/i18n'
 
 /** 生成 option 所需的上下文：查询范围与聚合桶宽（原始模式为 null） */
 export interface ChartContext {
@@ -17,7 +18,7 @@ export interface ChartContext {
 
 /** 图表标题：「名称（标识）」，物模型未定义时只显示标识 */
 export function seriesLabel(s: SeriesView): string {
-  return s.name ? `${s.name}（${s.identifier}）` : s.identifier
+  return s.name ? t('history.named', { name: s.name, identifier: s.identifier }) : s.identifier
 }
 
 /** 是否按状态测点绘制：布尔、枚举，或服务端按 LAST 聚合的测点 */
@@ -39,10 +40,10 @@ export function numberLabel(s: SeriesView, value: number): string {
 /** 状态值文本：布尔为「是/否」（数值 1/0 同样处理），枚举为对应名称，未定义的值原样显示 */
 export function stateLabel(s: SeriesView, value: unknown): string {
   if (typeof value === 'boolean') {
-    return value ? '是' : '否'
+    return value ? t('history.yes') : t('history.no')
   }
   if (s.dataType === 'BOOL') {
-    return value === 1 ? '是' : value === 0 ? '否' : String(value)
+    return value === 1 ? t('history.yes') : value === 0 ? t('history.no') : String(value)
   }
   const item = s.enumItems?.find((e) => e.value === value)
   return item ? item.label : String(value)
@@ -50,12 +51,16 @@ export function stateLabel(s: SeriesView, value: unknown): string {
 
 /** 一个点的提示文本（未转义）：状态取名称；AGG 显示平均/最小/最大；RAW 显示数值 */
 export function pointText(s: SeriesView, point: HistoryPoint): string {
-  if (point[1] == null) return '无数据'
+  if (point[1] == null) return t('history.noData')
   if (isStateSeries(s)) {
     return stateLabel(s, point[1])
   }
   if (s.mode === 'AGG') {
-    return `平均 ${numberLabel(s, point[1] as number)} · 最小 ${numberLabel(s, point[2] as number)} · 最大 ${numberLabel(s, point[3] as number)}`
+    return t('history.aggPoint', {
+      avg: numberLabel(s, point[1] as number),
+      min: numberLabel(s, point[2] as number),
+      max: numberLabel(s, point[3] as number),
+    })
   }
   return numberLabel(s, point[1] as number)
 }
@@ -92,9 +97,9 @@ function numericParts(s: SeriesView) {
     return {
       yAxis,
       series: [
-        { name: '最小', type: 'line', connectNulls: false, stack: 'band', stackStrategy: 'all', symbol: 'none', silent: true, lineStyle: { opacity: 0 }, data: s.points.map((p) => [p[0], p[2]]) },
+        { name: t('history.min'), type: 'line', connectNulls: false, stack: 'band', stackStrategy: 'all', symbol: 'none', silent: true, lineStyle: { opacity: 0 }, data: s.points.map((p) => [p[0], p[2]]) },
         {
-          name: '波动范围',
+          name: t('history.band'),
           connectNulls: false,
           type: 'line',
           stack: 'band',
@@ -105,13 +110,13 @@ function numericParts(s: SeriesView) {
           areaStyle: { opacity: 0.2 },
           data: s.points.map((p) => [p[0], typeof p[3] === 'number' && typeof p[2] === 'number' ? p[3] - p[2] : null]),
         },
-        { name: '平均', type: 'line', connectNulls: false, symbol: 'none', data: s.points.map((p) => [p[0], p[1]]) },
+        { name: t('history.avg'), type: 'line', connectNulls: false, symbol: 'none', data: s.points.map((p) => [p[0], p[1]]) },
       ],
     }
   }
   return {
     yAxis,
-    series: [{ name: '值', type: 'line', connectNulls: false, symbol: 'circle', showSymbol: s.points.length === 1, data: s.points.map((p) => [p[0], p[1]]) }],
+    series: [{ name: t('history.valueSeries'), type: 'line', connectNulls: false, symbol: 'circle', showSymbol: s.points.length === 1, data: s.points.map((p) => [p[0], p[1]]) }],
   }
 }
 
@@ -128,7 +133,7 @@ function stateParts(s: SeriesView) {
     },
     series: [
       {
-        name: '状态',
+        name: t('history.stateSeries'),
         connectNulls: false,
         type: 'line',
         step: 'end',
@@ -156,7 +161,7 @@ export function buildChartOption(s: SeriesView, ctx: ChartContext): EChartsCoreO
     toolbox: {
       right: 8,
       top: 0,
-      feature: { dataZoom: { yAxisIndex: 'none', icon: { back: TRANSPARENT_ICON }, title: { zoom: '框选缩放', back: '' } } },
+      feature: { dataZoom: { yAxisIndex: 'none', icon: { back: TRANSPARENT_ICON }, title: { zoom: t('history.boxZoom'), back: '' } } },
     },
     tooltip: { trigger: 'axis', axisPointer: { type: 'cross' }, formatter: (params: unknown) => tooltipText(s, params) },
     xAxis: { type: 'time', min: axisMin(ctx), max: ctx.to },

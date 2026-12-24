@@ -207,6 +207,45 @@ class BatchJobApiIT extends IntegrationTestBase {
         assertThat(jdbc.queryForObject("select count(*) from batch_job where tenant_id = ?", Integer.class, tenant)).isZero();
     }
 
+    /**
+     * 国际化 A（Review Focus 2）：基线返回 INVALID_PAYLOAD 的载荷错误仍为 INVALID_PAYLOAD——即使内部异常已有新码——
+     * 中文 detail 与迁移前逐字相同，英文为对应翻译。
+     */
+    @Test
+    void invalidPayloadCodeKept() throws Exception {
+        String site = "{\"siteId\":" + this.site + "}";
+        Map<String, String[]> cases = new java.util.LinkedHashMap<>();
+        cases.put(desired(101), new String[] {"属性 powerLimit：不能大于 100",
+                "Property powerLimit: must not be greater than 100"});
+        cases.put(body("x", "INVOKE_SERVICE", site, "{\"service\":\"setValve\",\"params\":{}}", null),
+                new String[] {"参数 open：必填", "Parameter open: required"});
+        cases.put(body("x", "INVOKE_SERVICE", site, "{}", null),
+                new String[] {"服务标识不能为空", "Service identifier is required"});
+        cases.put(body("x", "SET_DESIRED", site, "{\"desired\":{\"powerLimit\":null}}", null),
+                new String[] {"批量设期望值不能清除属性: powerLimit", "A batch job cannot clear desired values: powerLimit"});
+        cases.put(body("x", "SET_DESIRED", site, "{\"desired\":{}}", null),
+                new String[] {"desired 必须是非空的 JSON 对象", "desired must be a non-empty JSON object"});
+        for (Map.Entry<String, String[]> c : cases.entrySet()) {
+            create(admin, c.getKey()).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_PAYLOAD"))
+                    .andExpect(jsonPath("$.detail").value(c.getValue()[0]));
+            mvc.perform(post("/api/v1/batch-jobs").header(HttpHeaders.AUTHORIZATION, admin)
+                            .header(HttpHeaders.ACCEPT_LANGUAGE, "en")
+                            .contentType(MediaType.APPLICATION_JSON).content(c.getKey()))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_PAYLOAD"))
+                    .andExpect(jsonPath("$.detail").value(c.getValue()[1]));
+        }
+        // 基线已有码的载荷错误照旧保留原码
+        create(admin, body("x", "SET_DESIRED", site, "{\"desired\":{\"pac\":1}}", null))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PROPERTY_NOT_WRITABLE"))
+                .andExpect(jsonPath("$.detail").value("属性不存在或不可写: pac"));
+        create(admin, body("x", "INVOKE_SERVICE", site, "{\"service\":\"reboot\"}", null))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("SERVICE_NOT_FOUND"))
+                .andExpect(jsonPath("$.detail").value("服务不存在: reboot"));
+        assertThat(jdbc.queryForObject("select count(*) from batch_job where tenant_id = ?", Integer.class, tenant)).isZero();
+    }
+
     /** 终审 I2：圈选或请求体里拼错 / 不认识的字段一律 400，不会静默变成全租户圈选，也不建任务。 */
     @Test
     void unknownFieldsAreRejected() throws Exception {

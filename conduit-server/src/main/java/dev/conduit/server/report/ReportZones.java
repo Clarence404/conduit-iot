@@ -2,7 +2,6 @@ package dev.conduit.server.report;
 
 import dev.conduit.server.export.ExportSupport;
 import dev.conduit.server.web.ApiException;
-import org.springframework.http.HttpStatus;
 
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -37,8 +36,7 @@ public final class ReportZones {
         boolean accepted = !(zone instanceof ZoneOffset)
                 && (id.equals("UTC") || id.equals("Etc/UTC") || (id.contains("/") && !id.startsWith("Etc/")));
         if (!accepted) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "时区须为地区名（如 Asia/Shanghai）或 UTC: " + tz.strip(),
-                    "INVALID_TIMEZONE");
+            throw ApiException.badRequest("INVALID_TIMEZONE", "region", tz.strip());
         }
         return zone;
     }

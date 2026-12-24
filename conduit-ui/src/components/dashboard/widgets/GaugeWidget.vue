@@ -7,7 +7,7 @@ import { computed } from 'vue'
 import type { EChartsCoreOption } from 'echarts/core'
 import type { GaugeConfig } from '@/api/dashboards'
 import type { LatestEntry } from '@/composables/useDashboardData'
-import { LEVEL_COLORS, NO_ACCESS, cssVar, findValue, isNumeric, numberText, thresholdLevel, unitOf } from '@/utils/dashboardValue'
+import { LEVEL_COLORS, noAccess, cssVar, findValue, isNumeric, numberText, thresholdLevel, unitOf } from '@/utils/dashboardValue'
 import WidgetCard from '../WidgetCard.vue'
 import WidgetChart from '../WidgetChart.vue'
 import { useTheme } from '@/composables/useTheme'
@@ -78,7 +78,7 @@ const option = computed<EChartsCoreOption>(() => {
     :time="v?.ts ?? null"
     :loading="latest === undefined"
     :error="latest === 'error'"
-    :message="latest === 'missing' ? NO_ACCESS : null"
+    :message="latest === 'missing' ? noAccess() : null"
     @retry="emit('retry')"
   >
     <div class="gauge">

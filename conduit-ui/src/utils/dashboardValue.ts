@@ -6,13 +6,19 @@ import type { LatestBatchValue } from '@/api/types'
 import type { WidgetThresholds } from '@/api/dashboards'
 import type { LatestEntry } from '@/composables/useDashboardData'
 import { formatValue } from './connection'
+import { t } from '@/i18n'
 
 /** 缺测占位 */
 export const DASH = '—'
-/** 设备查不到（不存在、其他租户、无权，不区分） */
-export const NO_ACCESS = '无权查看或已删除'
-/** 范围对象不存在或无权 */
-export const SCOPE_NOT_FOUND = '范围不存在或无权查看'
+/** 设备查不到（不存在、其他租户、无权，不区分）时的提示 */
+export function noAccess(): string {
+  return t('dashboard.widget.noAccess')
+}
+
+/** 范围对象不存在或无权时的提示 */
+export function scopeNotFound(): string {
+  return t('dashboard.widget.scopeNotFound')
+}
 
 /** 组件对显示的覆盖：unit 空串视为未给（取物模型单位） */
 export interface DisplayOverride {
@@ -41,8 +47,8 @@ export function isNumeric(v: LatestBatchValue | undefined): v is LatestBatchValu
 export function valueText(v: LatestBatchValue | undefined, o: DisplayOverride = {}): string {
   if (!v || v.value === null || v.value === undefined) return DASH
   if (v.enumLabel) return v.enumLabel
-  if (typeof v.value === 'boolean') return v.value ? '是' : '否'
-  if (v.type === 'BOOL' && (v.value === 1 || v.value === 0)) return v.value === 1 ? '是' : '否'
+  if (typeof v.value === 'boolean') return v.value ? t('common.yes') : t('common.no')
+  if (v.type === 'BOOL' && (v.value === 1 || v.value === 0)) return v.value === 1 ? t('common.yes') : t('common.no')
   if (typeof v.value === 'number') {
     const decimals = o.decimals ?? v.decimals
     return decimals !== null && decimals !== undefined ? v.value.toFixed(decimals) : formatValue(v.value)

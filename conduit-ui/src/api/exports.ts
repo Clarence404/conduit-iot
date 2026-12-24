@@ -8,6 +8,7 @@
 import { isAxiosError, type AxiosResponse } from 'axios'
 import { http } from './client'
 import { problemBody, problemCode, problemMessage } from './errors'
+import { intlLocale, t } from '@/i18n'
 import type { AlarmQuery } from './alarms'
 import type { DeviceFilterParams } from '@/utils/deviceFilters'
 import type { ScopeParams } from '@/utils/orgScope'
@@ -20,14 +21,14 @@ export const HISTORY_EXPORT_MAX_ROWS = 200_000
 /** 历史导出粒度：raw 为原始数据，其余为聚合桶宽（原点 1970、对齐 UTC） */
 export type HistoryBucket = 'raw' | '1m' | '5m' | '15m' | '1h' | '1d'
 
-/** 粒度选项，顺序即界面顺序；ms 为桶宽毫秒，原始为 null */
-export const HISTORY_BUCKETS: readonly { value: HistoryBucket; label: string; ms: number | null }[] = [
-  { value: 'raw', label: '原始', ms: null },
-  { value: '1m', label: '1 分钟', ms: 60_000 },
-  { value: '5m', label: '5 分钟', ms: 5 * 60_000 },
-  { value: '15m', label: '15 分钟', ms: 15 * 60_000 },
-  { value: '1h', label: '1 小时', ms: 3_600_000 },
-  { value: '1d', label: '1 天', ms: 86_400_000 },
+/** 粒度选项，顺序即界面顺序；ms 为桶宽毫秒，原始为 null（显示名取词条 historyExport.bucket） */
+export const HISTORY_BUCKETS: readonly { value: HistoryBucket; ms: number | null }[] = [
+  { value: 'raw', ms: null },
+  { value: '1m', ms: 60_000 },
+  { value: '5m', ms: 5 * 60_000 },
+  { value: '15m', ms: 15 * 60_000 },
+  { value: '1h', ms: 3_600_000 },
+  { value: '1d', ms: 86_400_000 },
 ]
 
 /** 下载得到的文件；partial 为响应头 X-Conduit-Partial: presence（在线与最近上报两列为空） */
@@ -89,12 +90,12 @@ export function estimateHistoryRows(from: number, to: number, bucket: HistoryBuc
 
 /** 行数的千分位写法，如 60000 →「60,000」 */
 export function formatRows(n: number): string {
-  return n.toLocaleString('en-US')
+  return n.toLocaleString(intlLocale())
 }
 
 /** 超过上限的统一提示 */
 export function tooLargeMessage(total: number, limit: number): string {
-  return `超过导出上限（共 ${formatRows(total)} 行，上限 ${formatRows(limit)} 行），请缩小范围`
+  return t('csvExport.tooLarge', { total: formatRows(total), limit: formatRows(limit) })
 }
 
 /**
@@ -109,11 +110,11 @@ export function exportErrorMessage(error: unknown): string {
       return problemMessage(error)
     }
     case 'EXPORT_BUSY':
-      return '导出任务较多，请稍后重试'
+      return t('csvExport.busy')
     case 'INVALID_TIMEZONE':
-      return '浏览器时区无法识别，请检查系统时区设置'
+      return t('csvExport.invalidTimezone')
     case 'INVALID_BUCKET':
-      return '聚合粒度不合法，请重新选择'
+      return t('csvExport.invalidBucket')
     default:
       return problemMessage(error)
   }
@@ -177,12 +178,12 @@ export async function fetchFile(url: string, params: Record<string, unknown>, fa
 
 /** 导出设备（按当前已应用的筛选）；权限 device.read */
 export function exportDevices(query: DeviceExportQuery): Promise<ExportFile> {
-  return download('/api/v1/device-exports', cleanParams(query), '设备.csv')
+  return download('/api/v1/device-exports', cleanParams(query), t('csvExport.devicesFile'))
 }
 
 /** 导出告警（按当前已应用的筛选）；权限 alarm.read */
 export function exportAlarms(query: AlarmExportQuery): Promise<ExportFile> {
-  return download('/api/v1/alarms/export', cleanParams(query), '告警.csv')
+  return download('/api/v1/alarms/export', cleanParams(query), t('csvExport.alarmsFile'))
 }
 
 /** 导出单设备历史；权限 telemetry.history.read */
@@ -190,6 +191,6 @@ export function exportHistory(p: HistoryExportParams): Promise<ExportFile> {
   return download(
     '/api/v1/telemetry/history/export',
     { deviceKey: p.deviceKey, properties: p.properties.join(','), from: p.from, to: p.to, bucket: p.bucket },
-    `历史-${p.deviceKey}.csv`,
+    t('csvExport.historyFile', { key: p.deviceKey }),
   )
 }

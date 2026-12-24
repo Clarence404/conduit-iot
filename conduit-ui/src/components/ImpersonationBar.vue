@@ -34,10 +34,10 @@ async function exit() {
 <template>
   <div v-if="isImpersonating" class="impersonation-bar" role="status">
     <el-icon class="icon"><WarningFilled /></el-icon>
-    <span class="text">
-      正在以平台管理员身份操作租户：<strong>{{ auth.user?.tenantName ?? auth.user?.tenantCode }}</strong>
-    </span>
-    <el-button size="small" type="warning" :loading="exiting" @click="exit">退出</el-button>
+    <i18n-t keypath="impersonation.text" tag="span" class="text" scope="global">
+      <template #tenant><strong>{{ auth.user?.tenantName ?? auth.user?.tenantCode }}</strong></template>
+    </i18n-t>
+    <el-button size="small" type="warning" :loading="exiting" @click="exit">{{ $t('impersonation.exit') }}</el-button>
   </div>
 </template>
 

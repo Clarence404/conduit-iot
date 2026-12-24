@@ -9,6 +9,7 @@ import UsersView from './UsersView.vue'
 import { userApi } from '@/api/users'
 import type { TenantUserView, UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/users', () => ({
   userApi: { list: vi.fn(), create: vi.fn(), update: vi.fn(), disable: vi.fn(), enable: vi.fn(), resetPassword: vi.fn(), remove: vi.fn() },
@@ -165,5 +166,21 @@ describe('UsersView', () => {
     expect(wrapper.text()).toContain('east@example.com')
     expect(wrapper.text()).toContain('未填写')
     expect(wrapper.text()).toContain('已关闭告警邮件')
+  })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(userApi.list).mockResolvedValue({
+      items: [user({ username: 'east-viewer', displayName: null, role: 'TENANT_VIEWER', status: 'DISABLED', mustChangePassword: true })], total: 1, page: 1, size: 10,
+    })
+    const { wrapper } = await mountView()
+    expect(wrapper.find('h2').text()).toBe('Users')
+    const text = wrapper.find('.el-table').text()
+    expect(text).toContain('Read-only user')
+    expect(text).toContain('Disabled')
+    expect(text).toContain('Password change pending')
+    expect(rowButtons(wrapper, 0)).toEqual(['Permissions', 'Edit', 'Reset password', 'Enable', 'Delete'])
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+    wrapper.unmount()
   })
 })

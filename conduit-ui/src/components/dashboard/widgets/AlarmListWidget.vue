@@ -14,13 +14,15 @@ import type { DashboardRound } from '@/composables/useDashboardData'
 import { useAuthStore } from '@/stores/auth'
 import { canReadAlarm } from '@/utils/permissions'
 import { scopeParams } from '@/utils/orgScope'
-import { SCOPE_NOT_FOUND } from '@/utils/dashboardValue'
+import { scopeNotFound } from '@/utils/dashboardValue'
 import WidgetCard from '../WidgetCard.vue'
 import AlarmSeverityTag from '@/components/alarm/AlarmSeverityTag.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
+import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{ title?: string; config: AlarmListConfig; round: DashboardRound }>()
 
+const { t } = useI18n()
 const router = useRouter()
 const auth = useAuthStore()
 const allowed = computed(() => canReadAlarm(auth.user))
@@ -59,7 +61,7 @@ async function fetch() {
   }
 }
 
-const message = computed(() => (!allowed.value ? '无权查看告警' : scopeMissing.value ? SCOPE_NOT_FOUND : null))
+const message = computed(() => (!allowed.value ? t('dashboard.widget.alarmNoAccess') : scopeMissing.value ? scopeNotFound() : null))
 
 function open(a: AlarmView) {
   void router.push({ name: 'alarm-detail', params: { id: a.id } })
@@ -73,7 +75,7 @@ onMounted(() => void fetch())
 <template>
   <WidgetCard :title="title" :time="fetchedAt" :loading="allowed && loading" :error="allowed && failed" :message="message" @retry="fetch">
     <div class="list">
-      <div v-if="alarms.length === 0" class="muted">没有活跃告警</div>
+      <div v-if="alarms.length === 0" class="muted">{{ $t('dashboard.widget.noActiveAlarms') }}</div>
       <div v-for="a in alarms" :key="a.id" class="row" data-test="alarm-row" role="link" tabindex="0" @click="open(a)" @keydown.enter="open(a)">
         <AlarmSeverityTag :severity="a.severity" />
         <span class="device" :title="a.deviceKey">{{ a.deviceName ?? a.deviceKey }}</span>

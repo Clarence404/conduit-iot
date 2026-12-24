@@ -260,6 +260,25 @@ class OtaPackageApiIT extends IntegrationTestBase {
         assertThat(packageCount(productKey)).isOne();
     }
 
+    /** 包被进行中的升级引用：409 PACKAGE_IN_USE，中文与迁移前一致，英文按 Accept-Language 生成。 */
+    @Test
+    void packageInUseEnglish() throws Exception {
+        long id = ((Number) JsonPath.read(upload("1.0.0", randomBytes(10, 16)).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+        insertUpgrade(unique("u-"), deviceOfProduct(), id, "IN_PROGRESS");
+
+        mvc.perform(delete("/api/v1/products/{pk}/firmware/{id}", productKey, id)
+                        .header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PACKAGE_IN_USE"))
+                .andExpect(jsonPath("$.detail").value("该固件包正被进行中的升级使用，升级结束后才能删除"));
+        mvc.perform(delete("/api/v1/products/{pk}/firmware/{id}", productKey, id)
+                        .header(HttpHeaders.AUTHORIZATION, auth).header(HttpHeaders.ACCEPT_LANGUAGE, "en"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PACKAGE_IN_USE"))
+                .andExpect(jsonPath("$.detail").value(
+                        "This firmware package is used by an ongoing OTA upgrade; delete it after the upgrade ends"));
+        assertThat(packageCount(productKey)).isOne();
+    }
+
     @Test
     void deleteAfterFinishedUpgradeKeepsRecord() throws Exception {
         long id = ((Number) JsonPath.read(upload("1.0.0", randomBytes(MIB + 1, 15)).andExpect(status().isCreated())

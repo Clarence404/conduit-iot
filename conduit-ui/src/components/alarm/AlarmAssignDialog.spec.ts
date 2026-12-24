@@ -1,6 +1,6 @@
 /**
  * AlarmAssignDialog 组件测试（V0.6-B spec 3.2、3.7）：单条用该告警的候选人、批量用租户级候选人且远程搜索约 300 毫秒去抖；
- * 选人或「取消指派」后提交 assignAlarms，结果提示「成功 N 条，跳过 M 条」与原因中文；ASSIGNEE_NOT_FOUND 显示中文错误。
+ * 选人或「取消指派」后提交 assignAlarms，结果提示「成功 N 条，跳过 M 条」与原因中文；ASSIGNEE_NOT_FOUND 显示后端 detail。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -139,11 +139,11 @@ describe('AlarmAssignDialog', () => {
     expect(warning).toHaveBeenCalledWith('成功 0 条，跳过 1 条（被指派人对该设备无权限 1 条）')
   })
 
-  it('shows ASSIGNEE_NOT_FOUND in Chinese and keeps the dialog open', async () => {
+  it('shows the backend detail of ASSIGNEE_NOT_FOUND and keeps the dialog open', async () => {
     const error = vi.spyOn(ElMessage, 'error')
     vi.mocked(assignAlarms).mockRejectedValue(
       new AxiosError('x', 'ERR_BAD_REQUEST', undefined, undefined, {
-        status: 400, data: { code: 'ASSIGNEE_NOT_FOUND', detail: 'x' }, statusText: '', headers: {}, config: {} as never,
+        status: 400, data: { code: 'ASSIGNEE_NOT_FOUND', detail: '指派的用户不存在或已停用' }, statusText: '', headers: {}, config: {} as never,
       } as never),
     )
     const w = mountDialog([1])
@@ -152,7 +152,7 @@ describe('AlarmAssignDialog', () => {
     await settle()
     submit()
     await settle()
-    expect(error).toHaveBeenCalledWith('被指派人不存在、已停用或不属于本租户')
+    expect(error).toHaveBeenCalledWith('指派的用户不存在或已停用')
     expect(refreshMyAlarmCount).not.toHaveBeenCalled()
     expect(w.emitted('done')).toBeUndefined()
   })

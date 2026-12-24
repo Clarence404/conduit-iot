@@ -87,8 +87,8 @@ public class AlarmController {
                                     @RequestParam(required = false) String assetCode,
                                     @RequestParam(required = false) Boolean includeDescendants,
                                     @RequestParam(required = false) String assignee,
-                                    @RequestParam(defaultValue = "1") @Min(1) int page,
-                                    @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+                                    @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                                    @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return service.list(actor, state, severity, type, productKey, deviceKey, from, to,
                 scopes.resolve(projectCode, siteCode, assetCode, includeDescendants), assignee, page, size);
     }
@@ -159,7 +159,7 @@ public class AlarmController {
     private <T extends Record> T read(JsonNode body, Class<T> type) {
         T request = BatchRequestReader.read(json, body, type);
         if (request == null) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "请求体不能为空", "INVALID_REQUEST");
+            throw ApiException.badRequest("INVALID_REQUEST", "bodyEmpty");
         }
         return request;
     }

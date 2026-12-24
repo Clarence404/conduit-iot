@@ -19,6 +19,7 @@ import { telemetryApi } from '@/api/telemetry'
 import type { DeviceView, OrgNodeType, OrgTreeNode, UserView } from '@/api/types'
 import { invalidateOrgTree } from '@/utils/orgScope'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/organization', () => ({
   organizationApi: { tree: vi.fn() },
@@ -273,5 +274,17 @@ describe('AssetWorkbenchView', () => {
     expect(empty.wrapper.find('[data-test="no-node"]').text()).toContain('查看组织')
     const { wrapper } = await mountView('/assets?node=SITE:s1', { role: 'TENANT_VIEWER' })
     expect(wrapper.find('[data-test="node-header"]').text()).toContain('在「组织」页查看')
+  })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(organizationApi.tree).mockResolvedValue({ nodes: [{ type: 'PROJECT', code: 'p1', name: 'North', accessible: true, deviceCount: 1, directDeviceCount: 0, children: [{ type: 'SITE', code: 's1', name: 'East', accessible: true, deviceCount: 1, directDeviceCount: 1, children: [] }] }], nodeCount: 2 })
+    vi.mocked(deviceApi.list).mockResolvedValue({ items: [{ ...device('dk1'), name: 'Inverter', siteName: 'East' }], total: 1, page: 1, size: 10 })
+    vi.mocked(productApi.list).mockResolvedValue({ items: [{ productKey: 'pk1', name: 'Inverters', description: null, codec: 'standard-json', nodeType: 'DIRECT', propertyCount: 1, deviceCount: 1, onlineCount: 1, createdAt: '' }], total: 1, page: 1, size: 100 })
+    const { wrapper } = await mountView('/assets?node=SITE:s1')
+    expect(wrapper.find('.page-header').text()).toContain('Assets')
+    expect(wrapper.find('[data-test="node-header"]').text()).toContain('Site')
+    expect(wrapper.text()).toContain('Active alarms')
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
   })
 })

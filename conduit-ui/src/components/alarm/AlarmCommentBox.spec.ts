@@ -1,6 +1,6 @@
 /**
  * AlarmCommentBox 组件测试（V0.6-B spec 3.3、3.7）：1000 码点以内（超过禁止提交）、空白禁止提交、Ctrl+Enter 提交、
- * 成功后清空并发出 commented、TOO_MANY_COMMENTS 显示中文错误且保留正文。
+ * 成功后清空并发出 commented、TOO_MANY_COMMENTS 显示后端 detail 且保留正文。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -65,18 +65,18 @@ describe('AlarmCommentBox', () => {
     expect(commentAlarm).not.toHaveBeenCalled()
   })
 
-  it('keeps the text and shows TOO_MANY_COMMENTS in Chinese', async () => {
+  it('keeps the text and shows the backend detail of TOO_MANY_COMMENTS', async () => {
     const error = vi.spyOn(ElMessage, 'error')
     vi.mocked(commentAlarm).mockRejectedValue(
       new AxiosError('x', 'ERR_BAD_REQUEST', undefined, undefined, {
-        status: 409, data: { code: 'TOO_MANY_COMMENTS', detail: 'x' }, statusText: '', headers: {}, config: {} as never,
+        status: 409, data: { code: 'TOO_MANY_COMMENTS', detail: '每条告警最多 500 条评论' }, statusText: '', headers: {}, config: {} as never,
       } as never),
     )
     const w = mountBox()
     await type(w, '再补充一句')
     await w.find('[data-test="comment-submit"]').trigger('click')
     await settle()
-    expect(error).toHaveBeenCalledWith('该告警的评论已达 500 条上限')
+    expect(error).toHaveBeenCalledWith('每条告警最多 500 条评论')
     expect((w.find('textarea').element as HTMLTextAreaElement).value).toBe('再补充一句')
   })
 })

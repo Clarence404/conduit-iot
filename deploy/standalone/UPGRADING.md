@@ -3,6 +3,21 @@
 部署方式见 [`README.md`](README.md)。常规升级：删除旧的 `artifacts/`，把新包解压到同一目录（`.env` 不在包内，会保留），`docker compose up -d --build`。
 **跨越下列任一版本时，按对应小节的顺序与额外步骤执行**；按时间倒序排列，从旧版本连跳多个版本时由旧到新逐节检查。
 
+## 升级到国际化 A：界面与报错（2026-12-23）
+
+只改 server 与 web，transport 与 EMQX 不变；Flyway V32 只给 `app_user` 加一列 `locale`（可空，取值 `zh-CN` / `en`），没有演示数据。设计见 `docs/superpowers/specs/2026-12-23-conduit-i18n-a-ui-errors-design.md`，错误响应说明见 `docs/open-api.md` 第 8 节。
+
+**server 与 web 一起升级**（新界面调用 `PUT /api/v1/me {locale}`、按后端 `detail` 显示错误），`docker compose up -d --build` 即可。不新增部署变量，nginx 不改。
+
+行为变化（对调用接口的脚本与外部系统）：
+- 每个错误响应都带 `code`（之前部分错误没有）；按 `code` 判断的集成不受影响，不带 `Accept-Language` 的调用方得到的中文 `detail` 与之前相同（Spring MVC 自带的校验与解析错误除外，见下条）。
+- 带 `Accept-Language: en`（首选）的请求得到英文 `detail`；导入预览的行错误 `message` 同样随语言。
+- Spring MVC 自带的校验与解析错误（请求体字段校验失败、JSON 无法解析或字段类型不符、缺参数、参数类型不符）由英文、无码的 `detail` 改为 400 `INVALID_REQUEST`（带字段 `path`）与中文 `detail`；分页等查询参数不合法由 500 改为 400。内建约束（不能为空、取值范围、长度、格式）的文字取自错误目录，不再随服务器 JVM 的系统语言变化。
+- problem 的内容类型由 `application/problem+json` 变为 `application/problem+json;charset=UTF-8`（全部错误响应一致，不随请求的 `Accept` 变化）。
+- 界面：没有上下文附加文字的模块错误提示改为直接显示后端文字，个别中文措辞与之前略有不同；英文界面的确认按钮为「OK」。邮件、CSV / 报表、接入说明与已存库的服务端文字（告警时间线备注、报表摘要等）仍为中文。
+
+**回滚到国际化 A 之前**：回滚 server 与 web（旧包 `docker compose up -d --build`）。`app_user.locale` 列留在库中不再使用，不需要删；用户保存的语言在旧版界面不生效（旧版只有中文）。再次升级时 Flyway 不重跑 V32，保存的语言重新生效。
+
 ## 升级到开放 API（V0.7-A，2026-12-23）
 
 只改 server 与 web，transport 与 EMQX 不变；Flyway V31 只含表结构（`api_key`、`api_call_log`），没有演示种子（密钥明文不能入库，演示用 `deploy/demo/api-demo.py`）。设计见 `docs/superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md` 第 13 节，接入说明见 `docs/open-api.md`。

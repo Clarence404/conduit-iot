@@ -4,6 +4,7 @@
  * 「在线轮换」与「重置密钥」确认框文案（含在线轮换不能用于已泄露的密钥、怀疑泄露用重置）、取消轮换、
  * 发起时接口返回 409 DEVICE_OFFLINE 显示离线提示并在 10 秒后解除。
  */
+import { setLocale } from '@/i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
@@ -232,6 +233,30 @@ describe('CredentialPanel', () => {
     await settle()
 
     expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('经网关接入'))
+    wrapper.unmount()
+  })
+
+  it('renders in English with states, reasons and both confirm prompts', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(credentialApi.list).mockResolvedValue(page([rotation('EXPIRED', { reason: 'NO_ACK' }), rotation('SUPERSEDED')]))
+    vi.mocked(ElMessageBox.confirm).mockRejectedValue('cancel')
+    const wrapper = await mountPanel()
+
+    for (const s of ['Current secret effective since', 'Rotation in progress: ', 'None', 'Expired', 'Superseded', 'Device did not acknowledge', 'Started by', 'Device reply']) {
+      expect(wrapper.text()).toContain(s)
+    }
+    await button(wrapper, 'Rotate online')!.trigger('click')
+    await settle()
+    await button(wrapper, 'Reset secret')!.trigger('click')
+    await settle()
+
+    const calls = vi.mocked(ElMessageBox.confirm).mock.calls
+    expect(calls[0][0]).toContain('cannot be used for a leaked secret')
+    expect(calls[0][1]).toBe('Rotate secret online')
+    expect(calls[0][2]).toMatchObject({ confirmButtonText: 'Start rotation', cancelButtonText: 'Cancel' })
+    expect(calls[1][0]).toContain('old secret becomes invalid immediately')
+    expect(calls[1][1]).toBe('Reset secret')
+    expect(calls[1][2]).toMatchObject({ confirmButtonText: 'Reset', cancelButtonText: 'Cancel' })
     wrapper.unmount()
   })
 })

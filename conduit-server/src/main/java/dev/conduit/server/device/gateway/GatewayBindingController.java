@@ -41,8 +41,8 @@ public class GatewayBindingController {
     /** 分页列出网关的子设备。 */
     @GetMapping
     public PageView<DeviceView> list(@PathVariable String gatewayKey,
-                                     @RequestParam(defaultValue = "1") @Min(1) int page,
-                                     @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+                                     @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
+                                     @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
         return service.children(gatewayKey, page, size);
     }
 

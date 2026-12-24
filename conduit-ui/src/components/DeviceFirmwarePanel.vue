@@ -11,7 +11,7 @@
  *   由父组件更新信息卡。卸载或换设备时停止，迟到的响应按代数丢弃。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { firmwareApi, otaUpgradeApi } from '@/api/ota'
 import { deviceApi } from '@/api/devices'
 import { problemCode, problemMessage } from '@/api/errors'
@@ -30,6 +30,8 @@ import {
 } from '@/utils/ota'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { useTable } from '@/composables/useTable'
+import { confirmAction } from '@/utils/confirm'
+import { t } from '@/i18n'
 
 const props = defineProps<{ device: DeviceView; canCommand: boolean }>()
 const emit = defineEmits<{ updated: [device: DeviceView] }>()
@@ -40,9 +42,6 @@ const POLL_MS = 3000
 const OFFLINE_HINT_MS = 10_000
 /** 升级对话框里列出的固件包数（接口单页上限） */
 const PACKAGE_PAGE = 100
-
-const CANCEL_CONFIRM =
-  '取消后下载令牌立即失效，设备无法再下载固件；不会撤回设备上已开始的安装，设备仍可能完成安装并上报新版本。确定取消？'
 
 const active = ref<ActiveUpgradeView | null>(props.device.activeUpgrade ?? null)
 const version = ref<string | null>(props.device.firmwareVersion ?? null)
@@ -165,7 +164,7 @@ async function issue() {
       expiresAt: u.expiresAt ?? '',
     }
     dialogVisible.value = false
-    ElMessage.success('已通知设备，等待设备响应')
+    ElMessage.success(t('deviceFirmware.notified'))
     await load()
     schedule()
   } catch (e) {
@@ -185,7 +184,11 @@ async function cancelUpgrade() {
   const current = active.value
   if (busy.value || !current) return
   try {
-    await ElMessageBox.confirm(CANCEL_CONFIRM, '取消升级', { type: 'warning', confirmButtonText: '取消升级', cancelButtonText: '返回' })
+    await confirmAction(t('deviceFirmware.cancelConfirm'), t('deviceFirmware.cancel'), {
+      type: 'warning',
+      confirmButtonText: t('deviceFirmware.cancel'),
+      cancelButtonText: t('deviceFirmware.back'),
+    })
   } catch {
     return
   }
@@ -193,7 +196,7 @@ async function cancelUpgrade() {
   try {
     await otaUpgradeApi.cancel(props.device.deviceKey, current.id)
     active.value = null
-    ElMessage.success('已取消升级')
+    ElMessage.success(t('deviceFirmware.cancelled'))
   } catch (e) {
     ElMessage.error(otaErrorText(problemCode(e)) ?? problemMessage(e))
   } finally {
@@ -231,12 +234,12 @@ onBeforeUnmount(() => {
   <div class="firmware">
     <div class="summary">
       <div class="facts">
-        <div>当前版本：<strong data-test="firmware-version">{{ version ?? '—' }}</strong></div>
-        <div class="cd-muted">版本变更时间：{{ formatDateTime(changedAt) }}</div>
+        <div>{{ $t('deviceFirmware.currentVersion') }}<strong data-test="firmware-version">{{ version ?? '—' }}</strong></div>
+        <div class="cd-muted">{{ $t('deviceFirmware.changedAt', { time: formatDateTime(changedAt) }) }}</div>
         <div data-test="active-upgrade" class="active">
-          进行中的升级：
+          {{ $t('deviceFirmware.inProgress') }}
           <template v-if="active">
-            <span>升级到 <strong>{{ active.targetVersion }}</strong></span>
+            <span>{{ $t('deviceFirmware.upgradingTo') }} <strong>{{ active.targetVersion }}</strong></span>
             <el-tag type="primary" size="small" disable-transitions>{{ upgradeStateLabel(active.state, active.step) }}</el-tag>
             <span class="cd-muted">{{ remainingText(active.expiresAt) }}</span>
             <el-progress
@@ -247,54 +250,54 @@ onBeforeUnmount(() => {
               :stroke-width="10"
             />
           </template>
-          <span v-else class="cd-muted">无</span>
+          <span v-else class="cd-muted">{{ $t('deviceFirmware.none') }}</span>
         </div>
       </div>
       <div v-if="showActions" class="actions">
-        <el-tooltip :disabled="!offline" content="设备离线，无法升级固件" placement="top">
+        <el-tooltip :disabled="!offline" :content="$t('deviceFirmware.offlineTip')" placement="top">
           <span>
-            <el-button type="primary" :disabled="offline || busy" @click="openUpgrade">升级固件</el-button>
+            <el-button type="primary" :disabled="offline || busy" @click="openUpgrade">{{ $t('deviceFirmware.upgrade') }}</el-button>
           </span>
         </el-tooltip>
-        <el-button v-if="active" :disabled="busy" @click="cancelUpgrade">取消升级</el-button>
+        <el-button v-if="active" :disabled="busy" @click="cancelUpgrade">{{ $t('deviceFirmware.cancel') }}</el-button>
       </div>
     </div>
-    <p v-if="showActions && offline" class="offline cd-muted">设备离线，无法升级固件；可等设备上线后再试，或用批量任务在设备上线后自动升级。</p>
+    <p v-if="showActions && offline" class="offline cd-muted">{{ $t('deviceFirmware.offlineHint') }}</p>
     <p class="cd-muted note">
-      平台下发升级通知，设备经 HTTP 下载固件、校验 SHA-256 后安装，重启后上报新版本即为成功；需设备支持 OTA 协议，2 分钟内没有响应记为结果未知。
+      {{ $t('deviceFirmware.note') }}
     </p>
 
     <el-skeleton v-if="!loaded" :rows="3" animated />
     <template v-else>
       <el-table v-loading="loading" data-test="upgrade-table" :data="items" size="small">
-        <el-table-column label="状态" width="100">
+        <el-table-column :label="$t('deviceFirmware.status')" width="100">
           <template #default="{ row }">
             <el-tag :type="upgradeStateMeta(row.state).tagType" size="small" disable-transitions>{{ upgradeStateMeta(row.state).label }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="版本" min-width="140">
+        <el-table-column :label="$t('deviceFirmware.version')" min-width="140">
           <template #default="{ row }">{{ row.fromVersion ?? '—' }} → {{ row.targetVersion }}</template>
         </el-table-column>
-        <el-table-column label="发起人" min-width="140">
+        <el-table-column :label="$t('deviceFirmware.startedBy')" min-width="140">
           <template #default="{ row }">{{ row.createdByName ?? '—' }}</template>
         </el-table-column>
-        <el-table-column label="发起时间" width="170">
+        <el-table-column :label="$t('deviceFirmware.startedAt')" width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="结束时间" width="170">
+        <el-table-column :label="$t('deviceFirmware.finishedAt')" width="170">
           <template #default="{ row }">{{ formatDateTime(row.finishedAt) }}</template>
         </el-table-column>
-        <el-table-column label="原因" min-width="150">
+        <el-table-column :label="$t('deviceFirmware.reasonColumn')" min-width="150">
           <template #default="{ row }">{{ upgradeReasonText(row.reason, row.lateResult) }}</template>
         </el-table-column>
-        <el-table-column label="设备回执" min-width="150">
+        <el-table-column :label="$t('deviceFirmware.deviceReply')" min-width="150">
           <template #default="{ row }">{{ deviceReplyText(row.deviceCode, row.deviceMessage) }}</template>
         </el-table-column>
         <template #empty>
-          <el-empty v-if="failed" description="加载失败，点击重试" :image-size="64">
-            <el-button type="primary" @click="load">重试</el-button>
+          <el-empty v-if="failed" :description="$t('common.loadFailed')" :image-size="64">
+            <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
           </el-empty>
-          <el-empty v-else description="还没有升级记录" :image-size="64" />
+          <el-empty v-else :description="$t('deviceFirmware.empty')" :image-size="64" />
         </template>
       </el-table>
       <el-pagination
@@ -309,9 +312,9 @@ onBeforeUnmount(() => {
       />
     </template>
 
-    <el-dialog v-model="dialogVisible" title="升级固件" width="min(560px, 94vw)" :close-on-click-modal="false">
+    <el-dialog v-model="dialogVisible" :title="$t('deviceFirmware.upgrade')" width="min(560px, 94vw)" :close-on-click-modal="false">
       <div v-loading="packagesLoading" class="packages">
-        <el-empty v-if="!packagesLoading && packages.length === 0" description="该产品还没有固件包，请先在产品详情「固件」标签上传" :image-size="64" />
+        <el-empty v-if="!packagesLoading && packages.length === 0" :description="$t('deviceFirmware.noPackages')" :image-size="64" />
         <el-radio-group v-else v-model="packageId" class="package-list">
           <el-radio
             v-for="p in packages"
@@ -323,19 +326,19 @@ onBeforeUnmount(() => {
           >
             <strong>{{ p.version }}</strong>
             <span class="cd-muted meta">{{ formatBytes(p.size) }} · {{ formatDateTime(p.createdAt) }}</span>
-            <span v-if="sameVersion(p)" class="cd-muted">（已是此版本）</span>
+            <span v-if="sameVersion(p)" class="cd-muted">{{ $t('deviceFirmware.sameVersion') }}</span>
           </el-radio>
         </el-radio-group>
       </div>
       <el-form label-width="96px" class="timeout" @submit.prevent>
-        <el-form-item label="有效期">
+        <el-form-item :label="$t('deviceFirmware.validity')">
           <el-input-number v-model="timeoutMinutes" :min="UPGRADE_TIMEOUT_MIN" :max="UPGRADE_TIMEOUT_MAX" controls-position="right" />
-          <span class="cd-muted hint">分钟；超过后下载失效，未完成的记为结果未知</span>
+          <span class="cd-muted hint">{{ $t('deviceFirmware.validityHint') }}</span>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button data-test="upgrade-submit" type="primary" :loading="busy" :disabled="packageId === null" @click="issue">开始升级</el-button>
+        <el-button @click="dialogVisible = false">{{ $t('common.cancel') }}</el-button>
+        <el-button data-test="upgrade-submit" type="primary" :loading="busy" :disabled="packageId === null" @click="issue">{{ $t('deviceFirmware.start') }}</el-button>
       </template>
     </el-dialog>
   </div>

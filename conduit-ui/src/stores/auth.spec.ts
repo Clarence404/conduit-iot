@@ -6,6 +6,7 @@ import { authApi } from '@/api/auth'
 import { meApi } from '@/api/me'
 import { platformApi } from '@/api/platform'
 import type { TokenResponse, UserView } from '@/api/types'
+import { currentLocale, setLocale } from '@/i18n'
 
 vi.mock('@/api/auth', () => ({ authApi: { login: vi.fn(), refresh: vi.fn(), logout: vi.fn(), exitTenant: vi.fn() } }))
 vi.mock('@/api/me', () => ({ meApi: { update: vi.fn(), changePassword: vi.fn() } }))
@@ -116,5 +117,23 @@ describe('useAuthStore', () => {
 
     expect(g1).toBeGreaterThan(g0)
     expect(auth.generation).toBeGreaterThan(g1)
+  })
+
+  it('accountLocaleWins', async () => {
+    setLocale('zh-CN', { persist: false })
+    vi.mocked(authApi.login).mockResolvedValue(session('t1', { locale: 'en' }))
+
+    await useAuthStore().login('east-admin', 'Init-pass-2026')
+
+    expect(currentLocale()).toBe('en')
+  })
+
+  it('nullAccountLocaleKeepsLocal', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(authApi.refresh).mockResolvedValue(session('t1', { locale: null }))
+
+    expect(await useAuthStore().restore()).toBe(true)
+
+    expect(currentLocale()).toBe('en')
   })
 })

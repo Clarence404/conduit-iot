@@ -1,8 +1,6 @@
 package dev.conduit.server.device;
 
-import dev.conduit.server.organization.OrganizationScopeResolver;
 import dev.conduit.server.web.ApiException;
-import org.springframework.http.HttpStatus;
 
 /**
  * 设备列表的排序（V0.6-A spec 4.2，仪表盘设备表取「按名称前 N 台」用）：缺省按 id 倒序（最新创建在前），
@@ -24,6 +22,6 @@ public enum DeviceSort {
         if (value.equals("name")) {
             return NAME;
         }
-        throw new ApiException(HttpStatus.BAD_REQUEST, "sort 只能是 name", OrganizationScopeResolver.INVALID_FILTER);
+        throw ApiException.badRequest("INVALID_FILTER", "sort");
     }
 }

@@ -10,9 +10,10 @@
  * 带 ?fromJobId= 进入时以该任务的失败与结果未知设备为目标，并复制其类型、载荷与参数预填；带 ?productKey= 预选产品
  * （产品详情与设备列表的入口）。只有批量任务管理权限的身份可以使用向导。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
 import { batchJobApi } from '@/api/batchJobs'
 import { assetApi, projectApi, siteApi } from '@/api/organization'
 import { productApi } from '@/api/products'
@@ -38,6 +39,7 @@ import { canManageBatch } from '@/utils/permissions'
 import { formatBytes, UPGRADE_TIMEOUT_DEFAULT, UPGRADE_TIMEOUT_MAX, UPGRADE_TIMEOUT_MIN } from '@/utils/ota'
 import { formatDateTime } from '@/utils/format'
 import { createRequestSeq } from '@/utils/requestSeq'
+import { confirmAction } from '@/utils/confirm'
 import { useAuthStore } from '@/stores/auth'
 import { batchErrorMessage } from '@/composables/useBatchJobActions'
 import PageHeader from '@/components/PageHeader.vue'
@@ -49,6 +51,10 @@ type CanaryChoice = 'none' | '5' | '10' | 'custom'
 
 const route = useRoute()
 const router = useRouter()
+const { t, locale } = useI18n()
+/** 英文标签明显更长，表单标签列加宽 */
+const labelWidth = computed(() => (locale.value === 'en' ? '150px' : '100px'))
+const runLabelWidth = computed(() => (locale.value === 'en' ? '150px' : '120px'))
 const auth = useAuthStore()
 const allowed = computed(() => canManageBatch(auth.user))
 
@@ -79,7 +85,9 @@ const assets = ref<AssetView[]>([])
 /** 以来源任务的失败 / 结果未知设备为目标时的来源任务（此时不能再选范围） */
 const fromJob = ref<BatchJobView | null>(null)
 const preview = ref<BatchPreviewView | null>(null)
-const previewError = ref('')
+/** 预览失败的错误对象；文字在渲染时按当前语言取 */
+const previewFailure = shallowRef<unknown>(null)
+const previewError = computed(() => (previewFailure.value ? batchErrorMessage(previewFailure.value) : ''))
 const previewing = ref(false)
 const previewSeq = createRequestSeq()
 
@@ -101,8 +109,8 @@ const scopeOptions = computed<{ code: string; name: string }[]>(() => {
 
 /** 范围的文字说明，用于默认任务名称与确认框 */
 const scopeLabel = computed(() => {
-  if (fromJob.value) return '失败设备'
-  if (scopeKind.value === 'all') return '全部设备'
+  if (fromJob.value) return t('batch.create.scopeFailed')
+  if (scopeKind.value === 'all') return t('batch.create.scopeAll')
   return scopeOptions.value.find((o) => o.code === scopeCode.value)?.name ?? scopeCode.value
 })
 
@@ -116,23 +124,23 @@ function onScopeKind() {
 
 /** 按当前产品与范围预览圈选；只有最后一次请求的结果能写入，失败时清空预览并显示中文原因 */
 async function runPreview() {
-  const t = target.value
-  if (!productKey.value || t === null) {
+  const selected = target.value
+  if (!productKey.value || selected === null) {
     preview.value = null
-    previewError.value = ''
+    previewFailure.value = null
     return
   }
   const id = previewSeq.next()
   previewing.value = true
-  previewError.value = ''
+  previewFailure.value = null
   try {
-    const res = await batchJobApi.preview({ productKey: productKey.value, target: t, type: jobType.value })
+    const res = await batchJobApi.preview({ productKey: productKey.value, target: selected, type: jobType.value })
     if (!previewSeq.isLatest(id)) return
     preview.value = res
   } catch (e) {
     if (!previewSeq.isLatest(id)) return
     preview.value = null
-    previewError.value = batchErrorMessage(e)
+    previewFailure.value = e
   } finally {
     if (previewSeq.isLatest(id)) previewing.value = false
   }
@@ -155,7 +163,8 @@ const packages = ref<FirmwarePackageView[]>([])
 const packagesLoading = ref(false)
 /** 固件包已为当前产品加载成功（换产品后重置），避免切换类型时重复请求 */
 const packagesLoadedFor = ref('')
-const packagesError = ref('')
+const packagesFailure = shallowRef<unknown>(null)
+const packagesError = computed(() => (packagesFailure.value ? problemMessage(packagesFailure.value) : ''))
 const packageSeq = createRequestSeq()
 const packageId = ref<number | null>(null)
 const upgradeTimeout = ref(UPGRADE_TIMEOUT_DEFAULT)
@@ -211,10 +220,10 @@ const contentValid = computed(() => {
 
 /** 内容摘要，用于默认名称与确认框 */
 const contentText = computed(() => {
-  if (jobType.value === 'ROTATE_SECRET') return '在线下发新密钥'
-  if (jobType.value === 'UPGRADE_FIRMWARE') return currentPackage.value ? `固件 ${currentPackage.value.version}` : ''
+  if (jobType.value === 'ROTATE_SECRET') return t('batch.create.contentRotate')
+  if (jobType.value === 'UPGRADE_FIRMWARE') return currentPackage.value ? t('batch.create.contentUpgrade', { version: currentPackage.value.version }) : ''
   if (jobType.value === 'SET_DESIRED') {
-    return desiredEntries.value.map((p) => `${p.name || p.identifier} = ${desiredVals.value[p.identifier]}`).join('，')
+    return desiredEntries.value.map((p) => `${p.name || p.identifier} = ${desiredVals.value[p.identifier]}`).join(t('common.commaSeparator'))
   }
   return currentService.value?.name || serviceId.value
 })
@@ -257,7 +266,7 @@ async function loadPackages(retry = false) {
   if (!retry && (packagesLoadedFor.value === key || packagesError.value || packagesLoading.value)) return
   const id = packageSeq.next()
   packagesLoading.value = true
-  packagesError.value = ''
+  packagesFailure.value = null
   try {
     const page = await firmwareApi.list(key, 1, PACKAGE_PAGE)
     if (!packageSeq.isLatest(id)) return
@@ -265,7 +274,7 @@ async function loadPackages(retry = false) {
     packagesLoadedFor.value = key
     if (!page.items.some((p) => p.id === packageId.value)) packageId.value = null
   } catch (e) {
-    if (packageSeq.isLatest(id)) packagesError.value = problemMessage(e)
+    if (packageSeq.isLatest(id)) packagesFailure.value = e
   } finally {
     if (packageSeq.isLatest(id)) packagesLoading.value = false
   }
@@ -276,7 +285,7 @@ function resetPackages() {
   packageSeq.next()
   packages.value = []
   packagesLoadedFor.value = ''
-  packagesError.value = ''
+  packagesFailure.value = null
   packagesLoading.value = false
   void loadPackages()
 }
@@ -325,7 +334,8 @@ const deadlineHours = ref(24)
 const jobName = ref('')
 let nameTouched = false
 const submitting = ref(false)
-const submitError = ref('')
+const submitFailure = shallowRef<unknown>(null)
+const submitError = computed(() => (submitFailure.value ? batchErrorMessage(submitFailure.value) : ''))
 
 /** 所选灰度换算出的首批台数（未做「不小于总数」处理）：按比例向上取整、至少 1 台；不灰度为 0 */
 const rawCanary = computed(() => {
@@ -355,21 +365,27 @@ function onNameInput() {
 /** 确认框要点：对象、内容、速率、灰度、失败率阈值、截止时间 */
 function confirmText(): string {
   return [
-    `将对 ${productName.value} 的 ${count.value} 台设备（${scopeLabel.value}）${JOB_TYPE_LABELS[jobType.value]}：${contentText.value}`,
-    `执行速率 ${rate.value} 台 / 秒`,
-    canarySize.value > 0 ? `灰度：首批 ${canarySize.value} 台完成后暂停，确认后继续` : '不灰度，连续执行',
-    `失败率超过 ${threshold.value}% 自动暂停`,
-    `${deadlineHours.value} 小时内未完成的设备将被跳过`,
-    '开始后设备会立即收到下发，已下发的不会撤回',
-  ].join('；')
+    t('batch.create.confirmTarget', {
+      product: productName.value,
+      count: count.value,
+      scope: scopeLabel.value,
+      type: JOB_TYPE_LABELS[jobType.value],
+      content: contentText.value,
+    }, count.value),
+    t('batch.create.confirmRate', { rate: rate.value }, rate.value),
+    canarySize.value > 0 ? t('batch.create.confirmCanary', { n: canarySize.value }) : t('batch.create.confirmNoCanary'),
+    t('batch.create.confirmThreshold', { n: threshold.value }),
+    t('batch.create.confirmDeadline', { n: deadlineHours.value }),
+    t('batch.create.confirmNotice'),
+  ].join(t('batch.create.confirmSeparator'))
 }
 
-/** 确认后创建并开始，成功进入详情；失败按错误码显示中文（同时留在页面上方的提示里） */
+/** 确认后创建并开始，成功进入详情；失败按错误码显示说明（同时留在页面上方的提示里） */
 async function submit() {
   if (submitting.value || !contentValid.value || target.value === null) return
-  submitError.value = ''
+  submitFailure.value = null
   try {
-    await ElMessageBox.confirm(confirmText(), '开始执行批量任务', { type: 'warning', confirmButtonText: '开始执行' })
+    await confirmAction(confirmText(), t('batch.create.confirmTitle'), { type: 'warning', confirmButtonText: t('batch.create.start') })
   } catch {
     return
   }
@@ -386,10 +402,10 @@ async function submit() {
       failureThreshold: threshold.value,
       deadlineHours: deadlineHours.value,
     })
-    ElMessage.success('任务已开始')
+    ElMessage.success(t('batch.msg.started'))
     await router.push({ name: 'batch-job-detail', params: { id: created.id } })
   } catch (e) {
-    submitError.value = batchErrorMessage(e)
+    submitFailure.value = e
   } finally {
     submitting.value = false
   }
@@ -479,80 +495,82 @@ defineExpose({
 
 <template>
   <div>
-    <PageHeader title="新建批量任务" subtitle="选设备、设内容、定执行方式：创建后立即开始，可灰度、暂停和取消。" />
+    <PageHeader :title="$t('batch.create.title')" :subtitle="$t('batch.create.subtitle')" />
 
     <div class="cd-panel">
-      <el-empty v-if="!allowed" data-test="no-permission" description="没有创建批量任务的权限">
-        <el-button type="primary" @click="router.push({ name: 'batch-jobs' })">返回列表</el-button>
+      <el-empty v-if="!allowed" data-test="no-permission" :description="$t('batch.create.noPermission')">
+        <el-button type="primary" @click="router.push({ name: 'batch-jobs' })">{{ $t('batch.detail.backToList') }}</el-button>
       </el-empty>
       <template v-else>
         <el-steps :active="step" finish-status="success" align-center class="steps">
-          <el-step title="选设备" />
-          <el-step title="设内容" />
-          <el-step title="执行方式" />
+          <el-step :title="$t('batch.create.stepDevices')" />
+          <el-step :title="$t('batch.create.stepContent')" />
+          <el-step :title="$t('batch.create.stepExecution')" />
         </el-steps>
 
         <!-- 第 1 步 -->
         <section v-if="step === 0" class="step-body">
-          <el-form label-width="100px" @submit.prevent>
+          <el-form :label-width="labelWidth" @submit.prevent>
             <el-alert
               v-if="fromJob"
               data-test="from-job"
               type="info"
               show-icon
               :closable="false"
-              :title="`目标为任务「${fromJob.name}」中失败与结果未知、且仍启用的设备；类型与内容已按该任务预填，下一步可调整`"
+              :title="$t('batch.create.fromJob', { name: fromJob.name })"
               class="alert"
             />
-            <el-form-item label="产品" required>
-              <el-select v-model="productKey" placeholder="选择产品" class="wide" :disabled="fromJob !== null" @change="onProductChange">
+            <el-form-item :label="$t('batch.create.product')" required>
+              <el-select v-model="productKey" :placeholder="$t('batch.create.selectProduct')" class="wide" :disabled="fromJob !== null" @change="onProductChange">
                 <el-option v-for="p in products" :key="p.productKey" :label="p.name" :value="p.productKey" />
               </el-select>
             </el-form-item>
-            <el-form-item v-if="!fromJob" label="范围">
+            <el-form-item v-if="!fromJob" :label="$t('batch.create.scope')">
               <el-radio-group v-model="scopeKind" @change="onScopeKind">
-                <el-radio-button value="all">全部设备</el-radio-button>
-                <el-radio-button value="project">项目</el-radio-button>
-                <el-radio-button value="site">站点</el-radio-button>
-                <el-radio-button value="asset">资产</el-radio-button>
+                <el-radio-button value="all">{{ $t('batch.create.scopeAll') }}</el-radio-button>
+                <el-radio-button value="project">{{ $t('batch.create.project') }}</el-radio-button>
+                <el-radio-button value="site">{{ $t('batch.create.site') }}</el-radio-button>
+                <el-radio-button value="asset">{{ $t('batch.create.asset') }}</el-radio-button>
               </el-radio-group>
-              <el-select v-if="scopeKind !== 'all'" v-model="scopeCode" filterable placeholder="选择对象" class="wide scope-select">
-                <el-option v-for="o in scopeOptions" :key="o.code" :label="`${o.name}（${o.code}）`" :value="o.code" />
+              <el-select v-if="scopeKind !== 'all'" v-model="scopeCode" filterable :placeholder="$t('batch.create.selectTarget')" class="wide scope-select">
+                <el-option v-for="o in scopeOptions" :key="o.code" :label="$t('common.named', { name: o.name, identifier: o.code })" :value="o.code" />
               </el-select>
             </el-form-item>
           </el-form>
           <div v-loading="previewing" class="preview">
             <p v-if="previewError" data-test="preview-error" class="error">{{ previewError }}</p>
             <template v-else-if="preview">
-              <p data-test="preview-count" class="count">将对 <strong>{{ preview.count }} 台</strong>设备执行</p>
+              <i18n-t keypath="batch.create.previewCount" scope="global" tag="p" data-test="preview-count" class="count">
+                <template #count><strong>{{ $t('batch.create.previewCountValue', { n: preview.count }) }}</strong></template>
+              </i18n-t>
               <el-table v-if="preview.count > 0" data-test="preview-sample" :data="preview.sample" size="small" max-height="320">
-                <el-table-column label="设备" min-width="180">
+                <el-table-column :label="$t('batch.create.device')" min-width="180">
                   <template #default="{ row }">{{ row.name }}</template>
                 </el-table-column>
-                <el-table-column prop="deviceKey" label="设备 Key" min-width="160" />
-                <el-table-column label="在线" width="100">
+                <el-table-column prop="deviceKey" :label="$t('batch.create.deviceKey')" min-width="160" />
+                <el-table-column :label="$t('batch.create.online')" width="100">
                   <template #default="{ row }">
                     <OnlineDot v-if="row.online !== null" :online="row.online" />
                     <span v-else class="cd-muted">—</span>
                   </template>
                 </el-table-column>
               </el-table>
-              <p v-if="preview.count > preview.sample.length" class="cd-muted">仅显示前 {{ preview.sample.length }} 台。</p>
-              <p v-if="preview.count === 0" class="error">所选范围内没有可执行的启用设备</p>
+              <p v-if="preview.count > preview.sample.length" class="cd-muted">{{ $t('batch.create.sampleOnly', { n: preview.sample.length }) }}</p>
+              <p v-if="preview.count === 0" class="error">{{ $t('batch.create.noTargets') }}</p>
             </template>
-            <p v-else class="cd-muted">选择产品后显示将执行的设备。</p>
+            <p v-else class="cd-muted">{{ $t('batch.create.previewHint') }}</p>
           </div>
         </section>
 
         <!-- 第 2 步 -->
         <section v-else-if="step === 1" class="step-body">
-          <el-form label-width="100px" @submit.prevent>
-            <el-form-item label="类型" required>
+          <el-form :label-width="labelWidth" @submit.prevent>
+            <el-form-item :label="$t('batch.create.type')" required>
               <el-radio-group v-model="jobType">
-                <el-radio-button value="SET_DESIRED">设期望值</el-radio-button>
-                <el-radio-button value="INVOKE_SERVICE">调用服务</el-radio-button>
-                <el-radio-button value="ROTATE_SECRET" data-test="type-rotate">批量轮换密钥</el-radio-button>
-                <el-radio-button value="UPGRADE_FIRMWARE" data-test="type-upgrade">批量升级固件</el-radio-button>
+                <el-radio-button value="SET_DESIRED">{{ JOB_TYPE_LABELS.SET_DESIRED }}</el-radio-button>
+                <el-radio-button value="INVOKE_SERVICE">{{ JOB_TYPE_LABELS.INVOKE_SERVICE }}</el-radio-button>
+                <el-radio-button value="ROTATE_SECRET" data-test="type-rotate">{{ $t('batch.create.rotateType') }}</el-radio-button>
+                <el-radio-button value="UPGRADE_FIRMWARE" data-test="type-upgrade">{{ $t('batch.create.upgradeType') }}</el-radio-button>
               </el-radio-group>
             </el-form-item>
 
@@ -563,20 +581,20 @@ defineExpose({
                 type="warning"
                 show-icon
                 :closable="false"
-                :title="`来源任务中的以下属性已不可写或已删除，未带入：${droppedProps.join('、')}`"
+                :title="$t('batch.create.droppedProps', { list: droppedProps.join($t('common.listSeparator')) })"
                 class="alert"
               />
-              <el-empty v-if="!modelLoading && properties.length === 0" description="该产品没有可写属性，先在物模型中把属性设为可写" :image-size="64" />
+              <el-empty v-if="!modelLoading && properties.length === 0" :description="$t('batch.create.noWritable')" :image-size="64" />
               <el-form-item
                 v-for="p in properties"
                 :key="p.identifier"
                 :data-test="`prop-${p.identifier}`"
-                :label="p.name && p.name !== p.identifier ? `${p.name}（${p.identifier}）` : p.identifier"
+                :label="p.name && p.name !== p.identifier ? $t('common.named', { name: p.name, identifier: p.identifier }) : p.identifier"
               >
-                <el-checkbox v-model="desiredSel[p.identifier]" class="check">设置</el-checkbox>
+                <el-checkbox v-model="desiredSel[p.identifier]" class="check">{{ $t('batch.create.set') }}</el-checkbox>
                 <ParamField v-if="desiredSel[p.identifier]" v-model="desiredVals[p.identifier]" :def="propDef(p)" />
               </el-form-item>
-              <p v-if="properties.length > 0" class="cd-muted note">与其他人对同一设备的修改按「后写为准」合并，只改这里勾选的属性。</p>
+              <p v-if="properties.length > 0" class="cd-muted note">{{ $t('batch.create.mergeNote') }}</p>
             </template>
 
             <el-alert
@@ -585,12 +603,12 @@ defineExpose({
               type="info"
               show-icon
               :closable="false"
-              title="设备需支持在线轮换协议（接入文档「在线轮换密钥」）"
+              :title="$t('batch.create.rotateTitle')"
               class="alert"
             >
-              <p class="rotate-line">平台为每台设备生成新密钥，用当前密钥派生的密钥加密后经 MQTT 下发；设备保存后回确认，再用新密钥重连即完成，旧密钥随之失效。</p>
-              <p class="rotate-line">2 分钟内没有确认的设备计为失败；离线设备等上线后再轮换，到截止仍离线的跳过。</p>
-              <p class="rotate-line">在线轮换不能用于已泄露的密钥，怀疑泄露请到设备详情「凭据」逐台重置密钥。</p>
+              <p class="rotate-line">{{ $t('batch.create.rotateLine1') }}</p>
+              <p class="rotate-line">{{ $t('batch.create.rotateLine2') }}</p>
+              <p class="rotate-line">{{ $t('batch.create.rotateLine3') }}</p>
             </el-alert>
 
             <template v-else-if="jobType === 'UPGRADE_FIRMWARE'">
@@ -599,11 +617,11 @@ defineExpose({
                 type="info"
                 show-icon
                 :closable="false"
-                title="设备需支持 OTA 协议（接入文档「OTA 固件升级」）"
+                :title="$t('batch.create.upgradeTitle')"
                 class="alert"
               >
-                <p class="rotate-line">平台向每台设备下发升级通知，设备经 HTTP 下载、校验后安装，重启后上报新版本即为成功。</p>
-                <p class="rotate-line">已是目标版本的设备跳过；2 分钟内没有响应的设备计为失败；离线设备等上线后再升级，到截止仍离线的跳过。</p>
+                <p class="rotate-line">{{ $t('batch.create.upgradeLine1') }}</p>
+                <p class="rotate-line">{{ $t('batch.create.upgradeLine2') }}</p>
               </el-alert>
               <el-alert
                 v-if="previewError"
@@ -620,15 +638,15 @@ defineExpose({
                 type="error"
                 show-icon
                 :closable="false"
-                :title="`固件包加载失败：${packagesError}`"
+                :title="$t('batch.create.packagesError', { error: packagesError })"
                 class="alert"
               >
-                <el-button data-test="packages-retry" size="small" @click="loadPackages(true)">重试</el-button>
+                <el-button data-test="packages-retry" size="small" @click="loadPackages(true)">{{ $t('common.retry') }}</el-button>
               </el-alert>
               <el-skeleton v-else-if="packagesLoading && packages.length === 0" :rows="2" animated />
-              <el-empty v-else-if="packages.length === 0" description="该产品还没有固件包，请先在产品详情「固件」标签上传" :image-size="64" />
+              <el-empty v-else-if="packages.length === 0" :description="$t('batch.create.noPackages')" :image-size="64" />
               <template v-else>
-                <el-form-item label="固件包" required>
+                <el-form-item :label="$t('batch.create.package')" required>
                   <el-radio-group v-model="packageId" class="package-list">
                     <el-radio v-for="p in packages" :key="p.id" :data-test="`package-${p.id}`" :value="p.id">
                       <strong>{{ p.version }}</strong>
@@ -636,7 +654,7 @@ defineExpose({
                     </el-radio>
                   </el-radio-group>
                 </el-form-item>
-                <el-form-item label="单台有效期">
+                <el-form-item :label="$t('batch.create.validity')">
                   <el-input-number
                     v-model="upgradeTimeout"
                     data-test="upgrade-timeout"
@@ -644,31 +662,31 @@ defineExpose({
                     :max="UPGRADE_TIMEOUT_MAX"
                     controls-position="right"
                   />
-                  <span class="cd-muted hint">分钟；超过后下载失效，未完成的记为结果未知（不超过任务截止时间）</span>
+                  <span class="cd-muted hint">{{ $t('batch.create.validityHint') }}</span>
                 </el-form-item>
               </template>
             </template>
 
             <template v-else>
-              <el-empty v-if="!modelLoading && services.length === 0" description="该产品尚未定义服务" :image-size="64" />
+              <el-empty v-if="!modelLoading && services.length === 0" :description="$t('batch.create.noServices')" :image-size="64" />
               <template v-else>
-                <el-form-item label="服务" required>
+                <el-form-item :label="$t('batch.create.service')" required>
                   <el-select v-model="serviceId" class="wide" @change="onServiceChange">
                     <el-option v-for="s in services" :key="s.identifier" :label="serviceLabel(s)" :value="s.identifier" />
                   </el-select>
-                  <span v-if="currentService" class="cd-muted hint">超时 {{ currentService.timeoutSeconds }} 秒</span>
+                  <span v-if="currentService" class="cd-muted hint">{{ $t('batch.create.timeout', { n: currentService.timeoutSeconds }) }}</span>
                 </el-form-item>
                 <template v-if="currentService">
                   <el-form-item
                     v-for="p in currentService.inputParams"
                     :key="`${currentService.identifier}.${p.identifier}`"
                     :data-test="`param-${p.identifier}`"
-                    :label="p.name && p.name !== p.identifier ? `${p.name}（${p.identifier}）` : p.identifier"
+                    :label="p.name && p.name !== p.identifier ? $t('common.named', { name: p.name, identifier: p.identifier }) : p.identifier"
                     :required="p.required"
                   >
                     <ParamField v-model="serviceVals[p.identifier]" :def="p" />
                   </el-form-item>
-                  <p v-if="currentService.inputParams.length === 0" class="cd-muted note">该服务没有参数。</p>
+                  <p v-if="currentService.inputParams.length === 0" class="cd-muted note">{{ $t('batch.create.noParams') }}</p>
                 </template>
               </template>
             </template>
@@ -678,45 +696,45 @@ defineExpose({
         <!-- 第 3 步 -->
         <section v-else class="step-body">
           <el-alert v-if="submitError" data-test="submit-error" type="error" show-icon :closable="false" :title="submitError" class="alert" />
-          <el-form label-width="120px" @submit.prevent>
-            <el-form-item label="执行速率">
+          <el-form :label-width="runLabelWidth" @submit.prevent>
+            <el-form-item :label="$t('batch.create.rate')">
               <el-input-number v-model="rate" :min="1" :max="100" controls-position="right" />
-              <span class="cd-muted hint">台 / 秒</span>
+              <span class="cd-muted hint">{{ $t('batch.create.ratePerSecond', rate) }}</span>
             </el-form-item>
-            <el-form-item label="灰度首批">
+            <el-form-item :label="$t('batch.create.canary')">
               <el-radio-group v-model="canaryChoice">
-                <el-radio-button value="none">不灰度</el-radio-button>
+                <el-radio-button value="none">{{ $t('batch.create.noCanary') }}</el-radio-button>
                 <el-radio-button value="5">5 %</el-radio-button>
                 <el-radio-button value="10">10 %</el-radio-button>
-                <el-radio-button value="custom">自定义台数</el-radio-button>
+                <el-radio-button value="custom">{{ $t('batch.create.custom') }}</el-radio-button>
               </el-radio-group>
               <el-input-number v-if="canaryChoice === 'custom'" v-model="canaryCustom" :min="1" :max="Math.max(count, 1)" controls-position="right" class="custom" />
               <span data-test="canary-size" class="cd-muted hint">
-                {{ canarySize > 0 ? `首批 ${canarySize} 台，完成后暂停等你确认` : '连续执行，不暂停' }}
+                {{ canarySize > 0 ? $t('batch.create.canarySize', { n: canarySize }) : $t('batch.create.continuous') }}
               </span>
               <p v-if="canaryIgnored" data-test="canary-ignored" class="cd-muted note-inline">
-                首批台数不小于设备总数（{{ count }} 台），灰度没有意义，已按不灰度处理。
+                {{ $t('batch.create.canaryIgnored', { n: count }) }}
               </p>
             </el-form-item>
-            <el-form-item label="失败率阈值">
+            <el-form-item :label="$t('batch.create.threshold')">
               <el-input-number v-model="threshold" :min="0" :max="100" controls-position="right" />
-              <span class="cd-muted hint">% 已结束设备的失败率超过该值自动暂停</span>
+              <span class="cd-muted hint">{{ $t('batch.create.thresholdHint') }}</span>
             </el-form-item>
-            <el-form-item label="截止时间">
+            <el-form-item :label="$t('batch.create.deadline')">
               <el-input-number v-model="deadlineHours" :min="1" :max="72" controls-position="right" />
-              <span class="cd-muted hint">小时后未完成的设备被跳过</span>
+              <span class="cd-muted hint">{{ $t('batch.create.deadlineHint') }}</span>
             </el-form-item>
-            <el-form-item label="任务名称" required>
+            <el-form-item :label="$t('batch.create.jobName')" required>
               <el-input v-model="jobName" maxlength="64" show-word-limit class="name-input" @input="onNameInput" />
             </el-form-item>
           </el-form>
         </section>
 
         <div class="footer">
-          <el-button @click="router.push({ name: 'batch-jobs' })">取消</el-button>
-          <el-button v-if="step > 0" data-test="prev" @click="step--">上一步</el-button>
-          <el-button v-if="step < 2" data-test="next" type="primary" :disabled="nextDisabled" @click="next">下一步</el-button>
-          <el-button v-else data-test="submit" type="primary" :loading="submitting" :disabled="!contentValid || !jobName.trim()" @click="submit">开始执行</el-button>
+          <el-button @click="router.push({ name: 'batch-jobs' })">{{ $t('common.cancel') }}</el-button>
+          <el-button v-if="step > 0" data-test="prev" @click="step--">{{ $t('batch.create.prev') }}</el-button>
+          <el-button v-if="step < 2" data-test="next" type="primary" :disabled="nextDisabled" @click="next">{{ $t('batch.create.next') }}</el-button>
+          <el-button v-else data-test="submit" type="primary" :loading="submitting" :disabled="!contentValid || !jobName.trim()" @click="submit">{{ $t('batch.create.start') }}</el-button>
         </div>
       </template>
     </div>
@@ -759,7 +777,7 @@ defineExpose({
   width: 100%;
 }
 .note {
-  margin: 0 0 var(--cd-space-2) 100px;
+  margin: 0 0 var(--cd-space-2) v-bind(labelWidth);
 }
 .rotate-line {
   margin: 4px 0 0;

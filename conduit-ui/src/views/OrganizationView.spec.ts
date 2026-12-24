@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import OrganizationView from './OrganizationView.vue'
 import { assetApi, customerApi, projectApi, siteApi } from '@/api/organization'
 import { createTestPinia, createTestRouter } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/organization', () => ({
   customerApi: { list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
@@ -46,4 +47,23 @@ describe('OrganizationView', () => {
     expect(wrapper.text()).not.toContain('新建项目')
     expect(wrapper.text()).not.toContain('编辑')
   })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(projectApi.list).mockResolvedValue([{ code: 'default', name: 'Default project', customerCode: null, status: 'ACTIVE', systemDefault: true, createdAt: '' }])
+    const wrapper = await render()
+    expect(wrapper.find('.page-header').text()).toContain('Projects & Sites')
+    expect(wrapper.text()).toContain('New project')
+    expect(wrapper.text()).toContain('Internal project')
+    const create = wrapper.findAll('button').find((b) => b.text() === 'New project')!
+    await create.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Code')
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+    setLocale('zh-CN', { persist: false })
+    await flushPromises()
+    expect(wrapper.text()).toContain('新建项目')
+  })
+
+
 })

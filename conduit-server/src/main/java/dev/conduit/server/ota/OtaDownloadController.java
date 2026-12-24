@@ -37,7 +37,7 @@ import java.util.Optional;
  * <p>在请求线程上同步写出，不用 {@code StreamingResponseBody}：异步请求有容器的异步超时（默认 30 秒），
  * 慢速设备下载大文件会被中途掐断；同步写出也让租户上下文与请求线程一致。
  * <p>开始写出之后（响应头可能已发出）任何意外错误（固件块缺失、数据库读取失败等；客户端断开除外）：记 ERROR 并抛
- * {@link DownloadAbortedException}，不交给全局异常处理器（响应已提交，再写 problem JSON 会混进固件内容），由容器
+ * {@link DownloadAbortedException}，全局异常处理器经标记接口原样重抛、不转换（响应已提交，再写 problem JSON 会混进固件内容），由容器
  * 立即断开连接，设备看到的是不完整的响应而不是「成功」的截断文件。客户端中途断开只记一行 INFO 与 DEBUG 原因。
  * <p>日志：每次请求一行 INFO（升级 id、Range、结果状态码）；id 与 Range 来自请求，先截断到 64 字符并替换控制字符
  * （{@link #safe}）；绝不记录令牌、令牌哈希与 {@code Authorization}。
@@ -77,7 +77,7 @@ public class OtaDownloadController {
         DownloadTarget target = authorize(id, bearerToken(authorization));
         if (target == null) {
             log.info("OTA download: id={} range={} status=404", logId, logRange);
-            throw ApiException.notFound("资源不存在");
+            throw ApiException.notFound("NOT_FOUND");
         }
 
         long size = target.size();
@@ -180,10 +180,11 @@ public class OtaDownloadController {
     }
 
     /**
-     * 开始写出后无法完成下载（固件块缺失、数据库读取失败等）。不被任何异常处理器转换：抛到容器后，响应已提交，容器立即断开连接，
-     * 设备得到不完整的响应。
+     * 开始写出后无法完成下载（固件块缺失、数据库读取失败等）。实现标记接口
+     * {@link dev.conduit.server.web.StreamAbortedException}，全局兜底处理器原样重抛、不转换也不再记日志：抛到容器后，
+     * 响应已提交，容器立即断开连接，设备得到不完整的响应。
      */
-    static class DownloadAbortedException extends RuntimeException {
+    static class DownloadAbortedException extends RuntimeException implements dev.conduit.server.web.StreamAbortedException {
         DownloadAbortedException(String upgradeId) {
             super("OTA download aborted: " + upgradeId);
         }

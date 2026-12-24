@@ -38,6 +38,10 @@ import AlarmStateTag from '@/components/alarm/AlarmStateTag.vue'
 import AckDialog from '@/components/alarm/AckDialog.vue'
 import AlarmAssignDialog from '@/components/alarm/AlarmAssignDialog.vue'
 import AlarmHandleDialog from '@/components/alarm/AlarmHandleDialog.vue'
+import { useLocaleRef } from '@/i18n'
+
+/** 英文文字更长：部分列宽与表单标签宽在英文界面下加宽（中文布局不变） */
+const locale = useLocaleRef()
 
 const REFRESH_MS = 10_000
 const SEARCH_DEBOUNCE_MS = 300
@@ -254,71 +258,71 @@ defineExpose({ filters, search })
 
 <template>
   <div>
-    <PageHeader title="告警中心" subtitle="规则触发的告警在这里查看与确认；已恢复且已确认的告警自动关闭。每 10 秒自动刷新。">
+    <PageHeader :title="$t('alarm.list.title')" :subtitle="$t('alarm.list.subtitle')">
       <template #actions>
         <template v-if="canAckAlarm && selected.length > 0">
           <el-button data-test="batch-ack" type="primary" :disabled="unackedSelected.length === 0" @click="openAck(unackedSelected)">
-            批量确认（{{ unackedSelected.length }}）
+            {{ $t('alarm.list.batchAck', { n: unackedSelected.length }) }}
           </el-button>
-          <el-button data-test="batch-assign" @click="openAssign">批量指派（{{ selected.length }}）</el-button>
-          <el-button data-test="batch-close" @click="openClose">批量关闭（{{ selected.length }}）</el-button>
+          <el-button data-test="batch-assign" @click="openAssign">{{ $t('alarm.list.batchAssign', { n: selected.length }) }}</el-button>
+          <el-button data-test="batch-close" @click="openClose">{{ $t('alarm.list.batchClose', { n: selected.length }) }}</el-button>
         </template>
         <el-button v-if="canReadAlarm" data-test="alarm-export" :icon="Download" :loading="exporting" :disabled="exporting" @click="exportCsv">
-          {{ exporting ? '导出中…' : '导出 CSV' }}
+          {{ $t(exporting ? 'common.exporting' : 'common.exportCsv') }}
         </el-button>
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="load">{{ $t('common.refresh') }}</el-button>
       </template>
     </PageHeader>
 
     <div class="cd-panel">
       <el-radio-group v-model="quick" class="quick" data-test="assignee-quick" @change="onQuickChange">
-        <el-radio-button value="">全部</el-radio-button>
-        <el-radio-button value="me">指派给我</el-radio-button>
+        <el-radio-button value="">{{ $t('alarm.list.quickAll') }}</el-radio-button>
+        <el-radio-button value="me">{{ $t('alarm.list.quickMine') }}</el-radio-button>
       </el-radio-group>
       <FilterBar @search="search" @reset="reset">
-        <el-form-item label="状态">
-          <el-select v-model="filters.state" class="filter-select">
+        <el-form-item :label="$t('common.status')">
+          <el-select v-model="filters.state" class="filter-select" :class="{ wide: locale === 'en' }">
             <el-option v-for="o in STATE_FILTER_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="级别">
-          <el-select v-model="filters.severity" clearable placeholder="全部" class="filter-select short">
-            <el-option label="紧急" value="CRITICAL" />
-            <el-option label="重要" value="MAJOR" />
-            <el-option label="次要" value="MINOR" />
+        <el-form-item :label="$t('alarm.list.severity')">
+          <el-select v-model="filters.severity" clearable :placeholder="$t('common.all')" class="filter-select short">
+            <el-option :label="$t('alarm.severity.CRITICAL')" value="CRITICAL" />
+            <el-option :label="$t('alarm.severity.MAJOR')" value="MAJOR" />
+            <el-option :label="$t('alarm.severity.MINOR')" value="MINOR" />
           </el-select>
         </el-form-item>
-        <el-form-item label="规则类型">
-          <el-select v-model="filters.type" clearable placeholder="全部" class="filter-select short">
+        <el-form-item :label="$t('alarm.list.ruleType')">
+          <el-select v-model="filters.type" clearable :placeholder="$t('common.all')" class="filter-select short">
             <el-option v-for="(label, value) in RULE_TYPE_LABELS" :key="value" :label="label" :value="value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="产品">
-          <el-input v-model="filters.productKey" clearable placeholder="产品 Key" class="filter-input" />
+        <el-form-item :label="$t('alarm.list.product')">
+          <el-input v-model="filters.productKey" clearable :placeholder="$t('alarm.list.productKey')" class="filter-input" />
         </el-form-item>
-        <el-form-item label="设备">
-          <el-input v-model="filters.deviceKey" clearable placeholder="设备 Key" class="filter-input" />
+        <el-form-item :label="$t('alarm.column.device')">
+          <el-input v-model="filters.deviceKey" clearable :placeholder="$t('alarm.list.deviceKey')" class="filter-input" />
         </el-form-item>
-        <el-form-item label="指派给">
+        <el-form-item :label="$t('alarm.list.assignee')">
           <el-select
             v-model="filters.assignee"
             filterable
             remote
             :remote-method="searchAssignees"
             :loading="assigneeLoading"
-            placeholder="全部"
+            :placeholder="$t('common.all')"
             class="filter-select"
             data-test="assignee-filter"
             @visible-change="onAssigneeVisible"
           >
-            <el-option label="全部" value="" />
-            <el-option label="我" value="me" />
-            <el-option label="未指派" value="none" />
+            <el-option :label="$t('common.all')" value="" />
+            <el-option :label="$t('alarm.list.me')" value="me" />
+            <el-option :label="$t('alarm.list.unassigned')" value="none" />
             <el-option v-for="u in assigneeOptions" :key="u.username" :label="userLabel(u)" :value="u.username" />
           </el-select>
         </el-form-item>
-        <el-form-item label="开启时间">
-          <el-date-picker v-model="filters.range" type="datetimerange" range-separator="至" start-placeholder="开始" end-placeholder="结束" class="filter-range" />
+        <el-form-item :label="$t('alarm.list.openedRange')">
+          <el-date-picker v-model="filters.range" type="datetimerange" :range-separator="$t('alarm.list.rangeSeparator')" :start-placeholder="$t('alarm.list.rangeStart')" :end-placeholder="$t('alarm.list.rangeEnd')" class="filter-range" />
         </el-form-item>
       </FilterBar>
 
@@ -326,34 +330,34 @@ defineExpose({ filters, search })
       <template v-else>
         <el-table v-loading="loading" :data="items" row-key="id" @selection-change="selected = $event">
           <el-table-column v-if="canAckAlarm" type="selection" width="44" :selectable="selectable" />
-          <el-table-column label="级别" width="80">
+          <el-table-column :label="$t('alarm.column.severity')" width="80">
             <template #default="{ row }"><AlarmSeverityTag :severity="row.severity" /></template>
           </el-table-column>
-          <el-table-column label="状态" width="110">
+          <el-table-column :label="$t('common.status')" :width="locale === 'en' ? 200 : 110">
             <template #default="{ row }"><AlarmStateTag :state="row.state" :closed-by-name="row.closedByName" /></template>
           </el-table-column>
-          <el-table-column label="规则" min-width="150">
+          <el-table-column :label="$t('alarm.column.rule')" min-width="150">
             <template #default="{ row }">
               <router-link :to="{ name: 'alarm-detail', params: { id: row.id } }">{{ row.ruleName }}</router-link>
               <div class="cd-muted">{{ RULE_TYPE_LABELS[row.ruleType as AlarmRuleType] ?? row.ruleType }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="设备" min-width="150">
+          <el-table-column :label="$t('alarm.column.device')" min-width="150">
             <template #default="{ row }">
               <router-link :to="{ name: 'device-detail', params: { deviceKey: row.deviceKey }, query: { tab: 'alarms' } }">{{ row.deviceName ?? row.deviceKey }}</router-link>
               <div class="cd-muted">{{ row.productName ?? row.productKey }}<template v-if="row.siteName"> · {{ row.siteName }}</template></div>
             </template>
           </el-table-column>
-          <el-table-column label="说明" min-width="220" show-overflow-tooltip>
+          <el-table-column :label="$t('alarm.column.message')" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">{{ row.openMessage ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="开启时间" width="120">
+          <el-table-column :label="$t('alarm.column.openedAt')" width="120">
             <template #default="{ row }"><RelativeTime :value="row.openedAt" /></template>
           </el-table-column>
-          <el-table-column label="恢复时间" width="120">
+          <el-table-column :label="$t('alarm.column.recoveredAt')" width="120">
             <template #default="{ row }"><RelativeTime :value="row.recoveredAt" /></template>
           </el-table-column>
-          <el-table-column label="指派人" width="120" show-overflow-tooltip>
+          <el-table-column :label="$t('alarm.column.assignee')" width="120" show-overflow-tooltip>
             <template #default="{ row }">
               <span data-test="assignee-cell">
                 <template v-if="row.assignee">{{ row.assignee.displayName || row.assignee.username }}</template>
@@ -361,24 +365,24 @@ defineExpose({ filters, search })
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="确认" width="120">
+          <el-table-column :label="$t('alarm.column.ack')" :width="locale === 'en' ? 160 : 120">
             <template #default="{ row }">
-              <template v-if="row.ackedAt">{{ row.ackedByName ?? '已确认' }}</template>
-              <span v-else class="cd-muted">未确认</span>
+              <template v-if="row.ackedAt">{{ row.ackedByName ?? $t('alarm.list.acked') }}</template>
+              <span v-else class="cd-muted">{{ $t('alarm.list.unacked') }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="130" fixed="right">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 190 : 130" fixed="right">
             <template #default="{ row }">
-              <el-button v-if="canAckAlarm && ackable(row)" data-test="row-ack" link type="primary" @click="openAck([row])">确认</el-button>
-              <el-button data-test="detail" link type="primary" @click="openDetail(row)">详情</el-button>
+              <el-button v-if="canAckAlarm && ackable(row)" data-test="row-ack" link type="primary" @click="openAck([row])">{{ $t('alarm.list.ack') }}</el-button>
+              <el-button data-test="detail" link type="primary" @click="openDetail(row)">{{ $t('common.detail') }}</el-button>
             </template>
           </el-table-column>
           <template #empty>
-            <el-empty v-if="failed" description="加载失败，点击重试">
-              <el-button type="primary" @click="load">重试</el-button>
+            <el-empty v-if="failed" :description="$t('common.loadFailed')">
+              <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
             </el-empty>
-            <el-empty v-else description="当前条件下没有告警">
-              <el-button v-if="canConfigureRules" data-test="empty-rules" type="primary" @click="router.push({ name: 'alarm-rules' })">去配置规则</el-button>
+            <el-empty v-else :description="$t('alarm.list.empty')">
+              <el-button v-if="canConfigureRules" data-test="empty-rules" type="primary" @click="router.push({ name: 'alarm-rules' })">{{ $t('alarm.list.configureRules') }}</el-button>
             </el-empty>
           </template>
         </el-table>
@@ -408,6 +412,9 @@ defineExpose({ filters, search })
 }
 .filter-select {
   width: 140px;
+}
+.filter-select.wide {
+  width: 220px;
 }
 .filter-select.short {
   width: 110px;

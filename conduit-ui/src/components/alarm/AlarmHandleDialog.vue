@@ -10,6 +10,7 @@ import { ElMessage } from 'element-plus'
 import { closeAlarms, reopenAlarms, type HandleResult } from '@/api/alarms'
 import { alarmErrorMessage, allSkipped, codePointLength, handleSummary } from '@/utils/alarm'
 import { refreshMyAlarmCount } from '@/composables/useMyAlarmCount'
+import { t } from '@/i18n'
 
 const NOTE_MAX = 256
 
@@ -27,7 +28,7 @@ watch(
   },
 )
 
-const title = computed(() => (props.mode === 'close' ? '关闭告警' : '重新打开告警'))
+const title = computed(() => t(props.mode === 'close' ? 'alarm.handle.closeTitle' : 'alarm.handle.reopenTitle'))
 const noteLength = computed(() => codePointLength(note.value.trim()))
 /** 备注必填且不超过 256 码点 */
 const valid = computed(() => noteLength.value >= 1 && noteLength.value <= NOTE_MAX)
@@ -62,21 +63,21 @@ async function submit() {
     @update:model-value="emit('update:modelValue', $event)"
   >
     <template v-if="mode === 'close'">
-      <p class="hint">将关闭 {{ ids.length }} 条告警：活跃的记为已恢复（手工关闭），未确认的同时确认。关闭不发通知。</p>
-      <el-alert type="warning" :closable="false" show-icon class="semantics" title="条件仍满足时，需先恢复正常才会再次告警" />
+      <p class="hint">{{ $t('alarm.handle.closeHint', { n: ids.length }) }}</p>
+      <el-alert type="warning" :closable="false" show-icon class="semantics" :title="$t('alarm.handle.closeWarning')" />
     </template>
-    <p v-else class="hint">将重新打开 {{ ids.length }} 条已关闭的告警：回到「待确认」，指派保留。</p>
+    <p v-else class="hint">{{ $t('alarm.handle.reopenHint', { n: ids.length }) }}</p>
     <el-input
       v-model="note"
       type="textarea"
       :rows="3"
-      :placeholder="mode === 'close' ? '关闭原因（必填）' : '重新打开的原因（必填）'"
+      :placeholder="$t(mode === 'close' ? 'alarm.handle.closePlaceholder' : 'alarm.handle.reopenPlaceholder')"
     />
     <div :class="['counter', { over: noteLength > NOTE_MAX }]">{{ noteLength }} / {{ NOTE_MAX }}</div>
     <template #footer>
-      <el-button @click="emit('update:modelValue', false)">取消</el-button>
+      <el-button @click="emit('update:modelValue', false)">{{ $t('common.cancel') }}</el-button>
       <el-button type="primary" data-test="handle-submit" :disabled="!valid" :loading="submitting" @click="submit">
-        {{ mode === 'close' ? '关闭' : '重新打开' }}
+        {{ $t(mode === 'close' ? 'alarm.handle.close' : 'alarm.handle.reopen') }}
       </el-button>
     </template>
   </el-dialog>

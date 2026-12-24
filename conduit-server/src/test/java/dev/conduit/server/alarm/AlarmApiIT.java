@@ -196,6 +196,34 @@ class AlarmApiIT extends IntegrationTestBase {
                 .andExpect(status().isNotFound());
     }
 
+    /** 告警不存在：中英文 detail，码相同（国际化 A）。 */
+    @Test
+    void alarmNotFoundEnglish() throws Exception {
+        mvc.perform(get("/api/v1/alarms/{id}", 999999999).header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ALARM_NOT_FOUND"))
+                .andExpect(jsonPath("$.detail").value("告警不存在"));
+        mvc.perform(get("/api/v1/alarms/{id}", 999999999).header(HttpHeaders.AUTHORIZATION, admin)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ALARM_NOT_FOUND"))
+                .andExpect(jsonPath("$.detail").value("Alarm not found"));
+    }
+
+    /** 超过 100 个 id：中文与迁移前一致，英文带原始数字（国际化 A）。 */
+    @Test
+    void tooManyIdsEnglish() throws Exception {
+        String ids = String.join(",", IntStream.rangeClosed(1, 101).mapToObj(String::valueOf).toList());
+        ack(admin, "{\"ids\":[" + ids + "]}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("一次最多确认 100 条告警"));
+        mvc.perform(post("/api/v1/alarms/ack").header(HttpHeaders.AUTHORIZATION, admin)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"ids\":[" + ids + "]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("TOO_MANY_IDS"))
+                .andExpect(jsonPath("$.detail").value("At most 100 alarms can be acknowledged at a time"));
+    }
+
     private List<String> events(long alarmId) {
         return jdbc.queryForList("select kind from alarm_event where alarm_id = ? order by id", String.class, alarmId);
     }

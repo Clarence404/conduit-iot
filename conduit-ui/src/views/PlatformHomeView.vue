@@ -16,6 +16,7 @@ import { problemMessage } from '@/api/errors'
 import type { PlatformOverview } from '@/api/types'
 import { createVisiblePoller } from '@/composables/usePolling'
 import { createRequestSeq } from '@/utils/requestSeq'
+import { intlLocale, t } from '@/i18n'
 import { formatCount } from '@/utils/format'
 import { onlineRate } from '@/utils/overview'
 import PageHeader from '@/components/PageHeader.vue'
@@ -37,16 +38,16 @@ const rate = computed(() => (data.value ? onlineRate(data.value.onlineCount, dat
  * 0 是真实的零流量（照常显示 0），两者不能混为一谈。
  */
 function formatRate(v: number | null): string {
-  return v === null ? '—' : v.toLocaleString('zh-CN', { maximumFractionDigits: 1 })
+  return v === null ? '—' : v.toLocaleString(intlLocale(), { maximumFractionDigits: 1 })
 }
 
 /** 累计量用千分位，便于一眼看出数量级 */
 function formatTotal(v: number): string {
-  return v.toLocaleString('zh-CN')
+  return v.toLocaleString(intlLocale())
 }
 
-/** 速率窗口的中文说明，如「近 60 秒平均」 */
-const windowLabel = computed(() => (data.value ? `近 ${data.value.throughput.windowSeconds} 秒平均` : ''))
+/** 速率窗口的说明，如「近 60 秒平均」 */
+const windowLabel = computed(() => (data.value ? t('platformHome.window', { seconds: data.value.throughput.windowSeconds }) : ''))
 
 /** 加载平台概况：只有最后发出的请求能写入结果；失败时保留上次数据，连续失败只提示一次 */
 async function load() {
@@ -90,74 +91,74 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="home">
-    <PageHeader title="平台首页" subtitle="全平台运行概况，每 30 秒自动刷新。" />
+    <PageHeader :title="$t('platformHome.title')" :subtitle="$t('platformHome.subtitle')" />
 
-    <el-empty v-if="!data && failed" description="加载失败，点击重试">
-      <el-button type="primary" @click="retry">重试</el-button>
+    <el-empty v-if="!data && failed" :description="$t('common.loadFailed')">
+      <el-button type="primary" @click="retry">{{ $t('common.retry') }}</el-button>
     </el-empty>
     <el-skeleton v-else-if="!data" :rows="6" animated />
     <template v-else>
       <div class="tiles">
         <div class="tile cd-panel clickable" data-test="tile-tenants" role="button" tabindex="0" @click="openTenants()" @keydown.enter="openTenants()" @keydown.space.prevent="openTenants()">
-          <div class="tile-head"><el-icon><OfficeBuilding /></el-icon>租户</div>
+          <div class="tile-head"><el-icon><OfficeBuilding /></el-icon>{{ $t('platformHome.tenants') }}</div>
           <div class="tile-value">{{ data.tenantCount }}</div>
-          <div class="tile-sub">启用 {{ data.activeTenantCount }} · 停用 {{ data.disabledTenantCount }}</div>
+          <div class="tile-sub">{{ $t('platformHome.tenantsSub', { active: data.activeTenantCount, disabled: data.disabledTenantCount }) }}</div>
         </div>
         <div class="tile cd-panel" data-test="tile-users">
-          <div class="tile-head"><el-icon><User /></el-icon>用户</div>
+          <div class="tile-head"><el-icon><User /></el-icon>{{ $t('platformHome.users') }}</div>
           <div class="tile-value">{{ data.userCount }}</div>
-          <div class="tile-sub">各租户的管理员与只读用户</div>
+          <div class="tile-sub">{{ $t('platformHome.usersSub') }}</div>
         </div>
         <div class="tile cd-panel" data-test="tile-devices">
-          <div class="tile-head"><el-icon><Cpu /></el-icon>设备</div>
+          <div class="tile-head"><el-icon><Cpu /></el-icon>{{ $t('platformHome.devices') }}</div>
           <div class="tile-value">{{ data.deviceCount }}</div>
-          <div class="tile-sub">共 {{ data.productCount }} 个产品</div>
+          <div class="tile-sub">{{ $t('platformHome.productsSub', { count: data.productCount }, data.productCount) }}</div>
         </div>
         <div class="tile cd-panel" data-test="tile-online">
-          <div class="tile-head"><el-icon><Connection /></el-icon>在线率</div>
+          <div class="tile-head"><el-icon><Connection /></el-icon>{{ $t('platformHome.onlineRate') }}</div>
           <div class="tile-value">{{ rate === null ? '—' : `${rate}%` }}</div>
           <el-progress v-if="rate !== null" :percentage="rate" :show-text="false" :stroke-width="6" status="success" />
           <div class="tile-sub">
-            {{ rate === null ? '在线状态暂不可用' : `在线 ${formatCount(data.onlineCount)} / 设备 ${data.deviceCount}` }}
+            {{ rate === null ? $t('home.presenceUnavailable') : $t('platformHome.onlineSub', { online: formatCount(data.onlineCount), total: data.deviceCount }) }}
           </div>
         </div>
       </div>
 
       <div class="section-head">
-        实时吞吐
-        <span class="cd-muted">全部 server 实例合计（Redis 不可用时为单个实例）；累计为各实例本次启动以来之和，实例重启后会回落，长期口径请看监控面板。</span>
+        <span class="section-title">{{ $t('platformHome.throughput') }}</span>
+        <span class="cd-muted">{{ $t('platformHome.throughputHint') }}</span>
       </div>
       <div class="tiles">
         <div class="tile cd-panel" data-test="tile-tps">
-          <div class="tile-head"><el-icon><TrendCharts /></el-icon>入库 TPS</div>
+          <div class="tile-head"><el-icon><TrendCharts /></el-icon>{{ $t('platformHome.tps') }}</div>
           <div class="tile-value">{{ formatRate(data.throughput.ingestTps) }}</div>
           <div class="tile-sub">
-            {{ data.throughput.ingestTps === null ? '采样中，还取不到速率' : `${windowLabel}，条/秒` }}
+            {{ data.throughput.ingestTps === null ? $t('platformHome.sampling') : $t('platformHome.tpsSub', { window: windowLabel }) }}
           </div>
         </div>
         <div class="tile cd-panel" data-test="tile-peak">
-          <div class="tile-head"><el-icon><TrendCharts /></el-icon>峰值 TPS</div>
+          <div class="tile-head"><el-icon><TrendCharts /></el-icon>{{ $t('platformHome.peak') }}</div>
           <div class="tile-value">{{ formatRate(data.throughput.peakTps) }}</div>
-          <div class="tile-sub">全集群历史最高值，保留 24 小时</div>
+          <div class="tile-sub">{{ $t('platformHome.peakSub') }}</div>
         </div>
         <div class="tile cd-panel" data-test="tile-ingested">
-          <div class="tile-head"><el-icon><Cpu /></el-icon>累计入库</div>
+          <div class="tile-head"><el-icon><Cpu /></el-icon>{{ $t('platformHome.ingested') }}</div>
           <div class="tile-value">{{ formatTotal(data.throughput.ingestTotal) }}</div>
-          <div class="tile-sub">写入时序库的属性消息条数</div>
+          <div class="tile-sub">{{ $t('platformHome.ingestedSub') }}</div>
         </div>
         <div class="tile cd-panel" data-test="tile-dead">
-          <div class="tile-head"><el-icon><WarningFilled /></el-icon>累计死信</div>
+          <div class="tile-head"><el-icon><WarningFilled /></el-icon>{{ $t('platformHome.dead') }}</div>
           <div class="tile-value" :class="{ warn: data.throughput.deadTotal > 0 }">
             {{ formatTotal(data.throughput.deadTotal) }}
           </div>
-          <div class="tile-sub">处理失败、超过投递次数或租户停用</div>
+          <div class="tile-sub">{{ $t('platformHome.deadSub') }}</div>
         </div>
       </div>
 
       <div class="list cd-panel top-tenants">
-        <div class="list-head">设备最多的租户</div>
-        <el-empty v-if="data.topTenants.length === 0" description="还没有租户" :image-size="64">
-          <el-button type="primary" @click="openTenants()">去新建租户</el-button>
+        <div class="list-head">{{ $t('platformHome.topTenants') }}</div>
+        <el-empty v-if="data.topTenants.length === 0" :description="$t('platformHome.noTenants')" :image-size="64">
+          <el-button type="primary" @click="openTenants()">{{ $t('platformHome.goCreate') }}</el-button>
         </el-empty>
         <ul v-else>
           <li v-for="t in data.topTenants" :key="t.code">
@@ -165,7 +166,7 @@ onBeforeUnmount(() => {
             <button type="button" class="row" @click="openTenants(t.code)">
               <span class="row-main">
                 <span class="row-title">{{ t.name }}</span>
-                <span class="cd-muted">{{ t.code }} · 在线 / 设备</span>
+                <span class="cd-muted">{{ $t('platformHome.rowSub', { code: t.code }) }}</span>
               </span>
               <span class="row-count">{{ formatCount(t.onlineCount) }} / {{ t.deviceCount }}</span>
             </button>
@@ -219,6 +220,9 @@ onBeforeUnmount(() => {
   margin-bottom: var(--cd-space-2);
   font-weight: 600;
   color: var(--el-text-color-primary);
+}
+.section-title {
+  flex-shrink: 0;
 }
 .section-head .cd-muted {
   font-size: 12px;

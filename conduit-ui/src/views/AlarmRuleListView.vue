@@ -28,14 +28,14 @@ function reset() {
 
 <template>
   <div>
-    <PageHeader title="规则管理" subtitle="配置阈值持续、离线超时与按日累计三类告警规则；触发的告警在告警中心查看与确认。" />
+    <PageHeader :title="$t('alarmRule.list.title')" :subtitle="$t('alarmRule.list.subtitle')" />
     <div class="cd-panel">
       <FilterBar @search="search" @reset="reset">
-        <el-form-item label="产品">
-          <el-input v-model="filters.productKey" clearable placeholder="产品 Key" class="filter-input" />
+        <el-form-item :label="$t('alarm.list.product')">
+          <el-input v-model="filters.productKey" clearable :placeholder="$t('alarm.list.productKey')" class="filter-input" />
         </el-form-item>
-        <el-form-item label="规则类型">
-          <el-select v-model="filters.type" clearable placeholder="全部" class="filter-select">
+        <el-form-item :label="$t('alarm.list.ruleType')">
+          <el-select v-model="filters.type" clearable :placeholder="$t('common.all')" class="filter-select">
             <el-option v-for="(label, value) in RULE_TYPE_LABELS" :key="value" :label="label" :value="value" />
           </el-select>
         </el-form-item>

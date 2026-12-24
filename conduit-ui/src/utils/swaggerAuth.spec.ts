@@ -33,4 +33,18 @@ describe('withLoginToken', () => {
     const req = intercept({} as { headers: Record<string, string> })
     expect(req.headers.Authorization).toBe('Bearer jwt-1')
   })
+
+  it('addsAcceptLanguageAndTokenBothHeaders', () => {
+    let locale = 'en'
+    const intercept = withLoginToken(() => 'jwt-1', () => locale)
+    expect(intercept({ headers: {} }).headers).toEqual({ Authorization: 'Bearer jwt-1', 'Accept-Language': 'en' })
+    locale = 'zh-CN'
+    expect(intercept({ headers: {} }).headers['Accept-Language']).toBe('zh-CN')
+  })
+
+  it('keepsExistingAcceptLanguage', () => {
+    const intercept = withLoginToken(() => 'jwt-1', () => 'en')
+    const req = intercept({ headers: { 'accept-language': 'zh-CN', Authorization: 'Bearer cdk_x' } })
+    expect(req.headers).toEqual({ 'accept-language': 'zh-CN', Authorization: 'Bearer cdk_x' })
+  })
 })

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { AxiosError, type AxiosResponse } from 'axios'
+import { setLocale } from '@/i18n'
 import { assignmentErrors, problemBody, problemCode, problemErrors, problemMessage, problemPath, versionConflict } from './errors'
 
 function axiosError(response?: Partial<AxiosResponse>) {
@@ -26,6 +27,22 @@ describe('problemMessage', () => {
   it('handles plain errors', () => {
     expect(problemMessage(new Error('x'))).toBe('x')
     expect(problemMessage('weird')).toBe('未知错误')
+  })
+
+  describe('in English', () => {
+    afterEach(() => setLocale('zh-CN', { persist: false }))
+
+    it('uses English fallbacks for network, status and unknown errors', () => {
+      setLocale('en', { persist: false })
+      expect(problemMessage(axiosError())).toBe('Unable to reach the server')
+      expect(problemMessage(axiosError({ status: 502, data: {} }))).toBe('Request failed (502)')
+      expect(problemMessage('weird')).toBe('Unknown error')
+    })
+
+    it('returns the server detail verbatim when the problem has a code', () => {
+      setLocale('en', { persist: false })
+      expect(problemMessage(axiosError({ status: 409, data: { code: 'DEVICE_OFFLINE', detail: 'The device is offline' } }))).toBe('The device is offline')
+    })
   })
 })
 

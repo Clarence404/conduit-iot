@@ -17,11 +17,12 @@ class DeviceCsvParserTest {
         return s.getBytes(StandardCharsets.UTF_8);
     }
 
-    private static void assertInvalidCsv(byte[] content, String messagePart) {
+    private static void assertInvalidCsv(byte[] content, String variant, Object... args) {
         assertThatThrownBy(() -> DeviceCsvParser.parse(content)).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.code()).isEqualTo("INVALID_CSV");
             assertThat(e.status().value()).isEqualTo(400);
-            assertThat(e.getMessage()).contains(messagePart);
+            assertThat(e.messageKey()).isEqualTo("error.INVALID_CSV." + variant);
+            assertThat(e.args()).containsExactly(args);
         });
     }
 
@@ -70,17 +71,17 @@ class DeviceCsvParserTest {
     void invalidUtf8IsInvalidCsv() {
         byte[] bytes = {'n', 'a', 'm', 'e', '\n', (byte) 0xC3, (byte) 0x28, '\n'};
 
-        assertInvalidCsv(bytes, "UTF-8");
+        assertInvalidCsv(bytes, "encoding");
     }
 
     @Test
     void unterminatedQuoteReportsLine() {
-        assertInvalidCsv(utf8("name\nok\n\"没有结束\nx\ny\n"), "第 3 行");
+        assertInvalidCsv(utf8("name\nok\n\"没有结束\nx\ny\n"), "unclosedQuote", 3);
     }
 
     @Test
     void extraCellIsInvalidCsv() {
-        assertInvalidCsv(utf8("name,siteCode\nA,s1\nB,s1,多余\n"), "第 3 行");
+        assertInvalidCsv(utf8("name,siteCode\nA,s1\nB,s1,多余\n"), "tooManyCells", 3);
     }
 
     @Test
@@ -92,7 +93,7 @@ class DeviceCsvParserTest {
 
     @Test
     void duplicateHeaderIsInvalidCsv() {
-        assertInvalidCsv(utf8("name,Name\nA,B\n"), "第 1 行");
+        assertInvalidCsv(utf8("name,Name\nA,B\n"), "duplicateHeader", 1);
     }
 
     @Test
@@ -105,7 +106,7 @@ class DeviceCsvParserTest {
 
     @Test
     void junkAfterClosingQuoteIsInvalidCsv() {
-        assertInvalidCsv(utf8("name\n\"abc\"def\n"), "第 2 行");
+        assertInvalidCsv(utf8("name\n\"abc\"def\n"), "charsAfterQuote", 2);
     }
 
     @Test

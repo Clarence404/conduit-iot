@@ -8,11 +8,11 @@
  * 名称 / 用户名 / 状态筛选、没有创建入口（创建永远是本人）。两个表格各用 useTable，默认每页 10 条。
  * 页头：「接入说明」（接入中心「系统接入」标签）、「调用示例」（展开 curl 示例与要点）、「下载 OpenAPI 文档」（axios Blob，保存为 conduit-openapi.json）、
  * 「在线文档」（接入中心「接口文档」标签）、「创建密钥」（只在我的密钥）。
- * 加载、吊销、下载的每条失败路径都提示按错误码映射的中文文案（apiKeyErrorMessage），从不显示后端原始 detail、从不静默。
+ * 加载、吊销、下载的每条失败路径都经 apiKeyErrorMessage 提示（有错误码时为后端 detail，否则按网络 / 状态兜底），从不静默。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { Document, Download, Guide, Plus, Refresh, Reading } from '@element-plus/icons-vue'
 import {
   downloadOpenApi,
@@ -27,6 +27,8 @@ import {
 import { useTable } from '@/composables/useTable'
 import { usePermission } from '@/composables/usePermission'
 import { apiKeyErrorMessage } from '@/utils/apiKeyErrors'
+import { t } from '@/i18n'
+import { confirmAction } from '@/utils/confirm'
 import { formatDateTime } from '@/utils/format'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { displayNameOf } from '@/utils/permissions'
@@ -138,10 +140,9 @@ watch(
  */
 async function revoke(row: ApiKey): Promise<void> {
   try {
-    await ElMessageBox.confirm(`吊销密钥「${row.name}」？吊销后使用该密钥的集成立即失效，不可恢复。`, '吊销密钥', {
+    await confirmAction(t('apiKey.revokeConfirm', { name: row.name }), t('apiKey.revokeTitle'), {
       type: 'warning',
-      confirmButtonText: '吊销',
-      cancelButtonText: '取消',
+      confirmButtonText: t('apiKey.revoke'),
     })
   } catch {
     return
@@ -149,7 +150,7 @@ async function revoke(row: ApiKey): Promise<void> {
   const table = current()
   try {
     await (activeTab.value === 'all' ? revokeTenantApiKey(row.id) : revokeMyApiKey(row.id))
-    ElMessage.success('已吊销')
+    ElMessage.success(t('apiKey.revokedDone'))
   } catch (e) {
     ElMessage.error(apiKeyErrorMessage(e))
   }
@@ -185,7 +186,7 @@ const guideVisible = ref(false)
 /** curl 示例：当前站点地址 + 设备列表 */
 const curlExample = computed(() => `curl -H "Authorization: Bearer cdk_…" ${window.location.origin}/api/v1/devices`)
 
-/** 下载 OpenAPI 文档；失败提示中文文案 */
+/** 下载 OpenAPI 文档；失败时提示原因 */
 async function download(): Promise<void> {
   downloading.value = true
   try {
@@ -209,79 +210,79 @@ defineExpose({ allFilters, searchAll })
 
 <template>
   <div>
-    <PageHeader title="API 密钥" subtitle="供第三方系统以你的身份调用开放接口；密钥的权限不超过你本人，可设为只读。">
+    <PageHeader :title="$t('apiKey.title')" :subtitle="$t('apiKey.subtitle')">
       <template #actions>
-        <el-button data-test="open-access-guide" :icon="Guide" @click="router.push({ path: '/access', query: { tab: 'api' } })">接入说明</el-button>
-        <el-button data-test="show-guide" :icon="Reading" @click="guideVisible = !guideVisible">调用示例</el-button>
-        <el-button data-test="download-openapi" :icon="Download" :loading="downloading" @click="download">下载 OpenAPI 文档</el-button>
-        <el-button data-test="open-api-docs" :icon="Document" @click="router.push({ path: '/access', query: { tab: 'docs' } })">在线文档</el-button>
-        <el-button :icon="Refresh" @click="current().load()">刷新</el-button>
-        <el-button v-if="activeTab === 'mine'" data-test="create" type="primary" :icon="Plus" @click="createVisible = true">创建密钥</el-button>
+        <el-button data-test="open-access-guide" :icon="Guide" @click="router.push({ path: '/access', query: { tab: 'api' } })">{{ $t('apiKey.accessGuide') }}</el-button>
+        <el-button data-test="show-guide" :icon="Reading" @click="guideVisible = !guideVisible">{{ $t('apiKey.examples') }}</el-button>
+        <el-button data-test="download-openapi" :icon="Download" :loading="downloading" @click="download">{{ $t('apiKey.download') }}</el-button>
+        <el-button data-test="open-api-docs" :icon="Document" @click="router.push({ path: '/access', query: { tab: 'docs' } })">{{ $t('apiKey.onlineDocs') }}</el-button>
+        <el-button :icon="Refresh" @click="current().load()">{{ $t('common.refresh') }}</el-button>
+        <el-button v-if="activeTab === 'mine'" data-test="create" type="primary" :icon="Plus" @click="createVisible = true">{{ $t('apiKey.create') }}</el-button>
       </template>
     </PageHeader>
 
     <div v-if="guideVisible" data-test="guide" class="cd-panel guide">
-      <p>在请求头带上密钥即可调用开放接口，例如查询设备列表：</p>
+      <p>{{ $t('apiKey.guideIntro') }}</p>
       <pre class="mono curl">{{ curlExample }}</pre>
       <ul class="cd-muted">
-        <li>密钥只能调用开放接口（产品、设备、遥测、告警、批量任务、组织、仪表盘、报表等），完整清单见 OpenAPI 文档。</li>
-        <li>每把密钥按设定的「次/秒」限流，超过返回 429；响应头 X-RateLimit-Limit / X-RateLimit-Remaining 给出额度。</li>
-        <li>错误响应为 problem+json，按其中的 code 字段区分错误；详细说明见仓库文档 docs/open-api.md。</li>
+        <li>{{ $t('apiKey.guideScope') }}</li>
+        <li>{{ $t('apiKey.guideLimit') }}</li>
+        <li>{{ $t('apiKey.guideErrors') }}</li>
       </ul>
     </div>
 
     <div class="cd-panel">
       <el-tabs v-model="activeTab">
-        <el-tab-pane label="我的密钥" name="mine">
+        <el-tab-pane :label="$t('apiKey.mine')" name="mine">
           <el-skeleton v-if="!mineLoaded" :rows="5" animated />
           <template v-else>
             <el-table v-loading="mineLoading" :data="mineItems" row-key="id">
-              <el-table-column label="名称" prop="name" min-width="140" />
-              <el-table-column label="密钥" min-width="190">
+              <el-table-column :label="$t('common.name')" prop="name" min-width="140" />
+              <el-table-column :label="$t('apiKey.key')" min-width="190">
                 <template #default="{ row }"><span class="mono">{{ maskedKey(row) }}</span></template>
               </el-table-column>
-              <el-table-column label="访问级别" width="110">
+              <el-table-column :label="$t('apiKey.access')" width="130">
                 <template #default="{ row }">
                   <el-tag :type="row.access === 'READ_ONLY' ? 'info' : 'warning'" size="small" disable-transitions>
-                    {{ row.access === 'READ_ONLY' ? '只读' : '同用户权限' }}
+                    {{ $t(row.access === 'READ_ONLY' ? 'apiKey.readOnly' : 'apiKey.full') }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="限流" width="90">
-                <template #default="{ row }">{{ row.rateLimit }} 次/秒</template>
+              <el-table-column :label="$t('apiKey.rateLimit')" width="100">
+                <template #default="{ row }">{{ $t('apiKey.rate', { n: row.rateLimit }) }}</template>
               </el-table-column>
-              <el-table-column label="最后使用" min-width="150">
+              <el-table-column :label="$t('apiKey.lastUsed')" min-width="150">
                 <template #default="{ row }">
                   <RelativeTime :value="row.lastUsedAt" />
                   <span v-if="row.lastUsedIp" class="cd-muted ip">{{ row.lastUsedIp }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="过期时间" width="160">
+              <el-table-column :label="$t('apiKey.expiresAt')" width="180">
                 <template #default="{ row }">
                   <span data-test="expires" :class="{ expired: row.expired }">
-                    {{ row.expiresAt ? formatDateTime(row.expiresAt) : '不过期' }}<template v-if="row.expired">（已过期）</template>
+                    {{ row.expiresAt ? formatDateTime(row.expiresAt) : $t('apiKey.never') }}<template v-if="row.expired">{{ $t('apiKey.expired') }}</template>
                   </span>
                 </template>
               </el-table-column>
-              <el-table-column label="状态" width="90">
+              <el-table-column :label="$t('common.status')" width="100">
                 <template #default="{ row }">
                   <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small" disable-transitions>
-                    {{ row.status === 'ACTIVE' ? '有效' : '已吊销' }}
+                    {{ $t(row.status === 'ACTIVE' ? 'apiKey.active' : 'apiKey.revoked') }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="150">
+              <el-table-column :label="$t('common.actions')" width="160">
                 <template #default="{ row }">
-                  <el-button data-test="calls" link type="primary" @click="openCalls(row)">调用记录</el-button>
-                  <el-button v-if="row.status === 'ACTIVE'" data-test="revoke" link type="danger" @click="revoke(row)">吊销</el-button>
+                  <el-button data-test="calls" link type="primary" @click="openCalls(row)">{{ $t('apiKey.calls') }}</el-button>
+                  <el-button v-if="row.status === 'ACTIVE'" data-test="revoke" link type="danger" @click="revoke(row)">{{ $t('apiKey.revoke') }}</el-button>
                 </template>
               </el-table-column>
               <template #empty>
-                <el-empty v-if="mineFailed" description="加载失败，点击重试">
-                  <el-button type="primary" @click="mine.load()">重试</el-button>
+                <el-empty v-if="mineFailed" :description="$t('common.loadFailed')">
+                  <el-button type="primary" @click="mine.load()">{{ $t('common.retry') }}</el-button>
                 </el-empty>
-                <el-empty v-else description="还没有 API 密钥">
-                  <el-button data-test="empty-create" type="primary" @click="createVisible = true">创建密钥</el-button>
+                <el-empty v-else :description="$t('apiKey.empty')">
+                  <el-button data-test="empty-create" type="primary" @click="createVisible = true">{{ $t('apiKey.create') }}</el-button>
                 </el-empty>
               </template>
             </el-table>
@@ -298,72 +299,72 @@ defineExpose({ allFilters, searchAll })
           </template>
         </el-tab-pane>
 
-        <el-tab-pane v-if="canManageAll" label="全部密钥" name="all">
+        <el-tab-pane v-if="canManageAll" :label="$t('apiKey.all')" name="all">
           <FilterBar @search="searchAll" @reset="resetAll">
-            <el-form-item label="名称">
-              <el-input v-model="allFilters.keyword" clearable placeholder="名称或 keyId" class="filter-input" />
+            <el-form-item :label="$t('common.name')">
+              <el-input v-model="allFilters.keyword" clearable :placeholder="$t('apiKey.nameFilter')" class="filter-input" />
             </el-form-item>
-            <el-form-item label="用户名">
-              <el-input v-model="allFilters.username" data-test="filter-username" clearable placeholder="所属用户的用户名" class="filter-input" />
+            <el-form-item :label="$t('apiKey.username')">
+              <el-input v-model="allFilters.username" data-test="filter-username" clearable :placeholder="$t('apiKey.usernamePlaceholder')" class="filter-input" />
             </el-form-item>
-            <el-form-item label="状态">
-              <el-select v-model="allFilters.status" data-test="filter-status" clearable placeholder="全部" class="filter-select">
-                <el-option label="有效" value="ACTIVE" />
-                <el-option label="已吊销" value="REVOKED" />
+            <el-form-item :label="$t('common.status')">
+              <el-select v-model="allFilters.status" data-test="filter-status" clearable :placeholder="$t('common.all')" class="filter-select">
+                <el-option :label="$t('apiKey.active')" value="ACTIVE" />
+                <el-option :label="$t('apiKey.revoked')" value="REVOKED" />
               </el-select>
             </el-form-item>
           </FilterBar>
           <el-skeleton v-if="!allLoaded" :rows="5" animated />
           <template v-else>
             <el-table v-loading="allLoading" :data="allItems" row-key="id">
-              <el-table-column label="名称" prop="name" min-width="130" />
-              <el-table-column label="所属用户" min-width="120">
+              <el-table-column :label="$t('common.name')" prop="name" min-width="130" />
+              <el-table-column :label="$t('apiKey.owner')" min-width="120">
                 <template #default="{ row }">{{ row.user ? displayNameOf(row.user) : '—' }}</template>
               </el-table-column>
-              <el-table-column label="密钥" min-width="190">
+              <el-table-column :label="$t('apiKey.key')" min-width="190">
                 <template #default="{ row }"><span class="mono">{{ maskedKey(row) }}</span></template>
               </el-table-column>
-              <el-table-column label="访问级别" width="110">
+              <el-table-column :label="$t('apiKey.access')" width="130">
                 <template #default="{ row }">
                   <el-tag :type="row.access === 'READ_ONLY' ? 'info' : 'warning'" size="small" disable-transitions>
-                    {{ row.access === 'READ_ONLY' ? '只读' : '同用户权限' }}
+                    {{ $t(row.access === 'READ_ONLY' ? 'apiKey.readOnly' : 'apiKey.full') }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="限流" width="90">
-                <template #default="{ row }">{{ row.rateLimit }} 次/秒</template>
+              <el-table-column :label="$t('apiKey.rateLimit')" width="100">
+                <template #default="{ row }">{{ $t('apiKey.rate', { n: row.rateLimit }) }}</template>
               </el-table-column>
-              <el-table-column label="最后使用" min-width="150">
+              <el-table-column :label="$t('apiKey.lastUsed')" min-width="150">
                 <template #default="{ row }">
                   <RelativeTime :value="row.lastUsedAt" />
                   <span v-if="row.lastUsedIp" class="cd-muted ip">{{ row.lastUsedIp }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="过期时间" width="160">
+              <el-table-column :label="$t('apiKey.expiresAt')" width="180">
                 <template #default="{ row }">
                   <span data-test="expires" :class="{ expired: row.expired }">
-                    {{ row.expiresAt ? formatDateTime(row.expiresAt) : '不过期' }}<template v-if="row.expired">（已过期）</template>
+                    {{ row.expiresAt ? formatDateTime(row.expiresAt) : $t('apiKey.never') }}<template v-if="row.expired">{{ $t('apiKey.expired') }}</template>
                   </span>
                 </template>
               </el-table-column>
-              <el-table-column label="状态" width="90">
+              <el-table-column :label="$t('common.status')" width="100">
                 <template #default="{ row }">
                   <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small" disable-transitions>
-                    {{ row.status === 'ACTIVE' ? '有效' : '已吊销' }}
+                    {{ $t(row.status === 'ACTIVE' ? 'apiKey.active' : 'apiKey.revoked') }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="150">
+              <el-table-column :label="$t('common.actions')" width="160">
                 <template #default="{ row }">
-                  <el-button data-test="calls" link type="primary" @click="openCalls(row)">调用记录</el-button>
-                  <el-button v-if="row.status === 'ACTIVE'" data-test="revoke" link type="danger" @click="revoke(row)">吊销</el-button>
+                  <el-button data-test="calls" link type="primary" @click="openCalls(row)">{{ $t('apiKey.calls') }}</el-button>
+                  <el-button v-if="row.status === 'ACTIVE'" data-test="revoke" link type="danger" @click="revoke(row)">{{ $t('apiKey.revoke') }}</el-button>
                 </template>
               </el-table-column>
               <template #empty>
-                <el-empty v-if="allFailed" description="加载失败，点击重试">
-                  <el-button type="primary" @click="all.load()">重试</el-button>
+                <el-empty v-if="allFailed" :description="$t('common.loadFailed')">
+                  <el-button type="primary" @click="all.load()">{{ $t('common.retry') }}</el-button>
                 </el-empty>
-                <el-empty v-else description="没有符合条件的密钥" />
+                <el-empty v-else :description="$t('apiKey.noMatch')" />
               </template>
             </el-table>
             <el-pagination

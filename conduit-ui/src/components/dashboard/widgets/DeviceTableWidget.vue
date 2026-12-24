@@ -9,13 +9,15 @@ import type { RouteLocationRaw } from 'vue-router'
 import type { DeviceTableConfig } from '@/api/dashboards'
 import type { LatestEntry, TableEntry } from '@/composables/useDashboardData'
 import { orgRefKey } from '@/utils/orgScope'
-import { DASH, NO_ACCESS, SCOPE_NOT_FOUND, findValue, unitOf, valueText } from '@/utils/dashboardValue'
+import { DASH, noAccess, scopeNotFound, findValue, unitOf, valueText } from '@/utils/dashboardValue'
 import WidgetCard from '../WidgetCard.vue'
 import OnlineDot from '@/components/OnlineDot.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
+import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{ title?: string; config: DeviceTableConfig; table?: TableEntry; latest: Map<string, LatestEntry> }>()
 const emit = defineEmits<{ retry: [] }>()
+const { t } = useI18n()
 
 const rows = computed(() => (props.table?.status === 'ok' ? props.table.rows : []))
 const total = computed(() => (props.table?.status === 'ok' ? props.table.total : 0))
@@ -26,7 +28,7 @@ const latestFailed = computed(() => props.config.properties.length > 0 && rows.v
 function header(identifier: string): string {
   for (const r of rows.value) {
     const v = findValue(props.latest.get(r.deviceKey), identifier)
-    if (v) return v.unit ? `${v.name}（${v.unit}）` : v.name
+    if (v) return v.unit ? t('common.named', { name: v.name, identifier: v.unit }) : v.name
   }
   return identifier
 }
@@ -34,7 +36,7 @@ function header(identifier: string): string {
 /** 单元格：值 + 单位；未上报「—」；最新值接口查不到该设备（无权或刚删除）「无权查看或已删除」 */
 function cell(deviceKey: string, identifier: string): string {
   const entry = props.latest.get(deviceKey)
-  if (entry === 'missing') return NO_ACCESS
+  if (entry === 'missing') return noAccess()
   const v = findValue(entry, identifier)
   const text = valueText(v)
   const unit = unitOf(v, {})
@@ -52,30 +54,30 @@ const workbench = computed<RouteLocationRaw>(() =>
     :title="title"
     :loading="table === undefined"
     :error="table?.status === 'error' || latestFailed"
-    :message="table?.status === 'scopeNotFound' ? SCOPE_NOT_FOUND : null"
+    :message="table?.status === 'scopeNotFound' ? scopeNotFound() : null"
     @retry="emit('retry')"
   >
     <div class="table">
       <el-table :data="rows" size="small" height="100%" row-key="deviceKey">
-        <el-table-column label="名称" min-width="120" show-overflow-tooltip>
+        <el-table-column :label="$t('common.name')" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">
             <router-link :to="{ name: 'device-detail', params: { deviceKey: row.deviceKey } }">{{ row.name }}</router-link>
           </template>
         </el-table-column>
-        <el-table-column label="在线" width="64">
+        <el-table-column :label="$t('presence.online')" width="88">
           <template #default="{ row }"><OnlineDot :online="row.online" /></template>
         </el-table-column>
-        <el-table-column label="最后上报" width="100">
+        <el-table-column :label="$t('device.list.lastReport')" width="100">
           <template #default="{ row }"><RelativeTime :value="row.lastReportAt" /></template>
         </el-table-column>
         <el-table-column v-for="id in config.properties" :key="id" :label="header(id)" min-width="100">
           <template #default="{ row }"><span data-test="value-cell">{{ cell(row.deviceKey, id) }}</span></template>
         </el-table-column>
-        <template #empty><span class="muted">范围内没有该产品的设备</span></template>
+        <template #empty><span class="muted">{{ $t('dashboard.widget.noDevicesInScope') }}</span></template>
       </el-table>
     </div>
     <div v-if="total > rows.length" class="note" data-test="truncation">
-      <router-link :to="workbench">仅显示前 {{ rows.length }} 台，共 {{ total }} 台</router-link>
+      <router-link :to="workbench">{{ $t('dashboard.widget.truncated', { shown: rows.length, total }) }}</router-link>
     </div>
   </WidgetCard>
 </template>

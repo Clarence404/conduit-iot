@@ -10,7 +10,7 @@
  *   每次重读设备后发出 updated，由父组件更新信息卡。卸载或换设备时停止，迟到的响应按代数丢弃。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { credentialApi } from '@/api/credentials'
 import { deviceApi } from '@/api/devices'
 import { problemCode, problemMessage } from '@/api/errors'
@@ -19,6 +19,8 @@ import { deviceReplyText, remainingText, rotationErrorText, rotationReasonText, 
 import { formatDateTime } from '@/utils/format'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { useTable } from '@/composables/useTable'
+import { confirmAction } from '@/utils/confirm'
+import { t } from '@/i18n'
 import SecretDialog from './SecretDialog.vue'
 
 const props = defineProps<{ device: DeviceView; canRotate: boolean }>()
@@ -28,11 +30,6 @@ const emit = defineEmits<{ updated: [device: DeviceView] }>()
 const POLL_MS = 5000
 /** 接口返回 DEVICE_OFFLINE 后的离线提示保持多久（页面上的在线状态不轮询，过后允许再试） */
 const OFFLINE_HINT_MS = 10_000
-
-const ROTATE_CONFIRM =
-  '新旧密钥并存，设备用新密钥连上后旧密钥失效；设备需支持在线轮换协议，不支持的设备会在 2 分钟后记为已过期。' +
-  '在线轮换不能用于已泄露的密钥（持有旧密钥的人也能解出新密钥），怀疑泄露请改用「重置密钥」。确定发起？'
-const RESET_CONFIRM = '旧密钥立即失效，新密钥须线下写入设备；怀疑密钥泄露时应使用此方式。进行中的在线轮换会被取消。确定重置？'
 
 const active = ref<ActiveRotationView | null>(props.device.activeRotation ?? null)
 const secretUpdatedAt = ref<string | null>(props.device.secretUpdatedAt ?? null)
@@ -108,7 +105,7 @@ function clearOffline() {
 async function rotate() {
   if (busy.value || offline.value) return
   try {
-    await ElMessageBox.confirm(ROTATE_CONFIRM, '在线轮换密钥', { type: 'warning', confirmButtonText: '发起轮换' })
+    await confirmAction(t('credential.rotateConfirm'), t('credential.rotateTitle'), { type: 'warning', confirmButtonText: t('credential.startRotate') })
   } catch {
     return
   }
@@ -116,7 +113,7 @@ async function rotate() {
   try {
     const r = await credentialApi.issue(props.device.deviceKey)
     if (r.state === 'PENDING' || r.state === 'ACKED') active.value = { id: r.id, state: r.state, expiresAt: r.expiresAt ?? '' }
-    ElMessage.success('已下发，等待设备确认')
+    ElMessage.success(t('credential.issued'))
     await load()
     schedule()
   } catch (e) {
@@ -135,7 +132,7 @@ async function cancelRotation() {
   try {
     await credentialApi.cancel(props.device.deviceKey, current.id)
     active.value = null
-    ElMessage.success('已取消轮换')
+    ElMessage.success(t('credential.cancelled'))
   } catch (e) {
     ElMessage.error(problemMessage(e))
   } finally {
@@ -148,7 +145,7 @@ async function cancelRotation() {
 async function resetSecret() {
   if (busy.value) return
   try {
-    await ElMessageBox.confirm(RESET_CONFIRM, '重置密钥', { type: 'warning', confirmButtonText: '重置' })
+    await confirmAction(t('credential.resetConfirm'), t('credential.resetSecret'), { type: 'warning', confirmButtonText: t('credential.reset') })
   } catch {
     return
   }
@@ -195,60 +192,59 @@ onBeforeUnmount(() => {
   <div class="credential">
     <div class="summary">
       <div class="facts">
-        <div>当前密钥生效时间：<span data-test="secret-updated">{{ formatDateTime(secretUpdatedAt) }}</span></div>
+        <div>{{ $t('credential.secretSince') }}<span data-test="secret-updated">{{ formatDateTime(secretUpdatedAt) }}</span></div>
         <div data-test="active-rotation">
-          进行中的轮换：
+          {{ $t('credential.inProgress') }}
           <template v-if="active && activeMeta">
             <el-tag :type="activeMeta.tagType" size="small" disable-transitions>{{ activeMeta.label }}</el-tag>
             <span class="cd-muted remain">{{ remainingText(active.expiresAt) }}</span>
           </template>
-          <span v-else class="cd-muted">无</span>
+          <span v-else class="cd-muted">{{ $t('credential.none') }}</span>
         </div>
       </div>
       <div v-if="canRotate" class="actions">
-        <el-tooltip :disabled="!offline" content="设备离线，无法在线轮换" placement="top">
+        <el-tooltip :disabled="!offline" :content="$t('credential.offlineTip')" placement="top">
           <span>
-            <el-button type="primary" :disabled="offline || busy" @click="rotate">在线轮换</el-button>
+            <el-button type="primary" :disabled="offline || busy" @click="rotate">{{ $t('credential.rotate') }}</el-button>
           </span>
         </el-tooltip>
-        <el-button v-if="active" :disabled="busy" @click="cancelRotation">取消轮换</el-button>
-        <el-button type="warning" plain :disabled="busy" @click="resetSecret">重置密钥</el-button>
+        <el-button v-if="active" :disabled="busy" @click="cancelRotation">{{ $t('credential.cancel') }}</el-button>
+        <el-button type="warning" plain :disabled="busy" @click="resetSecret">{{ $t('credential.resetSecret') }}</el-button>
       </div>
     </div>
-    <p v-if="canRotate && offline" class="offline cd-muted">设备离线，无法在线轮换；可等设备上线后再试，或「重置密钥」后线下写入设备。</p>
+    <p v-if="canRotate && offline" class="offline cd-muted">{{ $t('credential.offlineHint') }}</p>
     <p class="cd-muted note">
-      在线轮换：新密钥加密后经 MQTT 下发，设备保存并用新密钥重连即完成，旧密钥随之失效；需设备支持在线轮换协议，不能用于已泄露的密钥。
-      重置密钥：旧密钥立即失效，新密钥须线下写入设备。
+      {{ $t('credential.note') }}
     </p>
 
     <el-skeleton v-if="!loaded" :rows="3" animated />
     <template v-else>
       <el-table v-loading="loading" data-test="rotation-table" :data="items" size="small">
-        <el-table-column label="状态" width="130">
+        <el-table-column :label="$t('credential.status')" width="170">
           <template #default="{ row }">
             <el-tag :type="rotationStateMeta(row.state).tagType" size="small" disable-transitions>{{ rotationStateMeta(row.state).label }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="发起人" min-width="150">
+        <el-table-column :label="$t('credential.startedBy')" min-width="150">
           <template #default="{ row }">{{ row.createdByName ?? '—' }}</template>
         </el-table-column>
-        <el-table-column label="发起时间" width="170">
+        <el-table-column :label="$t('credential.startedAt')" width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="完成时间" width="170">
+        <el-table-column :label="$t('credential.completedAt')" width="170">
           <template #default="{ row }">{{ formatDateTime(row.completedAt) }}</template>
         </el-table-column>
-        <el-table-column label="原因" min-width="140">
+        <el-table-column :label="$t('credential.reasonColumn')" min-width="140">
           <template #default="{ row }">{{ rotationReasonText(row.reason) }}</template>
         </el-table-column>
-        <el-table-column label="设备回执" min-width="160">
+        <el-table-column :label="$t('credential.deviceReply')" min-width="160">
           <template #default="{ row }">{{ deviceReplyText(row.deviceCode, row.deviceMessage) }}</template>
         </el-table-column>
         <template #empty>
-          <el-empty v-if="failed" description="加载失败，点击重试" :image-size="64">
-            <el-button type="primary" @click="load">重试</el-button>
+          <el-empty v-if="failed" :description="$t('common.loadFailed')" :image-size="64">
+            <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
           </el-empty>
-          <el-empty v-else description="还没有轮换记录" :image-size="64" />
+          <el-empty v-else :description="$t('credential.empty')" :image-size="64" />
         </template>
       </el-table>
       <el-pagination

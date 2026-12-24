@@ -25,7 +25,6 @@ import dev.conduit.server.web.PageView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -133,7 +132,7 @@ public class DashboardService {
      */
     public DashboardView create(AuthPrincipal actor, CreateDashboardRequest r) {
         if (r == null) {
-            throw ApiException.badRequest("请求体不能为空");
+            throw ApiException.badRequest("INVALID_REQUEST", "bodyEmpty");
         }
         Fields f = fields(r.name(), r.description(), r.scope(), false);
         Target t = resolveScope(f.scope());
@@ -168,11 +167,11 @@ public class DashboardService {
      */
     public DashboardView update(AuthPrincipal actor, long id, UpdateDashboardRequest r) {
         if (r == null) {
-            throw ApiException.badRequest("请求体不能为空");
+            throw ApiException.badRequest("INVALID_REQUEST", "bodyEmpty");
         }
         Fields f = fields(r.name(), r.description(), r.scope(), true);
         if (r.expectedVersion() == null) {
-            throw ApiException.badRequest("expectedVersion 不能为空");
+            throw ApiException.badRequest("INVALID_REQUEST", "expectedVersionRequired");
         }
         Dashboard old = requireVisible(id, DashboardAccess.MANAGE);
         Target t = resolveScope(f.scope());
@@ -204,7 +203,7 @@ public class DashboardService {
             // 复核权限：并发修改可能把范围移出调用者的管理范围，此时按不存在处理，不暴露更新人
             Dashboard latest = dashboards.selectById(id);
             if (latest == null || !access.allows(latest, DashboardAccess.MANAGE)) {
-                throw ApiException.notFound("仪表盘不存在: " + id);
+                throw notFound(id);
             }
             throw versionConflict(latest);
         }
@@ -217,7 +216,7 @@ public class DashboardService {
     public void delete(AuthPrincipal actor, long id) {
         Dashboard d = requireVisible(id, DashboardAccess.MANAGE);
         if (dashboards.deleteById(id) == 0) {
-            throw ApiException.notFound("仪表盘不存在: " + id);
+            throw notFound(id);
         }
         log.info("Dashboard deleted: id={} name={} scope={} widgets={} operator={}", id, d.getName(), describe(d),
                 LayoutValidator.widgetCount(d.getLayout()), actor.username());
@@ -299,8 +298,7 @@ public class DashboardService {
                 tenants.lockById(d.getTenantId());
                 d.setName(chooseName.get());
                 if (dashboards.countAll() >= MAX_PER_TENANT) {
-                    throw new ApiException(HttpStatus.CONFLICT, "本租户的仪表盘已达 " + MAX_PER_TENANT + " 个",
-                            "TOO_MANY_DASHBOARDS");
+                    throw ApiException.conflict("TOO_MANY_DASHBOARDS", null, MAX_PER_TENANT);
                 }
                 dashboards.insert(d);
             });
@@ -322,7 +320,7 @@ public class DashboardService {
         String n = name(name);
         String desc = description == null || description.isBlank() ? null : description;
         if (desc != null && desc.codePointCount(0, desc.length()) > MAX_DESCRIPTION) {
-            throw ApiException.badRequest("说明不能超过 " + MAX_DESCRIPTION + " 个字符");
+            throw ApiException.badRequest("INVALID_REQUEST", "descriptionTooLong", MAX_DESCRIPTION);
         }
         return new Fields(n, desc, scope(scope, scopeRequired));
     }
@@ -333,7 +331,7 @@ public class DashboardService {
         String projectCode = scope == null ? null : scope.projectCode();
         String siteCode = scope == null ? null : scope.siteCode();
         if (projectCode != null && siteCode != null) {
-            throw invalidScope("scope", "范围只能是项目或站点之一");
+            throw invalidScope("scope", ApiException.badRequest("INVALID_REQUEST", "scopeBoth"));
         }
         if (type == null) {
             if (projectCode != null) {
@@ -343,7 +341,7 @@ public class DashboardService {
                 return new ScopeRequest(SCOPE_SITE, null, siteCode);
             }
             if (required) {
-                throw invalidScope("scope", "修改仪表盘必须给出范围；全租户请写 {\"type\":\"TENANT\"}");
+                throw invalidScope("scope", ApiException.badRequest("INVALID_REQUEST", "scopeRequired", "{\"type\":\"TENANT\"}"));
             }
             return new ScopeRequest(SCOPE_TENANT, null, null);
         }
@@ -351,23 +349,23 @@ public class DashboardService {
             case SCOPE_TENANT -> projectCode == null && siteCode == null;
             case SCOPE_PROJECT -> projectCode != null;
             case SCOPE_SITE -> siteCode != null;
-            default -> throw invalidScope("scope.type", "范围类型只能是 TENANT、PROJECT 或 SITE");
+            default -> throw invalidScope("scope.type", ApiException.badRequest("INVALID_REQUEST", "scopeType"));
         };
         if (!consistent) {
-            throw invalidScope("scope", "范围类型与编码不一致");
+            throw invalidScope("scope", ApiException.badRequest("INVALID_REQUEST", "scopeMismatch"));
         }
         return new ScopeRequest(type, projectCode, siteCode);
     }
 
-    private static ApiException invalidScope(String path, String detail) {
-        return new ApiException(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST").with("path", path);
+    private static ApiException invalidScope(String path, ApiException error) {
+        return error.with("path", path);
     }
 
     private static String name(String raw) {
         String n = raw == null ? "" : raw.strip();
         int length = n.codePointCount(0, n.length());
         if (length < 1 || length > MAX_NAME) {
-            throw ApiException.badRequest("仪表盘名称须为 1～" + MAX_NAME + " 个字符");
+            throw ApiException.badRequest("INVALID_REQUEST", "dashboardNameLength", MAX_NAME);
         }
         return n;
     }
@@ -406,7 +404,7 @@ public class DashboardService {
     private Dashboard requireVisible(long id, String permission) {
         Dashboard d = dashboards.selectById(id);
         if (d == null || !access.allows(d, permission)) {
-            throw ApiException.notFound("仪表盘不存在: " + id);
+            throw notFound(id);
         }
         return d;
     }
@@ -415,7 +413,7 @@ public class DashboardService {
     private DashboardView get(long id, boolean withLayout) {
         Dashboard d = dashboards.selectById(id);
         if (d == null) {
-            throw ApiException.notFound("仪表盘不存在: " + id);
+            throw notFound(id);
         }
         return view(d, scopes(List.of(d)), withLayout);
     }
@@ -467,19 +465,23 @@ public class DashboardService {
         return describe(d.getScopeProjectId(), d.getScopeSiteId());
     }
 
+    /** 不存在与无权不区分：同一个 404。 */
+    private static ApiException notFound(long id) {
+        return ApiException.notFound("DASHBOARD_NOT_FOUND", "named", id);
+    }
+
     private static ApiException versionConflict(Dashboard current) {
-        return new ApiException(HttpStatus.CONFLICT, "仪表盘已被 " + current.getUpdatedByName() + " 修改，请刷新后重试",
-                "DASHBOARD_VERSION_CONFLICT")
+        return ApiException.conflict("DASHBOARD_VERSION_CONFLICT", null, current.getUpdatedByName())
                 .with("version", current.getVersion())
                 .with("updatedByName", current.getUpdatedByName());
     }
 
     private static ApiException nameExists() {
-        return new ApiException(HttpStatus.CONFLICT, "仪表盘名称已存在", "DASHBOARD_NAME_EXISTS");
+        return ApiException.conflict("DASHBOARD_NAME_EXISTS");
     }
 
     private static ApiException scopeNotFound() {
-        return new ApiException(HttpStatus.NOT_FOUND, "范围不存在或无权管理", "SCOPE_NOT_FOUND");
+        return ApiException.notFound("SCOPE_NOT_FOUND", "manage");
     }
 
     /** 并发撞上租户内名称唯一约束时翻译为 409 重名，其他唯一约束原样抛出。 */

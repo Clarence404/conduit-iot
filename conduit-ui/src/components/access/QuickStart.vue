@@ -11,6 +11,9 @@ import { useAuthStore } from '@/stores/auth'
 import { accessRedirect } from '@/router/access'
 import { ROUTE_META } from '@/router/meta'
 import { canRead } from '@/utils/permissions'
+import { headingSlug } from '@/utils/docLinks'
+import { t } from '@/i18n'
+import deviceDoc from '../../../../docs/device-integration.md?raw'
 
 /** 接入中心的标签 */
 type Tab = 'device' | 'api' | 'docs'
@@ -31,38 +34,31 @@ const emit = defineEmits<{
 const router = useRouter()
 const auth = useAuthStore()
 
-/** 「设备接入」第 4 节（上报格式）的锚点，与文档标题「4. 上报格式」对应 */
-const UPLINK_ANCHOR = '4-上报格式'
+/** 「设备接入」第 4 节（上报格式）的锚点：说明暂只有中文版，按文档的标题生成，两种界面语言相同 */
+const UPLINK_ANCHOR = headingSlug(deviceDoc.match(/^## (4\..*)$/m)?.[1] ?? '')
 
-const DEVICE_STEPS: Step[] = [
-  { title: '建产品', text: '在「产品」中新建产品，定义物模型属性（测点、类型、单位）。', target: { page: 'products', label: '产品' } },
-  { title: '建设备', text: '在产品下新建设备或「批量导入」，记下设备 Key 与设备密钥（密钥只显示一次）。', target: { page: 'devices', label: '设备' } },
-  {
-    title: '连接平台',
-    text: '设备用 MQTT 连接平台，clientId 与 username 为设备 Key，password 为设备密钥；设备详情的「连接参数」列出地址、端口与 topic。',
-    target: { tab: 'device', label: '设备接入' },
-  },
-  {
-    title: '上报数据',
-    text: '按物模型向 `conduit/{productKey}/{deviceKey}/up/property` 发布 JSON。',
-    target: { tab: 'device', hash: UPLINK_ANCHOR, label: '设备接入 · 第 4 节' },
-  },
-  { title: '查看数据', text: '设备详情可看在线状态、最新值与历史曲线。', target: { page: 'devices', label: '设备' } },
-]
+/** 上报 topic 示例（花括号是文字本身，作为插值参数传入词条） */
+const UPLINK_TOPIC = 'conduit/{productKey}/{deviceKey}/up/property'
 
-const SYSTEM_STEPS: Step[] = [
+/** 设备接入五步（随界面语言更新） */
+const deviceSteps = computed<Step[]>(() => [
+  { title: t('access.step.product'), text: t('access.step.productText'), target: { page: 'products', label: t('access.target.products') } },
+  { title: t('access.step.device'), text: t('access.step.deviceText'), target: { page: 'devices', label: t('access.target.devices') } },
+  { title: t('access.step.connect'), text: t('access.step.connectText'), target: { tab: 'device', label: t('access.target.deviceAccess') } },
   {
-    title: '创建密钥',
-    text: '在「API 密钥」中为自己（或专用集成账号）创建密钥，完整密钥只显示一次。',
-    target: { page: 'api-keys', label: 'API 密钥' },
+    title: t('access.step.report'),
+    text: t('access.step.reportText', { topic: UPLINK_TOPIC }),
+    target: { tab: 'device', hash: UPLINK_ANCHOR, label: t('access.target.deviceSection4') },
   },
-  { title: '调用接口', text: '请求头带 `Authorization: Bearer cdk_…`，调用开放接口。', target: { tab: 'api', label: '系统接入' } },
-  {
-    title: '查阅文档',
-    text: '在「接口文档」浏览全部开放接口并在线试调，或下载 OpenAPI 文档导入 Postman / Apifox。',
-    target: { tab: 'docs', label: '接口文档' },
-  },
-]
+  { title: t('access.step.view'), text: t('access.step.viewText'), target: { page: 'devices', label: t('access.target.devices') } },
+])
+
+/** 系统接入三步（随界面语言更新） */
+const systemSteps = computed<Step[]>(() => [
+  { title: t('access.step.createKey'), text: t('access.step.createKeyText'), target: { page: 'api-keys', label: t('access.target.apiKeys') } },
+  { title: t('access.step.call'), text: t('access.step.callText'), target: { tab: 'api', label: t('access.target.systemAccess') } },
+  { title: t('access.step.docs'), text: t('access.step.docsText'), target: { tab: 'docs', label: t('access.target.apiDocs') } },
+])
 
 /** 各页面目标当前身份能否进入 */
 const canOpen = computed<Record<'products' | 'devices' | 'api-keys', boolean>>(() => {
@@ -99,8 +95,8 @@ function visible(target: Target): boolean {
 <template>
   <div class="quick-start">
     <section v-for="group in [
-      { title: '设备接入', steps: DEVICE_STEPS, test: 'device-step' },
-      { title: '系统接入', steps: SYSTEM_STEPS, test: 'system-step' },
+      { title: $t('access.device'), steps: deviceSteps, test: 'device-step' },
+      { title: $t('access.system'), steps: systemSteps, test: 'system-step' },
     ]" :key="group.title" class="group">
       <h3 class="group-title">{{ group.title }}</h3>
       <ol class="steps">
@@ -108,12 +104,12 @@ function visible(target: Target): boolean {
           <span class="index">{{ i + 1 }}</span>
           <div class="content">
             <p class="text">
-              <strong>{{ step.title }}</strong>：<template v-for="(s, k) in segments(step.text)" :key="k"><code v-if="s.code">{{ s.value }}</code><template v-else>{{ s.value }}</template></template>
+              <strong>{{ step.title }}</strong>{{ $t('access.sep') }}<template v-for="(s, k) in segments(step.text)" :key="k"><code v-if="s.code">{{ s.value }}</code><template v-else>{{ s.value }}</template></template>
             </p>
             <el-button v-if="visible(step.target)" :data-test="testId(step.target)" link type="primary" @click="go(step.target)">
               {{ step.target.label }} →
             </el-button>
-            <span v-else class="muted">（{{ step.target.label }}：当前身份无权进入）</span>
+            <span v-else class="muted">{{ $t('access.noAccess', { label: step.target.label }) }}</span>
           </div>
         </li>
       </ol>

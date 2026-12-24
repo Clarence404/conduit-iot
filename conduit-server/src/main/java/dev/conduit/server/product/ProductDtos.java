@@ -20,9 +20,9 @@ public final class ProductDtos {
      * nodeType 可选（V0.4-D）：DIRECT（缺省）或 GATEWAY；新建时缺省 DIRECT，修改时缺省保持不变，
      * 产品下已有设备时不能改变（409 NODE_TYPE_LOCKED）。
      */
-    public record SaveProductRequest(@NotBlank @Size(max = 128) String name, @Size(max = 512) String description,
-                                     @Size(max = 32) String codec,
-                                     @Pattern(regexp = "DIRECT|GATEWAY", message = "nodeType 只能是 DIRECT 或 GATEWAY")
+    public record SaveProductRequest(@NotBlank(message = "{validation.notBlank}") @Size(max = 128, message = "{validation.length128}") String name, @Size(max = 512, message = "{validation.length512}") String description,
+                                     @Size(max = 32, message = "{validation.length32}") String codec,
+                                     @Pattern(regexp = "DIRECT|GATEWAY", message = "{validation.product.nodeType}")
                                      String nodeType) {
     }
 

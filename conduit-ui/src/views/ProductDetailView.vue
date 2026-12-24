@@ -14,7 +14,7 @@
 
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { DocumentCopy } from '@element-plus/icons-vue'
 import { productApi } from '@/api/products'
 import { deviceApi } from '@/api/devices'
@@ -22,11 +22,14 @@ import { codecApi } from '@/api/codecs'
 import { thingModelApi } from '@/api/thingModel'
 import { problemMessage } from '@/api/errors'
 import type { CodecView, DeviceView, ProductView, PropertyView } from '@/api/types'
+import { codecDisplayName } from '@/utils/thingModel'
 import { dataTypeLabel, formatRange } from '@/utils/thingModel'
 import { formatCount, formatDateTime } from '@/utils/format'
 import { nodeTypeLabel } from '@/utils/gateway'
 import { copyText } from '@/utils/clipboard'
 import { PAGE_SIZES, pageSlice } from '@/utils/pagination'
+import { t } from '@/i18n'
+import { confirmAction } from '@/utils/confirm'
 import { modelTabFromQuery, modelTabQuery, tabFromQuery, tabQuery, type ModelTab, type ProductTab } from '@/utils/productTabs'
 import { downloadJson } from '@/utils/download'
 import { useTable } from '@/composables/useTable'
@@ -117,7 +120,9 @@ const {
 
 /** 页头里的设备计数文案，如「设备 5（在线 4）」；在线数未知时显示「—」 */
 const deviceSummary = computed(() =>
-  product.value ? `设备 ${product.value.deviceCount}（在线 ${formatCount(product.value.onlineCount)}）` : '',
+  product.value
+    ? t('product.detail.deviceSummary', { total: product.value.deviceCount, online: formatCount(product.value.onlineCount) }, product.value.deviceCount)
+    : '',
 )
 
 /** 加载产品并回填基本信息表单（会覆盖表单里未保存的修改，只在进入页面时调用）；产品名称写入面包屑。 */
@@ -153,9 +158,9 @@ async function refreshCounts() {
 /** 复制产品 Key 到剪贴板并提示结果。 */
 async function copyProductKey() {
   if (await copyText(props.productKey)) {
-    ElMessage.success('已复制')
+    ElMessage.success(t('common.copied'))
   } else {
-    ElMessage.warning('复制失败，请手动选择复制')
+    ElMessage.warning(t('common.copyFailed'))
   }
 }
 
@@ -187,7 +192,7 @@ async function loadProperties() {
 async function saveBasic() {
   if (savingBasic.value) return
   if (!basic.name.trim()) {
-    ElMessage.warning('请输入产品名称')
+    ElMessage.warning(t('product.list.nameRequired'))
     return
   }
   savingBasic.value = true
@@ -198,7 +203,7 @@ async function saveBasic() {
       codec: basic.codec,
     })
     setName(product.value.name)
-    ElMessage.success('已保存')
+    ElMessage.success(t('common.saved'))
   } catch (e) {
     ElMessage.error(problemMessage(e))
   } finally {
@@ -221,15 +226,17 @@ function openEdit(row: PropertyView) {
 /** 删除属性：先确认再请求（历史数据不会删除），成功后刷新属性列表与计数。 */
 async function remove(row: PropertyView) {
   try {
-    await ElMessageBox.confirm(`确定删除属性「${row.name}（${row.identifier}）」？历史数据不会删除。`, '删除属性', {
-      type: 'warning',
-    })
+    await confirmAction(
+      t('product.property.deleteConfirm', { name: row.name, identifier: row.identifier }),
+      t('product.property.deleteTitle'),
+      { type: 'warning' },
+    )
   } catch {
     return
   }
   try {
     await thingModelApi.remove(props.productKey, row.identifier)
-    ElMessage.success('已删除')
+    ElMessage.success(t('common.deleted'))
     await onPropertiesChanged()
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -272,86 +279,86 @@ onMounted(() => {
   <div>
     <PageHeader :title="product?.name ?? productKey">
       <template #subtitle>
-        产品 Key：<code>{{ productKey }}</code>
-        <el-button link type="primary" :icon="DocumentCopy" @click="copyProductKey">复制</el-button>
+        {{ $t('product.detail.keyLabel') }}<code>{{ productKey }}</code>
+        <el-button link type="primary" :icon="DocumentCopy" @click="copyProductKey">{{ $t('common.copy') }}</el-button>
         <span v-if="product" class="summary"> · {{ deviceSummary }}</span>
         <el-tag v-if="product" data-test="node-type" class="node-type" :type="product.nodeType === 'GATEWAY' ? 'warning' : 'info'" size="small" disable-transitions>{{ nodeTypeLabel(product.nodeType) }}</el-tag>
       </template>
       <template v-if="canBatch" #actions>
-        <el-button data-test="batch-create" @click="openBatchCreate">新建批量任务</el-button>
+        <el-button data-test="batch-create" @click="openBatchCreate">{{ $t('product.detail.newBatchJob') }}</el-button>
       </template>
     </PageHeader>
 
     <div class="cd-panel">
       <el-tabs v-model="activeTab">
-        <el-tab-pane label="基本信息" name="basic">
+        <el-tab-pane :label="$t('product.detail.tabBasic')" name="basic">
           <el-form label-width="96px" class="basic" :disabled="!canWrite" @submit.prevent="saveBasic">
-            <el-form-item label="名称" required>
+            <el-form-item :label="$t('common.name')" required>
               <el-input v-model="basic.name" maxlength="128" />
             </el-form-item>
-            <el-form-item label="描述">
+            <el-form-item :label="$t('common.description')">
               <el-input v-model="basic.description" type="textarea" maxlength="512" />
             </el-form-item>
-            <el-form-item label="节点类型">
+            <el-form-item :label="$t('product.list.nodeType')">
               <span data-test="node-type-text">{{ nodeTypeLabel(product?.nodeType) }}</span>
-              <span class="cd-muted node-hint">（在产品列表的「编辑」中修改；已有设备后不能修改）</span>
+              <span class="cd-muted node-hint">{{ $t('product.detail.nodeTypeHint') }}</span>
             </el-form-item>
-            <el-form-item label="解码器">
+            <el-form-item :label="$t('product.list.codec')">
               <el-select v-model="basic.codec">
-                <el-option v-for="c in codecs" :key="c.name" :label="c.displayName" :value="c.name" />
+                <el-option v-for="c in codecs" :key="c.name" :label="codecDisplayName(c.name, c.displayName)" :value="c.name" />
               </el-select>
             </el-form-item>
             <el-form-item v-if="canWrite">
-              <el-button type="primary" :loading="savingBasic" @click="saveBasic">保存</el-button>
+              <el-button type="primary" :loading="savingBasic" @click="saveBasic">{{ $t('common.save') }}</el-button>
             </el-form-item>
           </el-form>
         </el-tab-pane>
 
-        <el-tab-pane label="物模型" name="model">
+        <el-tab-pane :label="$t('product.detail.tabModel')" name="model">
           <el-tabs v-model="modelTab" class="model-tabs">
-            <el-tab-pane label="属性" name="properties">
+            <el-tab-pane :label="$t('product.property.tab')" name="properties">
               <div class="toolbar">
-                <span class="cd-muted">共 {{ properties.length }} 个属性（上限 200）</span>
+                <span class="cd-muted">{{ $t('product.property.count', { count: properties.length }, properties.length) }}</span>
                 <div>
-                  <el-button v-if="canWrite" @click="importVisible = true">导入</el-button>
-                  <el-button @click="exportModel">导出</el-button>
-                  <el-button v-if="canWrite" type="primary" @click="openCreate">新增属性</el-button>
+                  <el-button v-if="canWrite" @click="importVisible = true">{{ $t('product.property.import') }}</el-button>
+                  <el-button @click="exportModel">{{ $t('product.property.export') }}</el-button>
+                  <el-button v-if="canWrite" type="primary" @click="openCreate">{{ $t('product.property.add') }}</el-button>
                 </div>
               </div>
               <el-table v-loading="fetchingProperties" :data="pagedProperties">
-                <el-table-column prop="identifier" label="标识" width="160" />
-                <el-table-column prop="name" label="名称" min-width="140" />
-                <el-table-column label="类型" width="100">
+                <el-table-column prop="identifier" :label="$t('product.property.identifier')" width="160" />
+                <el-table-column prop="name" :label="$t('common.name')" min-width="140" />
+                <el-table-column :label="$t('product.property.dataTypeColumn')" width="100">
                   <template #default="{ row }">{{ dataTypeLabel(row.dataType) }}</template>
                 </el-table-column>
-                <el-table-column label="单位" width="90">
+                <el-table-column :label="$t('product.property.unit')" width="90">
                   <template #default="{ row }">{{ row.unit ?? '—' }}</template>
                 </el-table-column>
-                <el-table-column label="范围" width="160">
+                <el-table-column :label="$t('product.property.range')" width="160">
                   <template #default="{ row }">{{ formatRange(row.minValue, row.maxValue) }}</template>
                 </el-table-column>
-                <el-table-column label="小数位数" width="100">
+                <el-table-column :label="$t('product.property.decimals')" width="100">
                   <template #default="{ row }">{{ row.decimals ?? '—' }}</template>
                 </el-table-column>
-                <el-table-column label="可写" width="80">
+                <el-table-column :label="$t('product.property.writable')" width="100">
                   <template #default="{ row }">
-                    <el-tag v-if="row.writable" type="success" size="small" disable-transitions>可写</el-tag>
+                    <el-tag v-if="row.writable" type="success" size="small" disable-transitions>{{ $t('product.property.writable') }}</el-tag>
                     <span v-else class="cd-muted">—</span>
                   </template>
                 </el-table-column>
-                <el-table-column v-if="canWrite" label="操作" width="140">
+                <el-table-column v-if="canWrite" :label="$t('common.actions')" width="140">
                   <template #default="{ row }">
-                    <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-                    <el-button link type="danger" @click="remove(row)">删除</el-button>
+                    <el-button link type="primary" @click="openEdit(row)">{{ $t('common.edit') }}</el-button>
+                    <el-button link type="danger" @click="remove(row)">{{ $t('common.delete') }}</el-button>
                   </template>
                 </el-table-column>
                 <template #empty>
-                  <el-empty v-if="propertiesFailed" description="加载失败，点击重试">
-                    <el-button type="primary" @click="loadProperties">重试</el-button>
+                  <el-empty v-if="propertiesFailed" :description="$t('common.loadFailed')">
+                    <el-button type="primary" @click="loadProperties">{{ $t('common.retry') }}</el-button>
                   </el-empty>
-                  <el-empty v-else :description="canWrite ? '暂无属性：未定义物模型时按 V0.1 规则接收数据（数值一律浮点）' : '暂无属性'">
-                    <el-button v-if="canWrite" type="primary" @click="openCreate">新增属性</el-button>
-                    <el-button v-if="canWrite" @click="importVisible = true">导入物模型</el-button>
+                  <el-empty v-else :description="canWrite ? $t('product.property.emptyWritable') : $t('product.property.empty')">
+                    <el-button v-if="canWrite" type="primary" @click="openCreate">{{ $t('product.property.add') }}</el-button>
+                    <el-button v-if="canWrite" @click="importVisible = true">{{ $t('product.property.importModel') }}</el-button>
                   </el-empty>
                 </template>
               </el-table>
@@ -366,42 +373,42 @@ onMounted(() => {
                 @size-change="onPropertySizeChange"
               />
             </el-tab-pane>
-            <el-tab-pane label="服务" name="services">
+            <el-tab-pane :label="$t('product.service.tab')" name="services">
               <ServiceListPanel v-if="modelTab === 'services'" :product-key="productKey" :can-write="canWrite" />
             </el-tab-pane>
           </el-tabs>
         </el-tab-pane>
 
-        <el-tab-pane label="设备" name="devices">
+        <el-tab-pane :label="$t('product.detail.tabDevices')" name="devices">
           <el-table v-loading="loadingDevices" :data="devices">
-            <el-table-column label="名称" min-width="180">
+            <el-table-column :label="$t('common.name')" min-width="180">
               <template #default="{ row }">
                 <router-link :to="{ name: 'device-detail', params: { deviceKey: row.deviceKey } }">{{ row.name }}</router-link>
               </template>
             </el-table-column>
-            <el-table-column prop="deviceKey" label="设备 Key" width="190" />
-            <el-table-column label="在线" width="90">
+            <el-table-column prop="deviceKey" :label="$t('product.detail.deviceKey')" width="190" />
+            <el-table-column :label="$t('product.detail.online')" width="90">
               <template #default="{ row }"><OnlineDot :online="row.online" /></template>
             </el-table-column>
-            <el-table-column label="状态" width="90">
+            <el-table-column :label="$t('product.detail.status')" width="90">
               <template #default="{ row }">
                 <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small">
-                  {{ row.status === 'ENABLED' ? '启用' : '禁用' }}
+                  {{ $t(row.status === 'ENABLED' ? 'product.enums.deviceStatus.ENABLED' : 'product.enums.deviceStatus.DISABLED') }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="最后上报" width="120">
+            <el-table-column :label="$t('product.detail.lastReport')" width="120">
               <template #default="{ row }"><RelativeTime :value="row.lastReportAt" /></template>
             </el-table-column>
-            <el-table-column label="创建时间" width="180">
+            <el-table-column :label="$t('common.createdAt')" width="180">
               <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
             </el-table-column>
             <template #empty>
-              <el-empty v-if="devicesFailed" description="加载失败，点击重试">
-                <el-button type="primary" @click="loadDevices">重试</el-button>
+              <el-empty v-if="devicesFailed" :description="$t('common.loadFailed')">
+                <el-button type="primary" @click="loadDevices">{{ $t('common.retry') }}</el-button>
               </el-empty>
-              <el-empty v-else description="该产品下暂无设备">
-                <el-button v-if="canWrite" type="primary" @click="router.push({ name: 'devices' })">去设备页新建</el-button>
+              <el-empty v-else :description="$t('product.detail.noDevices')">
+                <el-button v-if="canWrite" type="primary" @click="router.push({ name: 'devices' })">{{ $t('product.detail.goCreateDevice') }}</el-button>
               </el-empty>
             </template>
           </el-table>
@@ -417,11 +424,11 @@ onMounted(() => {
           />
         </el-tab-pane>
 
-        <el-tab-pane label="固件" name="firmware">
+        <el-tab-pane :label="$t('product.detail.tabFirmware')" name="firmware">
           <FirmwarePackagesPanel v-if="activeTab === 'firmware'" :product-key="productKey" :can-write="canWrite" />
         </el-tab-pane>
 
-        <el-tab-pane v-if="canReadAlarm" label="规则" name="rules">
+        <el-tab-pane v-if="canReadAlarm" :label="$t('product.detail.tabRules')" name="rules">
           <ProductRulesPanel v-if="activeTab === 'rules'" :product-key="productKey" locked />
         </el-tab-pane>
       </el-tabs>

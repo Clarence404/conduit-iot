@@ -1,12 +1,14 @@
 /**
- * 把接口错误（Axios 错误、ProblemDetail）转换成可直接展示给用户的中文文案、逐项错误列表与设备导入的行错误；
+ * 把接口错误（Axios 错误、ProblemDetail）转换成可直接展示给用户的文案、逐项错误列表与设备导入的行错误；
+ * 服务端的 detail 已按 Accept-Language 本地化，原样展示；没有 detail 时的兜底文案经词条按当前界面语言取得。
  * 另提供 ProblemDetail 顶层附加属性（如 path、version、updatedByName、errors）的读取，供调用方按 code 分支后取用。
  */
 
 import { isAxiosError } from 'axios'
 import type { AssignmentError, ImportRowError } from './types'
+import { t } from '@/i18n'
 
-/** 从接口错误中提取给用户看的文案：优先 ProblemDetail.detail。 */
+/** 从接口错误中提取给用户看的文案：优先 ProblemDetail.detail（服务端已本地化），否则按状态码、网络错误、未知错误取当前语言的兜底文案。 */
 export function problemMessage(error: unknown): string {
   if (isAxiosError(error)) {
     const detail = (error.response?.data as { detail?: unknown } | undefined)?.detail
@@ -14,14 +16,14 @@ export function problemMessage(error: unknown): string {
       return detail
     }
     if (error.response) {
-      return `请求失败（${error.response.status}）`
+      return t('errors.requestFailed', { status: error.response.status })
     }
-    return '无法连接服务器'
+    return t('errors.network')
   }
-  return error instanceof Error ? error.message : '未知错误'
+  return error instanceof Error ? error.message : t('errors.unknown')
 }
 
-/** ProblemDetail 的稳定错误码（code 属性，如 DEVICE_OFFLINE）；没有时返回 null。按码区分处理，不匹配可能变动的中文提示。 */
+/** ProblemDetail 的稳定错误码（code 属性，如 DEVICE_OFFLINE）；没有时返回 null。按码区分处理，不匹配会随语言变化的提示文字。 */
 export function problemCode(error: unknown): string | null {
   if (!isAxiosError(error)) {
     return null

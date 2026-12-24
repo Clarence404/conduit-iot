@@ -95,7 +95,7 @@ public class UserService {
         PasswordPolicy.requireValid(request.password());
         String displayName = DisplayNamePolicy.normalize(request.displayName());
         if (users.exists(new LambdaQueryWrapper<AppUser>().eq(AppUser::getUsername, username))) {
-            throw ApiException.conflict("用户名已存在: " + username);
+            throw ApiException.conflict("USERNAME_EXISTS", "named", username);
         }
         AppUser user = new AppUser();
         user.setTenantId(tenantId);
@@ -127,7 +127,7 @@ public class UserService {
         if(authorization!=null && authorization.enforcing()) authorization.guardUserChange(username,roleChanged,actor);
         if (roleChanged) {
             if (isSelf(actor, target)) {
-                throw ApiException.conflict("不能修改自己的角色");
+                throw ApiException.conflict("SELF_ROLE_CHANGE");
             }
             guardLastAdmin(tenantId, target, role, target.getStatus());
         }
@@ -157,7 +157,7 @@ public class UserService {
         if(authorization!=null && authorization.enforcing()) authorization.guardUserChange(username,AppUser.DISABLED.equals(status),actor);
         if (AppUser.DISABLED.equals(status) && AppUser.ACTIVE.equals(target.getStatus())) {
             if (isSelf(actor, target)) {
-                throw ApiException.conflict("不能禁用自己");
+                throw ApiException.conflict("SELF_DISABLE");
             }
             guardLastAdmin(tenantId, target, target.getRole(), AppUser.DISABLED);
         }
@@ -190,7 +190,7 @@ public class UserService {
                 .set(AppUser::getMustChangePassword, true)
                 .set(AppUser::getUpdatedAt, OffsetDateTime.now(clock)));
         if (updated == 0) {
-            throw ApiException.notFound("用户不存在: " + username);
+            throw ApiException.notFound("USER_NOT_FOUND", "named", username);
         }
         sessionRegistry.bumpVersion(target.getId());
         sessionRegistry.revokeAll(target.getId());
@@ -208,7 +208,7 @@ public class UserService {
         AppUser target = require(tenantId, username);
         if(authorization!=null && authorization.enforcing()) authorization.guardUserChange(username,true,actor);
         if (isSelf(actor, target)) {
-            throw ApiException.conflict("不能删除自己");
+            throw ApiException.conflict("SELF_DELETE");
         }
         guardLastAdmin(tenantId, target, null, null);
         users.deleteById(target.getId());
@@ -228,7 +228,7 @@ public class UserService {
                 .eq(AppUser::getTenantId, tenantId)
                 .eq(AppUser::getUsername, username));
         if (user == null) {
-            throw ApiException.notFound("用户不存在: " + username);
+            throw ApiException.notFound("USER_NOT_FOUND", "named", username);
         }
         return user;
     }
@@ -248,7 +248,7 @@ public class UserService {
                 .eq(AppUser::getRole, Roles.TENANT_ADMIN)
                 .eq(AppUser::getStatus, AppUser.ACTIVE));
         if (activeAdmins <= 1) {
-            throw ApiException.conflict("租户至少需要保留一个启用的租户管理员");
+            throw ApiException.conflict("LAST_TENANT_ADMIN");
         }
     }
 
@@ -261,7 +261,7 @@ public class UserService {
     static String requireTenantRole(String role) {
         String upper = role == null ? null : role.trim().toUpperCase(Locale.ROOT);
         if (!Roles.isTenantRole(upper)) {
-            throw ApiException.badRequest("角色只能是 TENANT_ADMIN 或 TENANT_VIEWER");
+            throw ApiException.badRequest("INVALID_ROLE", "tenantRole");
         }
         return upper;
     }
@@ -270,7 +270,7 @@ public class UserService {
     static String requireStatus(String status) {
         String upper = status.trim().toUpperCase(Locale.ROOT);
         if (!AppUser.ACTIVE.equals(upper) && !AppUser.DISABLED.equals(upper)) {
-            throw ApiException.badRequest("状态只能是 ACTIVE 或 DISABLED");
+            throw ApiException.badRequest("INVALID_STATUS");
         }
         return upper;
     }

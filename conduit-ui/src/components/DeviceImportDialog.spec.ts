@@ -11,6 +11,7 @@ import DeviceImportDialog from './DeviceImportDialog.vue'
 import { deviceImportApi } from '@/api/deviceImports'
 import { downloadText } from '@/utils/download'
 import type { ImportPreview, ProductView } from '@/api/types'
+import { setLocale } from '@/i18n'
 import { settle } from '@/test/viewTestUtils'
 
 vi.mock('@/api/deviceImports', () => ({ deviceImportApi: { preview: vi.fn(), commit: vi.fn() } }))
@@ -212,6 +213,48 @@ describe('DeviceImportDialog', () => {
     const lines = (text as string).replace(/^﻿/, '').trim().split('\r\n')
     expect(lines[0]).toBe('name,siteCode,assetCode,deviceKey,gatewayKey')
     expect(lines).toHaveLength(3)
+    wrapper.unmount()
+  })
+
+  it('renders in English and shows row error messages exactly as the server sends them', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(deviceImportApi.preview).mockResolvedValue({
+      total: 2,
+      valid: 1,
+      errors: [{ row: 3, column: 'assetCode', message: 'Asset not found or not in this site' }],
+      preview: okPreview.preview,
+    })
+    const wrapper = await mountDialog()
+    await chooseFile(wrapper)
+
+    expect(document.body.querySelector('.el-dialog__title')!.textContent).toBe('Import devices')
+    const errors = wrapper.find('[data-test="import-errors"]').text()
+    expect(errors).toContain('Row')
+    expect(errors).toContain('Asset not found or not in this site')
+    expect(wrapper.find('[data-test="import-summary"]').text()).toContain('Rows: 2, valid: 1')
+    expect(importButton(wrapper).text()).toBe('Import 1')
+    expect(wrapper.find('[data-test="import-preview"]').text()).toContain('Default site')
+    wrapper.unmount()
+  })
+
+  it('asks in English before closing after the keys have been shown', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(deviceImportApi.commit).mockResolvedValue({
+      created: 1,
+      devices: [{ deviceKey: 'k1', name: 'a', siteCode: 'default', assetCode: null, deviceSecret: 's' }],
+    })
+    const wrapper = await mountDialog()
+    await chooseFile(wrapper)
+    await importButton(wrapper).trigger('click')
+    await settle()
+    await wrapper.find('[data-test="import-done"]').trigger('click')
+    await settle()
+
+    expect(ElMessageBox.confirm).toHaveBeenCalledWith(
+      'Secrets are shown only once and cannot be viewed after closing. Make sure you have saved the downloaded secrets file.',
+      'Close import result',
+      expect.objectContaining({ confirmButtonText: 'Saved, close', cancelButtonText: 'Back' }),
+    )
     wrapper.unmount()
   })
 })

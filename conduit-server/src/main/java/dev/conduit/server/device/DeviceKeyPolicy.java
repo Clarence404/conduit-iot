@@ -38,11 +38,11 @@ public class DeviceKeyPolicy {
     /**
      * 检查自定义 Key 的格式与保留前缀（不查库）。
      *
-     * @return 违规说明；合格为 null
+     * @return 违规类型；合格为 null
      */
-    public String checkCustom(String key) {
+    public DeviceKeyRules.Violation checkCustom(String key) {
         // 格式与保留前缀规则与 transport 共用（拆分网关批量报文时校验子设备 Key）
-        return DeviceKeyRules.violation(key);
+        return DeviceKeyRules.check(key);
     }
 
     /** 从给定 Key 中找出已在保留表中的（空集合直接返回空，不查库）。 */
@@ -91,7 +91,7 @@ public class DeviceKeyPolicy {
             }
         }
         if (result.size() < count) {
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "生成设备 Key 失败，请重试");
+            throw ApiException.of(HttpStatus.INTERNAL_SERVER_ERROR, "DEVICE_KEY_GENERATION_FAILED");
         }
         return result;
     }

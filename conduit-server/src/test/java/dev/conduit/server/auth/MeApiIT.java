@@ -5,11 +5,13 @@ import dev.conduit.server.support.IntegrationTestBase;
 import org.junit.jupiter.api.Test;
 import jakarta.servlet.http.Cookie;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -182,6 +184,56 @@ class MeApiIT extends IntegrationTestBase {
         mvc.perform(put("/api/v1/me").header(HttpHeaders.AUTHORIZATION, bearer(token))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"displayName\":null}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.displayName").isEmpty());
+    }
+
+    @Test
+    void localeRoundTrip() throws Exception {
+        String username = createUser(createTenant("me-"), Roles.TENANT_VIEWER, false);
+        String token = login(username, TEST_PASSWORD);
+        mvc.perform(get("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(jsonPath("$.locale").isEmpty());
+
+        putMe(token, "{\"locale\":\"en\"}").andExpect(status().isOk()).andExpect(jsonPath("$.locale").value("en"));
+        mvc.perform(get("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(jsonPath("$.locale").value("en"));
+        // 不带 locale 字段时保持原值
+        putMe(token, "{\"displayName\":\"张工\"}").andExpect(jsonPath("$.locale").value("en"));
+        putMe(token, "{\"locale\":\"zh-CN\"}").andExpect(jsonPath("$.locale").value("zh-CN"));
+        putMe(token, "{\"locale\":null}").andExpect(status().isOk()).andExpect(jsonPath("$.locale").isEmpty());
+
+        for (String bad : new String[]{"\"fr\"", "\"\""}) {
+            putMe(token, "{\"locale\":" + bad + "}").andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                    .andExpect(jsonPath("$.path").value("locale"))
+                    .andExpect(jsonPath("$.detail").value("语言只能是 zh-CN 或 en"));
+        }
+        mvc.perform(put("/api/v1/me").header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"locale\":\"fr\"}"))
+                .andExpect(jsonPath("$.detail").value("locale must be zh-CN or en"));
+    }
+
+    private ResultActions putMe(String token, String body) throws Exception {
+        return mvc.perform(put("/api/v1/me").header(HttpHeaders.AUTHORIZATION, bearer(token))
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    @Test
+    void loginReturnsLocale() throws Exception {
+        String username = createUser(createTenant("me-"), Roles.TENANT_VIEWER, false);
+        jdbc.update("update app_user set locale = 'en' where username = ?", username);
+
+        String body = loginResult(username, TEST_PASSWORD).getResponse().getContentAsString();
+
+        assertThat((String) JsonPath.read(body, "$.user.locale")).isEqualTo("en");
+    }
+
+    @Test
+    void dbCheckRejectsOther() throws Exception {
+        String username = createUser(createTenant("me-"), Roles.TENANT_VIEWER, false);
+        assertThatThrownBy(() -> jdbc.update("update app_user set locale = 'fr' where username = ?", username))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_app_user_locale");
     }
 
     @Test

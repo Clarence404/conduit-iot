@@ -49,6 +49,7 @@ server {
     }
 
     location / {
-        try_files $uri $uri/ /index.html;
+        # 不查目录：页面路径 /assets 与静态资源目录同名，查目录会 301 到 /assets/ 而打不开页面
+        try_files $uri /index.html;
     }
 }

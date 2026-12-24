@@ -50,6 +50,8 @@ curl -s -X POST "$API/api/v1/device-imports" -H "Authorization: Bearer $TOKEN"  
 
 CSV 第一行为表头（不区分大小写）：`name`（必填，≤ 128 字符）、`siteCode`（空 = 默认站点）、`assetCode`（可空，须属于该站点）、`deviceKey`（空 = 平台生成）、`gatewayKey`（可空，填网关的 deviceKey 即导入时绑定为该网关的子设备，见 10.1）。出现未声明的列整个文件被拒（`UNKNOWN_COLUMN`），行错误带文件行号（表头为第 1 行）与列名。「批量导入」对话框可下载带示例的模板。
 
+**接口错误响应**：上面这些 HTTP 接口（以及 OTA 固件下载的 404）出错时返回 `application/problem+json;charset=UTF-8`，**每个错误都带稳定的 `code`**（如 `DEVICE_KEY_CONFLICT`、`IMPORT_INVALID`、`INVALID_REQUEST`），程序按 `code` 判断；`detail` 是给人看的说明，语言随请求头 `Accept-Language`（首选为英文时英文，其余与不带该头时中文），可能调整。导入行错误的 `message` 同样随该请求头。完整说明见 [`open-api.md`](open-api.md) 第 8 节。
+
 **自定义 deviceKey**（例如用出厂序列号）：4～32 位，字母或数字开头，只含字母、数字与 `_` `.` `-`，不能以 `conduit` 开头（不区分大小写，为平台内部连接保留），全平台唯一，且不能是已删除的退役设备用过的 Key（退役设备的 Key 永不复用）。
 
 ## 3. 连接参数

@@ -9,6 +9,8 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
+import { useLocaleRef } from '@/i18n'
 import { assetApi, projectApi, siteApi } from '@/api/organization'
 import { problemMessage } from '@/api/errors'
 import type { AssetView, OrgNodeType, OrgRef, OrgTreeNode, ProjectView, SiteView } from '@/api/types'
@@ -26,9 +28,12 @@ const props = withDefaults(
     placeholder?: string
     disabled?: boolean
   }>(),
-  { allowTenant: false, site: undefined, placeholder: '选择组织范围', disabled: false },
+  { allowTenant: false, site: undefined, placeholder: undefined, disabled: false },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: OrgRef | null] }>()
+const { t } = useI18n()
+/** 占位文字：调用方未给时按当前语言取缺省 */
+const placeholderText = computed(() => props.placeholder ?? t('org.selectScope'))
 
 /** 树形下拉的一个选项；value 为 orgRefKey */
 interface TreeOption {
@@ -47,8 +52,6 @@ interface SearchOption {
 }
 
 const TENANT_KEY = 'TENANT'
-const TENANT_LABEL = '全租户'
-const TYPE_LABELS: Record<OrgNodeType, string> = { PROJECT: '项目', SITE: '站点', ASSET: '资产' }
 /** 搜索模式最多显示的条数 */
 const SEARCH_LIMIT = 50
 
@@ -85,7 +88,7 @@ const treeData = computed<TreeOption[]>(() => {
   }
   const options = nodes.value.map(toOption)
   if (props.allowTenant) {
-    options.unshift({ value: TENANT_KEY, label: TENANT_LABEL, disabled: false, count: null, children: [] })
+    options.unshift({ value: TENANT_KEY, label: t('org.tenantWide'), disabled: false, count: null, children: [] })
   }
   return options
 })
@@ -114,13 +117,15 @@ function filterNode(query: string, data: Record<string, unknown>): boolean {
 
 const searchOptions = ref<SearchOption[]>([])
 const searching = ref(false)
+/** 最近一次搜索的关键字；切换语言时按它重算结果文字 */
+let searchedQuery: string | null = null
 let projects: Promise<ProjectView[]> | null = null
 let sites: Promise<SiteView[]> | null = null
 let assets: Promise<AssetView[]> | null = null
 
-/** 搜索结果的显示文字：「站点 · 名称（编码）」 */
+/** 搜索结果的显示文字：「站点 · 名称（编码）」（按当前语言） */
 function searchLabel(type: OrgNodeType, name: string, code: string): string {
-  return `${TYPE_LABELS[type]} · ${name}（${code}）`
+  return t('org.searchResult', { type: t(`org.nodeType.${type}`), name, code })
 }
 
 /**
@@ -139,8 +144,9 @@ async function search(query: string): Promise<void> {
       wants('ASSET') ? (assets ??= assetApi.list()) : Promise.resolve([] as AssetView[]),
     ])
     const options: SearchOption[] = []
-    if (props.allowTenant && !props.site && (!q || TENANT_LABEL.includes(q))) {
-      options.push({ value: TENANT_KEY, label: TENANT_LABEL })
+    const tenantLabel = t('org.tenantWide')
+    if (props.allowTenant && !props.site && (!q || tenantLabel.toLowerCase().includes(q))) {
+      options.push({ value: TENANT_KEY, label: tenantLabel })
     }
     for (const x of p) if (hit(x.name, x.code)) options.push({ value: orgRefKey({ type: 'PROJECT', code: x.code }), label: searchLabel('PROJECT', x.name, x.code) })
     for (const x of s) if (hit(x.name, x.code)) options.push({ value: orgRefKey({ type: 'SITE', code: x.code }), label: searchLabel('SITE', x.name, x.code) })
@@ -150,6 +156,7 @@ async function search(query: string): Promise<void> {
       }
     }
     searchOptions.value = options.slice(0, SEARCH_LIMIT)
+    searchedQuery = query
   } catch (e) {
     // 失败的列表请求不缓存，下次搜索重试
     projects = sites = assets = null
@@ -170,7 +177,7 @@ const selectOptions = computed<SearchOption[]>(() => {
   const key = selectedKey.value
   if (!key || searchOptions.value.some((o) => o.value === key)) return searchOptions.value
   const current = props.modelValue!
-  const label = current.type === 'TENANT' ? TENANT_LABEL : `${TYPE_LABELS[current.type]} · ${current.code ?? ''}`
+  const label = current.type === 'TENANT' ? t('org.tenantWide') : `${t(`org.nodeType.${current.type}`)} · ${current.code ?? ''}`
   return [...searchOptions.value, { value: key, label }]
 })
 
@@ -237,6 +244,11 @@ watch(
   },
 )
 
+// 搜索结果的文字在查询时生成：语言变化后重新生成（列表已缓存，不重新请求）
+watch(useLocaleRef(), () => {
+  if (searchedQuery !== null && searchOptions.value.length) void search(searchedQuery)
+})
+
 onMounted(load)
 
 defineExpose({ reload: load })
@@ -252,7 +264,7 @@ defineExpose({ reload: load })
       clearable
       :remote-method="search"
       :loading="searching"
-      :placeholder="`${placeholder}（输入名称或编码搜索）`"
+      :placeholder="$t('org.searchPlaceholder', { placeholder: placeholderText })"
       :disabled="disabled"
       class="org-tree-select__control"
       @update:model-value="onChange"
@@ -261,8 +273,8 @@ defineExpose({ reload: load })
       <el-option v-for="o in selectOptions" :key="o.value" :label="o.label" :value="o.value" />
     </el-select>
     <div v-else-if="mode === 'error'" class="org-tree-select__error">
-      <span>组织树加载失败：{{ errorText }}</span>
-      <el-button link type="primary" @click="load">重试</el-button>
+      <span>{{ $t('org.treeFailed', { error: errorText }) }}</span>
+      <el-button link type="primary" @click="load">{{ $t('common.retry') }}</el-button>
     </div>
     <el-tree-select
       v-else
@@ -276,7 +288,7 @@ defineExpose({ reload: load })
       :filter-node-method="filterNode"
       clearable
       :loading="mode === 'loading'"
-      :placeholder="placeholder"
+      :placeholder="placeholderText"
       :disabled="disabled"
       class="org-tree-select__control"
       @update:model-value="onChange"

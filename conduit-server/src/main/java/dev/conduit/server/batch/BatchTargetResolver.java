@@ -92,14 +92,14 @@ public class BatchTargetResolver {
         boolean job = t.fromJobId() != null;
         int chosen = (project ? 1 : 0) + (site ? 1 : 0) + (asset ? 1 : 0) + (job ? 1 : 0);
         if (chosen > 1) {
-            throw ApiException.badRequest("项目、站点、资产、来源任务至多选一个");
+            throw ApiException.badRequest("INVALID_REQUEST", "targetMultiple");
         }
         if ((t.projectId() != null && t.projectCode() != null) || (t.siteId() != null && t.siteCode() != null)
                 || (t.assetId() != null && t.assetCode() != null)) {
-            throw ApiException.badRequest("同一圈选对象的 id 与编码只能填一个");
+            throw ApiException.badRequest("INVALID_REQUEST", "targetIdAndCode");
         }
         if (!job && t.states() != null) {
-            throw ApiException.badRequest("states 只能与 fromJobId 一起使用");
+            throw ApiException.badRequest("INVALID_REQUEST", "statesWithoutJob");
         }
         if (project) {
             return projectScope(t);
@@ -114,7 +114,7 @@ public class BatchTargetResolver {
             return jobScope(product, t);
         }
         if (!BatchAccess.allows(BatchAccess.MANAGE, null, null)) {
-            throw ApiException.notFound("无权对本租户全部设备创建批量任务");
+            throw ApiException.notFound("NOT_FOUND", "batchTenantScope");
         }
         ObjectNode snapshot = json.createObjectNode().put("type", Kind.TENANT.name());
         return new TargetScope(Kind.TENANT, null, null, snapshot, List.of(), List.of(), null, Set.of());
@@ -125,7 +125,7 @@ public class BatchTargetResolver {
                 .eq(t.projectId() != null, Project::getId, t.projectId())
                 .eq(t.projectCode() != null, Project::getCode, t.projectCode()));
         if (p == null || !BatchAccess.allows(BatchAccess.MANAGE, p.getId(), null)) {
-            throw ApiException.notFound("项目不存在");
+            throw ApiException.notFound("PROJECT_NOT_FOUND");
         }
         List<Long> siteIds = sites.selectList(new LambdaQueryWrapper<Site>().select(Site::getId)
                 .eq(Site::getProjectId, p.getId())).stream().map(Site::getId).toList();
@@ -139,7 +139,7 @@ public class BatchTargetResolver {
                 .eq(t.siteId() != null, Site::getId, t.siteId())
                 .eq(t.siteCode() != null, Site::getCode, t.siteCode()));
         if (s == null || !BatchAccess.allows(BatchAccess.MANAGE, s.getProjectId(), s.getId())) {
-            throw ApiException.notFound("站点不存在");
+            throw ApiException.notFound("SITE_NOT_FOUND");
         }
         ObjectNode snapshot = json.createObjectNode().put("type", Kind.SITE.name());
         putProject(snapshot, projects.selectById(s.getProjectId()));
@@ -153,7 +153,7 @@ public class BatchTargetResolver {
                 .eq(t.assetCode() != null, Asset::getCode, t.assetCode()));
         Site s = a == null ? null : sites.selectById(a.getSiteId());
         if (s == null || !BatchAccess.allows(BatchAccess.MANAGE, s.getProjectId(), s.getId())) {
-            throw ApiException.notFound("资产不存在");
+            throw ApiException.notFound("ASSET_NOT_FOUND");
         }
         List<Asset> inSite = assets.selectList(new LambdaQueryWrapper<Asset>()
                 .select(Asset::getId, Asset::getParentId).eq(Asset::getSiteId, s.getId()));
@@ -175,10 +175,10 @@ public class BatchTargetResolver {
         if (source == null
                 || !BatchAccess.allows(BatchAccess.READ, source.getScopeProjectId(), source.getScopeSiteId())
                 || !BatchAccess.allows(BatchAccess.MANAGE, source.getScopeProjectId(), source.getScopeSiteId())) {
-            throw ApiException.notFound("来源任务不存在");
+            throw ApiException.notFound("BATCH_JOB_NOT_FOUND", "source");
         }
         if (!Objects.equals(source.getProductId(), product.getId())) {
-            throw ApiException.badRequest("来源任务的产品与所选产品不一致");
+            throw ApiException.badRequest("INVALID_REQUEST", "sourceJobProduct");
         }
         ObjectNode snapshot = json.createObjectNode().put("type", Kind.JOB.name());
         snapshot.put("fromJobId", source.getId()).put("fromJobName", source.getName());
@@ -201,7 +201,7 @@ public class BatchTargetResolver {
             BatchItemState state = Arrays.stream(BatchItemState.values()).filter(v -> v.name().equals(s))
                     .findFirst().orElse(null);
             if (state == null || !RETRY_STATES.contains(state)) {
-                throw ApiException.badRequest("states 只能取 FAILED、UNKNOWN");
+                throw ApiException.badRequest("INVALID_REQUEST", "sourceJobStates");
             }
             out.add(state);
         }

@@ -12,7 +12,8 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Setting } from '@element-plus/icons-vue'
 import type { DashboardWidget } from '@/api/dashboards'
-import { GRID_COLUMNS, MAX_H, MAX_Y, MIN_SIZE, ROW_HEIGHT, WIDGET_TYPE_LABELS, moveWidget, overlaps, resizeWidget, snap } from '@/utils/dashboardLayout'
+import { useI18n } from 'vue-i18n'
+import { GRID_COLUMNS, MAX_H, MAX_Y, MIN_SIZE, ROW_HEIGHT, widgetTypeLabel, moveWidget, overlaps, resizeWidget, snap } from '@/utils/dashboardLayout'
 
 const props = withDefaults(
   defineProps<{
@@ -22,6 +23,7 @@ const props = withDefaults(
   }>(),
   { errorId: null },
 )
+const { t } = useI18n()
 const emit = defineEmits<{ 'update:widgets': [widgets: DashboardWidget[]]; configure: [id: string]; remove: [id: string] }>()
 defineSlots<{ default(props: { widget: DashboardWidget }): unknown }>()
 
@@ -117,7 +119,7 @@ function onPointerUp(e: PointerEvent) {
   if (o.x === p.x && o.y === p.y && o.w === p.w && o.h === p.h) return
   const next = d.mode === 'move' ? moveWidget(props.widgets, d.id, p.x, p.y) : resizeWidget(props.widgets, d.id, p.w, p.h)
   if (!next) {
-    ElMessage.warning('与其他组件重叠，已退回原位')
+    ElMessage.warning(t('dashboard.grid.overlap'))
     return
   }
   emit('update:widgets', next)
@@ -142,15 +144,15 @@ onBeforeUnmount(cancel)
       :data-id="w.id"
       :style="cellStyle(w)"
     >
-      <div class="bar" data-test="drag-handle" title="拖动移动" @pointerdown="onPointerDown($event, w, 'move')">
-        <span class="bar-title">{{ w.title || WIDGET_TYPE_LABELS[w.type] }}</span>
-        <el-button data-test="widget-configure" link size="small" :icon="Setting" title="配置" @pointerdown.stop @click="emit('configure', w.id)" />
-        <el-button data-test="widget-remove" link size="small" type="danger" :icon="Delete" title="删除" @pointerdown.stop @click="emit('remove', w.id)" />
+      <div class="bar" data-test="drag-handle" :title="$t('dashboard.grid.dragMove')" @pointerdown="onPointerDown($event, w, 'move')">
+        <span class="bar-title">{{ w.title || widgetTypeLabel(w.type) }}</span>
+        <el-button data-test="widget-configure" link size="small" :icon="Setting" :title="$t('dashboard.grid.configure')" @pointerdown.stop @click="emit('configure', w.id)" />
+        <el-button data-test="widget-remove" link size="small" type="danger" :icon="Delete" :title="$t('common.delete')" @pointerdown.stop @click="emit('remove', w.id)" />
       </div>
       <div class="content">
         <slot :widget="w" />
       </div>
-      <div class="resize" data-test="resize-handle" title="拖动缩放" @pointerdown="onPointerDown($event, w, 'resize')" />
+      <div class="resize" data-test="resize-handle" :title="$t('dashboard.grid.resize')" @pointerdown="onPointerDown($event, w, 'resize')" />
     </div>
   </div>
 </template>

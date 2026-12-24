@@ -1,9 +1,8 @@
 package dev.conduit.server.apikey;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.conduit.server.auth.SecurityConfig;
 import dev.conduit.server.authorization.PermissionGateFilter;
 import dev.conduit.server.tenant.TenantContext;
+import dev.conduit.server.web.ProblemWriter;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.FilterChain;
@@ -50,7 +49,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private static final String BATCH_PREVIEW = "/api/v1/batch-jobs/preview";
 
     private final ApiKeyAuthenticator authenticator;
-    private final ObjectMapper objectMapper;
+    private final ProblemWriter problems;
     private final Clock clock;
     private final ThrottledWarn warn;
     private final Counter ok;
@@ -59,12 +58,12 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private final ApiKeyRateLimiter limiter;
     private final ApiAuditQueue audit;
 
-    public ApiKeyAuthFilter(ApiKeyAuthenticator authenticator, ObjectMapper objectMapper, MeterRegistry meters,
+    public ApiKeyAuthFilter(ApiKeyAuthenticator authenticator, ProblemWriter problems, MeterRegistry meters,
                             Clock clock, ApiKeyRateLimiter limiter, ApiAuditQueue audit) {
         this.audit = audit;
         this.limiter = limiter;
         this.authenticator = authenticator;
-        this.objectMapper = objectMapper;
+        this.problems = problems;
         this.clock = clock;
         this.warn = new ThrottledWarn(clock);
         this.ok = requests(meters, "ok");
@@ -101,13 +100,11 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             if (warn.tryAcquire("auth-unavailable")) {
                 log.warn("API key authentication unavailable: error={}", e.getClass().getSimpleName());
             }
-            SecurityConfig.writeProblem(response, objectMapper, HttpStatus.SERVICE_UNAVAILABLE,
-                    "认证服务暂时不可用，请稍后重试", "API_KEY_AUTH_UNAVAILABLE");
+            problems.write(request, response, HttpStatus.SERVICE_UNAVAILABLE, "API_KEY_AUTH_UNAVAILABLE");
             return;
         }
         if (!(result instanceof ApiKeyAuthenticator.Ok(var principal, var caller, var recentlyUsed))) {
-            SecurityConfig.writeProblem(response, objectMapper, HttpStatus.UNAUTHORIZED,
-                    "API 密钥无效、已吊销或已过期", "API_KEY_INVALID");
+            problems.write(request, response, HttpStatus.UNAUTHORIZED, "API_KEY_INVALID");
             return;
         }
 
@@ -120,15 +117,13 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             request.setAttribute(ATTRIBUTE, caller);
             if (!OpenApiCatalog.DOC_PATH.equals(path) && !OpenApiCatalog.allows(path)) {
                 forbidden.increment();
-                SecurityConfig.writeProblem(response, objectMapper, HttpStatus.FORBIDDEN,
-                        "API 密钥不能访问该接口", "API_KEY_PATH_NOT_ALLOWED");
+                problems.write(request, response, HttpStatus.FORBIDDEN, "API_KEY_PATH_NOT_ALLOWED");
                 return;
             }
             if (caller.access() == ApiKeyAccess.READ_ONLY && !PermissionGateFilter.isRead(request)
                     && !("POST".equals(request.getMethod()) && BATCH_PREVIEW.equals(path))) {
                 forbidden.increment();
-                SecurityConfig.writeProblem(response, objectMapper, HttpStatus.FORBIDDEN,
-                        "只读 API 密钥不能执行写操作", "API_KEY_READ_ONLY");
+                problems.write(request, response, HttpStatus.FORBIDDEN, "API_KEY_READ_ONLY");
                 return;
             }
             ApiKeyRateLimiter.Decision decision = limiter.check(caller);
@@ -139,8 +134,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             if (!decision.allowed()) {
                 rateLimited.increment();
                 response.setHeader(HttpHeaders.RETRY_AFTER, "1");
-                SecurityConfig.writeProblem(response, objectMapper, HttpStatus.TOO_MANY_REQUESTS,
-                        "请求过于频繁", "RATE_LIMITED");
+                problems.write(request, response, HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED");
                 return;
             }
             // 只有真正放行的请求才记最后使用；认证时读到 60 秒内已记过的直接跳过，不多一条 UPDATE

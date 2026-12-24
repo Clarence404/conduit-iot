@@ -3,11 +3,14 @@ package dev.conduit.server.export;
 import com.jayway.jsonpath.JsonPath;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.support.IntegrationTestBase;
+import dev.conduit.server.web.ConduitLocaleResolver;
+import dev.conduit.server.web.ErrorMessages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.ProblemDetail;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.TestPropertySource;
 
@@ -25,6 +28,9 @@ class DeviceExportLimitIT extends IntegrationTestBase {
 
     @Autowired
     ExportGate gate;
+
+    @Autowired
+    ErrorMessages messages;
 
     private long tenant;
     private String admin;
@@ -48,6 +54,39 @@ class DeviceExportLimitIT extends IntegrationTestBase {
     private MockHttpServletResponse export(String query) throws Exception {
         return mvc.perform(get("/api/v1/device-exports" + query).header(HttpHeaders.AUTHORIZATION, admin))
                 .andReturn().getResponse();
+    }
+
+    private MockHttpServletResponse export(String query, String language) throws Exception {
+        return mvc.perform(get("/api/v1/device-exports" + query).header(HttpHeaders.AUTHORIZATION, admin)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, language))
+                .andReturn().getResponse();
+    }
+
+    /**
+     * 国际化 A Review Focus 5：行数与上限原样输出，不加千分位（MessageFormat 默认会加）。中文与迁移前逐字相同，
+     * total / limit 属性不变；接口实测 3 / 2，五位数经同一个目录与 problem 组装检查。
+     */
+    @Test
+    void exportTooLargeNumbersVerbatim() throws Exception {
+        MockHttpServletResponse zh = export("", "zh-CN");
+        String zhBody = zh.getContentAsString(StandardCharsets.UTF_8);
+        assertThat(zh.getStatus()).isEqualTo(400);
+        assertThat(JsonPath.<String>read(zhBody, "$.code")).isEqualTo("EXPORT_TOO_LARGE");
+        assertThat(JsonPath.<String>read(zhBody, "$.detail")).isEqualTo("导出行数 3 超过上限 2，请缩小筛选范围");
+        MockHttpServletResponse en = export("", "en");
+        String enBody = en.getContentAsString(StandardCharsets.UTF_8);
+        assertThat(en.getStatus()).isEqualTo(400);
+        assertThat(JsonPath.<String>read(enBody, "$.code")).isEqualTo("EXPORT_TOO_LARGE");
+        assertThat(JsonPath.<String>read(enBody, "$.detail")).isEqualTo("Export of 3 rows exceeds the limit of 2; narrow the filters");
+        assertThat(JsonPath.<Integer>read(enBody, "$.total")).isEqualTo(3);
+        assertThat(JsonPath.<Integer>read(enBody, "$.limit")).isEqualTo(2);
+
+        ProblemDetail big = messages.problem(ExportSupport.tooLarge(60000, 50000), ConduitLocaleResolver.ZH_CN);
+        assertThat(big.getDetail()).isEqualTo("导出行数 60000 超过上限 50000，请缩小筛选范围").doesNotContain("60,000");
+        assertThat(big.getProperties()).containsEntry("code", "EXPORT_TOO_LARGE")
+                .containsEntry("total", 60000L).containsEntry("limit", 50000);
+        assertThat(messages.problem(ExportSupport.tooLarge(60000, 50000), ConduitLocaleResolver.EN).getDetail())
+                .isEqualTo("Export of 60000 rows exceeds the limit of 50000; narrow the filters");
     }
 
     @Test

@@ -5,7 +5,7 @@ defineProps<{ online: boolean }>()
 
 <template>
   <span class="online-dot" :class="{ 'is-online': online }">
-    <i class="dot" aria-hidden="true" />{{ online ? '在线' : '离线' }}
+    <i class="dot" aria-hidden="true" />{{ online ? $t('presence.online') : $t('presence.offline') }}
   </span>
 </template>
 

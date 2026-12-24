@@ -1,19 +1,21 @@
 <script setup lang="ts">
 /**
  * 柱状图组件 BAR（V0.6-A spec 5.3、5.5）：同一属性在多台设备上的最新值，横轴为设备名。
- * 无样本的设备是空柱（数据 null），横轴标签追加「（—）」，不画 0；排序 DESC / ASC 时无样本排在最后；
+ * 无样本的设备是空柱（数据 null），横轴标签追加「（—）」（括号样式按当前语言），不画 0；排序 DESC / ASC 时无样本排在最后；
  * 查不到的设备不画柱，在下方标「无权查看或已删除」；任一设备所在请求失败时整个组件「加载失败，重试」。
  */
 import { computed } from 'vue'
 import type { EChartsCoreOption } from 'echarts/core'
 import type { BarConfig } from '@/api/dashboards'
 import type { LatestEntry } from '@/composables/useDashboardData'
-import { DASH, NO_ACCESS, findValue, isNumeric, numberText, unitOf } from '@/utils/dashboardValue'
+import { DASH, noAccess, findValue, isNumeric, numberText, unitOf } from '@/utils/dashboardValue'
 import WidgetCard from '../WidgetCard.vue'
 import WidgetChart from '../WidgetChart.vue'
+import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{ title?: string; config: BarConfig; latest: Map<string, LatestEntry> }>()
 const emit = defineEmits<{ retry: [] }>()
+const { t } = useI18n()
 
 const entries = computed(() => props.config.deviceKeys.map((k) => ({ key: k, entry: props.latest.get(k) })))
 const loading = computed(() => entries.value.some((e) => e.entry === undefined))
@@ -43,7 +45,7 @@ const option = computed<EChartsCoreOption>(() => {
   return {
     grid: { left: 48, right: 16, top: 24, bottom: 40 },
     tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: bars.value.map((b) => (b.value === null ? `${b.name}（${DASH}）` : b.name)), axisLabel: { interval: 0, hideOverlap: true } },
+    xAxis: { type: 'category', data: bars.value.map((b) => (b.value === null ? t('common.named', { name: b.name, identifier: DASH }) : b.name)), axisLabel: { interval: 0, hideOverlap: true } },
     yAxis: { type: 'value', name: unit },
     series: [
       {
@@ -62,7 +64,7 @@ const option = computed<EChartsCoreOption>(() => {
     <div class="bar">
       <WidgetChart :option="option" />
     </div>
-    <div v-if="missing.length" class="note" data-test="missing-note">{{ missing.join('、') }}：{{ NO_ACCESS }}</div>
+    <div v-if="missing.length" class="note" data-test="missing-note">{{ $t('dashboard.widget.missingNote', { keys: missing.join($t('common.listSeparator')), reason: noAccess() }) }}</div>
   </WidgetCard>
 </template>
 

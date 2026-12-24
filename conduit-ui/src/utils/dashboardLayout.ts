@@ -1,7 +1,7 @@
 /**
  * 仪表盘布局工具（V0.6-A spec 5.2、5.3、5.6）：
  * - 布局类型别名（与服务端 schema 1 一致，定义在 api/dashboards）；
- * - validateLayout：与服务端 LayoutValidator 同一套规则的前端校验，返回首个错误的中文说明（服务端为准）。
+ * - validateLayout：与服务端 LayoutValidator 同一套规则的前端校验，返回首个错误的说明（按当前语言，服务端为准）。
  *   可选字段显式给 null 与不给相同；unit 空串视为未给；severities 空数组视为全部级别；
  * - overlaps / compact：组件重叠判断（边相接不算）与向上压紧（编辑器「整理」）；
  * - snap / moveWidget / resizeWidget / placeAtBottom / nextWidgetId：编辑器的吸附、移动、缩放（越界或重叠返回 null，调用方退回原位并提示）、
@@ -11,6 +11,7 @@
 import type { LocationQuery } from 'vue-router'
 import type { DashboardLayout, DashboardRangePreset, DashboardRefresh, DashboardTimeRange, DashboardWidget, WidgetType } from '@/api/dashboards'
 import { MAX_SPAN_MS, MIN_SPAN_MS, quickRange } from './historyRange'
+import { t } from '@/i18n'
 
 export type { WidgetType }
 /** 布局（schema 1） */
@@ -83,7 +84,7 @@ const CONFIG_FIELDS: Record<WidgetType, string[]> = {
 
 type Obj = Record<string, unknown>
 
-/** 校验失败：带 JSON 路径的中文说明 */
+/** 校验失败：带 JSON 路径的说明 */
 class LayoutError extends Error {}
 
 function fail(path: string, reason: string): never {
@@ -105,53 +106,53 @@ function opt(o: Obj, field: string): unknown {
 }
 
 function rejectUnknown(o: Obj, allowed: string[], prefix: string) {
-  for (const k of Object.keys(o)) if (!allowed.includes(k)) fail(prefix + k, '未知字段')
+  for (const k of Object.keys(o)) if (!allowed.includes(k)) fail(prefix + k, t('dashboardLayout.unknownField'))
 }
 
 function requireText(o: Obj, field: string, path: string): string {
   const v = o[field]
-  if (typeof v !== 'string' || v === '') fail(path, '必须是非空文本')
+  if (typeof v !== 'string' || v === '') fail(path, t('dashboardLayout.nonEmptyText'))
   return v
 }
 
 function requireEnum(o: Obj, field: string, path: string, values: string[]): string {
   const v = o[field]
-  if (typeof v !== 'string' || !values.includes(v)) fail(path, `取值只能是 ${[...values].sort().join('、')}`)
+  if (typeof v !== 'string' || !values.includes(v)) fail(path, t('dashboardLayout.enumValue', { values: [...values].sort().join(t('common.listSeparator')) }))
   return v
 }
 
 function requireInt(o: Obj, field: string, path: string, min: number, max: number): number {
   const v = o[field]
-  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) fail(path, `须为 ${min}～${max} 的整数`)
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) fail(path, t('dashboardLayout.intRange', { min, max }))
   return v
 }
 
 function requireNumber(o: Obj, field: string, path: string): number {
   const v = o[field]
-  if (typeof v !== 'number' || !Number.isFinite(v)) fail(path, '须为数字')
+  if (typeof v !== 'number' || !Number.isFinite(v)) fail(path, t('dashboardLayout.number'))
   return v
 }
 
 function requireArray(o: Obj, field: string, path: string, min: number, max: number): unknown[] {
   const v = o[field]
-  if (!Array.isArray(v) || v.length < min || v.length > max) fail(path, `须为 ${min}～${max} 项的数组`)
+  if (!Array.isArray(v) || v.length < min || v.length > max) fail(path, t('dashboardLayout.arrayRange', { min, max }))
   return v
 }
 
 function keyValue(v: unknown, path: string): string {
-  if (typeof v !== 'string') fail(path, '设备 Key 必须是文本')
-  if (v === '' || len(v) > 32 || BAD_KEY_CHAR.test(v)) fail(path, '设备 Key 须为 1～32 个字符，不含空白与控制字符')
+  if (typeof v !== 'string') fail(path, t('dashboardLayout.keyText'))
+  if (v === '' || len(v) > 32 || BAD_KEY_CHAR.test(v)) fail(path, t('dashboardLayout.keyFormat'))
   return v
 }
 
 function requireIdentifier(o: Obj, field: string, path: string) {
   const v = o[field]
-  if (typeof v !== 'string' || !IDENTIFIER.test(v)) fail(path, '属性标识须以字母开头，只含字母、数字和下划线，最长 64 位')
+  if (typeof v !== 'string' || !IDENTIFIER.test(v)) fail(path, t('dashboardLayout.identifier'))
 }
 
 function validateTimeRange(tr: unknown) {
   const path = 'settings.timeRange'
-  if (!isObj(tr)) fail(path, 'timeRange 必须是 JSON 对象')
+  if (!isObj(tr)) fail(path, t('dashboardLayout.timeRangeObject'))
   if ('preset' in tr) {
     rejectUnknown(tr, ['preset'], `${path}.`)
     requireEnum(tr, 'preset', `${path}.preset`, [...RANGE_PRESETS])
@@ -160,57 +161,57 @@ function validateTimeRange(tr: unknown) {
   rejectUnknown(tr, ['from', 'to'], `${path}.`)
   const from = tr.from
   const to = tr.to
-  if (typeof from !== 'number' || !Number.isInteger(from)) fail(`${path}.from`, '须为毫秒时间戳（整数）')
-  if (typeof to !== 'number' || !Number.isInteger(to)) fail(`${path}.to`, '须为毫秒时间戳（整数）')
+  if (typeof from !== 'number' || !Number.isInteger(from)) fail(`${path}.from`, t('dashboardLayout.timestamp'))
+  if (typeof to !== 'number' || !Number.isInteger(to)) fail(`${path}.to`, t('dashboardLayout.timestamp'))
   const span = to - from
-  if (from < 0 || span < MIN_SPAN_MS || span > MAX_SPAN_MS) fail(path, '自定义时间范围的跨度须在 1 分钟～30 天之间')
+  if (from < 0 || span < MIN_SPAN_MS || span > MAX_SPAN_MS) fail(path, t('dashboardLayout.spanRange'))
 }
 
 function validateSettings(root: Obj) {
   const s = opt(root, 'settings')
   if (s === undefined) return
-  if (!isObj(s)) fail('settings', 'settings 必须是 JSON 对象')
+  if (!isObj(s)) fail('settings', t('dashboardLayout.settingsObject'))
   rejectUnknown(s, SETTINGS_FIELDS, 'settings.')
   const tr = opt(s, 'timeRange')
   if (tr !== undefined) validateTimeRange(tr)
   const r = opt(s, 'refresh')
   if (r !== undefined && (typeof r !== 'string' || !(REFRESH_OPTIONS as readonly string[]).includes(r))) {
-    fail('settings.refresh', 'refresh 只能是 off、10s、30s、1m、5m')
+    fail('settings.refresh', t('dashboardLayout.refresh'))
   }
 }
 
 function optionalDisplay(c: Obj, cp: string) {
   const unit = opt(c, 'unit')
-  if (unit !== undefined && unit !== '' && (typeof unit !== 'string' || len(unit) > 16)) fail(`${cp}.unit`, '单位须为不超过 16 字的文本')
+  if (unit !== undefined && unit !== '' && (typeof unit !== 'string' || len(unit) > 16)) fail(`${cp}.unit`, t('dashboardLayout.unit'))
   if (opt(c, 'decimals') !== undefined) requireInt(c, 'decimals', `${cp}.decimals`, 0, 6)
 }
 
 function optionalThresholds(c: Obj, cp: string) {
-  const t = opt(c, 'thresholds')
-  if (t === undefined) return
+  const th = opt(c, 'thresholds')
+  if (th === undefined) return
   const tp = `${cp}.thresholds`
-  if (!isObj(t)) fail(tp, 'thresholds 必须是 JSON 对象')
-  rejectUnknown(t, THRESHOLD_FIELDS, `${tp}.`)
-  const warning = opt(t, 'warning')
-  const critical = opt(t, 'critical')
-  if (warning === undefined && critical === undefined) fail(tp, '阈值须至少给出 warning 或 critical 之一')
-  if (warning !== undefined) requireNumber(t, 'warning', `${tp}.warning`)
-  if (critical !== undefined) requireNumber(t, 'critical', `${tp}.critical`)
-  requireEnum(t, 'direction', `${tp}.direction`, ['ABOVE', 'BELOW'])
+  if (!isObj(th)) fail(tp, t('dashboardLayout.thresholdsObject'))
+  rejectUnknown(th, THRESHOLD_FIELDS, `${tp}.`)
+  const warning = opt(th, 'warning')
+  const critical = opt(th, 'critical')
+  if (warning === undefined && critical === undefined) fail(tp, t('dashboardLayout.thresholdsRequired'))
+  if (warning !== undefined) requireNumber(th, 'warning', `${tp}.warning`)
+  if (critical !== undefined) requireNumber(th, 'critical', `${tp}.critical`)
+  requireEnum(th, 'direction', `${tp}.direction`, ['ABOVE', 'BELOW'])
 }
 
 function validateScope(c: Obj, cp: string) {
   const sp = `${cp}.scope`
   const scope = c.scope
-  if (!isObj(scope)) fail(sp, 'scope 必须是 JSON 对象')
+  if (!isObj(scope)) fail(sp, t('dashboardLayout.scopeObject'))
   rejectUnknown(scope, SCOPE_FIELDS, `${sp}.`)
   const type = requireEnum(scope, 'type', `${sp}.type`, SCOPE_TYPES)
   const code = opt(scope, 'code')
   if (type === 'TENANT') {
-    if (code !== undefined) fail(`${sp}.code`, '全租户范围不带 code')
+    if (code !== undefined) fail(`${sp}.code`, t('dashboardLayout.tenantNoCode'))
     return
   }
-  if (typeof code !== 'string' || !ORG_CODE.test(code)) fail(`${sp}.code`, '范围编码须为 2～32 位小写字母、数字或连字符，以字母开头')
+  if (typeof code !== 'string' || !ORG_CODE.test(code)) fail(`${sp}.code`, t('dashboardLayout.scopeCode'))
 }
 
 function limit(c: Obj, cp: string, max: number) {
@@ -219,18 +220,18 @@ function limit(c: Obj, cp: string, max: number) {
 
 /** 一个组件的公共字段与 config；返回网格位置 */
 function validateWidget(w: unknown, path: string, ids: Set<string>): [number, number, number, number] {
-  if (!isObj(w)) fail(path, '组件必须是 JSON 对象')
+  if (!isObj(w)) fail(path, t('dashboardLayout.widgetObject'))
   rejectUnknown(w, WIDGET_FIELDS, `${path}.`)
   const id = requireText(w, 'id', `${path}.id`)
-  if (!WIDGET_ID.test(id)) fail(`${path}.id`, '组件 id 须为 1～32 位字母、数字、下划线或连字符')
-  if (ids.has(id)) fail(`${path}.id`, `组件 id 重复：${id}`)
+  if (!WIDGET_ID.test(id)) fail(`${path}.id`, t('dashboardLayout.widgetId'))
+  if (ids.has(id)) fail(`${path}.id`, t('dashboardLayout.duplicateId', { id }))
   ids.add(id)
   const type = requireText(w, 'type', `${path}.type`)
   // 只认自有键：constructor / toString 等原型上的名字也是未知类型（否则取到函数后抛异常）
-  if (!Object.hasOwn(CONFIG_FIELDS, type)) fail(`${path}.type`, '未知的组件类型')
+  if (!Object.hasOwn(CONFIG_FIELDS, type)) fail(`${path}.type`, t('dashboardLayout.unknownType'))
   const allowed = CONFIG_FIELDS[type as WidgetType]
   const title = opt(w, 'title')
-  if (title !== undefined && (typeof title !== 'string' || len(title) > 64)) fail(`${path}.title`, '标题须为不超过 64 字的文本')
+  if (title !== undefined && (typeof title !== 'string' || len(title) > 64)) fail(`${path}.title`, t('dashboardLayout.title'))
   const x = requireInt(w, 'x', `${path}.x`, 0, GRID_COLUMNS - 1)
   const y = requireInt(w, 'y', `${path}.y`, 0, 199)
   const width = requireInt(w, 'w', `${path}.w`, 2, GRID_COLUMNS)
@@ -238,7 +239,7 @@ function validateWidget(w: unknown, path: string, ids: Set<string>): [number, nu
 
   const cp = `${path}.config`
   const c = w.config
-  if (!isObj(c)) fail(cp, 'config 必须是 JSON 对象')
+  if (!isObj(c)) fail(cp, t('dashboardLayout.configObject'))
   rejectUnknown(c, allowed, `${cp}.`)
   switch (type as WidgetType) {
     case 'VALUE':
@@ -252,7 +253,7 @@ function validateWidget(w: unknown, path: string, ids: Set<string>): [number, nu
       requireIdentifier(c, 'property', `${cp}.property`)
       const min = requireNumber(c, 'min', `${cp}.min`)
       const max = requireNumber(c, 'max', `${cp}.max`)
-      if (!(min < max)) fail(`${cp}.max`, '量程上限须大于下限')
+      if (!(min < max)) fail(`${cp}.max`, t('dashboardLayout.gaugeMax'))
       optionalDisplay(c, cp)
       optionalThresholds(c, cp)
       break
@@ -261,12 +262,12 @@ function validateWidget(w: unknown, path: string, ids: Set<string>): [number, nu
       const series = requireArray(c, 'series', `${cp}.series`, 1, 8)
       series.forEach((s, i) => {
         const sp = `${cp}.series[${i}]`
-        if (!isObj(s)) fail(sp, '序列必须是 JSON 对象')
+        if (!isObj(s)) fail(sp, t('dashboardLayout.seriesObject'))
         rejectUnknown(s, SERIES_FIELDS, `${sp}.`)
         keyValue(s.deviceKey, `${sp}.deviceKey`)
         requireIdentifier(s, 'property', `${sp}.property`)
         const label = opt(s, 'label')
-        if (label !== undefined && (typeof label !== 'string' || len(label) > 64)) fail(`${sp}.label`, '序列名称须为不超过 64 字的文本')
+        if (label !== undefined && (typeof label !== 'string' || len(label) > 64)) fail(`${sp}.label`, t('dashboardLayout.seriesLabel'))
       })
       break
     }
@@ -276,7 +277,7 @@ function validateWidget(w: unknown, path: string, ids: Set<string>): [number, nu
       const seen = new Set<string>()
       keys.forEach((k, i) => {
         const key = keyValue(k, `${cp}.deviceKeys[${i}]`)
-        if (seen.has(key)) fail(`${cp}.deviceKeys[${i}]`, `设备重复：${key}`)
+        if (seen.has(key)) fail(`${cp}.deviceKeys[${i}]`, t('dashboardLayout.duplicateDevice', { key }))
         seen.add(key)
       })
       requireEnum(c, 'sort', `${cp}.sort`, ['NONE', 'DESC', 'ASC'])
@@ -289,12 +290,12 @@ function validateWidget(w: unknown, path: string, ids: Set<string>): [number, nu
     case 'DEVICE_TABLE': {
       validateScope(c, cp)
       const pk = c.productKey
-      if (typeof pk !== 'string' || !PRODUCT_KEY.test(pk)) fail(`${cp}.productKey`, '须为 1～32 位字母、数字、下划线、点或连字符')
+      if (typeof pk !== 'string' || !PRODUCT_KEY.test(pk)) fail(`${cp}.productKey`, t('dashboardLayout.productKey'))
       const props = requireArray(c, 'properties', `${cp}.properties`, 0, 6)
       const seen = new Set<string>()
       props.forEach((p, i) => {
-        if (typeof p !== 'string' || !IDENTIFIER.test(p)) fail(`${cp}.properties[${i}]`, '属性标识须以字母开头，只含字母、数字和下划线，最长 64 位')
-        if (seen.has(p)) fail(`${cp}.properties[${i}]`, `属性重复：${p}`)
+        if (typeof p !== 'string' || !IDENTIFIER.test(p)) fail(`${cp}.properties[${i}]`, t('dashboardLayout.identifier'))
+        if (seen.has(p)) fail(`${cp}.properties[${i}]`, t('dashboardLayout.duplicateProperty', { id: p }))
         seen.add(p)
       })
       limit(c, cp, 50)
@@ -307,7 +308,7 @@ function validateWidget(w: unknown, path: string, ids: Set<string>): [number, nu
         const list = requireArray(c, 'severities', `${cp}.severities`, 0, SEVERITIES.length)
         const seen = new Set<string>()
         list.forEach((s, i) => {
-          if (typeof s !== 'string' || !SEVERITIES.includes(s) || seen.has(s)) fail(`${cp}.severities[${i}]`, '告警级别只能是 CRITICAL、MAJOR、MINOR，且不能重复')
+          if (typeof s !== 'string' || !SEVERITIES.includes(s) || seen.has(s)) fail(`${cp}.severities[${i}]`, t('dashboardLayout.severities'))
           seen.add(s)
         })
       }
@@ -316,7 +317,7 @@ function validateWidget(w: unknown, path: string, ids: Set<string>): [number, nu
     }
     case 'TEXT': {
       const text = requireText(c, 'text', `${cp}.text`)
-      if (len(text) > 2000) fail(`${cp}.text`, '文本不能超过 2000 字')
+      if (len(text) > 2000) fail(`${cp}.text`, t('dashboardLayout.textTooLong'))
       break
     }
   }
@@ -340,29 +341,29 @@ function jsonbTextBytes(v: unknown): number {
 /**
  * 按服务端规则校验布局（结构与格式，不查设备、属性与组织对象是否存在）。
  * 判断顺序同服务端：大小 → 顶层结构 → 组件数 → 逐个组件 → 越界与重叠。
- * @returns 首个错误的中文说明（含 JSON 路径，如「widgets[2].w 须为 2～24 的整数」）；合法时为 null
+ * @returns 首个错误的说明（含 JSON 路径，如「widgets[2].w 须为 2～24 的整数」）；合法时为 null
  */
 export function validateLayout(l: Layout): string | null {
   try {
     const root: unknown = l
-    if (root === null || root === undefined) fail('$', '布局不能为空')
-    if (jsonbTextBytes(root) > MAX_LAYOUT_BYTES) fail('$', '布局超过 256 KiB')
-    if (!isObj(root)) fail('$', '布局必须是 JSON 对象')
+    if (root === null || root === undefined) fail('$', t('dashboardLayout.emptyLayout'))
+    if (jsonbTextBytes(root) > MAX_LAYOUT_BYTES) fail('$', t('dashboardLayout.tooLarge'))
+    if (!isObj(root)) fail('$', t('dashboardLayout.notObject'))
     rejectUnknown(root, TOP_FIELDS, '')
     const schema = opt(root, 'schema')
-    if (schema !== undefined && schema !== 1) fail('schema', 'schema 只能是 1')
+    if (schema !== undefined && schema !== 1) fail('schema', t('dashboardLayout.schema'))
     validateSettings(root)
     const widgets = root.widgets
-    if (!Array.isArray(widgets)) fail('widgets', 'widgets 必须是数组')
-    if (widgets.length > MAX_WIDGETS) fail('widgets', `组件不能超过 ${MAX_WIDGETS} 个`)
+    if (!Array.isArray(widgets)) fail('widgets', t('dashboardLayout.widgetsArray'))
+    if (widgets.length > MAX_WIDGETS) fail('widgets', t('dashboardLayout.tooManyWidgets', { max: MAX_WIDGETS }))
     const ids = new Set<string>()
     const boxes = widgets.map((w, i) => validateWidget(w, `widgets[${i}]`, ids))
     boxes.forEach((a, i) => {
-      if (a[0] + a[2] > GRID_COLUMNS) fail(`widgets[${i}]`, `组件超出网格右边界（x + w 不能大于 ${GRID_COLUMNS}）`)
+      if (a[0] + a[2] > GRID_COLUMNS) fail(`widgets[${i}]`, t('dashboardLayout.outOfBounds', { max: GRID_COLUMNS }))
       for (let j = 0; j < i; j++) {
         const b = boxes[j]
         const disjoint = a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1]
-        if (!disjoint) fail(`widgets[${i}]`, `组件与 widgets[${j}] 重叠`)
+        if (!disjoint) fail(`widgets[${i}]`, t('dashboardLayout.overlap', { j }))
       }
     })
     return null
@@ -543,32 +544,20 @@ export function effectiveRefresh(settings: Layout['settings'], query: LocationQu
   return s && (REFRESH_OPTIONS as readonly string[]).includes(s) ? s : DEFAULT_REFRESH
 }
 
-/** 时间范围的中文文案 */
-export const RANGE_LABELS: Record<DashboardRangePreset, string> = {
-  '1h': '最近 1 小时',
-  '6h': '最近 6 小时',
-  '24h': '最近 24 小时',
-  '7d': '最近 7 天',
-  '30d': '最近 30 天',
+/** 时间范围预设的文案（与历史页快捷范围同一组词条），调用时按当前语言取 */
+export function rangeLabel(preset: DashboardRangePreset): string {
+  return t(`history.quick.${preset}`)
 }
 
-/** 刷新间隔的中文文案 */
-export const REFRESH_LABELS: Record<DashboardRefresh, string> = {
-  off: '不自动刷新',
-  '10s': '每 10 秒',
-  '30s': '每 30 秒',
-  '1m': '每 1 分钟',
-  '5m': '每 5 分钟',
+/** 刷新间隔的文案 */
+export function refreshLabel(r: DashboardRefresh): string {
+  return t(`dashboard.refreshOption.${r}`)
 }
 
-/** 组件类型的中文名，顺序即编辑器「添加组件」的顺序 */
-export const WIDGET_TYPE_LABELS: Record<WidgetType, string> = {
-  VALUE: '数值',
-  GAUGE: '仪表',
-  LINE: '折线',
-  BAR: '柱状图',
-  DEVICE_STATUS: '设备状态',
-  DEVICE_TABLE: '设备表',
-  ALARM_LIST: '告警列表',
-  TEXT: '文本',
+/** 组件类型，顺序即编辑器「添加组件」的顺序 */
+export const WIDGET_TYPES: readonly WidgetType[] = ['VALUE', 'GAUGE', 'LINE', 'BAR', 'DEVICE_STATUS', 'DEVICE_TABLE', 'ALARM_LIST', 'TEXT']
+
+/** 组件类型的名称 */
+export function widgetTypeLabel(type: WidgetType): string {
+  return t(`dashboard.widgetType.${type}`)
 }

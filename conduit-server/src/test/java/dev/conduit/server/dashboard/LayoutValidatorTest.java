@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.conduit.server.web.ApiException;
+import dev.conduit.server.web.TestErrorMessages;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
@@ -29,6 +30,8 @@ class LayoutValidatorTest {
         assertThatThrownBy(() -> LayoutValidator.validate(layout)).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
             assertThat(e.code()).isEqualTo(code);
+            // 每条原因都有目录文字（缺键时 detail 会退化成码本身）
+            assertThat(TestErrorMessages.zh(e)).isNotEqualTo(code);
             if (path != null) {
                 assertThat(e.properties()).containsEntry("path", path);
             }

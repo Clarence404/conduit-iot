@@ -29,7 +29,7 @@ const emit = defineEmits<{ retry: [] }>()
     <div class="body">
       <el-skeleton v-if="loading" :rows="2" animated />
       <div v-else-if="error" class="state">
-        <el-button data-test="widget-retry" link type="primary" @click="emit('retry')">加载失败，重试</el-button>
+        <el-button data-test="widget-retry" link type="primary" @click="emit('retry')">{{ $t('dashboard.loadFailedRetry') }}</el-button>
       </div>
       <div v-else-if="message" class="state muted" data-test="widget-message">{{ message }}</div>
       <slot v-else />

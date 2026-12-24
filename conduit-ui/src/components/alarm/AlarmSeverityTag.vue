@@ -5,14 +5,12 @@ import type { AlarmSeverity } from '@/api/alarms'
 
 const props = defineProps<{ severity: AlarmSeverity }>()
 
-const META: Record<AlarmSeverity, { label: string; type: 'danger' | 'warning' | 'info' }> = {
-  CRITICAL: { label: '紧急', type: 'danger' },
-  MAJOR: { label: '重要', type: 'warning' },
-  MINOR: { label: '次要', type: 'info' },
-}
-const meta = computed(() => META[props.severity] ?? { label: props.severity, type: 'info' as const })
+const TYPES: Record<AlarmSeverity, 'danger' | 'warning' | 'info'> = { CRITICAL: 'danger', MAJOR: 'warning', MINOR: 'info' }
+const type = computed(() => TYPES[props.severity] ?? 'info')
+/** 是否已知级别：未知值原样显示 */
+const known = computed(() => props.severity in TYPES)
 </script>
 
 <template>
-  <el-tag :type="meta.type" effect="dark" disable-transitions data-test="severity-tag">{{ meta.label }}</el-tag>
+  <el-tag :type="type" effect="dark" disable-transitions data-test="severity-tag">{{ known ? $t(`alarm.severity.${severity}`) : severity }}</el-tag>
 </template>

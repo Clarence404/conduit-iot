@@ -11,7 +11,12 @@ describe('parsePrefs', () => {
   it('keeps valid fields and replaces invalid ones with defaults', () => {
     const raw = JSON.stringify({ theme: 'dark', sidebarStyle: 'purple', sidebarCollapsed: 'yes', latestView: 'table' })
 
-    expect(parsePrefs(raw)).toEqual({ theme: 'dark', sidebarStyle: 'dark', sidebarCollapsed: false, latestView: 'table' })
+    expect(parsePrefs(raw)).toEqual({ theme: 'dark', sidebarStyle: 'dark', sidebarCollapsed: false, latestView: 'table', locale: 'zh-CN' })
+  })
+
+  it('keeps a supported locale and replaces others with zh-CN', () => {
+    expect(parsePrefs(JSON.stringify({ locale: 'en' })).locale).toBe('en')
+    expect(parsePrefs(JSON.stringify({ locale: 'zh-TW' })).locale).toBe('zh-CN')
   })
 })
 
@@ -58,6 +63,7 @@ describe('useUiStore', () => {
       sidebarStyle: 'light',
       sidebarCollapsed: true,
       latestView: 'table',
+      locale: 'zh-CN',
     })
   })
 

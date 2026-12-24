@@ -6,6 +6,7 @@ import TenantUsersDrawer from './TenantUsersDrawer.vue'
 import { platformApi } from '@/api/platform'
 import type { TenantUserView, TenantView } from '@/api/types'
 import { settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/platform', () => ({ platformApi: { tenantUsers: vi.fn(), resetAdminPassword: vi.fn() } }))
 
@@ -112,6 +113,16 @@ describe('TenantUsersDrawer', () => {
     await settle()
 
     expect(wrapper.find('.el-table').text()).not.toContain('east-admin')
+    wrapper.unmount()
+  })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(platformApi.tenantUsers).mockResolvedValue([{ ...users[0], username: 'ann', displayName: 'Ann', role: 'TENANT_ADMIN' }])
+    const wrapper = await mountDrawer()
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('Tenant admin')
+    expect(text).toContain('Reset password')
     wrapper.unmount()
   })
 })

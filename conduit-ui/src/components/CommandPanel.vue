@@ -18,11 +18,12 @@ import { commandApi } from '@/api/commands'
 import { serviceApi } from '@/api/services'
 import { problemCode, problemMessage } from '@/api/errors'
 import type { CommandStatus, CommandView, ServiceParam, ServiceView } from '@/api/types'
-import { durationText, isTerminal, jsonText, operatorText, replyText, statusMeta } from '@/utils/commandStatus'
+import { COMMAND_STATUSES, durationText, isTerminal, jsonText, operatorText, replyText, statusMeta } from '@/utils/commandStatus'
 import { formatRange } from '@/utils/thingModel'
 import { formatDateTime } from '@/utils/format'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { useTable } from '@/composables/useTable'
+import { t } from '@/i18n'
 import FilterBar from './FilterBar.vue'
 
 const props = defineProps<{ deviceKey: string; productKey: string; online: boolean; canCommand: boolean }>()
@@ -36,15 +37,6 @@ const POLL_GRACE_SECONDS = 35
 /** 接口返回 DEVICE_OFFLINE 后的离线提示保持多久：设备可能已重连，页面上的在线状态又不轮询，过后允许再试 */
 const OFFLINE_HINT_MS = 10_000
 
-const STATUS_OPTIONS: { value: CommandStatus; label: string }[] = [
-  { value: 'PENDING', label: '待发送' },
-  { value: 'SENT', label: '已发送' },
-  { value: 'SUCCEEDED', label: '成功' },
-  { value: 'FAILED', label: '失败' },
-  { value: 'TIMED_OUT', label: '结果未知' },
-  { value: 'NOT_SENT', label: '未下发' },
-]
-
 const router = useRouter()
 
 const services = ref<ServiceView[]>([])
@@ -57,6 +49,8 @@ const sending = ref(false)
 const offlineFromApi = ref(false)
 let offlineTimer: ReturnType<typeof setTimeout> | undefined
 const statusFilter = ref<CommandStatus | ''>('')
+/** 状态筛选下拉：标签随界面语言 */
+const statusOptions = computed(() => COMMAND_STATUSES.map((value) => ({ value, label: statusMeta(value, null).label })))
 
 const currentService = computed(() => services.value.find((s) => s.identifier === selected.value) ?? null)
 const offline = computed(() => !props.online || offlineFromApi.value)
@@ -157,7 +151,7 @@ watch(selected, () => {
 
 /** 参数标签：名称（标识） */
 function paramLabel(p: ServiceParam): string {
-  return p.name && p.name !== p.identifier ? `${p.name}（${p.identifier}）` : p.identifier
+  return p.name && p.name !== p.identifier ? t('history.named', { name: p.name, identifier: p.identifier }) : p.identifier
 }
 
 /** 数值参数的提示：范围与单位，如「0 ~ 100 %」；都没有时为空串 */
@@ -202,7 +196,7 @@ async function send() {
   try {
     const issued = await commandApi.issue(key, service.identifier, collectParams(service))
     if (gen !== generation) return
-    ElMessage.success('已下发')
+    ElMessage.success(t('command.issued'))
     if (page.value === 1 && !statusFilter.value) {
       items.value = [issued, ...items.value.filter((c) => c.id !== issued.id)].slice(0, size.value)
       total.value += 1
@@ -271,23 +265,23 @@ onBeforeUnmount(() => {
   <div class="command-panel">
     <section v-if="canCommand" class="send-area">
       <el-skeleton v-if="!servicesLoaded" :rows="2" animated />
-      <el-empty v-else-if="servicesFailed" description="服务定义加载失败" :image-size="64">
-        <el-button type="primary" @click="loadServices">重试</el-button>
+      <el-empty v-else-if="servicesFailed" :description="$t('command.loadServicesFailed')" :image-size="64">
+        <el-button type="primary" @click="loadServices">{{ $t('common.retry') }}</el-button>
       </el-empty>
-      <el-empty v-else-if="services.length === 0" description="该产品尚未定义服务，定义后即可在这里下发指令" :image-size="64">
-        <el-button data-test="goto-services" type="primary" @click="gotoServices">去定义服务</el-button>
+      <el-empty v-else-if="services.length === 0" :description="$t('command.noServices')" :image-size="64">
+        <el-button data-test="goto-services" type="primary" @click="gotoServices">{{ $t('command.gotoServices') }}</el-button>
       </el-empty>
       <el-form v-else data-test="command-send" label-width="140px" class="send-form" @submit.prevent="send">
-        <el-form-item label="服务" required>
+        <el-form-item :label="$t('command.service')" required>
           <el-select v-model="selected" class="service-select">
             <el-option
               v-for="s in services"
               :key="s.identifier"
-              :label="`${s.name}（${s.identifier}）`"
+              :label="$t('history.named', { name: s.name, identifier: s.identifier })"
               :value="s.identifier"
             />
           </el-select>
-          <span v-if="currentService" class="cd-muted hint">超时 {{ currentService.timeoutSeconds }} 秒</span>
+          <span v-if="currentService" class="cd-muted hint">{{ $t('command.timeout', { n: currentService.timeoutSeconds }) }}</span>
         </el-form-item>
         <p v-if="currentService?.description" class="cd-muted description">{{ currentService.description }}</p>
         <template v-if="currentService">
@@ -299,11 +293,11 @@ onBeforeUnmount(() => {
             :data-test="`param-${p.identifier}`"
           >
             <el-radio-group v-if="p.dataType === 'BOOL'" v-model="values[p.identifier]">
-              <el-radio :value="true">是（true）</el-radio>
-              <el-radio :value="false">否（false）</el-radio>
+              <el-radio :value="true">{{ $t('param.boolTrue') }}</el-radio>
+              <el-radio :value="false">{{ $t('param.boolFalse') }}</el-radio>
             </el-radio-group>
-            <el-select v-else-if="p.dataType === 'ENUM'" v-model="values[p.identifier]" clearable placeholder="请选择" class="param-input">
-              <el-option v-for="item in p.enumItems ?? []" :key="item.value" :label="`${item.label}（${item.value}）`" :value="item.value" />
+            <el-select v-else-if="p.dataType === 'ENUM'" v-model="values[p.identifier]" clearable :placeholder="$t('param.choose')" class="param-input">
+              <el-option v-for="item in p.enumItems ?? []" :key="item.value" :label="$t('history.named', { name: item.label, identifier: item.value })" :value="item.value" />
             </el-select>
             <template v-else-if="p.dataType === 'INT' || p.dataType === 'DOUBLE'">
               <el-input-number
@@ -325,7 +319,7 @@ onBeforeUnmount(() => {
               @update:model-value="(v: string) => (values[p.identifier] = v)"
             />
           </el-form-item>
-          <p v-if="currentService.inputParams.length === 0" class="cd-muted description">该服务没有参数</p>
+          <p v-if="currentService.inputParams.length === 0" class="cd-muted description">{{ $t('command.noParams') }}</p>
         </template>
         <el-form-item>
           <el-button
@@ -335,58 +329,58 @@ onBeforeUnmount(() => {
             :loading="sending"
             :disabled="offline || !currentService"
           >
-            发送
+            {{ $t('command.send') }}
           </el-button>
-          <span v-if="offline" class="offline-hint">设备离线，无法下发</span>
+          <span v-if="offline" class="offline-hint">{{ $t('command.offline') }}</span>
         </el-form-item>
       </el-form>
     </section>
 
     <section class="records">
-      <h3 class="records-title">指令记录</h3>
+      <h3 class="records-title">{{ $t('command.records') }}</h3>
       <FilterBar @search="search" @reset="resetFilter">
-        <el-form-item label="状态">
-          <el-select v-model="statusFilter" clearable placeholder="全部" class="status-select">
-            <el-option v-for="o in STATUS_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+        <el-form-item :label="$t('command.statusLabel')">
+          <el-select v-model="statusFilter" clearable :placeholder="$t('common.all')" class="status-select">
+            <el-option v-for="o in statusOptions" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
       </FilterBar>
       <el-skeleton v-if="!loaded" :rows="4" animated />
       <template v-else>
         <el-table v-loading="loading" :data="items" row-key="id">
-          <el-table-column label="时间" width="170">
+          <el-table-column :label="$t('command.time')" width="170">
             <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="服务" min-width="160">
+          <el-table-column :label="$t('command.service')" min-width="160">
             <template #default="{ row }">
-              <div>{{ row.serviceName ?? '（服务已删除）' }}</div>
+              <div>{{ row.serviceName ?? $t('command.serviceDeleted') }}</div>
               <div class="cd-muted mono">{{ row.service }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="参数" min-width="160" show-overflow-tooltip>
+          <el-table-column :label="$t('command.params')" min-width="160" show-overflow-tooltip>
             <template #default="{ row }"><span class="mono">{{ jsonText(row.params) }}</span></template>
           </el-table-column>
-          <el-table-column label="状态" width="190">
+          <el-table-column :label="$t('command.statusLabel')" width="190">
             <template #default="{ row }">
               <el-tag :type="statusMeta(row.status, row.failureReason).tagType" size="small" disable-transitions>
                 {{ statusMeta(row.status, row.failureReason).label }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="耗时" width="100">
+          <el-table-column :label="$t('command.duration')" width="100">
             <template #default="{ row }">{{ durationText(row) }}</template>
           </el-table-column>
-          <el-table-column label="回执" min-width="200" show-overflow-tooltip>
+          <el-table-column :label="$t('command.reply')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">{{ replyText(row) }}</template>
           </el-table-column>
-          <el-table-column label="操作人" width="150" show-overflow-tooltip>
+          <el-table-column :label="$t('command.operator')" width="150" show-overflow-tooltip>
             <template #default="{ row }">{{ operatorText(row) }}</template>
           </el-table-column>
           <template #empty>
-            <el-empty v-if="failed" description="加载失败，点击重试">
-              <el-button type="primary" @click="load">重试</el-button>
+            <el-empty v-if="failed" :description="$t('common.loadFailed')">
+              <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
             </el-empty>
-            <el-empty v-else :description="statusFilter ? '没有符合条件的指令' : '暂无指令记录'" />
+            <el-empty v-else :description="statusFilter ? $t('command.emptyFiltered') : $t('command.empty')" />
           </template>
         </el-table>
         <el-pagination

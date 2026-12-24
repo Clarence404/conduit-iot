@@ -1,6 +1,7 @@
 /**
  * 物模型相关的前端逻辑：数据类型选项、属性与服务表单和请求体的互相转换及校验、显示格式化。
  * 表单里数值都用字符串保存，转换时才解析并校验。属性与服务参数共用同一套类型约束（单位、范围、小数位、枚举项）。
+ * 选项、标签与错误文字都在调用时经词条取得（product.*），切换语言立即生效。
  */
 
 import type {
@@ -13,22 +14,23 @@ import type {
   ServiceRequest,
   ServiceView,
 } from '@/api/types'
+import { t } from '@/i18n'
 
-/** 数据类型下拉选项（值与服务端 DataType 一致）。 */
-export const DATA_TYPES: { value: DataType; label: string }[] = [
-  { value: 'DOUBLE', label: '浮点数' },
-  { value: 'INT', label: '整数' },
-  { value: 'BOOL', label: '布尔' },
-  { value: 'TEXT', label: '文本' },
-  { value: 'ENUM', label: '枚举' },
-]
+const DATA_TYPE_VALUES: DataType[] = ['DOUBLE', 'INT', 'BOOL', 'TEXT', 'ENUM']
+
+/** 数据类型下拉选项（值与服务端 DataType 一致，名称按当前语言）。 */
+export function dataTypeOptions(): { value: DataType; label: string }[] {
+  return DATA_TYPE_VALUES.map((value) => ({ value, label: dataTypeLabel(value) }))
+}
 
 /** V0.2-A spec 2.3：INT/ENUM 存为 integer，与已有的浮点历史数据冲突 */
-export const INT_ENUM_HINT = '已有数据的测点请选择浮点数'
+export function intEnumHint(): string {
+  return t('product.property.intEnumHint')
+}
 
-/** 数据类型的中文名称；未知类型原样返回。 */
+/** 数据类型的名称；未知类型原样返回。 */
 export function dataTypeLabel(type: DataType): string {
-  return DATA_TYPES.find((t) => t.value === type)?.label ?? type
+  return DATA_TYPE_VALUES.includes(type) ? t(`product.enums.dataType.${type}`) : type
 }
 
 /** 属性表单中随数据类型显示或隐藏的字段。 */
@@ -103,19 +105,19 @@ export function formFromProperty(p: PropertyView): PropertyForm {
 
 /** 去首尾空白，空串视为未填写返回 null。 */
 function blankToNull(s: string): string | null {
-  const t = s.trim()
-  return t ? t : null
+  const v = s.trim()
+  return v ? v : null
 }
 
 /** 解析可选数字：空白返回 null，非数字抛 Error（message 以 label 开头，可直接提示用户）。 */
 function optionalNumber(s: string, label: string): number | null {
-  const t = s.trim()
-  if (!t) {
+  const v = s.trim()
+  if (!v) {
     return null
   }
-  const n = Number(t)
+  const n = Number(v)
   if (!Number.isFinite(n)) {
-    throw new Error(`${label}必须是数字`)
+    throw new Error(t('product.validation.mustBeNumber', { label }))
   }
   return n
 }
@@ -124,7 +126,7 @@ function optionalNumber(s: string, label: string): number | null {
 function optionalInteger(s: string, label: string): number | null {
   const n = optionalNumber(s, label)
   if (n !== null && !Number.isInteger(n)) {
-    throw new Error(`${label}必须是整数`)
+    throw new Error(t('product.validation.mustBeInteger', { label }))
   }
   return n
 }
@@ -143,14 +145,14 @@ function parseConstraints(f: ConstraintForm): Constraints {
   const v = fieldVisibility(f.dataType)
   return {
     unit: blankToNull(f.unit),
-    min: v.range ? optionalNumber(f.minValue, '最小值') : null,
-    max: v.range ? optionalNumber(f.maxValue, '最大值') : null,
-    decimals: v.decimals ? optionalInteger(f.decimals, '小数位数') : null,
+    min: v.range ? optionalNumber(f.minValue, t('product.constraint.min')) : null,
+    max: v.range ? optionalNumber(f.maxValue, t('product.constraint.max')) : null,
+    decimals: v.decimals ? optionalInteger(f.decimals, t('product.constraint.decimals')) : null,
     enumItems: v.enumItems
       ? f.enumItems.map((item, i) => {
-          const value = optionalInteger(item.value, `第 ${i + 1} 个枚举值`)
+          const value = optionalInteger(item.value, t('product.validation.enumValueLabel', { n: i + 1 }))
           if (value === null) {
-            throw new Error(`第 ${i + 1} 个枚举值不能为空`)
+            throw new Error(t('product.validation.enumValueEmpty', { n: i + 1 }))
           }
           return { value, label: item.label.trim() }
         })
@@ -248,7 +250,7 @@ export function formFromService(s: ServiceView): ServiceForm {
 
 /**
  * 服务表单转请求体（字段与服务端 ServiceRequest 一致）：标识、名称去空白，描述空串为 null，
- * 参数按类型解析约束；格式错误抛出 Error，message 以「参数 N」开头，可直接提示用户。其余规则（标识格式、唯一性等）由服务端校验。
+ * 参数按类型解析约束；格式错误抛出 Error，message 以「参数 N」开头（按当前语言），可直接提示用户。其余规则（标识格式、唯一性等）由服务端校验。
  */
 export function toServiceRequest(f: ServiceForm): ServiceRequest {
   const inputParams: ServiceParam[] = f.inputParams.map((p, i) => {
@@ -256,7 +258,8 @@ export function toServiceRequest(f: ServiceForm): ServiceRequest {
     try {
       c = parseConstraints(p)
     } catch (e) {
-      throw new Error(`参数 ${i + 1}（${p.identifier.trim() || '未命名'}）：${(e as Error).message}`)
+      const name = p.identifier.trim() || t('product.validation.unnamed')
+      throw new Error(t('product.validation.param', { n: i + 1, name, message: (e as Error).message }))
     }
     return {
       identifier: p.identifier.trim(),
@@ -296,5 +299,13 @@ export function formatRange(min: number | null, max: number | null): string {
 
 /** 解码器的显示名称；列表里找不到（如尚未加载）时退回原始名称。 */
 export function codecLabel(codecs: CodecView[], name: string): string {
-  return codecs.find((c) => c.name === name)?.displayName ?? name
+  return codecDisplayName(name, codecs.find((c) => c.name === name)?.displayName)
+}
+
+/** 解码器名称 → 词条键；服务端给的显示名称是中文，内置两种按名称翻译 */
+const CODEC_KEYS: Record<string, string> = { 'standard-json': 'codec.standardJson', 'flat-json': 'codec.flatJson' }
+
+/** 单个解码器的显示名称：内置解码器按名称翻译，其他用服务端的显示名称，没有时用原始名称 */
+export function codecDisplayName(name: string, displayName?: string): string {
+  return CODEC_KEYS[name] ? t(CODEC_KEYS[name]) : (displayName ?? name)
 }

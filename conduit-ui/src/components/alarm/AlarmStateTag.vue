@@ -9,21 +9,19 @@ import type { AlarmState } from '@/api/alarms'
 
 const props = defineProps<{ state: AlarmState; closedByName?: string | null }>()
 
-const META: Record<AlarmState, { label: string; type: 'danger' | 'warning' | 'info' }> = {
-  ACTIVE: { label: '活跃', type: 'danger' },
-  UNACKED: { label: '待确认', type: 'warning' },
-  CLOSED: { label: '已关闭', type: 'info' },
-}
-const meta = computed(() => META[props.state] ?? { label: props.state, type: 'info' as const })
+const TYPES: Record<AlarmState, 'danger' | 'warning' | 'info'> = { ACTIVE: 'danger', UNACKED: 'warning', CLOSED: 'info' }
+const type = computed(() => TYPES[props.state] ?? 'info')
+/** 是否已知状态：未知值原样显示 */
+const known = computed(() => props.state in TYPES)
 const manual = computed(() => props.state === 'CLOSED' && props.closedByName != null)
 </script>
 
 <template>
   <span v-if="manual" class="state-tags">
-    <el-tag :type="meta.type" disable-transitions data-test="state-tag">{{ meta.label }}</el-tag>
-    <el-tag type="info" effect="plain" size="small" disable-transitions data-test="manual-tag">手工关闭</el-tag>
+    <el-tag :type="type" disable-transitions data-test="state-tag">{{ known ? $t(`alarm.state.${state}`) : state }}</el-tag>
+    <el-tag type="info" effect="plain" size="small" disable-transitions data-test="manual-tag">{{ $t('alarm.manualClose') }}</el-tag>
   </span>
-  <el-tag v-else :type="meta.type" disable-transitions data-test="state-tag">{{ meta.label }}</el-tag>
+  <el-tag v-else :type="type" disable-transitions data-test="state-tag">{{ known ? $t(`alarm.state.${state}`) : state }}</el-tag>
 </template>
 
 <style scoped>

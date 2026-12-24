@@ -11,6 +11,7 @@ import { createApiKey } from '@/api/apiKeys'
 import { copyText } from '@/utils/clipboard'
 import { settle } from '@/test/viewTestUtils'
 import { apiKey, httpError } from '@/views/apiKeyTestData'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/apiKeys', () => ({ createApiKey: vi.fn() }))
 vi.mock('@/utils/clipboard', () => ({ copyText: vi.fn().mockResolvedValue(true) }))
@@ -135,9 +136,9 @@ describe('ApiKeyCreateDialog', () => {
   })
 
   it.each([
-    [httpError(409, { code: 'API_KEY_NAME_EXISTS', detail: 'raw' }), '已有同名的有效密钥，请换个名称'],
-    [httpError(409, { code: 'TOO_MANY_API_KEYS', detail: 'raw' }), '密钥数量已达上限（每人 10 把、每租户 200 把），请先吊销不用的密钥'],
-    [httpError(400, { code: 'UNKNOWN_FIELD', detail: 'raw' }), '请求包含不支持的字段，请刷新页面后重试'],
+    [httpError(409, { code: 'API_KEY_NAME_EXISTS', detail: '已有同名的密钥' }), '已有同名的密钥'],
+    [httpError(400, { code: 'INVALID_REQUEST', path: 'rateLimit', detail: '每秒请求数须为 1～200' }), '限流：每秒请求数须为 1～200'],
+    [httpError(400, { code: 'UNKNOWN_FIELD', detail: '未知字段: x' }), '未知字段: x'],
     [httpError(500, { detail: 'raw' }), '服务暂时不可用，请稍后重试'],
   ])('stays on the form and shows the mapped message on failure', async (err, message) => {
     vi.mocked(createApiKey).mockRejectedValue(err)
@@ -151,5 +152,18 @@ describe('ApiKeyCreateDialog', () => {
     expect(wrapper.find('[data-test="name"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('raw')
     expect(wrapper.emitted('created')).toBeUndefined()
+  })
+
+  it('renders and validates in English', async () => {
+    document.body.innerHTML = ''
+    setLocale('en', { persist: false })
+    const { wrapper, vm } = mountDialog()
+    await vm.submit()
+    expect(vm.error).toBe('Enter a name')
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('Create API key')
+    expect(text).toContain('Never expires')
+    expect(text).toContain('req/s (max 200)')
+    expect(text).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
   })
 })

@@ -3,6 +3,8 @@ package dev.conduit.server.thingmodel;
 import dev.conduit.server.thingmodel.ThingModelDtos.ServiceParamRequest;
 import dev.conduit.server.thingmodel.ThingModelDtos.ServiceRequest;
 
+import dev.conduit.server.web.LocalizedMessage;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -16,67 +18,81 @@ final class ServiceRules {
     static final int MAX_TIMEOUT = 60;
     static final int DEFAULT_TIMEOUT = 10;
 
+    /** 参数校验说明的目录键前缀。 */
+    static final String PARAM_MESSAGE_PREFIX = "message.serviceParam.";
+
     private ServiceRules() {
     }
 
     /** 返回全部错误，为空表示合法。 */
-    static List<String> check(ServiceRequest r) {
-        List<String> errors = new ArrayList<>();
+    static List<LocalizedMessage> check(ServiceRequest r) {
+        List<LocalizedMessage> errors = new ArrayList<>();
         String id = r.identifier();
         if (id == null || !PropertyRules.IDENTIFIER.matcher(id).matches()) {
-            errors.add("标识须以字母开头，只含字母、数字、下划线，最长 64 个字符");
+            errors.add(PropertyRules.message("identifierFormat"));
         }
         if (r.name() == null || r.name().isBlank()) {
-            errors.add("名称不能为空");
+            errors.add(PropertyRules.message("nameRequired"));
         } else if (r.name().length() > PropertyRules.MAX_NAME) {
-            errors.add("名称最长 64 个字符");
+            errors.add(PropertyRules.message("nameTooLong"));
         }
         if (r.description() != null && r.description().length() > PropertyRules.MAX_DESCRIPTION) {
-            errors.add("说明最长 256 个字符");
+            errors.add(PropertyRules.message("descriptionTooLong"));
         }
         if (r.timeoutSeconds() != null && (r.timeoutSeconds() < MIN_TIMEOUT || r.timeoutSeconds() > MAX_TIMEOUT)) {
-            errors.add("超时时间须在 5～60 秒之间");
+            errors.add(PropertyRules.message("timeoutRange"));
         }
         List<ServiceParamRequest> params = r.inputParams() == null ? List.of() : r.inputParams();
         if (params.size() > MAX_PARAMS) {
-            errors.add("输入参数最多 16 个");
+            errors.add(PropertyRules.message("tooManyParams"));
         }
         Set<String> seen = new HashSet<>();
         for (ServiceParamRequest p : params) {
             if (p == null) {
-                errors.add("输入参数不能为空");
+                errors.add(PropertyRules.message("paramNull"));
                 continue;
             }
             if (p.identifier() != null && !seen.add(p.identifier())) {
-                errors.add("参数标识重复：" + p.identifier());
+                errors.add(PropertyRules.message("paramDuplicate", p.identifier()));
             }
-            for (String e : checkParam(p)) {
-                errors.add("参数 " + p.identifier() + "：" + e);
+            for (LocalizedMessage e : checkParam(p)) {
+                errors.add(forParam(p.identifier(), e));
             }
         }
         return errors;
     }
 
+    /**
+     * 把单个参数的校验说明换成带参数标识的句子（{@code message.serviceParam.<变体>}，{0} 为参数标识，原参数依次后移）。
+     */
+    private static LocalizedMessage forParam(String identifier, LocalizedMessage inner) {
+        List<Object> args = new ArrayList<>();
+        args.add(identifier);
+        args.addAll(inner.args());
+        return new LocalizedMessage(
+                PARAM_MESSAGE_PREFIX + inner.key().substring(PropertyRules.MESSAGE_PREFIX.length()), args);
+    }
+
     /** 校验单个输入参数：标识、名称、类型、单位，其余约束与属性相同；整数参数不允许设置小数位。 */
-    private static List<String> checkParam(ServiceParamRequest p) {
-        List<String> errors = new ArrayList<>();
+    private static List<LocalizedMessage> checkParam(ServiceParamRequest p) {
+        List<LocalizedMessage> errors = new ArrayList<>();
         if (p.identifier() == null || !PropertyRules.IDENTIFIER.matcher(p.identifier()).matches()) {
-            errors.add("标识须以字母开头，只含字母、数字、下划线，最长 64 个字符");
+            errors.add(PropertyRules.message("identifierFormat"));
         }
         if (p.name() == null || p.name().isBlank()) {
-            errors.add("名称不能为空");
+            errors.add(PropertyRules.message("nameRequired"));
         } else if (p.name().length() > PropertyRules.MAX_NAME) {
-            errors.add("名称最长 64 个字符");
+            errors.add(PropertyRules.message("nameTooLong"));
         }
         DataType type = PropertyRules.parseType(p.dataType());
         if (type == null) {
-            errors.add("数据类型必须是 DOUBLE、INT、BOOL、TEXT、ENUM 之一");
+            errors.add(PropertyRules.message("dataType"));
         }
         if (p.unit() != null && p.unit().length() > PropertyRules.MAX_UNIT) {
-            errors.add("单位最长 16 个字符");
+            errors.add(PropertyRules.message("unitTooLong"));
         }
         if (type == DataType.INT && p.decimals() != null) {
-            errors.add("整数类型不能设置小数位数");
+            errors.add(PropertyRules.message("intDecimals"));
         }
         errors.addAll(PropertyRules.checkConstraints(type, p.min(), p.max(), p.decimals(), p.enumItems()));
         return errors;

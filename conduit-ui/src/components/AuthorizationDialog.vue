@@ -6,6 +6,8 @@ import { authorizationApi, type Binding, type RoleDefinition } from '@/api/autho
 import { projectApi, siteApi } from '@/api/organization'
 import type { ProjectView, SiteView } from '@/api/types'
 import { problemMessage } from '@/api/errors'
+import { t } from '@/i18n'
+import { builtinRoleName } from '@/utils/permissions'
 const visible = defineModel<boolean>({ required: true })
 const props = defineProps<{ username: string }>()
 const roles = ref<RoleDefinition[]>([])
@@ -32,41 +34,45 @@ watch(() => [visible.value, props.username] as const, async ([open, username]) =
   } catch (e) { if (id === generation) error.value = problemMessage(e) }
   finally { if (id === generation) loading.value = false }
 }, { immediate: true })
+/** 范围类型的显示名称（按当前语言） */
+function scopeLabel(scope: string): string {
+  return { TENANT: t('authz.scopeTenant'), PROJECT: t('authz.scopeProject'), SITE: t('authz.scopeSite') }[scope] ?? scope
+}
 function resetScope(b: Binding) { b.projectCode = null; b.siteCode = null }
 async function save() {
   if (!ready.value || saving.value) return
   saving.value = true
   try {
     await authorizationApi.replace(props.username, bindings.value)
-    ElMessage.success('授权已保存，下一次请求生效')
+    ElMessage.success(t('authz.saved'))
     visible.value = false
   } catch (e) { error.value = problemMessage(e) }
   finally { saving.value = false }
 }
 </script>
 <template>
-  <el-dialog v-model="visible" :title="`资源权限 · ${username}`" width="760px" :close-on-click-modal="false">
-    <el-alert title="保存后将使用下方授权替代账号的兼容角色。空列表表示撤销全部资源权限；多个范围取并集。" type="warning" :closable="false" show-icon />
+  <el-dialog v-model="visible" :title="$t('authz.title', { name: username })" width="760px" :close-on-click-modal="false">
+    <el-alert :title="$t('authz.warning')" type="warning" :closable="false" show-icon />
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <div v-loading="loading" class="bindings">
       <div v-for="(b, index) in bindings" :key="index" class="binding">
-        <el-select v-model="b.roleKey" placeholder="角色" aria-label="角色" @change="b.scopeType = ''; resetScope(b)">
-          <el-option v-for="r in roles.filter((r) => r.status === 'ACTIVE')" :key="r.role_key" :value="r.role_key" :label="r.name" />
+        <el-select v-model="b.roleKey" :placeholder="$t('authz.role')" :aria-label="$t('authz.role')" @change="b.scopeType = ''; resetScope(b)">
+          <el-option v-for="r in roles.filter((r) => r.status === 'ACTIVE')" :key="r.role_key" :value="r.role_key" :label="builtinRoleName(r)" />
         </el-select>
-        <el-select v-model="b.scopeType" placeholder="范围" aria-label="范围" @change="resetScope(b)">
-          <el-option v-for="s in (roles.find((r) => r.role_key === b.roleKey)?.scope_mask.split(',') ?? [])" :key="s" :value="s" :label="({TENANT:'整个租户',PROJECT:'指定项目',SITE:'指定站点'} as Record<string,string>)[s]" />
+        <el-select v-model="b.scopeType" :placeholder="$t('authz.scope')" :aria-label="$t('authz.scope')" @change="resetScope(b)">
+          <el-option v-for="s in (roles.find((r) => r.role_key === b.roleKey)?.scope_mask.split(',') ?? [])" :key="s" :value="s" :label="scopeLabel(s)" />
         </el-select>
-        <el-select v-if="b.scopeType !== 'TENANT'" v-model="b.projectCode" placeholder="项目" aria-label="项目" @change="b.siteCode = null">
+        <el-select v-if="b.scopeType !== 'TENANT'" v-model="b.projectCode" :placeholder="$t('authz.project')" :aria-label="$t('authz.project')" @change="b.siteCode = null">
           <el-option v-for="p in projects" :key="p.code" :value="p.code" :label="p.name" />
         </el-select>
-        <el-select v-if="b.scopeType === 'SITE'" v-model="b.siteCode" placeholder="站点" aria-label="站点">
+        <el-select v-if="b.scopeType === 'SITE'" v-model="b.siteCode" :placeholder="$t('authz.site')" :aria-label="$t('authz.site')">
           <el-option v-for="s in sites.filter((s) => s.projectCode === b.projectCode)" :key="s.code" :value="s.code" :label="s.name" />
         </el-select>
-        <el-button type="danger" link @click="bindings.splice(index, 1)">移除</el-button>
+        <el-button type="danger" link @click="bindings.splice(index, 1)">{{ $t('authz.remove') }}</el-button>
       </div>
-      <el-button :disabled="!ready" @click="bindings.push({ roleKey: 'VIEWER', scopeType: 'PROJECT', projectCode: null, siteCode: null })">添加授权</el-button>
+      <el-button :disabled="!ready" @click="bindings.push({ roleKey: 'VIEWER', scopeType: 'PROJECT', projectCode: null, siteCode: null })">{{ $t('authz.add') }}</el-button>
     </div>
-    <template #footer><el-button @click="visible = false">取消</el-button><el-button type="primary" :disabled="!ready" :loading="saving" @click="save">保存授权</el-button></template>
+    <template #footer><el-button @click="visible = false">{{ $t('common.cancel') }}</el-button><el-button type="primary" :disabled="!ready" :loading="saving" @click="save">{{ $t('authz.save') }}</el-button></template>
   </el-dialog>
 </template>
 <style scoped>

@@ -7,6 +7,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { Box, Connection, Cpu, Warning } from '@element-plus/icons-vue'
 import { overviewApi } from '@/api/overview'
 import { problemMessage } from '@/api/errors'
@@ -21,6 +22,7 @@ import RelativeTime from '@/components/RelativeTime.vue'
 
 const REFRESH_MS = 30_000
 
+const { t } = useI18n()
 const router = useRouter()
 const data = ref<OverviewView | null>(null)
 const seq = createRequestSeq()
@@ -74,20 +76,20 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="home">
-    <PageHeader title="首页" subtitle="平台运行概况，每 30 秒自动刷新。" />
+    <PageHeader :title="t('home.title')" :subtitle="t('home.subtitle')" />
 
     <el-skeleton v-if="!data" :rows="6" animated />
     <template v-else>
       <div class="tiles">
         <div class="tile cd-panel" data-test="tile-products">
-          <div class="tile-head"><el-icon><Box /></el-icon>产品</div>
+          <div class="tile-head"><el-icon><Box /></el-icon>{{ t('home.products') }}</div>
           <div class="tile-value">{{ data.productCount }}</div>
-          <div class="tile-sub">共定义 {{ data.propertyCount }} 个属性</div>
+          <div class="tile-sub">{{ t('home.propertyCount', { count: data.propertyCount }) }}</div>
         </div>
         <div class="tile cd-panel clickable" data-test="tile-devices" role="link" tabindex="0" @click="openDevices()" @keydown.enter="openDevices()">
-          <div class="tile-head"><el-icon><Cpu /></el-icon>设备</div>
+          <div class="tile-head"><el-icon><Cpu /></el-icon>{{ t('home.devices') }}</div>
           <div class="tile-value">{{ data.deviceCount }}</div>
-          <div class="tile-sub">已启用 {{ data.enabledCount }} · 已禁用 {{ data.disabledCount }}</div>
+          <div class="tile-sub">{{ t('home.enabledDisabled', { enabled: data.enabledCount, disabled: data.disabledCount }) }}</div>
         </div>
         <div
           class="tile cd-panel"
@@ -98,13 +100,13 @@ onBeforeUnmount(() => {
           @click="data.onlineCount !== null && openDevices(true)"
           @keydown.enter="data.onlineCount !== null && openDevices(true)"
         >
-          <div class="tile-head"><el-icon><Connection /></el-icon>在线设备</div>
+          <div class="tile-head"><el-icon><Connection /></el-icon>{{ t('home.online') }}</div>
           <div class="tile-value">{{ formatCount(data.onlineCount) }}</div>
           <el-progress v-if="rate !== null" :percentage="rate" :show-text="false" :stroke-width="6" status="success" />
-          <div class="tile-sub">{{ rate === null ? '在线状态暂不可用' : `在线率 ${rate}%` }}</div>
+          <div class="tile-sub">{{ rate === null ? t('home.presenceUnavailable') : t('home.onlineRate', { rate }) }}</div>
         </div>
         <div class="tile cd-panel" data-test="tile-dead">
-          <div class="tile-head"><el-icon><Warning /></el-icon>最近 1 小时死信</div>
+          <div class="tile-head"><el-icon><Warning /></el-icon>{{ t('home.dead') }}</div>
           <div class="tile-value">{{ formatCount(data.deadLastHour?.total) }}</div>
           <div class="tile-sub">{{ deadText(data.deadLastHour) }}</div>
         </div>
@@ -112,8 +114,8 @@ onBeforeUnmount(() => {
 
       <div class="lists">
         <div class="list cd-panel recent">
-          <div class="list-head">最近上报的设备</div>
-          <el-empty v-if="data.recentDevices.length === 0" description="暂无上报" :image-size="64" />
+          <div class="list-head">{{ t('home.recent') }}</div>
+          <el-empty v-if="data.recentDevices.length === 0" :description="t('home.noReports')" :image-size="64" />
           <ul v-else>
             <li
               v-for="d in data.recentDevices"
@@ -133,9 +135,9 @@ onBeforeUnmount(() => {
           </ul>
         </div>
         <div class="list cd-panel by-product">
-          <div class="list-head">按产品统计</div>
-          <el-empty v-if="data.products.length === 0" description="还没有产品" :image-size="64">
-            <el-button v-if="canWrite" type="primary" @click="router.push({ name: 'products' })">去创建产品</el-button>
+          <div class="list-head">{{ t('home.byProduct') }}</div>
+          <el-empty v-if="data.products.length === 0" :description="t('home.noProducts')" :image-size="64">
+            <el-button v-if="canWrite" type="primary" @click="router.push({ name: 'products' })">{{ t('home.createProduct') }}</el-button>
           </el-empty>
           <ul v-else>
             <li
@@ -149,7 +151,7 @@ onBeforeUnmount(() => {
             >
               <div class="row-main">
                 <span class="row-title">{{ p.name }}</span>
-                <span class="cd-muted">在线 / 设备</span>
+                <span class="cd-muted">{{ t('home.onlineOverDevices') }}</span>
               </div>
               <span class="row-count">{{ formatCount(p.onlineCount) }} / {{ p.deviceCount }}</span>
             </li>

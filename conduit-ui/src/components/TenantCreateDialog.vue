@@ -7,9 +7,11 @@ import { reactive, ref, watch } from 'vue'
 import { platformApi } from '@/api/platform'
 import { problemMessage } from '@/api/errors'
 import type { TenantView } from '@/api/types'
+import { t, useLocaleRef } from '@/i18n'
 import { passwordProblem, tenantCodeProblem, usernameProblem } from '@/utils/accountRules'
 
 const visible = defineModel<boolean>({ required: true })
+const locale = useLocaleRef()
 const emit = defineEmits<{ created: [tenant: TenantView] }>()
 
 const form = reactive({ code: '', name: '', username: '', displayName: '', password: '' })
@@ -24,8 +26,8 @@ watch(visible, () => {
 
 /** 租户名称的错误：为空或超过 64 个字符 */
 function nameProblem(name: string): string | null {
-  if (!name) return '请输入租户名称'
-  return name.length > 64 ? '租户名称最多 64 个字符' : null
+  if (!name) return t('tenant.nameRequired')
+  return name.length > 64 ? t('tenant.nameTooLong') : null
 }
 
 /** 校验表单，返回第一条错误；全部合法时为 null */
@@ -61,31 +63,31 @@ async function submit() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="新建租户" width="min(520px, 92vw)" :close-on-click-modal="false">
-    <el-form label-width="96px" @submit.prevent="submit">
+  <el-dialog v-model="visible" :title="$t('tenant.create')" width="min(520px, 92vw)" :close-on-click-modal="false">
+    <el-form :label-width="locale === 'en' ? '130px' : '96px'" @submit.prevent="submit">
       <el-alert v-if="error" class="error" type="error" :title="error" show-icon :closable="false" />
-      <el-divider content-position="left">租户信息</el-divider>
-      <el-form-item label="编码" required>
-        <el-input v-model="form.code" maxlength="32" placeholder="如 east-1，小写字母开头，创建后不可修改" />
+      <el-divider content-position="left">{{ $t('tenant.infoSection') }}</el-divider>
+      <el-form-item :label="$t('tenant.code')" required>
+        <el-input v-model="form.code" maxlength="32" :placeholder="$t('tenant.codePlaceholder')" />
       </el-form-item>
-      <el-form-item label="名称" required>
-        <el-input v-model="form.name" maxlength="64" placeholder="如 验收租户（华东）" />
+      <el-form-item :label="$t('common.name')" required>
+        <el-input v-model="form.name" maxlength="64" :placeholder="$t('tenant.namePlaceholder')" />
       </el-form-item>
-      <el-divider content-position="left">首个管理员</el-divider>
-      <el-form-item label="用户名" required>
+      <el-divider content-position="left">{{ $t('tenant.adminSection') }}</el-divider>
+      <el-form-item :label="$t('userAdmin.username')" required>
         <el-input v-model="form.username" maxlength="32" autocomplete="off" />
       </el-form-item>
-      <el-form-item label="显示名称">
+      <el-form-item :label="$t('userAdmin.displayName')">
         <el-input v-model="form.displayName" maxlength="64" />
       </el-form-item>
-      <el-form-item label="初始密码" required>
-        <el-input v-model="form.password" type="password" show-password autocomplete="new-password" placeholder="8～64 位，同时包含字母和数字" />
-        <div class="cd-muted hint">管理员首次登录时需要修改密码。</div>
+      <el-form-item :label="$t('userAdmin.initialPassword')" required>
+        <el-input v-model="form.password" type="password" show-password autocomplete="new-password" :placeholder="$t('account.passwordPlaceholder')" />
+        <div class="cd-muted hint">{{ $t('tenant.adminHint') }}</div>
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="submit">创建</el-button>
+      <el-button @click="visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="saving" @click="submit">{{ $t('tenant.submit') }}</el-button>
     </template>
   </el-dialog>
 </template>

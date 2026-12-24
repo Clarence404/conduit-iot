@@ -12,6 +12,7 @@
  * 暴露 reload（重新加载当前页）、refreshValues（只刷新当前页数值，供工作台每 30 秒调用）。
  */
 import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { deviceApi } from '@/api/devices'
 import { thingModelApi } from '@/api/thingModel'
 import { telemetryApi } from '@/api/telemetry'
@@ -29,6 +30,7 @@ import RelativeTime from '@/components/RelativeTime.vue'
 const props = defineProps<{ scope: ScopeParams; products: ProductView[]; canManage: boolean }>()
 const emit = defineEmits<{ assign: [devices: DeviceView[]] }>()
 
+const { t } = useI18n()
 const productNames = computed(() => new Map(props.products.map((p) => [p.productKey, p.name])))
 
 /* ---------- 筛选与分页 ---------- */
@@ -151,7 +153,7 @@ const tableProduct = computed<string | null>(() => {
 /** 不能选数值列时的提示：本页就有多个产品时明说；其余（未确认或已确认有多个）只提示按产品筛选 */
 const columnsHint = computed(() => {
   if (tableProduct.value || items.value.length === 0) return ''
-  return pageProduct.value ? '按产品筛选后可添加数值列' : '表格中有多个产品，按产品筛选后可添加数值列'
+  return pageProduct.value ? t('assets.table.needProduct') : t('assets.table.multiProduct')
 })
 
 /** 「去设备列表」带上当前站点 / 资产范围（设备列表不支持项目范围，项目节点不带） */
@@ -252,7 +254,7 @@ function cellText(deviceKey: string, identifier: string): string {
 function columnLabel(identifier: string): string {
   const p = propertyByIdentifier.value.get(identifier)
   if (!p) return identifier
-  return p.unit ? `${p.name}（${p.unit}）` : p.name
+  return p.unit ? t('common.named', { name: p.name, identifier: p.unit }) : p.name
 }
 
 /** 「站点 / 资产」列：站点名 / 资产名，不挂资产只显示站点 */
@@ -269,20 +271,20 @@ defineExpose({ reload, refreshValues, search, productKey })
 <template>
   <div class="node-devices">
     <FilterBar @search="search" @reset="reset">
-      <el-form-item label="产品">
-        <el-select v-model="productKey" clearable placeholder="全部" class="product-select" data-test="table-product">
+      <el-form-item :label="$t('assets.table.product')">
+        <el-select v-model="productKey" clearable :placeholder="$t('common.all')" class="product-select" data-test="table-product">
           <el-option v-for="p in products" :key="p.productKey" :label="p.name" :value="p.productKey" />
         </el-select>
       </el-form-item>
-      <el-form-item label="关键字">
-        <el-input v-model="keyword" class="keyword" placeholder="名称或设备 Key" clearable />
+      <el-form-item :label="$t('device.list.keyword')">
+        <el-input v-model="keyword" class="keyword" :placeholder="$t('device.list.keywordPlaceholder')" clearable />
       </el-form-item>
     </FilterBar>
 
     <div class="node-devices__toolbar">
       <div class="node-devices__columns">
         <template v-if="tableProduct">
-          <span class="cd-muted">数值列</span>
+          <span class="cd-muted">{{ $t('assets.table.valueColumns') }}</span>
           <el-select
             v-model="columns"
             data-test="value-columns"
@@ -291,18 +293,18 @@ defineExpose({ reload, refreshValues, search, productKey })
             collapse-tags
             collapse-tags-tooltip
             clearable
-            :placeholder="`选择最多 ${MAX_VALUE_COLUMNS} 个属性`"
+            :placeholder="$t('assets.table.selectColumns', { max: MAX_VALUE_COLUMNS })"
             class="columns-select"
           >
-            <el-option v-for="p in model" :key="p.identifier" :label="`${p.name}（${p.identifier}）`" :value="p.identifier" />
+            <el-option v-for="p in model" :key="p.identifier" :label="$t('common.named', { name: p.name, identifier: p.identifier })" :value="p.identifier" />
           </el-select>
-          <span v-if="modelFailed" class="node-devices__failed">物模型加载失败</span>
-          <span v-else-if="valuesFailed" class="node-devices__failed">最新值加载失败，稍后自动重试</span>
+          <span v-if="modelFailed" class="node-devices__failed">{{ $t('assets.table.modelFailed') }}</span>
+          <span v-else-if="valuesFailed" class="node-devices__failed">{{ $t('assets.table.valuesFailed') }}</span>
         </template>
         <span v-else-if="columnsHint" data-test="value-columns-hint" class="cd-muted">{{ columnsHint }}</span>
       </div>
       <el-button v-if="canManage" data-test="assign" type="primary" :disabled="selected.length === 0" @click="emit('assign', selected)">
-        调整归属<template v-if="selected.length">（{{ selected.length }}）</template>
+        {{ selected.length ? $t('assets.table.reassignCount', { n: selected.length }) : $t('assets.table.reassign') }}
       </el-button>
     </div>
 
@@ -310,36 +312,36 @@ defineExpose({ reload, refreshValues, search, productKey })
     <template v-else>
       <el-table v-loading="loading" :data="items" row-key="deviceKey" @selection-change="onSelectionChange">
         <el-table-column v-if="canManage" type="selection" width="44" />
-        <el-table-column label="名称" min-width="180">
+        <el-table-column :label="$t('common.name')" min-width="180">
           <template #default="{ row }">
             <router-link :to="{ name: 'device-detail', params: { deviceKey: row.deviceKey } }">{{ row.name }}</router-link>
           </template>
         </el-table-column>
         <el-table-column label="Key" prop="deviceKey" min-width="140" />
-        <el-table-column label="产品" min-width="130">
+        <el-table-column :label="$t('assets.table.product')" min-width="130">
           <template #default="{ row }">{{ productNames.get(row.productKey) ?? row.productKey }}</template>
         </el-table-column>
-        <el-table-column label="在线" width="80">
+        <el-table-column :label="$t('presence.online')" width="80">
           <template #default="{ row }"><OnlineDot :online="row.online" /></template>
         </el-table-column>
-        <el-table-column label="最后上报" width="110">
+        <el-table-column :label="$t('device.list.lastReport')" width="110">
           <template #default="{ row }"><RelativeTime :value="row.lastReportAt" /></template>
         </el-table-column>
-        <el-table-column label="站点 / 资产" min-width="160">
+        <el-table-column :label="$t('assets.table.siteAsset')" min-width="160">
           <template #default="{ row }">{{ orgText(row) }}</template>
         </el-table-column>
         <el-table-column v-for="id in columns" :key="id" :label="columnLabel(id)" min-width="120" align="right">
           <template #default="{ row }"><span data-test="value-cell">{{ cellText(row.deviceKey, id) }}</span></template>
         </el-table-column>
         <template #empty>
-          <el-empty v-if="failed" description="加载失败，点击重试">
-            <el-button type="primary" @click="load">重试</el-button>
+          <el-empty v-if="failed" :description="$t('common.loadFailed')">
+            <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
           </el-empty>
-          <el-empty v-else-if="filtered" description="没有符合条件的设备">
-            <el-button @click="reset">重置筛选</el-button>
+          <el-empty v-else-if="filtered" :description="$t('device.list.noMatch')">
+            <el-button @click="reset">{{ $t('device.list.resetFilters') }}</el-button>
           </el-empty>
-          <el-empty v-else description="该节点下还没有设备">
-            <router-link :to="devicesLink" data-test="devices-link"><el-button type="primary">去设备列表</el-button></router-link>
+          <el-empty v-else :description="$t('assets.table.noDevices')">
+            <router-link :to="devicesLink" data-test="devices-link"><el-button type="primary">{{ $t('assets.table.toDevices') }}</el-button></router-link>
           </el-empty>
         </template>
       </el-table>

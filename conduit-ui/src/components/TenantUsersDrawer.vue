@@ -73,36 +73,36 @@ async function savePassword(password: string) {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="tenant ? `用户 · ${tenant.name}` : '用户'" width="min(720px, 94vw)">
+  <el-dialog v-model="visible" :title="tenant ? $t('tenant.usersTitle', { name: tenant.name }) : $t('tenant.users')" width="min(720px, 94vw)">
     <el-table v-loading="loading" :data="users">
-      <el-table-column label="用户名" min-width="160">
+      <el-table-column :label="$t('userAdmin.username')" min-width="160">
         <template #default="{ row }">
           {{ row.username }}
           <div v-if="row.displayName" class="cd-muted">{{ row.displayName }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="角色" width="110">
+      <el-table-column :label="$t('userAdmin.role')" width="130">
         <template #default="{ row }">
           <el-tag :type="row.role === 'TENANT_ADMIN' ? 'primary' : 'info'" size="small">{{ roleLabel(row.role) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="150">
+      <el-table-column :label="$t('common.status')" width="170">
         <template #default="{ row }">
           <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">{{ statusLabel(row.status) }}</el-tag>
-          <el-tag v-if="row.mustChangePassword" type="warning" size="small" class="flag">待改密码</el-tag>
+          <el-tag v-if="row.mustChangePassword" type="warning" size="small" class="flag">{{ $t('userAdmin.pendingPassword') }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="创建时间" width="170">
+      <el-table-column :label="$t('common.createdAt')" width="170">
         <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="100">
+      <el-table-column :label="$t('common.actions')" width="130">
         <template #default="{ row }">
-          <el-button v-if="row.role === 'TENANT_ADMIN'" link type="primary" @click="openReset(row)">重置密码</el-button>
+          <el-button v-if="row.role === 'TENANT_ADMIN'" link type="primary" @click="openReset(row)">{{ $t('userAdmin.resetPassword') }}</el-button>
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty :description="failed ? '加载失败，点击重试' : '该租户还没有用户'">
-          <el-button v-if="failed" type="primary" @click="load">重试</el-button>
+        <el-empty :description="$t(failed ? 'common.loadFailed' : 'tenant.noUsers')">
+          <el-button v-if="failed" type="primary" @click="load">{{ $t('common.retry') }}</el-button>
         </el-empty>
       </template>
     </el-table>

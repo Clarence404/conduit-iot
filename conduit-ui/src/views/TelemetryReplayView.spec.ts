@@ -10,6 +10,7 @@ import TelemetryReplayView from './TelemetryReplayView.vue'
 import { replayApi } from '@/api/replay'
 import type { ReplayStatus } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
+import { setLocale } from '@/i18n'
 
 vi.mock('@/api/replay', () => ({
   replayApi: { status: vi.fn(), start: vi.fn(), cancel: vi.fn() },
@@ -284,5 +285,16 @@ describe('TelemetryReplayView', () => {
     await vi.advanceTimersByTimeAsync(2100)
     await settle()
     expect(wrapper.find('[data-test="poll-failed"]').exists()).toBe(false)
+  })
+
+  it('renders in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(replayApi.status).mockResolvedValue(status({ state: 'SUCCEEDED', finishedAt: START + 1500 }))
+    const { wrapper } = await mountView()
+    expect(wrapper.find('h2').text()).toBe('Data Replay')
+    expect(wrapper.text()).toContain('Completed')
+    expect(wrapper.text()).toContain('1.5 s')
+    expect(wrapper.text()).toContain('Start replay')
+    expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
   })
 })

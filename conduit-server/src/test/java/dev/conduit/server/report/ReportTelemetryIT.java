@@ -14,7 +14,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.time.Clock;
@@ -263,7 +262,7 @@ class ReportTelemetryIT extends IntegrationTestBase {
     /** InfluxDB 400（如 HISTORY_SCAN_LIMIT）不重试：FAILED(QUERY_ERROR)。 */
     @Test
     void influx400IsQueryError() throws Exception {
-        failHistory(new ApiException(HttpStatus.BAD_REQUEST, "扫描文件数超过上限", "HISTORY_SCAN_LIMIT"));
+        failHistory(ApiException.badRequest("HISTORY_SCAN_LIMIT"));
         Instant start = yesterday();
         write(keys.get(0), pac + "=1.0", start.plusSeconds(60));
         awaitCount(client, keys.get(0), pac, 1);
@@ -279,7 +278,7 @@ class ReportTelemetryIT extends IntegrationTestBase {
     /** InfluxDB 503：可重试，退回 PENDING、attempts = 1、退避 1 分钟。 */
     @Test
     void influx503Retries() throws Exception {
-        failHistory(new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "时序库暂不可用"));
+        failHistory(ApiException.unavailable("TIMESERIES_UNAVAILABLE"));
         Instant start = yesterday();
         write(keys.get(0), pac + "=1.0", start.plusSeconds(60));
         awaitCount(client, keys.get(0), pac, 1);

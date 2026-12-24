@@ -3,7 +3,8 @@
  * 登录后的整体布局：外壳恰好一屏高（100vh），侧栏固定在左侧、「收起菜单」钉在其底部，顶栏固定，只有右侧内容区（el-main）滚动。
  * 左侧侧栏：Logo、按身份给出的分组菜单（带图标，见 layouts/menu.ts），按路由 meta.menu 高亮；
  * 可折叠（偏好保存，窗口宽度 < 820px 时强制折叠），浅色/深色两种风格（偏好）。
- * 顶栏：左侧全局面包屑（路由 meta + 详情页对象名称），右侧外观设置、租户名称、用户头像下拉（显示名称、角色、租户、个人设置、退出登录）。
+ * 顶栏：左侧全局面包屑（路由 meta + 详情页对象名称），右侧外观设置、语言菜单（LanguageMenu）、租户名称、用户头像下拉（显示名称、角色、租户、个人设置、退出登录）。
+ * 菜单、面包屑与顶栏文字都在 computed / 模板中按当前语言取词条，切换语言立即生效。
  * 顶栏下方：平台管理员代入租户时的提示条。页面渲染在 router-view；需要先改密码时弹出不可关闭的强制改密码对话框。
  * 会话身份变化（如代入的租户被停用、续期后退回平台管理员）时，按 router/access 的规则离开不匹配的页面。
  * V0.6-B：有 alarm.read 时「告警中心」旁显示「我的待处理」徽标（指派给我且未关闭，见 useMyAlarmCount，可见时每 60 秒刷新，
@@ -11,6 +12,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ArrowDown, Brush, Expand, Fold } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -24,8 +26,10 @@ import AppearancePanel from '@/components/AppearancePanel.vue'
 import ImpersonationBar from '@/components/ImpersonationBar.vue'
 import ForcePasswordDialog from '@/components/ForcePasswordDialog.vue'
 import PersonalSettingsDialog from '@/components/PersonalSettingsDialog.vue'
+import LanguageMenu from '@/components/LanguageMenu.vue'
 import { menuGroupsFor } from './menu'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const ui = useUiStore()
 const route = useRoute()
@@ -54,14 +58,14 @@ function openMine() {
 
 /** 用户菜单与头像显示的名称：显示名称，未设置时用用户名 */
 const userName = computed(() => displayNameOf(auth.user))
-/** 当前角色的中文名称 */
+/** 当前角色的名称（按当前语言） */
 const roleText = computed(() => {
   const user = auth.user
   if (!user) return ''
   if (!user.authorizationEnforced) return roleLabel(user.role)
-  if (user.tenantPermissions?.includes('tenant.manage')) return '租户所有者'
-  if (user.tenantPermissions?.includes('role.manage')) return '租户管理员'
-  return user.permissions?.some((p) => p.endsWith('.manage')) ? '范围授权成员' : '只读成员'
+  if (user.tenantPermissions?.includes('tenant.manage')) return t('layout.roles.owner')
+  if (user.tenantPermissions?.includes('role.manage')) return t('layout.roles.admin')
+  return user.permissions?.some((p) => p.endsWith('.manage')) ? t('layout.roles.scoped') : t('layout.roles.viewer')
 })
 /** 头像文字：名称首字（大写） */
 const avatarText = computed(() => (userName.value || '?').slice(0, 1).toUpperCase())
@@ -117,7 +121,7 @@ function onCommand(command: string) {
                 class="mine-badge"
                 :value="mineCount"
                 :max="99"
-                title="指派给我且未关闭的告警"
+                :title="t('layout.mineBadge')"
                 data-test="mine-badge"
                 @click.stop.prevent="openMine"
               />
@@ -130,14 +134,14 @@ function onCommand(command: string) {
         class="collapse-toggle"
         role="button"
         tabindex="0"
-        :title="collapsed ? '展开菜单' : '收起菜单'"
-        :aria-label="collapsed ? '展开菜单' : '收起菜单'"
+        :title="collapsed ? t('layout.expand') : t('layout.collapse')"
+        :aria-label="collapsed ? t('layout.expand') : t('layout.collapse')"
         @click="ui.toggleSidebar()"
         @keydown.enter="ui.toggleSidebar()"
         @keydown.space.prevent="ui.toggleSidebar()"
       >
         <el-icon><Expand v-if="collapsed" /><Fold v-else /></el-icon>
-        <span v-if="!collapsed">收起菜单</span>
+        <span v-if="!collapsed">{{ t('layout.collapse') }}</span>
       </div>
     </el-aside>
 
@@ -149,23 +153,24 @@ function onCommand(command: string) {
         <div class="header-right">
           <el-popover trigger="click" placement="bottom-end" :width="300">
             <template #reference>
-              <el-button circle :icon="Brush" title="外观设置" aria-label="外观设置" />
+              <el-button circle :icon="Brush" :title="t('layout.appearance')" :aria-label="t('layout.appearance')" />
             </template>
             <AppearancePanel />
           </el-popover>
+          <LanguageMenu />
           <el-tag v-if="auth.user?.tenantName" type="info" class="tenant">{{ auth.user.tenantName }}</el-tag>
           <el-dropdown trigger="click" @command="onCommand">
-            <span class="user" role="button" tabindex="0" aria-label="用户菜单">
+            <span class="user" role="button" tabindex="0" :aria-label="t('layout.userMenu')">
               <el-avatar :size="28">{{ avatarText }}</el-avatar>
               <el-icon><ArrowDown /></el-icon>
             </span>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item disabled>{{ userName }}</el-dropdown-item>
-                <el-dropdown-item disabled>角色：{{ roleText }}</el-dropdown-item>
-                <el-dropdown-item v-if="auth.user?.tenantName" disabled>租户：{{ auth.user.tenantName }}</el-dropdown-item>
-                <el-dropdown-item divided command="profile">个人设置</el-dropdown-item>
-                <el-dropdown-item command="logout">退出登录</el-dropdown-item>
+                <el-dropdown-item disabled>{{ t('layout.roleLine', { role: roleText }) }}</el-dropdown-item>
+                <el-dropdown-item v-if="auth.user?.tenantName" disabled>{{ t('layout.tenantLine', { tenant: auth.user.tenantName }) }}</el-dropdown-item>
+                <el-dropdown-item divided command="profile">{{ t('layout.profile') }}</el-dropdown-item>
+                <el-dropdown-item command="logout">{{ t('layout.logout') }}</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>

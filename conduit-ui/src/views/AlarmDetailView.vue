@@ -34,6 +34,10 @@ import AckDialog from '@/components/alarm/AckDialog.vue'
 import AlarmAssignDialog from '@/components/alarm/AlarmAssignDialog.vue'
 import AlarmHandleDialog from '@/components/alarm/AlarmHandleDialog.vue'
 import AlarmCommentBox from '@/components/alarm/AlarmCommentBox.vue'
+import { useLocaleRef } from '@/i18n'
+
+/** 英文文字更长：部分列宽与表单标签宽在英文界面下加宽（中文布局不变） */
+const locale = useLocaleRef()
 
 const props = defineProps<{ id: string }>()
 const { setName } = useBreadcrumb()
@@ -94,61 +98,61 @@ watch(() => props.id, () => void load())
 <template>
   <div>
     <el-skeleton v-if="!loaded" :rows="6" animated />
-    <el-empty v-else-if="!detail" :description="notFound ? '告警不存在或无权查看' : '加载失败'">
-      <el-button type="primary" @click="load">重试</el-button>
+    <el-empty v-else-if="!detail" :description="$t(notFound ? 'alarm.detail.notFound' : 'alarm.detail.loadFailed')">
+      <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
     </el-empty>
     <template v-else>
       <PageHeader :title="detail.alarm.ruleName">
         <template #subtitle>
           <AlarmSeverityTag :severity="detail.alarm.severity" />
           <AlarmStateTag class="gap" :state="detail.alarm.state" :closed-by-name="detail.alarm.closedByName" />
-          <span class="gap cd-muted">{{ RULE_TYPE_LABELS[detail.alarm.ruleType] ?? detail.alarm.ruleType }}<template v-if="detail.alarm.ruleId === null">（规则已删除）</template></span>
+          <span class="gap cd-muted">{{ RULE_TYPE_LABELS[detail.alarm.ruleType] ?? detail.alarm.ruleType }}<template v-if="detail.alarm.ruleId === null">{{ $t('alarm.detail.ruleDeleted') }}</template></span>
         </template>
         <template #actions>
           <template v-if="canHandle">
-            <el-button v-if="!closed" data-test="assign" @click="assignVisible = true">指派</el-button>
-            <el-button v-if="!closed" data-test="close" @click="openHandle('close')">关闭</el-button>
-            <el-button v-if="closed" data-test="reopen" @click="openHandle('reopen')">重新打开</el-button>
+            <el-button v-if="!closed" data-test="assign" @click="assignVisible = true">{{ $t('alarm.detail.assign') }}</el-button>
+            <el-button v-if="!closed" data-test="close" @click="openHandle('close')">{{ $t('alarm.detail.close') }}</el-button>
+            <el-button v-if="closed" data-test="reopen" @click="openHandle('reopen')">{{ $t('alarm.detail.reopen') }}</el-button>
           </template>
-          <el-button v-if="canAck" data-test="ack" type="primary" @click="ackVisible = true">确认告警</el-button>
+          <el-button v-if="canAck" data-test="ack" type="primary" @click="ackVisible = true">{{ $t('alarm.detail.ack') }}</el-button>
         </template>
       </PageHeader>
 
       <div class="cd-panel section">
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="设备">
+          <el-descriptions-item :label="$t('alarm.column.device')">
             <router-link :to="{ name: 'device-detail', params: { deviceKey: detail.alarm.deviceKey }, query: { tab: 'alarms' } }">
               {{ detail.alarm.deviceName ?? detail.alarm.deviceKey }}
             </router-link>
             <span class="cd-muted"> {{ detail.alarm.deviceKey }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="产品 / 站点">
+          <el-descriptions-item :label="$t('alarm.detail.productSite')">
             {{ detail.alarm.productName ?? detail.alarm.productKey }}<template v-if="detail.alarm.siteName"> · {{ detail.alarm.siteName }}</template>
           </el-descriptions-item>
-          <el-descriptions-item label="开启">{{ formatDateTime(detail.alarm.openedAt) }}</el-descriptions-item>
-          <el-descriptions-item label="开启说明">{{ detail.alarm.openMessage ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="恢复">{{ detail.alarm.recoveredAt ? formatDateTime(detail.alarm.recoveredAt) : '尚未恢复' }}</el-descriptions-item>
-          <el-descriptions-item label="恢复原因">{{ recoverReasonText(detail.alarm.recoverReason) }}</el-descriptions-item>
-          <el-descriptions-item label="确认">
+          <el-descriptions-item :label="$t('alarm.detail.opened')">{{ formatDateTime(detail.alarm.openedAt) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('alarm.detail.openMessage')">{{ detail.alarm.openMessage ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('alarm.detail.recovered')">{{ detail.alarm.recoveredAt ? formatDateTime(detail.alarm.recoveredAt) : $t('alarm.detail.notRecovered') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('alarm.detail.recoverReason')">{{ recoverReasonText(detail.alarm.recoverReason) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('alarm.column.ack')">
             <template v-if="detail.alarm.ackedAt">{{ detail.alarm.ackedByName ?? '' }} {{ formatDateTime(detail.alarm.ackedAt) }}</template>
-            <template v-else>未确认</template>
+            <template v-else>{{ $t('alarm.list.unacked') }}</template>
           </el-descriptions-item>
-          <el-descriptions-item label="确认备注">{{ detail.alarm.ackNote || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="指派人">
+          <el-descriptions-item :label="$t('alarm.detail.ackNote')">{{ detail.alarm.ackNote || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('alarm.column.assignee')">
             <span data-test="assignee">{{ userLabel(detail.alarm.assignee) }}</span>
             <span v-if="detail.alarm.assignee && detail.alarm.assignedAt" class="cd-muted"> {{ formatDateTime(detail.alarm.assignedAt) }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="关闭">
+          <el-descriptions-item :label="$t('alarm.detail.closed')">
             <template v-if="detail.alarm.closedAt">
-              {{ formatDateTime(detail.alarm.closedAt) }}<template v-if="detail.alarm.closedByName">（{{ detail.alarm.closedByName }} 手工关闭）</template>
+              {{ formatDateTime(detail.alarm.closedAt) }}<template v-if="detail.alarm.closedByName">{{ $t('alarm.detail.closedManuallyBy', { name: detail.alarm.closedByName }) }}</template>
             </template>
-            <template v-else>未关闭</template>
+            <template v-else>{{ $t('alarm.detail.notClosed') }}</template>
           </el-descriptions-item>
         </el-descriptions>
       </div>
 
       <div class="cd-panel section">
-        <h3 class="section-title">时间线</h3>
+        <h3 class="section-title">{{ $t('alarm.detail.timeline') }}</h3>
         <el-timeline>
           <el-timeline-item
             v-for="(e, i) in events"
@@ -162,11 +166,11 @@ watch(() => props.id, () => void load())
             placement="top"
           >
             <strong>{{ EVENT_LABELS[e.kind] ?? e.kind }}</strong>
-            <span v-if="e.actorName" class="cd-muted">（{{ e.actorName }}）</span>
+            <span v-if="e.actorName" class="cd-muted">{{ $t('alarm.detail.actor', { name: e.actorName }) }}</span>
             <div v-if="e.kind === 'COMMENT'" class="comment-text" data-test="comment-text">{{ e.note }}</div>
             <template v-else>
               <div v-if="eventText(e)">{{ eventText(e) }}</div>
-              <div v-if="e.note" class="cd-muted">备注：{{ e.note }}</div>
+              <div v-if="e.note" class="cd-muted">{{ $t('alarm.detail.note', { note: e.note }) }}</div>
             </template>
           </el-timeline-item>
         </el-timeline>
@@ -174,37 +178,37 @@ watch(() => props.id, () => void load())
       </div>
 
       <div class="cd-panel section">
-        <h3 class="section-title">通知记录</h3>
+        <h3 class="section-title">{{ $t('alarm.detail.notifications') }}</h3>
         <el-alert
           v-if="!detail.channelConfigured"
           data-test="channel-warning"
           type="warning"
           :closable="false"
           show-icon
-          title="邮件通道未配置：通知已记录，但不会发送"
+          :title="$t('alarm.detail.channelMissing')"
         />
         <el-table :data="detail.notifications">
-          <el-table-column label="事件" width="110">
+          <el-table-column :label="$t('alarm.detail.notifyEvent')" :width="locale === 'en' ? 190 : 110">
             <template #default="{ row }"><span data-test="notification">{{ NOTIFY_EVENT_LABELS[row.event as keyof typeof NOTIFY_EVENT_LABELS] ?? row.event }}</span></template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column :label="$t('common.status')" width="100">
             <template #default="{ row }">
               <el-tag :type="NOTIFY_STATUS_META[row.status as keyof typeof NOTIFY_STATUS_META]?.type" disable-transitions>
                 {{ NOTIFY_STATUS_META[row.status as keyof typeof NOTIFY_STATUS_META]?.label ?? row.status }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="创建时间" width="170">
+          <el-table-column :label="$t('alarm.detail.createdAt')" width="170">
             <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="发送时间" width="170">
+          <el-table-column :label="$t('alarm.detail.sentAt')" width="170">
             <template #default="{ row }">{{ row.sentAt ? formatDateTime(row.sentAt) : '—' }}</template>
           </el-table-column>
-          <el-table-column label="尝试次数" width="90" prop="attempts" />
-          <el-table-column label="最近错误" min-width="160" show-overflow-tooltip>
+          <el-table-column :label="$t('alarm.detail.attempts')" width="90" prop="attempts" />
+          <el-table-column :label="$t('alarm.detail.lastError')" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">{{ row.lastError ?? '—' }}</template>
           </el-table-column>
-          <template #empty><el-empty description="没有通知记录" :image-size="60" /></template>
+          <template #empty><el-empty :description="$t('alarm.detail.noNotifications')" :image-size="60" /></template>
         </el-table>
       </div>
 

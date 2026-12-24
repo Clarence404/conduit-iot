@@ -130,7 +130,7 @@ class CredentialRotationServiceTest {
         Throwable t = catchThrowable(() -> service.issue(admin, "dk1"));
 
         assertCode(t, HttpStatus.CONFLICT, "SUB_DEVICE_VIA_GATEWAY");
-        assertThat(((ApiException) t).getMessage()).contains("子设备经网关接入");
+        assertThat(((ApiException) t).messageKey()).isEqualTo("error.SUB_DEVICE_VIA_GATEWAY");
         verify(rotations, never()).insert(any(CredentialRotation.class));
         verify(downlink, never()).publish(any());
         // 经网关的在线记录已离线：仍是 DEVICE_OFFLINE
@@ -140,7 +140,7 @@ class CredentialRotationServiceTest {
 
     @Test
     void issueChecksScopeThenRetiredThenDisabledThenOffline() {
-        when(deviceService.require("nope")).thenThrow(ApiException.notFound("设备不存在: nope"));
+        when(deviceService.require("nope")).thenThrow(ApiException.notFound("DEVICE_NOT_FOUND", "named", "nope"));
         assertThatThrownBy(() -> service.issue(admin, "nope"))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
 

@@ -12,7 +12,8 @@ import type { DeviceView } from '@/api/types'
 import { copyText } from '@/utils/clipboard'
 import { deviceStatusMeta } from '@/utils/deviceFilters'
 import { formatDateTime } from '@/utils/format'
-import { HIDDEN_GATEWAY_TEXT, isOnlineViaGateway } from '@/utils/gateway'
+import { hiddenGatewayText, isOnlineViaGateway } from '@/utils/gateway'
+import { t } from '@/i18n'
 import OnlineDot from './OnlineDot.vue'
 import RelativeTime from './RelativeTime.vue'
 
@@ -30,9 +31,9 @@ const viaGateway = computed(() => isOnlineViaGateway(props.device.onlineVia))
 /** 复制设备 Key 到剪贴板并提示结果 */
 async function copyKey() {
   if (await copyText(props.device.deviceKey)) {
-    ElMessage.success('已复制')
+    ElMessage.success(t('common.copied'))
   } else {
-    ElMessage.warning('复制失败，请手动选择复制')
+    ElMessage.warning(t('common.copyFailed'))
   }
 }
 </script>
@@ -44,31 +45,31 @@ async function copyKey() {
       <div class="title-row">
         <h2 class="name">{{ device.name }}</h2>
         <OnlineDot :online="device.online" />
-        <el-tag v-if="device.online && viaGateway" data-test="via-gateway" type="warning" size="small" disable-transitions>经网关</el-tag>
+        <el-tag v-if="device.online && viaGateway" data-test="via-gateway" type="warning" size="small" disable-transitions>{{ $t('deviceDetail.viaGateway') }}</el-tag>
         <el-tag :type="deviceStatusMeta(device.status).tagType" :effect="deviceStatusMeta(device.status).effect" size="small">
           {{ deviceStatusMeta(device.status).label }}
         </el-tag>
       </div>
       <div class="meta">
         <span>
-          所属产品：<router-link :to="{ name: 'product-detail', params: { productKey: device.productKey } }">
+          {{ $t('deviceDetail.productPrefix') }}<router-link :to="{ name: 'product-detail', params: { productKey: device.productKey } }">
             {{ productName ?? device.productKey }}
           </router-link>
         </span>
         <span>
-          设备 Key：<code>{{ device.deviceKey }}</code>
-          <el-button link type="primary" :icon="DocumentCopy" aria-label="复制设备 Key" @click="copyKey" />
+          {{ $t('deviceDetail.keyPrefix') }}<code>{{ device.deviceKey }}</code>
+          <el-button link type="primary" :icon="DocumentCopy" :aria-label="$t('deviceDetail.copyKey')" @click="copyKey" />
         </span>
         <span data-test="access-info">
-          接入方式：<template v-if="device.gatewayKey">经网关 <router-link :to="{ name: 'device-detail', params: { deviceKey: device.gatewayKey } }">{{ device.gatewayName ?? device.gatewayKey }}</router-link> 接入</template><template v-else-if="device.hasGateway">{{ HIDDEN_GATEWAY_TEXT }}</template><template v-else>直连</template>
+          {{ $t('deviceDetail.accessPrefix') }}<i18n-t v-if="device.gatewayKey" keypath="deviceDetail.viaGatewayNamed" scope="global"><template #gateway><router-link :to="{ name: 'device-detail', params: { deviceKey: device.gatewayKey } }">{{ device.gatewayName ?? device.gatewayKey }}</router-link></template></i18n-t><template v-else-if="device.hasGateway">{{ hiddenGatewayText() }}</template><template v-else>{{ $t('deviceDetail.direct') }}</template>
         </span>
-        <span>最后上报：<RelativeTime :value="device.lastReportAt" /></span>
-        <span>创建日期：{{ createdDate }}</span>
+        <span>{{ $t('deviceDetail.lastReportPrefix') }}<RelativeTime :value="device.lastReportAt" /></span>
+        <span>{{ $t('deviceDetail.createdPrefix', { date: createdDate }) }}</span>
       </div>
     </div>
     <div class="actions">
-      <el-button :icon="Connection" @click="emit('connection')">连接参数</el-button>
-      <el-button v-if="canEdit" type="primary" :icon="Edit" @click="emit('edit')">编辑</el-button>
+      <el-button :icon="Connection" @click="emit('connection')">{{ $t('deviceDetail.connection') }}</el-button>
+      <el-button v-if="canEdit" type="primary" :icon="Edit" @click="emit('edit')">{{ $t('common.edit') }}</el-button>
       <slot name="actions-extra" />
     </div>
   </div>

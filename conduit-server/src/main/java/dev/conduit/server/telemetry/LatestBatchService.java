@@ -20,7 +20,6 @@ import dev.conduit.server.web.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -107,7 +106,7 @@ public class LatestBatchService {
             online = presence.getAll(visible);
         } catch (DataAccessException e) {
             log.warn("Latest batch read failed: Redis unavailable ({} devices): {}", visible.size(), e.toString());
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "最新值暂不可用，请稍后重试", "LATEST_UNAVAILABLE");
+            throw ApiException.unavailable("LATEST_UNAVAILABLE");
         }
 
         List<DeviceLatest> items = new ArrayList<>(visible.size());
@@ -129,30 +128,29 @@ public class LatestBatchService {
      */
     private static Map<String, Set<String>> validate(LatestBatchRequest request) {
         if (request == null || request.items() == null || request.items().isEmpty()) {
-            throw invalid("items 不能为空");
+            throw ApiException.badRequest("INVALID_REQUEST", "itemsEmpty");
         }
         if (request.items().size() > MAX_ITEMS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "一次最多查询 " + MAX_ITEMS + " 项", "TOO_MANY_ITEMS");
+            throw ApiException.badRequest("TOO_MANY_ITEMS", null, MAX_ITEMS);
         }
         Map<String, Set<String>> wanted = new LinkedHashMap<>();
         for (Item item : request.items()) {
             if (item == null || item.deviceKey() == null || item.deviceKey().isBlank()) {
-                throw invalid("deviceKey 不能为空");
+                throw ApiException.badRequest("INVALID_REQUEST", "deviceKeyRequired");
             }
             if (item.deviceKey().length() > MAX_DEVICE_KEY_LENGTH) {
-                throw invalid("deviceKey 不能超过 " + MAX_DEVICE_KEY_LENGTH + " 个字符");
+                throw ApiException.badRequest("INVALID_REQUEST", "deviceKeyTooLong", MAX_DEVICE_KEY_LENGTH);
             }
             List<String> properties = item.properties();
             if (properties == null || properties.isEmpty()) {
-                throw invalid("properties 不能为空");
+                throw ApiException.badRequest("INVALID_REQUEST", "propertiesEmpty");
             }
             if (properties.size() > MAX_PROPERTIES) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "每台设备最多查询 " + MAX_PROPERTIES + " 个属性",
-                        "TOO_MANY_PROPERTIES");
+                throw ApiException.badRequest("TOO_MANY_PROPERTIES", "perDevice", MAX_PROPERTIES);
             }
             for (String p : properties) {
                 if (p == null || !IDENTIFIER.matcher(p).matches()) {
-                    throw invalid("属性标识不合法");
+                    throw ApiException.badRequest("INVALID_REQUEST", "propertyIdentifier");
                 }
             }
             wanted.computeIfAbsent(item.deviceKey(), k -> new LinkedHashSet<>()).addAll(properties);
@@ -182,9 +180,5 @@ public class LatestBatchService {
         return new ValueView(identifier, spec.name(), value, v == null ? null : v.ts(), spec.unit(), spec.decimals(),
                 spec.dataType() == null ? null : spec.dataType().name(),
                 value == null ? null : TelemetryController.enumLabel(spec, value));
-    }
-
-    private static ApiException invalid(String detail) {
-        return new ApiException(HttpStatus.BAD_REQUEST, detail, "INVALID_REQUEST");
     }
 }

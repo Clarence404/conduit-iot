@@ -16,7 +16,7 @@
 
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { Download, Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import { deviceApi } from '@/api/devices'
 import { productApi } from '@/api/products'
@@ -27,7 +27,9 @@ import { EXPORT_MAX_ROWS, exportDevices } from '@/api/exports'
 import { useExport } from '@/composables/useExport'
 import { problemMessage } from '@/api/errors'
 import type { DeviceStatus, DeviceView, OrgRef, ProductView, SiteView } from '@/api/types'
-import { accessKind, HIDDEN_GATEWAY_TEXT } from '@/utils/gateway'
+import { accessKind, hiddenGatewayText } from '@/utils/gateway'
+import { t } from '@/i18n'
+import { confirmAction } from '@/utils/confirm'
 import { PAGE_SIZES } from '@/utils/pagination'
 import {
   dayRangeToMillis,
@@ -89,8 +91,8 @@ const applied = reactive(parseDeviceQuery(route.query))
 const filtered = computed(() => hasAnyFilter(applied))
 /** 空列表（无筛选）的说明：可写身份给出创建引导，只读身份只显示中性文字 */
 const emptyDescription = computed(() => {
-  if (!canWrite.value) return '暂无设备'
-  return products.value.length === 0 ? '还没有产品，先到「产品」页创建产品' : '还没有设备，先新建一台设备'
+  if (!canWrite.value) return t('device.list.empty')
+  return products.value.length === 0 ? t('device.list.emptyNoProduct') : t('device.list.emptyNoDevice')
 })
 
 // 「更多筛选」：moreOpen 是手动展开标记；已应用的隐藏条件有生效项时强制展开（此时开关禁用）。
@@ -200,12 +202,12 @@ async function create() {
     return
   }
   if (!createForm.productKey || !createForm.name.trim()) {
-    ElMessage.warning('请选择产品并填写设备名称')
+    ElMessage.warning(t('device.list.productAndNameRequired'))
     return
   }
   creating.value = true
   try {
-    if (auth.user?.authorizationEnforced && !createForm.siteCode) { ElMessage.warning('请选择已授权站点'); return }
+    if (auth.user?.authorizationEnforced && !createForm.siteCode) { ElMessage.warning(t('device.list.siteRequired')); return }
     const res = createForm.siteCode
       ? await deviceApi.create(createForm.productKey, createForm.name.trim(), createForm.siteCode)
       : await deviceApi.create(createForm.productKey, createForm.name.trim())
@@ -239,7 +241,7 @@ async function toggleStatus(row: DeviceView) {
   try {
     const updated = await deviceApi.update(row.deviceKey, row.name, next)
     row.status = updated.status
-    ElMessage.success(updated.status === 'ENABLED' ? '已启用' : '已禁用')
+    ElMessage.success(updated.status === 'ENABLED' ? t('device.list.enabled') : t('device.list.disabled'))
   } catch (e) {
     ElMessage.error(problemMessage(e))
   } finally {
@@ -260,16 +262,14 @@ async function remove(row: DeviceView) {
   busy.add(row.deviceKey)
   try {
     try {
-      const tail = row.status === 'RETIRED' ? '已退役设备的 Key 会保留，永不复用。' : ''
-      await ElMessageBox.confirm(`确定删除设备「${row.name}」？历史数据会随保留策略过期。${tail}`, '删除设备', {
-        type: 'warning',
-      })
+      const tail = row.status === 'RETIRED' ? t('device.list.deleteRetiredTail') : ''
+      await confirmAction(t('device.list.deleteConfirm', { name: row.name }) + tail, t('device.list.deleteTitle'), { type: 'warning' })
     } catch {
       return
     }
     try {
       await deviceApi.remove(row.deviceKey)
-      ElMessage.success('已删除')
+      ElMessage.success(t('common.deleted'))
       await load()
     } catch (e) {
       ElMessage.error(problemMessage(e))
@@ -320,67 +320,67 @@ onMounted(() => {
 
 <template>
   <div>
-    <PageHeader title="设备" subtitle="接入平台的设备：查看在线状态与最后上报，新建、批量导入、启用与停用；密钥与退役在设备详情中管理。">
+    <PageHeader :title="$t('device.list.title')" :subtitle="$t('device.list.subtitle')">
       <template #actions>
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="load">{{ $t('device.list.refresh') }}</el-button>
         <el-button v-if="canExport" data-test="device-export" :icon="Download" :loading="exporting" :disabled="exporting" @click="exportCsv">
-          {{ exporting ? '导出中…' : '导出 CSV' }}
+          {{ exporting ? $t('device.list.exporting') : $t('device.list.exportCsv') }}
         </el-button>
-        <el-button v-if="canBatch" data-test="batch-create" @click="openBatchCreate">新建批量任务</el-button>
-        <el-button v-if="canWrite" data-test="device-import" :icon="Upload" :disabled="products.length === 0" @click="importVisible = true">批量导入</el-button>
-        <el-button v-if="canWrite" type="primary" :icon="Plus" :disabled="products.length === 0" @click="openCreate">新建设备</el-button>
+        <el-button v-if="canBatch" data-test="batch-create" @click="openBatchCreate">{{ $t('device.list.newBatchJob') }}</el-button>
+        <el-button v-if="canWrite" data-test="device-import" :icon="Upload" :disabled="products.length === 0" @click="importVisible = true">{{ $t('device.list.import') }}</el-button>
+        <el-button v-if="canWrite" type="primary" :icon="Plus" :disabled="products.length === 0" @click="openCreate">{{ $t('device.list.create') }}</el-button>
       </template>
     </PageHeader>
 
     <div class="cd-panel">
       <FilterBar :expanded="moreExpanded" :more-count="moreCount" :locked="moreLocked" @search="search" @reset="reset" @toggle="moreOpen = !moreOpen">
-        <el-form-item label="关键字">
-          <el-input v-model="filters.keyword" class="keyword" placeholder="名称或设备 Key" clearable />
+        <el-form-item :label="$t('device.list.keyword')">
+          <el-input v-model="filters.keyword" class="keyword" :placeholder="$t('device.list.keywordPlaceholder')" clearable />
         </el-form-item>
-        <el-form-item label="产品">
-          <el-select v-model="filters.productKey" clearable placeholder="全部" class="product-select">
+        <el-form-item :label="$t('device.list.product')">
+          <el-select v-model="filters.productKey" clearable :placeholder="$t('common.all')" class="product-select">
             <el-option v-for="p in products" :key="p.productKey" :label="p.name" :value="p.productKey" />
           </el-select>
         </el-form-item>
-        <el-form-item label="站点 / 资产">
-          <OrgTreeSelect v-model="scopeRef" :levels="['SITE', 'ASSET']" placeholder="全部" class="scope-select" />
+        <el-form-item :label="$t('device.list.siteAsset')">
+          <OrgTreeSelect v-model="scopeRef" :levels="['SITE', 'ASSET']" :placeholder="$t('common.all')" class="scope-select" />
         </el-form-item>
-        <el-form-item label="在线状态">
+        <el-form-item :label="$t('device.list.onlineStatus')">
           <el-select v-model="filters.online" class="short-select" data-test="filter-online">
-            <el-option label="全部" value="" />
-            <el-option label="在线" value="true" />
-            <el-option label="离线" value="false" />
+            <el-option :label="$t('common.all')" value="" />
+            <el-option :label="$t('presence.online')" value="true" />
+            <el-option :label="$t('presence.offline')" value="false" />
           </el-select>
         </el-form-item>
-        <el-form-item label="接入方式">
+        <el-form-item :label="$t('device.list.access')">
           <el-select v-model="filters.access" class="short-select" data-test="filter-access">
-            <el-option label="全部" value="" />
-            <el-option label="直连" value="DIRECT" />
-            <el-option label="经网关" value="GATEWAY" />
+            <el-option :label="$t('common.all')" value="" />
+            <el-option :label="$t('device.list.accessDirect')" value="DIRECT" />
+            <el-option :label="$t('device.list.accessViaGateway')" value="GATEWAY" />
           </el-select>
         </el-form-item>
-        <el-form-item label="状态">
+        <el-form-item :label="$t('device.list.status')">
           <el-select v-model="filters.status" class="short-select" data-test="filter-status">
-            <el-option label="全部" value="" />
+            <el-option :label="$t('common.all')" value="" />
             <el-option v-for="o in DEVICE_STATUS_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
         <template #more>
-          <el-form-item label="最后上报">
+          <el-form-item :label="$t('device.list.lastReport')">
             <el-select v-model="filters.reported" class="reported-select" data-test="filter-reported">
-              <el-option label="全部" value="" />
-              <el-option label="1 小时内有上报" value="RECENT" />
-              <el-option label="超过 1 小时未上报" value="STALE" />
-              <el-option label="从未上报" value="NEVER" />
+              <el-option :label="$t('common.all')" value="" />
+              <el-option :label="$t('device.list.reportedRecent')" value="RECENT" />
+              <el-option :label="$t('device.list.reportedStale')" value="STALE" />
+              <el-option :label="$t('device.list.reportedNever')" value="NEVER" />
             </el-select>
           </el-form-item>
-          <el-form-item label="创建时间">
+          <el-form-item :label="$t('device.list.createdTime')">
             <el-date-picker
               v-model="createdRange"
               type="daterange"
-              range-separator="至"
-              start-placeholder="开始日期"
-              end-placeholder="结束日期"
+              :range-separator="$t('device.list.rangeSeparator')"
+              :start-placeholder="$t('device.list.startDate')"
+              :end-placeholder="$t('device.list.endDate')"
               class="created-picker"
             />
           </el-form-item>
@@ -390,77 +390,77 @@ onMounted(() => {
       <el-skeleton v-if="!loaded" :rows="5" animated />
       <template v-else>
         <el-table v-loading="loading" :data="items">
-          <el-table-column label="名称" min-width="200">
+          <el-table-column :label="$t('common.name')" min-width="200">
             <template #default="{ row }">
               <router-link :to="{ name: 'device-detail', params: { deviceKey: row.deviceKey } }">{{ row.name }}</router-link>
               <div class="cd-muted">{{ row.deviceKey }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="产品" min-width="160">
+          <el-table-column :label="$t('device.list.product')" min-width="160">
             <template #default="{ row }">
               <router-link :to="{ name: 'product-detail', params: { productKey: row.productKey } }">
                 {{ productNames.get(row.productKey) ?? row.productKey }}
               </router-link>
             </template>
           </el-table-column>
-          <el-table-column label="站点 / 资产" min-width="180">
+          <el-table-column :label="$t('device.list.siteAsset')" min-width="180">
             <template #default="{ row }"><span data-test="org-cell">{{ orgText(row) }}</span></template>
           </el-table-column>
-          <el-table-column label="在线" width="90">
+          <el-table-column :label="$t('device.list.online')" width="90">
             <template #default="{ row }"><OnlineDot :online="row.online" /></template>
           </el-table-column>
-          <el-table-column label="接入方式" width="150">
+          <el-table-column :label="$t('device.list.access')" width="150">
             <template #default="{ row }">
               <span data-test="access-cell">
                 <template v-if="accessOf(row) === 'sub'">
                   <template v-if="row.gatewayKey">
-                    经网关
+                    {{ $t('device.list.accessViaGateway') }}
                     <router-link :to="{ name: 'device-detail', params: { deviceKey: row.gatewayKey } }">{{ row.gatewayName ?? row.gatewayKey }}</router-link>
                   </template>
-                  <template v-else>{{ HIDDEN_GATEWAY_TEXT }}</template>
+                  <template v-else>{{ hiddenGatewayText() }}</template>
                 </template>
-                <template v-else-if="accessOf(row) === 'gateway'">网关</template>
-                <template v-else>直连</template>
+                <template v-else-if="accessOf(row) === 'gateway'">{{ $t('device.list.accessGateway') }}</template>
+                <template v-else>{{ $t('device.list.accessDirect') }}</template>
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="90">
+          <el-table-column :label="$t('device.list.status')" width="90">
             <template #default="{ row }">
               <el-tag :type="deviceStatusMeta(row.status).tagType" :effect="deviceStatusMeta(row.status).effect" size="small">
                 {{ deviceStatusMeta(row.status).label }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="最后上报" width="120">
+          <el-table-column :label="$t('device.list.lastReport')" width="120">
             <template #default="{ row }"><RelativeTime :value="row.lastReportAt" /></template>
           </el-table-column>
-          <el-table-column label="固件版本" width="120">
+          <el-table-column :label="$t('device.list.firmwareVersion')" width="150">
             <template #default="{ row }"><span data-test="firmware-cell">{{ row.firmwareVersion ?? '—' }}</span></template>
           </el-table-column>
-          <el-table-column label="操作" width="180">
+          <el-table-column :label="$t('common.actions')" width="180">
             <template #default="{ row }">
               <el-button link type="primary" @click="router.push({ name: 'device-detail', params: { deviceKey: row.deviceKey } })">
-                详情
+                {{ $t('device.list.detail') }}
               </el-button>
               <template v-if="rowCan(row, 'device.manage')">
                 <el-button v-if="row.status !== 'RETIRED'" link :type="row.status === 'ENABLED' ? 'warning' : 'success'" :loading="busy.has(row.deviceKey)" @click="toggleStatus(row)">
-                  {{ row.status === 'ENABLED' ? '禁用' : '启用' }}
+                  {{ row.status === 'ENABLED' ? $t('device.list.disable') : $t('device.list.enable') }}
                 </el-button>
-                <el-button link type="danger" @click="remove(row)">删除</el-button>
+                <el-button link type="danger" @click="remove(row)">{{ $t('common.delete') }}</el-button>
               </template>
             </template>
           </el-table-column>
           <template #empty>
-            <el-empty v-if="failed" description="加载失败，点击重试">
-              <el-button type="primary" @click="load">重试</el-button>
+            <el-empty v-if="failed" :description="$t('common.loadFailed')">
+              <el-button type="primary" @click="load">{{ $t('common.retry') }}</el-button>
             </el-empty>
-            <el-empty v-else-if="filtered" description="没有符合条件的设备">
-              <el-button @click="reset">重置筛选</el-button>
+            <el-empty v-else-if="filtered" :description="$t('device.list.noMatch')">
+              <el-button @click="reset">{{ $t('device.list.resetFilters') }}</el-button>
             </el-empty>
             <el-empty v-else :description="emptyDescription">
               <template v-if="canWrite">
-                <el-button v-if="products.length === 0" type="primary" @click="router.push({ name: 'products' })">去创建产品</el-button>
-                <el-button v-else type="primary" @click="openCreate">新建设备</el-button>
+                <el-button v-if="products.length === 0" type="primary" @click="router.push({ name: 'products' })">{{ $t('device.list.goCreateProduct') }}</el-button>
+                <el-button v-else type="primary" @click="openCreate">{{ $t('device.list.create') }}</el-button>
               </template>
             </el-empty>
           </template>
@@ -479,25 +479,25 @@ onMounted(() => {
       </template>
     </div>
 
-    <el-dialog v-model="createVisible" title="新建设备" width="min(480px, 92vw)" :close-on-click-modal="false">
-      <el-form label-width="80px" @submit.prevent="create">
-        <el-form-item label="产品" required>
+    <el-dialog v-model="createVisible" :title="$t('device.list.create')" width="min(480px, 92vw)" :close-on-click-modal="false">
+      <el-form label-width="90px" @submit.prevent="create">
+        <el-form-item :label="$t('device.list.product')" required>
           <el-select v-model="createForm.productKey" style="width: 100%">
             <el-option v-for="p in products" :key="p.productKey" :label="p.name" :value="p.productKey" />
           </el-select>
         </el-form-item>
-        <el-form-item label="名称" required>
+        <el-form-item :label="$t('common.name')" required>
           <el-input v-model="createForm.name" maxlength="128" />
         </el-form-item>
-        <el-form-item v-if="auth.user?.authorizationEnforced" label="站点" required>
-          <el-select v-model="createForm.siteCode" placeholder="请选择可管理的站点">
+        <el-form-item v-if="auth.user?.authorizationEnforced" :label="$t('device.list.site')" required>
+          <el-select v-model="createForm.siteCode" :placeholder="$t('device.list.sitePlaceholder')">
             <el-option v-for="s in sites.filter((s) => s.permissions?.includes('device.manage'))" :key="s.code" :value="s.code" :label="s.name" />
           </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="create">创建</el-button>
+        <el-button @click="createVisible = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="creating" @click="create">{{ $t('device.list.submitCreate') }}</el-button>
       </template>
     </el-dialog>
 

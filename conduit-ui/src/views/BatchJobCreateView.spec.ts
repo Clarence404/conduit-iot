@@ -9,6 +9,7 @@ import ElementPlus, { ElMessageBox } from 'element-plus'
 import { AxiosError, AxiosHeaders } from 'axios'
 import BatchJobCreateView from './BatchJobCreateView.vue'
 import { batchJobApi } from '@/api/batchJobs'
+import { setLocale } from '@/i18n'
 import { productApi } from '@/api/products'
 import { thingModelApi } from '@/api/thingModel'
 import { serviceApi } from '@/api/services'
@@ -416,4 +417,75 @@ describe('BatchJobCreateView', () => {
     expect(wrapper.find('[data-test="no-permission"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="next"]').exists()).toBe(false)
   })
+
+  it('renders every wizard step and the confirmation in English', async () => {
+    setLocale('en', { persist: false })
+    const { wrapper, vm } = await mountView()
+    let text = wrapper.text()
+    for (const s of ['New Batch Job', 'Select devices', 'Set content', 'Execution', 'Product', 'Scope', 'All devices', 'Device key', 'Online', 'Next']) {
+      expect(text).toContain(s)
+    }
+    expect(wrapper.find('[data-test="preview-count"]').text().replace(/\s+/g, ' ')).toBe('Devices to be affected: 128')
+
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    text = wrapper.text()
+    for (const s of ['Set desired values', 'Call service', 'Rotate secrets', 'Upgrade firmware', 'Previous']) expect(text).toContain(s)
+    vm.jobType = 'ROTATE_SECRET'
+    await settle()
+    expect(wrapper.find('[data-test="rotate-hint"]').text()).toContain('online rotation protocol')
+    vm.jobType = 'UPGRADE_FIRMWARE'
+    await settle()
+    expect(wrapper.find('[data-test="upgrade-hint"]').text()).toContain('OTA protocol')
+    expect(wrapper.text()).toContain('Firmware package')
+    expect(wrapper.text()).toContain('Per-device validity')
+    vm.jobType = 'INVOKE_SERVICE'
+    await settle()
+    expect(wrapper.text()).toContain('Timeout: 10 s')
+    vm.jobType = 'SET_DESIRED'
+    vm.desiredSel = { powerLimit: true }
+    vm.desiredVals = { powerLimit: 80 }
+    await settle()
+
+    await wrapper.find('[data-test="next"]').trigger('click')
+    vm.canaryChoice = '10'
+    await settle()
+    text = wrapper.text()
+    for (const s of ['Execution rate', 'First batch (canary)', 'Failure threshold', 'Deadline', 'Job name', 'Start']) expect(text).toContain(s)
+    expect(wrapper.find('[data-test="canary-size"]').text()).toContain('First batch of 13')
+    expect(vm.jobName).toBe('Set desired values: 有功限值 = 80 (All devices, 128 devices)')
+    await wrapper.find('[data-test="submit"]').trigger('click')
+    await settle()
+    const [message, title, options] = vi.mocked(ElMessageBox.confirm).mock.calls[0]
+    expect(message).toContain('pauses after the first batch of 13')
+    expect(title).toBe('Start batch job')
+    expect(options).toMatchObject({ confirmButtonText: 'Start', cancelButtonText: 'Cancel' })
+  })
+
+  it('shows preview error codes in English', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(batchJobApi.preview).mockRejectedValue(apiError(400, 'TOO_MANY_TARGETS', 'x'))
+    const { wrapper } = await mountView()
+    expect(wrapper.find('[data-test="preview-error"]').text()).toContain('limit of a single job')
+  })
+
+
+  it('uses the singular in English for one device and one device per second', async () => {
+    setLocale('en', { persist: false })
+    vi.mocked(batchJobApi.preview).mockResolvedValue({ count: 1, sample: [{ deviceKey: 'dk1', name: '1号逆变器', online: true }] })
+    vi.mocked(batchJobApi.get).mockResolvedValue(job({ id: 7, type: 'ROTATE_SECRET', payload: {}, rate: 1 }))
+    const { wrapper, vm } = await mountView('/batch-jobs/new?fromJobId=7')
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    await wrapper.find('[data-test="next"]').trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('device/s')
+    expect(wrapper.text()).not.toContain('devices/s')
+    await wrapper.find('[data-test="submit"]').trigger('click')
+    await settle()
+    const message = String(vi.mocked(ElMessageBox.confirm).mock.calls[0][0])
+    expect(message).toContain('on 1 device of')
+    expect(message).toContain('execution rate 1 device/s')
+  })
+
 })

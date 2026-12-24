@@ -11,7 +11,6 @@ import dev.conduit.server.telemetry.InfluxTime;
 import dev.conduit.server.thingmodel.PropertySpec;
 import dev.conduit.server.web.ApiException;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -71,7 +70,7 @@ public class HistoryExporter {
         }
         Duration width = BUCKETS.get(bucket);
         if (width == null) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "bucket 须为 raw、1m、5m、15m、1h、1d 之一", "INVALID_BUCKET");
+            throw ApiException.badRequest("INVALID_BUCKET");
         }
         return width;
     }

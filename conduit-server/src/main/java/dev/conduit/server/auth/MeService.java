@@ -36,19 +36,25 @@ public class MeService {
 
     /**
      * 修改自己的资料，只改请求体里出现的字段：displayName（去首尾空白，null 或空白清除）、email（null 或空白清除）、
-     * alarmEmailEnabled（「接收告警邮件」开关）。代入期间改的是平台管理员本人的资料。
+     * alarmEmailEnabled（「接收告警邮件」开关）、locale（界面语言 zh-CN / en，null 清除）。代入期间改的是平台管理员本人的资料。
      *
      * @return 更新后的当前用户视图
-     * @throws ApiException 400：显示名称超过 64 个字符；400 {@code INVALID_EMAIL}：邮箱格式不对或超过 254 个字符
+     * @throws ApiException 400：显示名称超过 64 个字符；400 {@code INVALID_EMAIL}：邮箱格式不对或超过 254 个字符；
+     *                      400 {@code INVALID_REQUEST}（path = locale）：语言不是 zh-CN / en
      */
     public UserView updateProfile(AuthPrincipal principal, UpdateMeRequest request) {
         String displayName = request.displayNamePresent() ? DisplayNamePolicy.normalize(request.displayName()) : null;
         String email = request.emailPresent() ? EmailPolicy.normalize(request.email()) : null;
+        String locale = request.locale();
+        if (locale != null && !"zh-CN".equals(locale) && !"en".equals(locale)) {
+            throw ApiException.badRequest("INVALID_REQUEST", "locale").with("path", "locale");
+        }
         users.update(null, new LambdaUpdateWrapper<AppUser>()
                 .eq(AppUser::getId, principal.userId())
                 .set(request.displayNamePresent(), AppUser::getDisplayName, displayName)
                 .set(request.emailPresent(), AppUser::getEmail, email)
                 .set(request.alarmEmailEnabled() != null, AppUser::getAlarmEmailEnabled, request.alarmEmailEnabled())
+                .set(request.localePresent(), AppUser::getLocale, locale)
                 .set(AppUser::getUpdatedAt, OffsetDateTime.now(clock)));
         return sessions.userView(principal);
     }
@@ -62,15 +68,15 @@ public class MeService {
     @org.springframework.transaction.annotation.Transactional
     public AuthPrincipal changePassword(AuthPrincipal principal, ChangePasswordRequest request) {
         if (principal.impersonating()) {
-            throw ApiException.conflict("代入租户期间不能修改密码，请先退出租户");
+            throw ApiException.conflict("PASSWORD_CHANGE_WHILE_IMPERSONATING");
         }
         AppUser user = sessions.requireActive(users.selectById(principal.userId()));
         if (!encoder.matches(request.oldPassword(), user.getPasswordHash())) {
-            throw ApiException.badRequest("原密码错误");
+            throw ApiException.badRequest("OLD_PASSWORD_INCORRECT");
         }
         PasswordPolicy.requireValid(request.newPassword());
         if (encoder.matches(request.newPassword(), user.getPasswordHash())) {
-            throw ApiException.badRequest("新密码不能与原密码相同");
+            throw ApiException.badRequest("PASSWORD_UNCHANGED");
         }
         users.update(null, new LambdaUpdateWrapper<AppUser>()
                 .eq(AppUser::getId, user.getId())

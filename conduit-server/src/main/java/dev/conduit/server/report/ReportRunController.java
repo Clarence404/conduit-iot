@@ -8,7 +8,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -50,11 +49,11 @@ public class ReportRunController {
         ReportRun run = runs.selectById(id);
         ReportSchedule schedule = run == null ? null : schedules.selectById(run.getScheduleId());
         if (schedule == null || !access.canDownloadRun(schedule, run.getDefinition())) {
-            throw ApiException.notFound("运行记录不存在");
+            throw ApiException.notFound("REPORT_RUN_NOT_FOUND");
         }
         byte[] content = runs.selectContent(id);
         if (content == null) {
-            throw new ApiException(HttpStatus.CONFLICT, "该运行没有可下载的文件", "REPORT_FILE_UNAVAILABLE");
+            throw ApiException.conflict("REPORT_FILE_UNAVAILABLE");
         }
         JsonNode name = run.getDefinition() == null ? null : run.getDefinition().get("name");
         String fileName = ReportFiles.fileName(name == null || name.isNull() ? schedule.getName() : name.asText(),

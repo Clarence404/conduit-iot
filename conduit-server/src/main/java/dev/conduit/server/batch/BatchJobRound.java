@@ -108,6 +108,44 @@ public class BatchJobRound {
     /** 原因码：期望值按当前物模型不合格（无更具体的码时）。 */
     static final String REASON_INVALID_VALUE = "INVALID_VALUE";
 
+    /**
+     * 按码分支时只认的错误码（国际化 A 冻结，plan 裁定 8）：基线 {@code dfdb580} 中批量任务调用路径上已经带码的异常的码。
+     * 国际化 A 给原本无码的异常补了码（如 {@code INVALID_DESIRED}、{@code INVALID_PARAMS}、{@code SERVICE_REQUIRED}、
+     * {@code PRODUCT_NOT_FOUND}、{@code DEVICE_NOT_FOUND}）；若按「有无码」分支，这些新码会改变设备明细原因与创建接口的
+     * {@code INVALID_PAYLOAD}。集合之外的码一律按基线的「无码」处理。逐个核对来源（基线代码）：
+     * <ul>
+     *   <li>{@code command/CommandService}：SERVICE_NOT_FOUND、DEVICE_RETIRED、DEVICE_DISABLED、DEVICE_OFFLINE、
+     *       TOO_MANY_PENDING、COMMAND_DISPATCH_UNCERTAIN（{@code CommandParamValidator} 无码）；</li>
+     *   <li>{@code shadow/ShadowService}：TOO_MANY_PROPERTIES、PROPERTY_NOT_WRITABLE、SHADOW_TOO_LARGE、
+     *       SHADOW_VERSION_CONFLICT、SHADOW_EMPTY、DEVICE_RETIRED、DEVICE_DISABLED；</li>
+     *   <li>{@code credential/CredentialRotationService}：DEVICE_OFFLINE、CREDENTIAL_DISPATCH_FAILED、
+     *       SUB_DEVICE_VIA_GATEWAY、ROTATION_STATE_CONFLICT、DEVICE_RETIRED、DEVICE_DISABLED；</li>
+     *   <li>{@code ota/OtaUpgradeService}（含 {@code OtaPackageService.packageNotFound}）：DEVICE_OFFLINE、ALREADY_AT_VERSION、
+     *       OTA_DISPATCH_FAILED、INVALID_REQUEST、OTA_NOT_CONFIGURED、SUB_DEVICE_VIA_GATEWAY、PACKAGE_NOT_FOUND、
+     *       UPGRADE_STATE_CONFLICT、DEVICE_RETIRED、DEVICE_DISABLED；</li>
+     *   <li>{@code batch/BatchRequestReader} 与 {@code BatchJobService.normalizePayload}：INVALID_REQUEST、UNKNOWN_FIELD、
+     *       INVALID_PAYLOAD、PACKAGE_NOT_FOUND。</li>
+     * </ul>
+     * 基线无码：{@code DeviceService.require}、{@code ProductService.require}、各服务的「产品不存在」「设备不存在」与参数 /
+     * 期望值的逐项校验。<b>不得向本集合添加码</b>：新码要进入明细原因须另行设计并改明细的前端映射。
+     */
+    static final Set<String> LEGACY_REASON_CODES = Set.of(
+            "SERVICE_NOT_FOUND", "DEVICE_RETIRED", "DEVICE_DISABLED", "DEVICE_OFFLINE", "TOO_MANY_PENDING",
+            "COMMAND_DISPATCH_UNCERTAIN", "TOO_MANY_PROPERTIES", "PROPERTY_NOT_WRITABLE", "SHADOW_TOO_LARGE",
+            "SHADOW_VERSION_CONFLICT", "SHADOW_EMPTY", "CREDENTIAL_DISPATCH_FAILED", "SUB_DEVICE_VIA_GATEWAY",
+            "ROTATION_STATE_CONFLICT", "ALREADY_AT_VERSION", "OTA_DISPATCH_FAILED", "INVALID_REQUEST",
+            "OTA_NOT_CONFIGURED", "PACKAGE_NOT_FOUND", "UPGRADE_STATE_CONFLICT", "UNKNOWN_FIELD", "INVALID_PAYLOAD");
+
+    /**
+     * 按码分支用的码：在 {@link #LEGACY_REASON_CODES} 中才返回，否则返回 null。
+     * <p>国际化 A 之后每个异常都带码；返回 null 的分支等同于基线 dfdb580 中「无码异常」的分支，明细原因因此与基线一致
+     * （{@code BatchJobRoundTest.payloadReasonUnchangedForNewlyCodedErrors} 以基线函数体逐一对照）。
+     */
+    static String legacyCode(ApiException e) {
+        String code = e.code();
+        return LEGACY_REASON_CODES.contains(code) ? code : null;
+    }
+
     private final BatchJobMapper jobs;
     private final BatchJobItemMapper items;
     private final DeviceMapper devices;
@@ -661,13 +699,15 @@ public class BatchJobRound {
         }
     }
 
-    /** 载荷校验错误到原因码。 */
+    /** 载荷校验错误到原因码；只认 {@link #LEGACY_REASON_CODES} 中的码。 */
     static String payloadReason(BatchJobType type, ApiException e) {
         return switch (type) {
-            case INVOKE_SERVICE -> REASON_SERVICE_NOT_FOUND.equals(e.code()) ? REASON_SERVICE_NOT_FOUND
+            case INVOKE_SERVICE -> REASON_SERVICE_NOT_FOUND.equals(legacyCode(e)) ? REASON_SERVICE_NOT_FOUND
                     : REASON_INVALID_PARAMS;
-            case SET_DESIRED, ROTATE_SECRET, UPGRADE_FIRMWARE -> e.code() != null
-                    && e.code().length() <= BatchResultTracker.MAX_REASON ? e.code() : REASON_INVALID_VALUE;
+            case SET_DESIRED, ROTATE_SECRET, UPGRADE_FIRMWARE -> {
+                String code = legacyCode(e);
+                yield code != null && code.length() <= BatchResultTracker.MAX_REASON ? code : REASON_INVALID_VALUE;
+            }
         };
     }
 
@@ -743,7 +783,7 @@ public class BatchJobRound {
             };
         } catch (ApiException e) {
             AuthorizationContext.clear();
-            if (REASON_PACKAGE_NOT_FOUND.equals(e.code())) {
+            if (REASON_PACKAGE_NOT_FOUND.equals(legacyCode(e))) {
                 // 固件包在预检与调用之间被删除：不算这台设备的结果，退回待执行，下一轮任务级检查暂停任务
                 retryLater(job, owner, item, null, null);
                 return false;
@@ -842,9 +882,11 @@ public class BatchJobRound {
                 outcome.version(), outcome.dispatch());
     }
 
-    /** A1 / A2 抛出的校验错误到设备终态（预检之后状态又变了，或预检之外的校验）。 */
+    /**
+     * A1 / A2 抛出的校验错误到设备终态（预检之后状态又变了，或预检之外的校验）。只认 {@link #LEGACY_REASON_CODES} 中的码。
+     */
     static Verdict rejectedByCall(BatchJobType type, ApiException e) {
-        String code = e.code();
+        String code = legacyCode(e);
         if (BatchJobItem.REASON_DEVICE_DISABLED.equals(code)) {
             return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_DISABLED);
         }

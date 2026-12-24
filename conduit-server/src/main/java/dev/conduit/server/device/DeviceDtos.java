@@ -18,13 +18,13 @@ public final class DeviceDtos {
     }
 
     /** 创建设备请求：站点为空时归入系统默认站点；assetCode 非空时必须属于所选站点。 */
-    public record CreateDeviceRequest(@NotBlank String productKey, @NotBlank @Size(max = 128) String name,
+    public record CreateDeviceRequest(@NotBlank(message = "{validation.notBlank}") String productKey, @NotBlank(message = "{validation.notBlank}") @Size(max = 128, message = "{validation.length128}") String name,
                                       String siteCode, String assetCode) {
     }
 
     /** 更新设备请求：新名称与状态（ENABLED / DISABLED）。 */
-    public record UpdateDeviceRequest(@NotBlank @Size(max = 128) String name,
-                                      @NotBlank @Pattern(regexp = "ENABLED|DISABLED") String status) {
+    public record UpdateDeviceRequest(@NotBlank(message = "{validation.notBlank}") @Size(max = 128, message = "{validation.length128}") String name,
+                                      @NotBlank(message = "{validation.notBlank}") @Pattern(regexp = "ENABLED|DISABLED", message = "{validation.deviceStatus}") String status) {
     }
 
     /**
@@ -117,7 +117,7 @@ public final class DeviceDtos {
     }
 
     /** 调整设备组织归属。 */
-    public record AssignDeviceRequest(@NotBlank String siteCode, String assetCode) {
+    public record AssignDeviceRequest(@NotBlank(message = "{validation.notBlank}") String siteCode, String assetCode) {
     }
 
     /** 设备组织归属视图。 */

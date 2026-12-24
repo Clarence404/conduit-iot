@@ -1,8 +1,9 @@
 /**
- * 网关与子设备的显示规则（纯函数，V0.4-D spec 9）：每台网关的子设备上限、剩余容量、在线来源、接入方式与接口错误码中文。
+ * 网关与子设备的显示规则（纯函数，V0.4-D spec 9）：每台网关的子设备上限、剩余容量、在线来源、接入方式与接口错误码的补充说明（按当前语言）。
  * 界面只用这里的结果，不在组件里散落文案。
  */
 import type { DeviceView, NodeType } from '@/api/types'
+import { t } from '@/i18n'
 
 /** 每台网关最多绑定的子设备数（与服务端 TOO_MANY_SUB_DEVICES 一致） */
 export const MAX_SUB_DEVICES = 200
@@ -26,9 +27,9 @@ export function isOnlineViaGateway(onlineVia: string | null | undefined): boolea
   return onlineVia === 'gateway' || onlineViaGateway(onlineVia) !== null
 }
 
-/** 产品节点类型的中文 */
+/** 产品节点类型的名称（按当前语言） */
 export function nodeTypeLabel(nodeType: NodeType | string | null | undefined): string {
-  return nodeType === 'GATEWAY' ? '网关' : '直连设备'
+  return t(nodeType === 'GATEWAY' ? 'product.enums.nodeType.GATEWAY' : 'product.enums.nodeType.DIRECT')
 }
 
 /** 设备接入方式：已绑定网关为 sub（经网关）；网关产品的设备为 gateway；其余为 direct */
@@ -44,23 +45,22 @@ export function accessKind(device: Pick<DeviceView, 'gatewayKey' | 'hasGateway'>
   return isGatewayProduct ? 'gateway' : 'direct'
 }
 
-/** 经网关但网关不在调用者授权范围内（只知道有网关，不知道是哪台）时的说明 */
-export const HIDDEN_GATEWAY_TEXT = '经网关（无权查看）'
+/** 经网关但网关不在调用者授权范围内（只知道有网关，不知道是哪台）时的说明（按当前语言） */
+export function hiddenGatewayText(): string {
+  return t('device.hiddenGateway')
+}
 
 /** 是否为「经网关但网关不在调用者范围内」：hasGateway 为 true 而 gatewayKey 为空 */
 export function gatewayHidden(device: Pick<DeviceView, 'gatewayKey' | 'hasGateway'>): boolean {
   return !device.gatewayKey && device.hasGateway === true
 }
 
-const ERRORS: Record<string, string> = {
-  NOT_A_GATEWAY: '该设备所属产品不是网关产品，不能绑定子设备',
-  GATEWAY_CANNOT_BE_CHILD: '网关设备不能作为子设备绑定',
-  ALREADY_BOUND: '所选设备中有已绑定到其他网关的，请先从原网关解绑',
-  TOO_MANY_SUB_DEVICES: `每台网关最多绑定 ${MAX_SUB_DEVICES} 台子设备`,
-  NODE_TYPE_LOCKED: '产品下已有设备，不能修改节点类型',
-}
+/**
+ * 需要界面额外说明的网关错误码；其他错误码直接显示服务端已本地化的 detail（它带上了具体的设备 Key 与上限）。
+ */
+const ERROR_EXTRAS = ['NOT_A_GATEWAY']
 
-/** 网关相关接口错误码的中文；没有映射时返回 null（调用方退回服务端的 detail） */
+/** 带额外说明的网关错误文字；其他错误码返回 null（调用方退回服务端的 detail） */
 export function gatewayErrorText(code: string | null): string | null {
-  return code ? (ERRORS[code] ?? null) : null
+  return code && ERROR_EXTRAS.includes(code) ? t(`device.gatewayError.${code}`) : null
 }

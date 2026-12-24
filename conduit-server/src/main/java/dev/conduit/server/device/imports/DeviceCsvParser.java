@@ -1,7 +1,6 @@
 package dev.conduit.server.device.imports;
 
 import dev.conduit.server.web.ApiException;
-import org.springframework.http.HttpStatus;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -63,7 +62,7 @@ public final class DeviceCsvParser {
                 continue;
             }
             if (r.cells().size() > header.size()) {
-                throw invalid(r.line(), "单元格数量多于表头");
+                throw ApiException.badRequest("INVALID_CSV", "tooManyCells", r.line());
             }
             List<String> cells = new ArrayList<>(r.cells());
             while (cells.size() < header.size()) {
@@ -81,7 +80,7 @@ public final class DeviceCsvParser {
         for (String cell : r.cells()) {
             String name = cell.toLowerCase(Locale.ROOT);
             if (!seen.add(name)) {
-                throw invalid(r.line(), "表头列名重复");
+                throw ApiException.badRequest("INVALID_CSV", "duplicateHeader", r.line());
             }
             header.add(name);
         }
@@ -97,7 +96,7 @@ public final class DeviceCsvParser {
                     .decode(ByteBuffer.wrap(content)).toString();
             return !text.isEmpty() && text.charAt(0) == '\uFEFF' ? text.substring(1) : text;
         } catch (CharacterCodingException e) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "文件不是合法的 UTF-8 编码，请另存为 UTF-8 的 CSV", "INVALID_CSV");
+            throw ApiException.badRequest("INVALID_CSV", "encoding");
         }
     }
 
@@ -155,14 +154,14 @@ public final class DeviceCsvParser {
                     i++;
                 }
                 if (!closed) {
-                    throw invalid(startLine, "引号未闭合");
+                    throw ApiException.badRequest("INVALID_CSV", "unclosedQuote", startLine);
                 }
                 // 结束引号之后只允许空白，随后必须是逗号或行尾
                 while (i < n && (text.charAt(i) == ' ' || text.charAt(i) == '\t')) {
                     i++;
                 }
                 if (i < n && text.charAt(i) != ',' && text.charAt(i) != '\r' && text.charAt(i) != '\n') {
-                    throw invalid(line, "引号后出现多余字符");
+                    throw ApiException.badRequest("INVALID_CSV", "charsAfterQuote", line);
                 }
                 cellQuoted = true;
                 continue;
@@ -205,9 +204,5 @@ public final class DeviceCsvParser {
     private static RawRecord record(int line, List<String> cells, boolean anyQuoted) {
         boolean blank = !anyQuoted && cells.stream().allMatch(String::isEmpty);
         return new RawRecord(line, List.copyOf(cells), blank);
-    }
-
-    private static ApiException invalid(int line, String reason) {
-        return new ApiException(HttpStatus.BAD_REQUEST, "CSV 第 " + line + " 行：" + reason, "INVALID_CSV");
     }
 }

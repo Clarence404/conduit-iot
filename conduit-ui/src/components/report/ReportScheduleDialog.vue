@@ -7,7 +7,8 @@
  * 「未填邮箱，收不到」）+ 另填邮箱（标签输入，最多 10 个，旁注外发提示）。选满上限后禁用继续选择并提示。
  * 保存前就地校验（邮箱正则与服务端一致，另排除 , ; < >）；保存提示「保存后报表将以你的权限生成」；409 REPORT_VERSION_CONFLICT 提示谁改过并重新加载最新内容。
  */
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
   createReportSchedule,
@@ -38,7 +39,7 @@ import {
   REPORT_LIMITS,
   REPORT_TYPE_LABELS,
   SEVERITY_OPTIONS,
-  WEEKDAY_LABELS,
+  weekdayLabel,
   reportErrorMessage,
   reportTimeZones,
   reportVersionConflict,
@@ -53,9 +54,13 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; saved: [schedule: ReportSchedule] }>()
 
 const auth = useAuthStore()
+const { t, locale } = useI18n()
 
-const TYPE_OPTIONS = (Object.keys(REPORT_TYPE_LABELS) as ReportType[]).map((value) => ({ value, label: REPORT_TYPE_LABELS[value] }))
-const WEEKDAY_OPTIONS = [1, 2, 3, 4, 5, 6, 7].map((value) => ({ value, label: `周${WEEKDAY_LABELS[value]}` }))
+const TYPE_VALUES = Object.keys(REPORT_TYPE_LABELS) as ReportType[]
+/** 星期下拉选项（按当前语言） */
+const weekdayOptions = computed(() =>
+  [1, 2, 3, 4, 5, 6, 7].map((value) => ({ value, label: t('report.weekdayOption', { day: weekdayLabel(value) }) })),
+)
 const TIME_ZONES = reportTimeZones()
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/
 /** 设备搜索每次取回的台数 */
@@ -105,7 +110,9 @@ const form = reactive<Form>(blankForm())
 const version = ref<number | null>(null)
 const loading = ref(false)
 const saving = ref(false)
-const formError = ref('')
+/** 表单错误：存为取文案的函数，语言切换后重新取词条 */
+const errorSource = shallowRef<(() => string) | null>(null)
+const formError = computed(() => errorSource.value?.() ?? '')
 /** 正在用计划内容填表：此时范围、产品变化不触发预填时区与清空选择 */
 let filling = false
 
@@ -137,7 +144,7 @@ async function fill(s: ReportSchedule): Promise<void> {
     recipients: s.recipients.map((r) => r.username),
     extraEmails: [...s.extraEmails],
   } satisfies Form)
-  for (const r of s.recipients) recipientLabels.set(r.username, r.displayName ? `${r.displayName}（${r.username}）` : r.username)
+  for (const r of s.recipients) recipientNames.set(r.username, r.displayName)
   version.value = s.version
   await nextTick()
   filling = false
@@ -146,7 +153,7 @@ async function fill(s: ReportSchedule): Promise<void> {
 
 /** 打开对话框：新建清空表单，编辑取最新的计划 */
 async function open(): Promise<void> {
-  formError.value = ''
+  errorSource.value = null
   version.value = null
   if (props.scheduleId === null) {
     filling = true
@@ -160,7 +167,7 @@ async function open(): Promise<void> {
   try {
     await fill(await getReportSchedule(props.scheduleId))
   } catch (e) {
-    formError.value = reportErrorMessage(e)
+    errorSource.value = () => reportErrorMessage(e)
   } finally {
     loading.value = false
   }
@@ -210,7 +217,7 @@ watch(
 
 const products = ref<ProductView[]>([])
 const productProperties = ref<PropertyView[]>([])
-const deviceResults = ref<{ value: string; label: string }[]>([])
+const deviceResults = ref<string[]>([])
 const deviceLoading = ref(false)
 /** 已知设备名称：给已选但不在本次搜索结果里的设备显示名称 */
 const deviceNames = reactive(new Map<string, string>())
@@ -264,7 +271,7 @@ async function searchDevices(keyword: string): Promise<void> {
     })
     if (!deviceSeq.isLatest(id)) return
     for (const d of res.items) deviceNames.set(d.deviceKey, d.name)
-    deviceResults.value = res.items.map((d) => ({ value: d.deviceKey, label: `${d.name}（${d.deviceKey}）` }))
+    deviceResults.value = res.items.map((d) => d.deviceKey)
   } catch {
     if (deviceSeq.isLatest(id)) deviceResults.value = []
   } finally {
@@ -273,15 +280,15 @@ async function searchDevices(keyword: string): Promise<void> {
 }
 
 const pruneSeq = createRequestSeq()
-/** 范围变化后移除了不在新范围内的已选设备时的提示；空串不显示 */
-const devicesPrunedNotice = ref('')
+/** 范围变化后移除的不在新范围内的已选设备台数；0 不提示 */
+const prunedCount = ref(0)
 
 /**
  * 范围变化后按新范围逐台复查已选设备（每台按 Key 查一次，已选最多 20 台），不在新范围内的移除并提示——否则保存得 400
  * INVALID_REPORT_PARAMS。查询失败时保留原选择，由服务端校验。先发后到的旧响应丢弃。
  */
 async function pruneDevicesToScope(): Promise<void> {
-  devicesPrunedNotice.value = ''
+  prunedCount.value = 0
   const keys = [...form.deviceKeys]
   if (form.type !== 'TELEMETRY' || !form.productKey || keys.length === 0) return
   const id = pruneSeq.next()
@@ -296,26 +303,33 @@ async function pruneDevicesToScope(): Promise<void> {
     const removed = new Set(keys.filter((_, i) => !found[i]))
     if (removed.size === 0) return
     form.deviceKeys = form.deviceKeys.filter((k) => !removed.has(k))
-    devicesPrunedNotice.value = `已移除 ${removed.size} 台不在新范围内的设备`
+    prunedCount.value = removed.size
   } catch {
     // 查询失败：保留原选择
   }
 }
 
-/** 设备下拉选项：搜索结果 + 不在结果里的已选设备 */
+/** 设备下拉选项：搜索结果 + 不在结果里的已选设备；名称未知时只显示 Key */
 const deviceOptions = computed(() => {
-  const keys = new Set(deviceResults.value.map((o) => o.value))
-  const extra = form.deviceKeys
-    .filter((k) => !keys.has(k))
-    .map((k) => ({ value: k, label: deviceNames.has(k) ? `${deviceNames.get(k)}（${k}）` : k }))
-  return [...deviceResults.value, ...extra]
+  const keys = new Set(deviceResults.value)
+  const all = [...deviceResults.value, ...form.deviceKeys.filter((k) => !keys.has(k))]
+  return all.map((value) => ({
+    value,
+    label: deviceNames.has(value) ? t('common.named', { name: deviceNames.get(value) ?? '', identifier: value }) : value,
+  }))
 })
 
 /** 测点下拉选项：物模型中非 TEXT 的属性 + 物模型里已没有的已选测点（显示标识） */
 const propertyOptions = computed(() => {
   const list = productProperties.value
     .filter((p) => p.dataType !== 'TEXT')
-    .map((p) => ({ value: p.identifier, label: p.unit ? `${p.name}（${p.identifier}，${p.unit}）` : `${p.name}（${p.identifier}）` }))
+    .map((p) => ({
+      value: p.identifier,
+      label: t('common.named', {
+        name: p.name,
+        identifier: p.unit ? `${p.identifier}${t('common.commaSeparator')}${p.unit}` : p.identifier,
+      }),
+    }))
   for (const id of form.properties) {
     if (!list.some((o) => o.value === id)) list.push({ value: id, label: id })
   }
@@ -336,7 +350,7 @@ watch(
   () => {
     if (filling) return
     form.deviceKeys = []
-    devicesPrunedNotice.value = ''
+    prunedCount.value = 0
     form.properties = []
     void loadProperties()
     void searchDevices('')
@@ -347,8 +361,8 @@ watch(
 
 const candidates = ref<RecipientCandidate[]>([])
 const candidateLoading = ref(false)
-/** 已知用户的显示文案（候选人与计划里已有的收件人） */
-const recipientLabels = reactive(new Map<string, string>())
+/** 已知用户的显示名（候选人与计划里已有的收件人） */
+const recipientNames = reactive(new Map<string, string | null>())
 const candidateSeq = createRequestSeq()
 
 /** 当前类型与范围下的候选人查询参数 */
@@ -374,7 +388,7 @@ async function loadCandidates(keyword?: string): Promise<void> {
   try {
     const list = await reportRecipientCandidates(candidateQuery(keyword))
     if (!candidateSeq.isLatest(id)) return
-    for (const c of list) recipientLabels.set(c.username, c.displayName ? `${c.displayName}（${c.username}）` : c.username)
+    for (const c of list) recipientNames.set(c.username, c.displayName)
     candidates.value = list
   } catch {
     // 下拉保留原有候选
@@ -383,11 +397,17 @@ async function loadCandidates(keyword?: string): Promise<void> {
   }
 }
 
+/** 收件人显示文案：有显示名时「显示名（用户名）」 */
+function recipientLabel(username: string): string {
+  const name = recipientNames.get(username)
+  return name ? t('common.named', { name, identifier: username }) : username
+}
+
 /** 收件人下拉选项：候选人（标注未填邮箱）+ 不在候选里的已选用户 */
 const recipientOptions = computed(() => {
-  const list = candidates.value.map((c) => ({ value: c.username, label: recipientLabels.get(c.username) ?? c.username, noEmail: !c.hasEmail }))
+  const list = candidates.value.map((c) => ({ value: c.username, label: recipientLabel(c.username), noEmail: !c.hasEmail }))
   for (const u of form.recipients) {
-    if (!list.some((o) => o.value === u)) list.push({ value: u, label: recipientLabels.get(u) ?? u, noEmail: false })
+    if (!list.some((o) => o.value === u)) list.push({ value: u, label: recipientLabel(u), noEmail: false })
   }
   return list
 })
@@ -411,23 +431,24 @@ function buildParams(): ReportParams {
   }
 }
 
-/** 就地校验；返回错误文案，通过为空串 */
-function validate(): string {
+/** 就地校验；返回错误文案的词条键与参数，通过为 null */
+function validate(): { key: string; params?: Record<string, unknown> } | null {
+  const fail = (key: string, params?: Record<string, unknown>) => ({ key: `report.dialog.${key}`, params })
   const name = form.name.trim()
-  if (!name || [...name].length > 64) return '名称须为 1～64 字'
-  if ([...form.description.trim()].length > 256) return '说明不能超过 256 字'
-  if (!form.scope || (form.scope.type === 'TENANT' && !canTenantWide.value)) return '请选择项目或站点'
-  if (form.frequency === 'WEEKLY' && !form.weekday) return '请选择星期'
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.sendTime ?? '')) return '请选择发送时间'
-  if (!form.timezone) return '请选择时区'
+  if (!name || [...name].length > 64) return fail('nameLength')
+  if ([...form.description.trim()].length > 256) return fail('descriptionLength')
+  if (!form.scope || (form.scope.type === 'TENANT' && !canTenantWide.value)) return fail('scopeRequired')
+  if (form.frequency === 'WEEKLY' && !form.weekday) return fail('weekdayRequired')
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.sendTime ?? '')) return fail('sendTimeRequired')
+  if (!form.timezone) return fail('timezoneRequired')
   if (form.type === 'TELEMETRY') {
-    if (!form.productKey) return '请选择产品'
-    if (form.deviceKeys.length === 0) return '请至少选择 1 台设备'
-    if (form.properties.length === 0) return '请至少选择 1 个测点'
+    if (!form.productKey) return fail('productRequired')
+    if (form.deviceKeys.length === 0) return fail('deviceRequired')
+    if (form.properties.length === 0) return fail('propertyRequired')
   }
   const bad = form.extraEmails.find((e) => e.length > 254 || !EMAIL_PATTERN.test(e))
-  if (bad) return `另填邮箱格式不正确：${bad}`
-  return ''
+  if (bad) return fail('emailInvalid', { email: bad })
+  return null
 }
 
 /** 请求体（新建与修改共用；修改另加 expectedVersion） */
@@ -450,29 +471,29 @@ function payload(): ReportScheduleInput {
 
 /** 保存：校验 → 新建或修改；版本冲突时提示并重新加载 */
 async function save(): Promise<void> {
-  const error = validate()
-  formError.value = error
-  if (error) return
+  const invalid = validate()
+  errorSource.value = invalid ? () => t(invalid.key, invalid.params ?? {}) : null
+  if (invalid) return
   saving.value = true
   try {
     const saved =
       props.scheduleId === null
         ? await createReportSchedule(payload())
         : await updateReportSchedule(props.scheduleId, { ...payload(), expectedVersion: version.value ?? 0 })
-    ElMessage.success(props.scheduleId === null ? '已创建' : '已保存')
+    ElMessage.success(props.scheduleId === null ? t('report.msg.created') : t('common.saved'))
     emit('saved', saved)
     visible.value = false
   } catch (e) {
     const conflict = reportVersionConflict(e)
     if (conflict && props.scheduleId !== null) {
-      ElMessage.warning(`报表计划已被 ${conflict.updatedByName ?? '其他人'} 修改，已重新加载最新内容，请确认后再保存`)
+      ElMessage.warning(t('report.dialog.conflict', { name: conflict.updatedByName ?? t('report.dialog.someoneElse') }))
       try {
         await fill(await getReportSchedule(props.scheduleId))
       } catch (reloadError) {
-        formError.value = reportErrorMessage(reloadError)
+        errorSource.value = () => reportErrorMessage(reloadError)
       }
     } else {
-      formError.value = reportErrorMessage(e)
+      errorSource.value = () => reportErrorMessage(e)
     }
   } finally {
     saving.value = false
@@ -483,66 +504,66 @@ defineExpose({ form, propertyOptions, recipientOptions, formError, save })
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="editing ? '编辑报表' : '新建报表'" width="640px" append-to-body destroy-on-close>
-    <el-form v-loading="loading" label-width="84px" @submit.prevent="save">
-      <el-form-item label="名称" required>
-        <el-input v-model="form.name" maxlength="64" show-word-limit placeholder="如：华东告警周报" />
+  <el-dialog v-model="visible" :title="editing ? $t('report.dialog.editTitle') : $t('report.dialog.createTitle')" width="640px" append-to-body destroy-on-close>
+    <el-form v-loading="loading" :label-width="locale === 'en' ? '116px' : '84px'" @submit.prevent="save">
+      <el-form-item :label="$t('common.name')" required>
+        <el-input v-model="form.name" maxlength="64" show-word-limit :placeholder="$t('report.dialog.namePlaceholder')" />
       </el-form-item>
-      <el-form-item label="说明">
+      <el-form-item :label="$t('report.dialog.description')">
         <el-input v-model="form.description" type="textarea" :rows="2" maxlength="256" show-word-limit />
       </el-form-item>
-      <el-form-item label="类型" required>
-        <span v-if="editing" data-test="type-readonly">{{ REPORT_TYPE_LABELS[form.type] }}<span class="cd-muted hint-inline">（创建后不可修改）</span></span>
+      <el-form-item :label="$t('report.dialog.type')" required>
+        <span v-if="editing" data-test="type-readonly">{{ REPORT_TYPE_LABELS[form.type] }}<span class="cd-muted hint-inline">{{ $t('report.dialog.typeReadonly') }}</span></span>
         <el-radio-group v-else v-model="form.type" data-test="type">
-          <el-radio-button v-for="o in TYPE_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</el-radio-button>
+          <el-radio-button v-for="value in TYPE_VALUES" :key="value" :value="value">{{ REPORT_TYPE_LABELS[value] }}</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item label="范围" required>
+      <el-form-item :label="$t('report.dialog.scope')" required>
         <OrgTreeSelect
           v-model="form.scope"
           :levels="['PROJECT', 'SITE']"
           :allow-tenant="canTenantWide"
-          :placeholder="canTenantWide ? '全租户' : '选择项目或站点'"
+          :placeholder="canTenantWide ? $t('org.tenantWide') : $t('report.dialog.selectScope')"
         />
       </el-form-item>
-      <el-form-item label="频率" required>
+      <el-form-item :label="$t('report.dialog.frequency')" required>
         <div class="row">
           <el-radio-group v-model="form.frequency">
             <el-radio-button v-for="o in FREQUENCY_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</el-radio-button>
           </el-radio-group>
-          <el-select v-if="form.frequency === 'WEEKLY'" v-model="form.weekday" class="weekday" aria-label="星期">
-            <el-option v-for="o in WEEKDAY_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+          <el-select v-if="form.frequency === 'WEEKLY'" v-model="form.weekday" class="weekday" :aria-label="$t('report.dialog.weekday')">
+            <el-option v-for="o in weekdayOptions" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
-          <span v-if="form.frequency === 'MONTHLY'" class="cd-muted">每月 1 日</span>
-          <el-time-picker v-model="form.sendTime" format="HH:mm" value-format="HH:mm" :clearable="false" class="time" aria-label="发送时间" />
+          <span v-if="form.frequency === 'MONTHLY'" class="cd-muted">{{ $t('report.dialog.monthlyHint') }}</span>
+          <el-time-picker v-model="form.sendTime" format="HH:mm" value-format="HH:mm" :clearable="false" class="time" :aria-label="$t('report.dialog.sendTime')" />
         </div>
-        <div class="cd-muted hint">报表覆盖上一个完整的日 / 周（周一至周日）/ 月，按下方时区计算。</div>
+        <div class="cd-muted hint">{{ $t('report.dialog.periodHint') }}</div>
       </el-form-item>
-      <el-form-item label="时区" required>
-        <el-select v-model="form.timezone" filterable class="wide" aria-label="时区">
+      <el-form-item :label="$t('report.dialog.timezone')" required>
+        <el-select v-model="form.timezone" filterable class="wide" :aria-label="$t('report.dialog.timezone')">
           <el-option v-for="z in TIME_ZONES" :key="z" :label="z" :value="z" />
         </el-select>
       </el-form-item>
 
-      <el-form-item v-if="form.type === 'ALARM_SUMMARY'" label="级别">
+      <el-form-item v-if="form.type === 'ALARM_SUMMARY'" :label="$t('report.dialog.severity')">
         <div data-test="params-alarm">
           <el-checkbox-group v-model="form.severities">
             <el-checkbox v-for="o in SEVERITY_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</el-checkbox>
           </el-checkbox-group>
-          <div class="cd-muted hint">不选即全部级别；报表列出周期内开启的告警。</div>
+          <div class="cd-muted hint">{{ $t('report.dialog.severityHint') }}</div>
         </div>
       </el-form-item>
-      <el-form-item v-else-if="form.type === 'DEVICE_STATUS'" label="内容">
-        <div data-test="params-device" class="cd-muted hint">生成时刻的设备状态快照（不是周期末的状态），列出范围内的全部设备。</div>
+      <el-form-item v-else-if="form.type === 'DEVICE_STATUS'" :label="$t('report.dialog.content')">
+        <div data-test="params-device" class="cd-muted hint">{{ $t('report.dialog.deviceHint') }}</div>
       </el-form-item>
       <template v-else>
         <div data-test="params-telemetry">
-          <el-form-item label="产品" required>
-            <el-select v-model="form.productKey" filterable placeholder="选择产品" class="wide" aria-label="产品">
+          <el-form-item :label="$t('report.dialog.product')" required>
+            <el-select v-model="form.productKey" filterable :placeholder="$t('report.dialog.selectProduct')" class="wide" :aria-label="$t('report.dialog.product')">
               <el-option v-for="p in products" :key="p.productKey" :label="p.name" :value="p.productKey" />
             </el-select>
           </el-form-item>
-          <el-form-item label="设备" required>
+          <el-form-item :label="$t('report.dialog.devices')" required>
             <el-select
               v-model="form.deviceKeys"
               data-test="devices"
@@ -553,18 +574,18 @@ defineExpose({ form, propertyOptions, recipientOptions, formError, save })
               :loading="deviceLoading"
               :multiple-limit="REPORT_LIMITS.devices"
               :disabled="!form.productKey"
-              placeholder="搜索设备名称或 Key"
+              :placeholder="$t('report.dialog.searchDevices')"
               class="wide"
-              aria-label="设备"
+              :aria-label="$t('report.dialog.devices')"
             >
               <el-option v-for="o in deviceOptions" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
             <div v-if="form.deviceKeys.length >= REPORT_LIMITS.devices" data-test="limit-devices" class="limit">
-              最多选择 {{ REPORT_LIMITS.devices }} 台设备，已选满
+              {{ $t('report.dialog.limitDevices', { max: REPORT_LIMITS.devices }) }}
             </div>
-            <div v-if="devicesPrunedNotice" data-test="devices-pruned" class="limit">{{ devicesPrunedNotice }}</div>
+            <div v-if="prunedCount" data-test="devices-pruned" class="limit">{{ $t('report.dialog.pruned', { n: prunedCount }) }}</div>
           </el-form-item>
-          <el-form-item label="测点" required>
+          <el-form-item :label="$t('report.dialog.properties')" required>
             <el-select
               v-model="form.properties"
               data-test="properties"
@@ -572,21 +593,21 @@ defineExpose({ form, propertyOptions, recipientOptions, formError, save })
               filterable
               :multiple-limit="REPORT_LIMITS.properties"
               :disabled="!form.productKey"
-              placeholder="选择测点（不含文本类型）"
+              :placeholder="$t('report.dialog.selectProperties')"
               class="wide"
-              aria-label="测点"
+              :aria-label="$t('report.dialog.properties')"
             >
               <el-option v-for="o in propertyOptions" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
             <div v-if="form.properties.length >= REPORT_LIMITS.properties" data-test="limit-properties" class="limit">
-              最多选择 {{ REPORT_LIMITS.properties }} 个测点，已选满
+              {{ $t('report.dialog.limitProperties', { max: REPORT_LIMITS.properties }) }}
             </div>
-            <div class="cd-muted hint">日报按小时、周报与月报按天汇总；无数据的时段留空，不写 0。</div>
+            <div class="cd-muted hint">{{ $t('report.dialog.aggHint') }}</div>
           </el-form-item>
         </div>
       </template>
 
-      <el-form-item label="收件人">
+      <el-form-item :label="$t('report.dialog.recipients')">
         <el-select
           v-model="form.recipients"
           data-test="recipients"
@@ -596,22 +617,22 @@ defineExpose({ form, propertyOptions, recipientOptions, formError, save })
           :remote-method="loadCandidates"
           :loading="candidateLoading"
           :multiple-limit="REPORT_LIMITS.recipients"
-          placeholder="搜索用户（只列出有权查看该类数据的用户）"
+          :placeholder="$t('report.dialog.searchUsers')"
           class="wide"
-          aria-label="收件人"
+          :aria-label="$t('report.dialog.recipients')"
         >
           <el-option v-for="o in recipientOptions" :key="o.value" :label="o.label" :value="o.value">
             <span>{{ o.label }}</span>
-            <el-tag v-if="o.noEmail" size="small" type="warning" class="no-email" disable-transitions>未填邮箱，收不到</el-tag>
+            <el-tag v-if="o.noEmail" size="small" type="warning" class="no-email" disable-transitions>{{ $t('report.dialog.noEmail') }}</el-tag>
           </el-option>
         </el-select>
         <div v-if="form.recipients.length >= REPORT_LIMITS.recipients" data-test="limit-recipients" class="limit">
-          最多选择 {{ REPORT_LIMITS.recipients }} 个用户，已选满
+          {{ $t('report.dialog.limitRecipients', { max: REPORT_LIMITS.recipients }) }}
         </div>
-        <div v-if="noEmailSelected.length" class="limit">未填邮箱，收不到：{{ noEmailSelected.join('、') }}</div>
-        <div class="cd-muted hint">用户要退订请由管理者从这里移除。</div>
+        <div v-if="noEmailSelected.length" class="limit">{{ $t('report.dialog.noEmailList', { list: noEmailSelected.join($t('common.listSeparator')) }) }}</div>
+        <div class="cd-muted hint">{{ $t('report.dialog.unsubscribeHint') }}</div>
       </el-form-item>
-      <el-form-item label="另填邮箱">
+      <el-form-item :label="$t('report.dialog.extraEmails')">
         <el-select
           v-model="form.extraEmails"
           data-test="extra-emails"
@@ -621,23 +642,23 @@ defineExpose({ form, propertyOptions, recipientOptions, formError, save })
           default-first-option
           :reserve-keyword="false"
           :multiple-limit="REPORT_LIMITS.emails"
-          placeholder="输入邮箱后回车"
-          no-data-text="输入邮箱后回车"
+          :placeholder="$t('report.dialog.emailPlaceholder')"
+          :no-data-text="$t('report.dialog.emailPlaceholder')"
           class="wide"
-          aria-label="另填邮箱"
+          :aria-label="$t('report.dialog.extraEmails')"
         />
         <div v-if="form.extraEmails.length >= REPORT_LIMITS.emails" data-test="limit-emails" class="limit">
-          最多填写 {{ REPORT_LIMITS.emails }} 个邮箱，已填满
+          {{ $t('report.dialog.limitEmails', { max: REPORT_LIMITS.emails }) }}
         </div>
-        <div class="external">报表内容将发送到平台外的地址</div>
+        <div class="external">{{ $t('report.dialog.external') }}</div>
       </el-form-item>
 
-      <el-alert title="保存后报表将以你的权限生成" type="info" :closable="false" show-icon class="owner-hint" />
+      <el-alert :title="$t('report.dialog.ownerHint')" type="info" :closable="false" show-icon class="owner-hint" />
       <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon />
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" data-test="save" @click="save">保存</el-button>
+      <el-button @click="visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="saving" data-test="save" @click="save">{{ $t('common.save') }}</el-button>
     </template>
   </el-dialog>
 </template>

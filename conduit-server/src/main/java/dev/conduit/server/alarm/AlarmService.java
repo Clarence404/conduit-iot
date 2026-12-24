@@ -27,7 +27,6 @@ import dev.conduit.server.web.ApiException;
 import dev.conduit.server.web.PageView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -149,7 +148,8 @@ public class AlarmService {
      */
     public AlarmQuery prepare(AuthPrincipal actor, String state, String severity, String type, String productKey,
                               String deviceKey, Long from, Long to, OrganizationScope scope, String assignee) {
-        Severity severityFilter = parse(Severity.class, severity, "级别");
+        Severity severityFilter = parse(Severity.class, severity,
+                v -> ApiException.badRequest("INVALID_REQUEST", "alarmSeverityFilter", v));
         return prepare(actor, state, severityFilter == null ? Set.of() : Set.of(severityFilter), type, productKey,
                 deviceKey, from, to, scope, assignee);
     }
@@ -164,10 +164,12 @@ public class AlarmService {
     public AlarmQuery prepare(AuthPrincipal actor, String state, Set<Severity> severities, String type,
                               String productKey, String deviceKey, Long from, Long to, OrganizationScope scope,
                               String assignee) {
-        StateFilter stateFilter = parse(StateFilter.class, state, "状态");
+        StateFilter stateFilter = parse(StateFilter.class, state,
+                v -> ApiException.badRequest("INVALID_REQUEST", "alarmStateFilter", v));
         Set<Severity> severityFilter = severities == null || severities.isEmpty() ? Set.of()
                 : Set.copyOf(severities);
-        RuleType typeFilter = parse(RuleType.class, type, "规则类型");
+        RuleType typeFilter = parse(RuleType.class, type,
+                v -> ApiException.badRequest("INVALID_REQUEST", "ruleTypeFilter", v));
         StateFilter st = stateFilter == null ? StateFilter.OPEN_OR_UNACKED : stateFilter;
         Long productId = null;
         Long deviceId = null;
@@ -276,7 +278,7 @@ public class AlarmService {
     public AlarmDetail get(AuthPrincipal actor, long id) {
         AlarmEntity a = alarms.selectById(id);
         if (a == null || visibleDevice(a.getDeviceId(), READ) == null) {
-            throw ApiException.notFound("告警不存在");
+            throw alarmNotFound();
         }
         List<EventView> timeline = events.selectList(new LambdaQueryWrapper<AlarmEventEntity>()
                         .eq(AlarmEventEntity::getAlarmId, id).orderByAsc(AlarmEventEntity::getAt)
@@ -300,14 +302,14 @@ public class AlarmService {
      */
     public AckResult ack(AuthPrincipal actor, AckRequest r) {
         if (r == null || r.ids() == null || r.ids().isEmpty() || r.ids().stream().anyMatch(java.util.Objects::isNull)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "请至少选择一条告警", "INVALID_REQUEST");
+            throw ApiException.badRequest("INVALID_REQUEST", "alarmIdsEmpty");
         }
         if (r.ids().size() > MAX_ACK_IDS) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "一次最多确认 " + MAX_ACK_IDS + " 条告警", "TOO_MANY_IDS");
+            throw ApiException.badRequest("TOO_MANY_IDS", "acknowledge", MAX_ACK_IDS);
         }
         String note = r.note() == null || r.note().isBlank() ? null : r.note().strip();
         if (note != null && note.codePointCount(0, note.length()) > MAX_NOTE) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "备注不能超过 " + MAX_NOTE + " 个字符", "INVALID_REQUEST");
+            throw ApiException.badRequest("INVALID_REQUEST", "noteTooLong", MAX_NOTE);
         }
         // 按 id 升序逐行更新（加行锁）：两个请求以不同顺序确认同一批告警时不互相死锁
         Set<Long> ids = new TreeSet<>(r.ids());
@@ -403,6 +405,11 @@ public class AlarmService {
         return out;
     }
 
+    /** 告警不存在（含其他租户、设备不在调用者范围内）：码与文字一致，不暴露存在性。 */
+    static ApiException alarmNotFound() {
+        return ApiException.notFound("ALARM_NOT_FOUND");
+    }
+
     /** 视图状态：ACTIVE（库中活跃）、CLOSED（有关闭时刻）、其余已恢复的为 UNACKED。 */
     static String state(AlarmEntity a) {
         if ("ACTIVE".equals(a.getStatus())) {
@@ -415,14 +422,14 @@ public class AlarmService {
         return OffsetDateTime.ofInstant(Instant.ofEpochMilli(millis), ZoneOffset.UTC);
     }
 
-    private static <E extends Enum<E>> E parse(Class<E> type, String value, String label) {
+    private static <E extends Enum<E>> E parse(Class<E> type, String value, Function<String, ApiException> invalid) {
         if (value == null || value.isBlank()) {
             return null;
         }
         try {
             return Enum.valueOf(type, value);
         } catch (IllegalArgumentException e) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, label + "取值不合法: " + value, "INVALID_REQUEST");
+            throw invalid.apply(value);
         }
     }
 }

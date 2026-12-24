@@ -216,9 +216,9 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 - **回滚**（只能在旧单流尚未删除时）：停三台 transport → 等全部上行流的入库积压为 0（`check.py` 第 7 项显示「入库已排空：是」；有「lag 未知」的流不算排空，按提示比较 last-delivered-id 与 last-generated-id）→ 回滚三台 server → 回滚 transport → 在 Redis 主库删除 `conduit:bus:layout*`（布局与切换 / 封口记录）。之后再次升级前必须清空 V21 的规则运行时表（`rule_runtime_member`、`rule_stream_lease`、`rule_stream_checkpoint`、`rule_slot_state`、`rule_runtime_probe_effect`）与残留的新流，否则运行时会从过期存档续读、可能报一次 `gap`。完整说明见 `deploy/standalone/UPGRADING.md`「升级到按设备分区」与 spec 第 9 节。
 - 观测：redis-exporter 改为按模式检查 `conduit:stream:up:*`（另单独检查旧单流与死信流），Grafana「Redis 总线」面板按全部流求和并可按流展开。
 
-**国际化 B 第一批：告警说明、邮件、CSV 与报表（2026-12-24）**
+**国际化 B：告警说明、邮件、报表与接入文档（2026-12-24）**
 - 只改 server 与 web（Flyway V34 加宽一列、加一个可空列）。逐台升级 server，三台都健康后再逐台升级 web，命令同下；不新增部署变量，HAProxy 不改。
-- 滚动升级期间旧 server 发的邮件与报表仍是中文；回滚不需要处理数据。完整说明见 `deploy/standalone/UPGRADING.md`「升级到国际化 B 第一批」。
+- 滚动升级期间旧 server 发的邮件与报表仍是中文；回滚不需要处理数据。完整说明见 `deploy/standalone/UPGRADING.md`「升级到国际化 B」。
 
 **平台密钥（V0.7-A 补充，2026-12-24）**
 - 只改 server 与 web（Flyway V33 两张新表，无演示数据）。逐台升级 server，三台都健康后再逐台升级 web，命令同下；不新增部署变量，HAProxy 不改。

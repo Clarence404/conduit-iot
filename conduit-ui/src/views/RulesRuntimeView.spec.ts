@@ -206,7 +206,7 @@ describe('RulesRuntimeView', () => {
   it('renders in English', async () => {
     setLocale('en', { persist: false })
     const { wrapper } = await mountView()
-    expect(wrapper.find('h2').text()).toBe('Rules Runtime')
+    expect(wrapper.find('h2').text()).toBe('Rules Engine')
     expect(wrapper.text()).toContain('Bus layout')
     expect(wrapper.text()).toContain('No switch')
     expect(wrapper.find('[data-test="stream-table"]').text()).toContain('2.0 s (2.0%)')

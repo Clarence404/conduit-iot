@@ -63,4 +63,4 @@ docker compose up -d --build
 
 ## 规则运行时配置（V0.5-A）
 
-- **`CONDUIT_RULES_RUNTIME_ENABLED`**（缺省 `true`）：server 内的规则运行时开关。设为 `false` 时该实例不领上行流、不做规则处理，入库与接口照常；所有实例都关闭时，扩容 S 不检查运行时积压。查看与扩容在平台管理员的「系统管理 → 规则运行时」。
+- **`CONDUIT_RULES_RUNTIME_ENABLED`**（缺省 `true`）：server 内的规则运行时开关。设为 `false` 时该实例不领上行流、不做规则处理，入库与接口照常；所有实例都关闭时，扩容 S 不检查运行时积压。查看与扩容在平台管理员的「系统管理 → 规则引擎」。

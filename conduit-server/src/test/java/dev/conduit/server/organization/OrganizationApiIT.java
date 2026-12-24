@@ -135,11 +135,11 @@ class OrganizationApiIT extends IntegrationTestBase {
         mvc.perform(delete("/api/v1/projects/{code}", other).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"))
-                .andExpect(jsonPath("$.detail").value("有 2 个仪表盘或报表计划以此为范围，请先修改或删除"));
+                .andExpect(jsonPath("$.detail").value("有 2 个仪表盘、报表计划或数据推送以此为范围，请先修改或删除"));
         mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"))
-                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘或报表计划以此为范围，请先修改或删除"));
+                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘、报表计划或数据推送以此为范围，请先修改或删除"));
 
         jdbc.update("delete from dashboard where id in (?, ?, ?)", onProject1, onProject2, onSite);
         mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
@@ -175,11 +175,11 @@ class OrganizationApiIT extends IntegrationTestBase {
         mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"))
-                .andExpect(jsonPath("$.detail").value("有 2 个仪表盘或报表计划以此为范围，请先修改或删除"));
+                .andExpect(jsonPath("$.detail").value("有 2 个仪表盘、报表计划或数据推送以此为范围，请先修改或删除"));
         jdbc.update("delete from dashboard where id = ?", dashboard);
         mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘或报表计划以此为范围，请先修改或删除"));
+                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘、报表计划或数据推送以此为范围，请先修改或删除"));
         jdbc.update("delete from report_schedule where id = ?", onSite);
         mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isNoContent());
@@ -188,7 +188,7 @@ class OrganizationApiIT extends IntegrationTestBase {
         mvc.perform(delete("/api/v1/projects/{code}", project).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"))
-                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘或报表计划以此为范围，请先修改或删除"));
+                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘、报表计划或数据推送以此为范围，请先修改或删除"));
         jdbc.update("delete from report_schedule where id = ?", onProject);
         mvc.perform(delete("/api/v1/projects/{code}", project).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isNoContent());

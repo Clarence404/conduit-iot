@@ -127,6 +127,11 @@ conduit:
     sweep-batch: 500
     # 终态记录保留时长，每天清理一次
     retention: 90d
+  # 数据推送（V0.7-B）：缺省只能推到公网 https 地址
+  push:
+    # 允许推送的内网网段，逗号分隔（如 10.2.0.8/32,10.3.0.0/16）；只写对方系统的地址，不要放行平台自己的容器网段。
+    # 本机与链路本地地址（含云主机元数据地址）即使列出也不放行
+    allowed-networks: ${CONDUIT_PUSH_ALLOWED_NETWORKS:}
   # OTA 固件升级（V0.4-C spec 4.3）：时长与数值任一项非正时启动失败。
   ota:
     # 设备能访问的 web 入口（如 http://<主机>:8090，分布式部署为 VIP），下载地址为它 + /api/v1/ota/download/<升级 id>。

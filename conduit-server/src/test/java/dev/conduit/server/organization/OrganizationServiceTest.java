@@ -49,7 +49,8 @@ class OrganizationServiceTest {
         dashboards = mock(DashboardMapper.class);
         reports = mock(ReportScheduleMapper.class);
         service = new OrganizationService(mock(CustomerMapper.class), projects, sites, mock(AssetMapper.class),
-                mock(DeviceMapper.class), dashboards, reports, Clock.systemUTC());
+                mock(DeviceMapper.class), dashboards, reports,
+                mock(dev.conduit.server.webhook.WebhookMapper.class), Clock.systemUTC());
         ReflectionTestUtils.setField(service, "authorizations", mock(AuthorizationMapper.class));
     }
 
@@ -68,7 +69,7 @@ class OrganizationServiceTest {
         assertThatThrownBy(() -> service.deleteProject("p-race")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
             assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
-            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 1 个仪表盘或报表计划以此为范围，请先修改或删除");
+            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 1 个仪表盘、报表计划或数据推送以此为范围，请先修改或删除");
         });
     }
 
@@ -85,7 +86,7 @@ class OrganizationServiceTest {
 
         assertThatThrownBy(() -> service.deleteSite("s-race")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
-            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 3 个仪表盘或报表计划以此为范围，请先修改或删除");
+            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 3 个仪表盘、报表计划或数据推送以此为范围，请先修改或删除");
         });
     }
 
@@ -103,7 +104,7 @@ class OrganizationServiceTest {
 
         assertThatThrownBy(() -> service.deleteSite("s-report")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
-            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 3 个仪表盘或报表计划以此为范围，请先修改或删除");
+            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 3 个仪表盘、报表计划或数据推送以此为范围，请先修改或删除");
         });
     }
 
@@ -118,7 +119,7 @@ class OrganizationServiceTest {
 
         assertThatThrownBy(() -> service.deleteProject("p-report")).isInstanceOfSatisfying(ApiException.class, e -> {
             assertThat(e.code()).isEqualTo("SCOPE_IN_USE");
-            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 2 个仪表盘或报表计划以此为范围，请先修改或删除");
+            assertThat(TestErrorMessages.zh(e)).isEqualTo("有 2 个仪表盘、报表计划或数据推送以此为范围，请先修改或删除");
         });
     }
 

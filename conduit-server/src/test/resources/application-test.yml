@@ -38,6 +38,11 @@ conduit:
     executor:
       # 报表执行器默认不运行：接口测试断言运行记录保持 PENDING。执行器的集成测试显式打开（并在结束后关闭上下文）或手动驱动
       enabled: false
+  push:
+    # 推送的发送线程不在测试上下文中运行；集成测试自行构造发送器并手动驱动
+    dispatcher-enabled: false
+    connect-timeout: 1s
+    request-timeout: 2s
   rules:
     runtime:
       # 规则运行时的分配线程不在测试上下文中运行；分配器的集成测试自行构造实例并手动驱动

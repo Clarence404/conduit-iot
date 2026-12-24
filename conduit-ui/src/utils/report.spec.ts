@@ -86,7 +86,7 @@ describe('utils/report', () => {
       expect(reportErrorMessage(apiError(409, { code, detail: '服务端说明' }))).toBe('服务端说明')
     }
     expect(reportErrorMessage(apiError(400, { code: 'INVALID_TIMEZONE', detail: 'x' }))).toContain('时区')
-    expect(reportErrorMessage(apiError(409, { code: 'SCOPE_IN_USE', detail: '有 2 个仪表盘或报表计划以此为范围' }))).toBe('有 2 个仪表盘或报表计划以此为范围')
+    expect(reportErrorMessage(apiError(409, { code: 'SCOPE_IN_USE', detail: '有 2 个仪表盘、报表计划或数据推送以此为范围' }))).toBe('有 2 个仪表盘、报表计划或数据推送以此为范围')
     expect(reportErrorMessage(apiError(400, { code: 'INVALID_REPORT_PARAMS', detail: '测点不存在', path: 'params.properties[0]' }))).toBe('测点不存在')
   })
 

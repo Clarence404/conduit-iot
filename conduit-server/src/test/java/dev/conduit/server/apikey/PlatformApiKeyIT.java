@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.support.IntegrationTestBase;
 import dev.conduit.server.tenant.TenantContext;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +60,8 @@ class PlatformApiKeyIT extends IntegrationTestBase {
     @Autowired
     ApiAuditWriter writer;
     @Autowired
+    MeterRegistry meters;
+    @Autowired
     @Qualifier("requestMappingHandlerMapping")
     RequestMappingHandlerMapping mappings;
 
@@ -109,6 +112,14 @@ class PlatformApiKeyIT extends IntegrationTestBase {
         r.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(code));
     }
 
+    /** 401 且指标记下的原因正确（响应本身不区分原因）。 */
+    private void unauthorized(Key key, String reason) throws Exception {
+        var counter = meters.get("conduit.api.platform.auth").tag("result", reason).counter();
+        double before = counter.count();
+        unauthorized(key);
+        assertThat(counter.count() - before).as(reason).isEqualTo(1);
+    }
+
     private void unauthorized(Key key) throws Exception {
         call("GET", P + "/tenants", key.header(), null).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("API_KEY_INVALID"));
@@ -122,6 +133,7 @@ class PlatformApiKeyIT extends IntegrationTestBase {
         mappings.getHandlerMethods().keySet().forEach(info -> {
             for (String path : info.getPatternValues()) {
                 if (path.startsWith(P)) {
+                    assertThat(info.getMethodsCondition().getMethods()).as("%s 必须写明 HTTP 方法", path).isNotEmpty();
                     for (RequestMethod m : info.getMethodsCondition().getMethods()) {
                         actual.add(m + " " + path);
                     }
@@ -139,9 +151,7 @@ class PlatformApiKeyIT extends IntegrationTestBase {
     void fullKeyCallsOpenEndpoints(CapturedOutput output) throws Exception {
         Key key = full();
         for (String path : List.of("/overview", "/tenants", "/rules-runtime", "/telemetry/replay")) {
-            int st = call("GET", P + path, key.header(), null).andReturn().getResponse().getStatus();
-            // 没有重放任务时 GET 可能是 404；只要不是被密钥规则挡住
-            assertThat(st).as(path).isNotIn(401, 403, 500);
+            call("GET", P + path, key.header(), null).andExpect(status().isOk());
         }
         String code = unique("pk");
         call("POST", P + "/tenants", key.header(), ("{\"code\":\"%s\",\"name\":\"平台密钥开户\",\"admin\":"
@@ -152,7 +162,11 @@ class PlatformApiKeyIT extends IntegrationTestBase {
         // 到达业务层：扩容参数非法由业务拒绝，而不是密钥规则
         call("POST", P + "/bus/layout", key.header(), "{\"streams\":3}")
                 .andExpect(r -> assertThat(r.getResponse().getStatus()).isIn(400, 409));
-        assertThat(output).contains("Platform API key write: keyId=" + key.keyId() + " method=PUT")
+        call("POST", P + "/telemetry/replay", key.header(), "{\"from\":2,\"to\":1}").andExpect(status().isBadRequest());
+        jdbc.update("delete from telemetry_replay_job");
+        call("DELETE", P + "/telemetry/replay", key.header(), null).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REPLAY_NOT_RUNNING"));
+        assertThat(output).containsPattern("Platform API key write: keyId=" + key.keyId() + " method=PUT path=\\S+ status=200")
                 .doesNotContain(key.token());
         assertThat(TenantContext.get()).isNull();
     }
@@ -217,26 +231,27 @@ class PlatformApiKeyIT extends IntegrationTestBase {
         call("GET", P + "/tenants", revoked.header(), null).andExpect(status().isOk());
         call("POST", KEYS + "/" + revoked.id() + "/revoke", admin, null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("REVOKED"));
-        unauthorized(revoked);
+        unauthorized(revoked, "revoked");
         call("POST", KEYS + "/" + revoked.id() + "/revoke", admin, null).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("API_KEY_REVOKED"));
 
         Key expired = full();
         expire(expired);
-        unauthorized(expired);
+        unauthorized(expired, "expired");
 
         Key good = full();
-        unauthorized(new Key(0, "", "cdp_" + good.keyId() + "_" + ApiKeyTokens.generate(new SecureRandom()).secret()));
-        unauthorized(new Key(0, "", "cdp_bad"));
+        unauthorized(new Key(0, "", "cdp_" + good.keyId() + "_" + ApiKeyTokens.generate(new SecureRandom()).secret()), "bad_secret");
+        unauthorized(new Key(0, "", "cdp_bad"), "malformed");
+        unauthorized(new Key(0, "", ApiKeyTokens.generatePlatform(new SecureRandom()).token()), "not_found");
         unauthorized(new Key(0, "", good.token().replace("cdp_", "cdk_")));
 
         jdbc.update("update app_user set must_change_password = true where username = ?", PLATFORM_ADMIN);
         denied(call("GET", P + "/tenants", good.header(), null), "PASSWORD_CHANGE_REQUIRED");
         jdbc.update("update app_user set must_change_password = false, status = 'DISABLED' where username = ?", PLATFORM_ADMIN);
-        unauthorized(good);
+        unauthorized(good, "user_disabled");
         jdbc.update("update app_user set status = 'ACTIVE', role = 'TENANT_ADMIN', tenant_id = ? where username = ?",
                 defaultTenantId(), PLATFORM_ADMIN);
-        unauthorized(good);
+        unauthorized(good, "not_platform_admin");
         jdbc.update("update app_user set role = 'PLATFORM_ADMIN', tenant_id = null where username = ?", PLATFORM_ADMIN);
         call("GET", P + "/tenants", good.header(), null).andExpect(status().isOk());
     }

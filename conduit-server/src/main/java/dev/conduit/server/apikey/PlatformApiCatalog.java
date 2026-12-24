@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
  * 平台密钥能调用的平台接口（spec 第 3 节），按「方法 + 路径」逐个登记，认证过滤器、平台接口文档与测试共用。没登记的一律拒绝。
  * <p>明确不开放：停用 / 启用 / 删除租户、进入租户、重置租户管理员密码（重置后可登录该租户，等于绕过「不能进入租户」）、
  * 租户用户名单（用户名与邮箱）、单台设备自检计数、平台密钥自身的管理（泄露的密钥不能续命或再造新密钥）。
- * 新增平台接口时必须在 {@code PlatformApiCatalogTest} 中归类为开放或不开放，否则测试失败。
+ * 新增平台接口时必须归类：开放的登记在这里，不开放的列入 {@code PlatformApiKeyIT.CLOSED}，否则该集成测试失败。
  */
 public final class PlatformApiCatalog {
 

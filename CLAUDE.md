@@ -1209,7 +1209,7 @@
 - 只有平台管理员本人能创建（代入不行），文本 `cdp_<keyId>_<secret>`，格式与存储规则同租户密钥；独立表 `platform_api_key` / `platform_api_call_log`（Flyway V33，没有租户）。`expiresInDays` ∈ {7, 30, 60, 90}，省略 30，null 为 400，库约束兜底 90 天；`rateLimit` 1～50，缺省 10；全平台 20 把有效密钥、有效密钥中名称唯一，**已过期的不占数量与名称**，创建以事务级咨询锁串行化。
 - `ApiKeyAuthFilter` 按前缀选 `ApiKeyScheme`（租户 `TenantApiKeyScheme` / 平台 `PlatformApiKeyAuthenticator`），限流、审计、错误码共用。校验每请求回源：格式 → 存在 → 未吊销 → 未过期 → 创建人启用 → 创建人仍是没有租户的平台管理员 → secret。身份为创建人，**不绑定租户**；`JwtAuthFilter` 同样跳过 `Bearer cdp_`。
 - 范围 `PlatformApiCatalog`：按**方法 + 路径**逐个登记，只有总览、租户列表 / 新建 / 改名、规则运行时状态、总线扩容、数据重放三个，加两份接口文档。**不开放**：停用 / 启用 / 删除 / 进入租户、重置租户管理员密码（重置后可登录该租户，等于绕过不能进入租户）、租户用户名单（个人信息）、单台设备自检计数、平台密钥管理。新增平台接口必须在 `PlatformApiKeyIT.CLOSED` 或登记表中归类，否则测试失败。两类密钥互相越界都是 403 `API_KEY_PATH_NOT_ALLOWED`。
-- 限流键 `conduit:api:rl:pk:{keyId}:{秒}` 与合计 `conduit:api:rl:p:{秒}`（`conduit.api.platform-rate-limit` 100）；放行的写请求另记一行 INFO（keyId、方法、路径、创建人）；指标 `conduit.api.platform.auth{result}` / `conduit.api.platform.requests{result}`，租户密钥的指标不变。
+- 限流键 `conduit:api:rl:pk:{keyId}:{秒}` 与合计 `conduit:api:rl:p:{秒}`（`conduit.api.platform-rate-limit` 100）；通过过滤器的写请求结束时另记一行 INFO（keyId、方法、路径、状态码、创建人）；指标 `conduit.api.platform.auth{result}` / `conduit.api.platform.requests{result}`，租户密钥的指标不变。
 - 管理接口 `/api/v1/platform/api-keys`（`GET`、`POST`、`POST /{id}/revoke`、`GET /{id}/calls`）：所有平台管理员共同管理全部密钥。
 - 平台接口文档 `GET /api/v1/openapi.json/platform`（springdoc 分组 `platform`），只给平台管理员与平台密钥；springdoc 自动开的其他分组地址与 YAML 变体（`openapi.json.yaml/platform`）在 `SecurityConfig` 一律 `denyAll`，否则会落到通用 GET 规则、让租户用户取到平台文档。租户接口文档不变。
 - 界面 `/platform-api-keys`（`scope: 'platform'`），创建对话框与调用记录抽屉和租户页共用（`platform` / `source="platform"`）；接入中心「接口文档」对平台管理员多「平台接口 / 租户接口」切换，缺省平台接口。

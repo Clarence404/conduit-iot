@@ -35,7 +35,7 @@ import java.util.List;
  * <p>认证通过的每个请求（含清单外 / 只读的 403、429 与异常，异常记 500）结束时向 {@link ApiAuditQueue} 提交一条调用记录；
  * 认证失败的 401 与认证不可用的 503 没有可信身份，不审计。
  * <p>平台密钥（{@code cdp_}，{@link PlatformApiKeyAuthenticator}）走同一流程：范围按 {@link PlatformApiCatalog} 的方法 + 路径，
- * 身份为创建它的平台管理员、不绑定租户，放行的写请求另记一行 INFO。两类密钥互不通用，差异都在 {@link ApiKeyScheme}。
+ * 身份为创建它的平台管理员、不绑定租户，通过本过滤器的写请求在结束时另记一行带状态码的 INFO。两类密钥互不通用，差异都在 {@link ApiKeyScheme}。
  * <p>不注册为 Spring Bean（避免 Servlet 容器再注册一次、执行两遍），由 {@code SecurityConfig} 构造并挂进 Security 过滤链。
  */
 public class ApiKeyAuthFilter extends OncePerRequestFilter {
@@ -133,6 +133,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         }
 
         boolean escaped = false;
+        boolean forwarded = false;
         try {
             // 绑定租户与身份放在 try 内：之后任何一步抛出，finally 都会清理 TenantContext
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(principal,
@@ -170,17 +171,20 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                 scheme.touch(caller.apiKeyId(), request.getRemoteAddr());
             }
             requests(scheme, "ok").increment();
-            if (caller.platform() && !scheme.readOnlyAllows(request)) {
-                // 审计是尽力而为；平台写操作影响全部租户，另记一行 INFO（不含查询串与请求体）
-                log.info("Platform API key write: keyId={} method={} path={} operator={}", caller.keyId(),
-                        request.getMethod(), ApiCallRecord.sanitizePath(path), principal.username());
-            }
+            forwarded = true;
             chain.doFilter(request, response);
         } catch (IOException | ServletException | RuntimeException | Error e) {
             escaped = true;
             throw e;
         } finally {
             try {
+                if (forwarded && caller.platform() && !scheme.readOnlyAllows(request)) {
+                    // 审计是尽力而为；平台写操作影响全部租户，另记一行 INFO（不含查询串与请求体）。
+                    // 结束时才记并带状态码：之后的过滤器仍可能拒绝（如创建人须先改密码 403）
+                    log.info("Platform API key write: keyId={} method={} path={} status={} operator={}",
+                            caller.keyId(), request.getMethod(), ApiCallRecord.sanitizePath(path),
+                            escaped ? 500 : response.getStatus(), principal.username());
+                }
                 record(request, response, caller, path, startedAt, escaped);
             } finally {
                 TenantContext.clear();

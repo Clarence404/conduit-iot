@@ -6,7 +6,7 @@
  * 「导出 CSV」：按已应用的筛选（含 assignee）导出，超过 5 万行直接提示不发请求，服务端 EXPORT_TOO_LARGE 提示行数与上限。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage, ElSelect } from 'element-plus'
 import AlarmListView from './AlarmListView.vue'
 import { ackAlarms, closeAlarms, listAlarms, tenantAlarmAssignees } from '@/api/alarms'
@@ -47,6 +47,9 @@ async function mountView(user: Partial<UserView> = {}, path = '/alarms') {
   await settle()
   return { wrapper, router }
 }
+
+// 不卸载的话，切换语言时前面用例留下的页面会一起重新取数
+enableAutoUnmount(afterEach)
 
 describe('AlarmListView', () => {
   beforeEach(() => {

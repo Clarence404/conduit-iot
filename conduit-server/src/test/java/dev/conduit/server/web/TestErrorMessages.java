@@ -22,6 +22,21 @@ public final class TestErrorMessages {
         return new ErrorMessages(catalog(), Clock.systemUTC());
     }
 
+    /** 基于正式目录的 {@link Texts}。 */
+    public static Texts texts() {
+        return new Texts(create());
+    }
+
+    /** 中文取文字工具。 */
+    public static Localized zh() {
+        return texts().of("zh-CN");
+    }
+
+    /** 英文取文字工具。 */
+    public static Localized en() {
+        return texts().of("en");
+    }
+
     /** 业务异常在中文下返回给调用方的 detail。 */
     public static String zh(ApiException e) {
         return create().problem(e, ConduitLocaleResolver.ZH_CN).getDetail();

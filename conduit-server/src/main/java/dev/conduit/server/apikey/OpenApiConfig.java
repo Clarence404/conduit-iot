@@ -1,5 +1,7 @@
 package dev.conduit.server.apikey;
 
+import dev.conduit.server.web.Localized;
+import dev.conduit.server.web.Texts;
 import io.swagger.v3.core.util.Json31;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
@@ -36,34 +38,25 @@ public class OpenApiConfig {
 
     private static final Pattern SCHEMA_REF = Pattern.compile("#/components/schemas/([^\"]+)\"");
 
-    private static final String PLATFORM_DESCRIPTION = """
-            供运维脚本调用的平台接口，只有平台管理员与平台密钥能访问。完整说明见仓库 `docs/platform-api.md`。
+    /** 分组（{@code @Tag}）在错误目录中的键 {@code openapi.tag.*}；代码里写中文名，输出时按语言替换。 */
+    private static final List<String> TAGS = List.of("product", "dashboard", "alarm", "alarmRule", "customer", "overview", "batchJob", "reportSchedule", "reportRun", "replay", "tenant", "site", "organization", "codec", "rulesRuntime", "device", "deviceImport", "deviceExport", "deviceStats", "asset", "telemetry", "project");
+    /** 有说明的分组，键 {@code openapi.tagDescription.*}。 */
+    private static final List<String> TAG_DESCRIPTIONS = List.of("replay", "tenant", "rulesRuntime");
 
-            - 认证：请求头 `Authorization: Bearer cdp_…`（平台管理员在「平台密钥」页面创建，完整密钥只显示一次，最长 90 天）。
-            - 范围：只有本文档列出的接口；不能进入租户，也不能停用、启用、删除租户。只读密钥不能执行写操作。
-            - 限流：响应头 `X-RateLimit-Limit` / `X-RateLimit-Remaining`，超限返回 429 与 `Retry-After`。
-            - 错误：`application/problem+json`，用其中的 `code` 字段区分错误。
-            """;
+    private final Texts texts;
 
-    private static final String DESCRIPTION = """
-            供第三方系统调用的接口。完整说明见仓库 `docs/open-api.md`。
+    OpenApiConfig(Texts texts) {
+        this.texts = texts;
+    }
 
-            - 认证：请求头 `Authorization: Bearer cdk_…`（在「API 密钥」页面创建，完整密钥只显示一次）。
-            - 权限：等于密钥所属用户的当前权限；只读密钥不能执行写操作。
-            - 限流：响应头 `X-RateLimit-Limit` / `X-RateLimit-Remaining`，超限返回 429 与 `Retry-After`。
-            - 错误：`application/problem+json`，用其中的 `code` 字段区分错误。
-            """;
-
-    /** 文档信息、服务器地址与全局的密钥认证方案；版本取构建信息，没有时为 {@code v1}。 */
+    /** 版本、服务器地址与全局的密钥认证方案；版本取构建信息，没有时为 {@code v1}。随语言的文字由 {@link #localize} 填。 */
     @Bean
     OpenAPI conduitOpenApi(ObjectProvider<BuildProperties> build) {
         BuildProperties properties = build.getIfAvailable();
         return new OpenAPI()
-                .info(new Info().title("Conduit IoT 开放 API")
-                        .version(properties == null ? "v1" : properties.getVersion())
-                        .description(DESCRIPTION))
+                .info(new Info().version(properties == null ? "v1" : properties.getVersion()))
                 // 固定为相对根路径：springdoc 缺省取请求主机，经反向代理时是内部地址
-                .servers(List.of(new Server().url("/").description("请替换为站点地址")))
+                .servers(List.of(new Server().url("/")))
                 .schemaRequirement(SCHEME, new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer")
                         .bearerFormat("cdk_…"))
                 .addSecurityItem(new SecurityRequirement().addList(SCHEME));
@@ -82,6 +75,7 @@ public class OpenApiConfig {
             openApi.getPaths().keySet().removeIf(path -> !OpenApiCatalog.allows(path));
             removeUnusedTags(openApi);
             removeUnusedSchemas(openApi);
+            localize(openApi, "openapi.title", "openapi.description");
         };
     }
 
@@ -94,8 +88,7 @@ public class OpenApiConfig {
         return GroupedOpenApi.builder().group(PlatformApiCatalog.DOC_GROUP).pathsToMatch("/api/v1/platform/**")
                 .addOpenApiCustomizer(openApi -> {
                     String version = openApi.getInfo() == null ? null : openApi.getInfo().getVersion();
-                    openApi.setInfo(new Info().title("Conduit IoT 平台接口").version(version)
-                            .description(PLATFORM_DESCRIPTION));
+                    openApi.setInfo(new Info().version(version));
                     openApi.getPaths().forEach((path, item) -> item.readOperationsMap().keySet().stream()
                             .filter(method -> !PlatformApiCatalog.opens(method.name(), path))
                             .forEach(method -> item.operation(method, null)));
@@ -106,7 +99,35 @@ public class OpenApiConfig {
                     }
                     removeUnusedTags(openApi);
                     removeUnusedSchemas(openApi);
+                    localize(openApi, "openapi.platform.title", "openapi.platform.description");
                 }).build();
+    }
+
+    /**
+     * 按当前请求的语言填标题、介绍、服务器说明与分组名。springdoc 在请求线程上生成文档并按 {@code Locale} 分别缓存
+     * （语言解析器只产生中文与英文两种），因此每种语言各生成一次。
+     */
+    private void localize(OpenAPI openApi, String titleKey, String descriptionKey) {
+        Localized zh = texts.of(null);
+        Localized t = texts.current();
+        openApi.getInfo().title(t.get(titleKey)).description(t.get(descriptionKey));
+        openApi.setServers(List.of(new Server().url("/").description(t.get("openapi.server"))));
+        Map<String, String> names = TAGS.stream().collect(Collectors.toMap(k -> zh.get("openapi.tag." + k),
+                k -> t.get("openapi.tag." + k)));
+        Map<String, String> descriptions = TAG_DESCRIPTIONS.stream().collect(Collectors.toMap(
+                k -> zh.get("openapi.tagDescription." + k), k -> t.get("openapi.tagDescription." + k)));
+        if (openApi.getTags() != null) {
+            openApi.getTags().forEach(tag -> {
+                tag.setName(names.getOrDefault(tag.getName(), tag.getName()));
+                if (tag.getDescription() != null) {
+                    tag.setDescription(descriptions.getOrDefault(tag.getDescription(), tag.getDescription()));
+                }
+            });
+        }
+        openApi.getPaths().values().stream().flatMap(item -> item.readOperations().stream())
+                .filter(operation -> operation.getTags() != null)
+                .forEach(operation -> operation.setTags(operation.getTags().stream()
+                        .map(name -> names.getOrDefault(name, name)).toList()));
     }
 
     /** 删除不再被任何操作引用的 Tag。 */

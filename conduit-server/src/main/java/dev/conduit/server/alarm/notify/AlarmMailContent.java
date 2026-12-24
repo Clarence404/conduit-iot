@@ -1,5 +1,6 @@
 package dev.conduit.server.alarm.notify;
 
+import dev.conduit.server.web.Localized;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -36,30 +37,24 @@ public final class AlarmMailContent {
     public record Mail(String subject, String body) {
     }
 
-    /** 告警开启邮件。 */
-    public static Mail opened(Facts f, String publicUrl) {
-        StringBuilder b = header(f, "告警已开启");
-        b.append("开启时刻：").append(time(f.openedAt(), f.zone())).append('\n');
-        if (f.openValue() != null) {
-            b.append("触发值：").append(f.openValue()).append('\n');
-        }
-        return new Mail(subject(f, "告警开启"), footer(b, f, publicUrl));
+    /** 告警开启邮件。{@code t} 为收件人的语言（下同）。 */
+    public static Mail opened(Facts f, String publicUrl, Localized t) {
+        StringBuilder b = header(f, "mail.alarm.opened.title", t);
+        line(b, t, "mail.alarm.openedAt", time(f.openedAt(), f.zone(), t));
+        optional(b, t, "mail.alarm.openValue", t.stored(f.openValue()));
+        return new Mail(subject(f, t.get("mail.alarm.opened.subject"), t), footer(b, f, publicUrl, t));
     }
 
     /** 告警恢复邮件。 */
-    public static Mail recovered(Facts f, String publicUrl) {
-        StringBuilder b = header(f, "告警已恢复");
-        b.append("开启时刻：").append(time(f.openedAt(), f.zone())).append('\n');
+    public static Mail recovered(Facts f, String publicUrl, Localized t) {
+        StringBuilder b = header(f, "mail.alarm.recovered.title", t);
+        line(b, t, "mail.alarm.openedAt", time(f.openedAt(), f.zone(), t));
         if (f.recoveredAt() != null) {
-            b.append("恢复时刻：").append(time(f.recoveredAt(), f.zone())).append('\n');
+            line(b, t, "mail.alarm.recoveredAt", time(f.recoveredAt(), f.zone(), t));
         }
-        if (f.recoverValue() != null) {
-            b.append("恢复时的值：").append(f.recoverValue()).append('\n');
-        }
-        if (f.recoverReason() != null) {
-            b.append("恢复原因：").append(f.recoverReason()).append('\n');
-        }
-        return new Mail(subject(f, "告警恢复"), footer(b, f, publicUrl));
+        optional(b, t, "mail.alarm.recoverValue", t.stored(f.recoverValue()));
+        optional(b, t, "mail.alarm.recoverReason", t.stored(f.recoverReason()));
+        return new Mail(subject(f, t.get("mail.alarm.recovered.subject"), t), footer(b, f, publicUrl, t));
     }
 
     /**
@@ -69,17 +64,20 @@ public final class AlarmMailContent {
      * @param recovered 被合并的恢复次数
      * @param since     统计起点（上一封邮件发出时刻），未知时为 null
      */
-    public static Mail digest(Facts f, int opened, int recovered, Instant since, String publicUrl) {
-        StringBuilder b = header(f, "告警汇总");
-        b.append(since == null ? "近期" : "自 " + time(since, f.zone()) + " 以来")
-                .append("：开启 ").append(opened).append(" 次、恢复 ").append(recovered).append(" 次\n");
-        b.append("当前状态：").append(state(f)).append('\n');
-        b.append("最近一次开启：").append(time(f.openedAt(), f.zone())).append('\n');
-        if (f.recoveredAt() != null) {
-            b.append("最近一次恢复：").append(time(f.recoveredAt(), f.zone())).append('\n');
+    public static Mail digest(Facts f, int opened, int recovered, Instant since, String publicUrl, Localized t) {
+        StringBuilder b = header(f, "mail.alarm.digest.title", t);
+        if (since == null) {
+            line(b, t, "mail.alarm.digest.recent", opened, recovered);
+        } else {
+            line(b, t, "mail.alarm.digest.since", time(since, f.zone(), t), opened, recovered);
         }
-        return new Mail(subject(f, "告警汇总（开启 " + opened + " 次、恢复 " + recovered + " 次）"),
-                footer(b, f, publicUrl));
+        line(b, t, "mail.alarm.currentState", state(f, t));
+        line(b, t, "mail.alarm.digest.lastOpened", time(f.openedAt(), f.zone(), t));
+        if (f.recoveredAt() != null) {
+            line(b, t, "mail.alarm.digest.lastRecovered", time(f.recoveredAt(), f.zone(), t));
+        }
+        return new Mail(subject(f, t.get("mail.alarm.digest.subject", opened, recovered), t),
+                footer(b, f, publicUrl, t));
     }
 
     /**
@@ -90,80 +88,86 @@ public final class AlarmMailContent {
      * @param assignedBy   指派操作人
      * @param note         指派备注；可为 null
      */
-    public static Mail assigned(Facts f, String assigneeName, String assignedBy, String note, String publicUrl) {
-        StringBuilder b = header(f, "告警已指派给你");
-        b.append("开启时刻：").append(time(f.openedAt(), f.zone())).append('\n');
-        if (f.openValue() != null) {
-            b.append("触发值：").append(f.openValue()).append('\n');
-        }
-        b.append("当前状态：").append(state(f)).append('\n');
-        b.append("被指派人：").append(nz(assigneeName)).append('\n');
-        b.append("指派人：").append(nz(assignedBy)).append('\n');
-        if (note != null) {
-            b.append("备注：").append(note).append('\n');
-        }
-        link(b, f, publicUrl);
-        b.append('\n').append("此邮件由 Conduit IoT 自动发送。\n");
-        return new Mail(oneLine("[告警指派] " + f.ruleName() + " · " + nz(f.deviceName())), b.toString());
+    public static Mail assigned(Facts f, String assigneeName, String assignedBy, String note, String publicUrl,
+                                Localized t) {
+        StringBuilder b = header(f, "mail.alarm.assigned.title", t);
+        line(b, t, "mail.alarm.openedAt", time(f.openedAt(), f.zone(), t));
+        optional(b, t, "mail.alarm.openValue", t.stored(f.openValue()));
+        line(b, t, "mail.alarm.currentState", state(f, t));
+        line(b, t, "mail.alarm.assignee", nz(assigneeName));
+        line(b, t, "mail.alarm.assignedBy", nz(assignedBy));
+        optional(b, t, "mail.alarm.note", note);
+        link(b, f, publicUrl, t);
+        b.append('\n').append(t.get("mail.footer")).append('\n');
+        return new Mail(oneLine(t.get("mail.alarm.assigned.subject", f.ruleName(), nz(f.deviceName()))), b.toString());
     }
 
     /**
      * 邮件主题。规则名与设备名由用户填写，先去掉回车、换行等控制字符与 Unicode 行 / 段分隔符（换成空格）：
      * 主题是邮件头，带换行的名称可能被当作头部注入或让主题断行。
      */
-    private static String subject(Facts f, String what) {
-        return oneLine("[" + severity(f.severity()) + "] " + what + "：" + f.ruleName() + " - " + nz(f.deviceName()));
+    private static String subject(Facts f, String what, Localized t) {
+        return oneLine(t.get("mail.alarm.subject", severity(f.severity(), t), what, f.ruleName(), nz(f.deviceName())));
     }
 
-    private static StringBuilder header(Facts f, String title) {
+    private static StringBuilder header(Facts f, String titleKey, Localized t) {
         StringBuilder b = new StringBuilder();
-        b.append(title).append('\n').append('\n');
-        b.append("级别：").append(severity(f.severity())).append('\n');
-        b.append("规则：").append(f.ruleName()).append('\n');
-        b.append("设备：").append(nz(f.deviceName())).append("（").append(nz(f.deviceKey())).append("）\n");
-        b.append("产品：").append(nz(f.productName())).append('\n');
-        b.append("站点：").append(nz(f.siteName())).append('\n');
-        if (f.openMessage() != null) {
-            b.append("说明：").append(f.openMessage()).append('\n');
-        }
+        b.append(t.get(titleKey)).append('\n').append('\n');
+        line(b, t, "mail.alarm.severity", severity(f.severity(), t));
+        line(b, t, "mail.alarm.rule", f.ruleName());
+        line(b, t, "mail.alarm.device", nz(f.deviceName()), nz(f.deviceKey()));
+        line(b, t, "mail.alarm.product", nz(f.productName()));
+        line(b, t, "mail.alarm.site", nz(f.siteName()));
+        optional(b, t, "mail.alarm.message", t.stored(f.openMessage()));
         return b;
     }
 
+    private static void line(StringBuilder b, Localized t, String key, Object... args) {
+        b.append(t.get(key, args)).append('\n');
+    }
+
+    /** 值为 null 时不写这一行。 */
+    private static void optional(StringBuilder b, Localized t, String key, String value) {
+        if (value != null) {
+            line(b, t, key, value);
+        }
+    }
+
     /** 补上告警详情链接（公开地址非空时）与落款。 */
-    private static String footer(StringBuilder b, Facts f, String publicUrl) {
-        link(b, f, publicUrl);
-        b.append('\n').append("此邮件由 Conduit IoT 自动发送；同一规则与设备的后续变化会合并到一封汇总邮件。\n");
+    private static String footer(StringBuilder b, Facts f, String publicUrl, Localized t) {
+        link(b, f, publicUrl, t);
+        b.append('\n').append(t.get("mail.alarm.footer")).append('\n');
         return b.toString();
     }
 
     /** 告警详情链接（公开地址非空时）。 */
-    private static void link(StringBuilder b, Facts f, String publicUrl) {
+    private static void link(StringBuilder b, Facts f, String publicUrl, Localized t) {
         if (publicUrl != null && !publicUrl.isBlank()) {
-            b.append('\n').append("告警详情：").append(publicUrl.strip().replaceAll("/+$", ""))
-                    .append("/alarms/").append(f.alarmId()).append('\n');
+            b.append('\n');
+            line(b, t, "mail.alarm.link", publicUrl.strip().replaceAll("/+$", "") + "/alarms/" + f.alarmId());
         }
     }
 
     /** 当前状态：活跃 / 已恢复（待确认）/ 已关闭。 */
-    static String state(Facts f) {
+    static String state(Facts f, Localized t) {
         if ("ACTIVE".equals(f.status())) {
-            return "活跃";
+            return t.get("mail.alarm.state.active");
         }
-        return f.closedAt() != null ? "已关闭" : "已恢复（待确认）";
+        return t.get(f.closedAt() != null ? "mail.alarm.state.closed" : "mail.alarm.state.recovered");
     }
 
-    /** 级别的中文名：紧急 / 重要 / 次要。 */
-    static String severity(String s) {
+    /** 级别名称：紧急 / 重要 / 次要；不认识的原样返回。 */
+    public static String severity(String s, Localized t) {
         return switch (s == null ? "" : s) {
-            case "CRITICAL" -> "紧急";
-            case "MAJOR" -> "重要";
-            case "MINOR" -> "次要";
+            case "CRITICAL" -> t.get("mail.severity.CRITICAL");
+            case "MAJOR" -> t.get("mail.severity.MAJOR");
+            case "MINOR" -> t.get("mail.severity.MINOR");
             default -> nz(s);
         };
     }
 
-    private static String time(Instant t, ZoneId zone) {
-        return t == null ? "—" : TIME.format(t.atZone(zone)) + "（" + zone.getId() + "）";
+    private static String time(Instant at, ZoneId zone, Localized t) {
+        return at == null ? "—" : t.get("mail.time", TIME.format(at.atZone(zone)), zone.getId());
     }
 
     private static String nz(String s) {

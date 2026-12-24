@@ -1,5 +1,7 @@
 package dev.conduit.server.replay;
 
+import dev.conduit.server.web.StoredTextSerializer;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.List;
@@ -17,7 +19,8 @@ import java.util.List;
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ReplayStatus(ReplayState state, Long from, Long to, Long startedAt, Long finishedAt,
-                           Long scanned, Long written, Long skipped, Long rejected, String error,
+                           Long scanned, Long written, Long skipped, Long rejected,
+                           @JsonSerialize(using = StoredTextSerializer.class) String error,
                            List<StreamRange> streams) {
 
     /**

@@ -1,0 +1,171 @@
+# Open API integration guide
+
+External systems (MES, operations platforms, data platforms and so on) call the Conduit IoT business APIs directly with an **API key**, without exchanging a username and password for a token. In this guide, `<platform-address>` is the address of the platform (provided by the platform admin; the same address you open in the browser). For devices connecting over MQTT, see "Device access" ([device integration guide](device-integration.md)).
+
+## 1. Create a key
+
+1. Sign in to the console as a tenant user and go to "System → API Keys" → "Create key". Platform admins, including platform admins who have entered a tenant, cannot create keys (the menu is hidden and the API returns 403 `API_KEY_NOT_ALLOWED`).
+2. Fill in:
+   - Name: 1-64 characters, no control characters, unique among your own unrevoked keys;
+   - Access level: "Same as user" (`FULL`) or "Read-only" (`READ_ONLY`), see section 4;
+   - Rate limit: requests per second, 20 by default; the maximum is the smaller of 1000 and the tenant-wide limit (configured by the platform admin, 200 by default);
+   - Expiry: 30 days / 90 days / 1 year (default) / 2 years / never.
+3. The full key looks like `cdk_<keyId>_<secret>` and is **shown only once, right after it is created**. Once you close the dialog the platform cannot recover it (it stores only the keyId and the SHA-256 hash of the secret), so save it in a safe place immediately. If you lose it, revoke it and create a new one.
+4. Limits: 10 unrevoked keys per user (including keys that have expired but were not revoked) and 200 per tenant; beyond that you get 409 `TOO_MANY_API_KEYS`.
+
+You can also create a key through the API (only with the JWT obtained by signing in, not with a key):
+
+```bash
+curl -X POST https://<platform-address>/api/v1/me/api-keys \
+  -H "Authorization: Bearer <JWT>" -H "Content-Type: application/json" \
+  -d '{"name":"MES integration","access":"READ_ONLY","rateLimit":20,"expiresInDays":365}'
+```
+
+`expiresInDays` is 30 / 90 / 365 / 730; omitting it means 365, and an explicit `null` means the key never expires. The request body is read strictly: unknown fields return 400 `UNKNOWN_FIELD`, and invalid values return 400 `INVALID_REQUEST` (with the offending field in `path`). The response is 201 `{key: <view>, token: "cdk_…"}`; `token` appears only this once.
+
+### Use a dedicated integration account
+
+A key belongs to the user who created it, and its permissions are always that user's **current** permissions: when the person is disabled, loses permissions or is deleted, the key stops working or is deleted with them. For an integration that must not depend on staff changes:
+
+- An admin creates a dedicated **integration account** on the "Users" page with a recognizable name (for example `mes-integration`, display name "MES integration") and **leaves the email empty** (the integration account appears in user lists such as alarm assignee candidates and report recipient candidates; without an email it receives no alarm or report emails);
+- Bind roles and project / site scopes as needed, granting only the minimum permissions the integration requires;
+- A new account must sign in once and change its password before its keys work: for an account that is required to change its password (newly created, or password reset by an admin), every call with a key returns 403 `PASSWORD_CHANGE_REQUIRED`;
+- Sign in with the integration account and create the key.
+
+## 2. Make a call
+
+```bash
+curl -H "Authorization: Bearer cdk_<keyId>_<secret>" https://<platform-address>/api/v1/devices
+```
+
+- `Authorization: Bearer cdk_…` is the only supported way to pass the key; query parameters and cookies are not supported. Send requests to the platform address (the same entry point as the console), which passes the header through unchanged.
+- **When the platform is exposed to the public internet, TLS (HTTPS) must be configured at the entry point**: the key is sent in plain text in a request header, and the platform does not use request signatures. The platform serves HTTP by default, so the platform admin has to terminate TLS in front of it (load balancer, reverse proxy and so on).
+- Calls made with a key run as the user who owns it: the "operator" in business logs is that username. To tell whether something was done with a key, check the call log (section 6).
+- Revocation, expiry, disabling the user, disabling the tenant and removing permissions all take effect on the **next request** (every request is checked again; nothing is cached).
+
+## 3. Open APIs
+
+A key can access only the following prefixes (after `/api/v1/`, the path equals the prefix or starts with "prefix + `/`"):
+
+| Prefix | Content |
+|---|---|
+| `products` | Products, thing models, service definitions, firmware packages |
+| `codecs` | Codec list |
+| `devices` | Devices, latest values, history, commands, shadow, credential rotation, OTA upgrades, gateway sub-devices, batch reassignment |
+| `device-imports` | Device batch import |
+| `device-stats` | Device statistics |
+| `device-exports` | Device CSV export |
+| `telemetry` | Latest values of multiple devices, history CSV export |
+| `alarms` | Query, acknowledge, assign, comment on, close, reopen and export alarms |
+| `alarm-rules` | Alarm rules |
+| `batch-jobs` | Batch jobs |
+| `organization` | Organization tree |
+| `customers`, `projects`, `sites`, `assets` | Customers, projects, sites, assets |
+| `dashboards` | Dashboards |
+| `report-schedules`, `report-runs` | Report schedules, runs and file downloads |
+| `overview` | Home overview |
+
+Within the list, project member management `/api/v1/projects/{code}/members` and everything below it is **excluded**.
+
+**Not open** (anything outside the list returns 403 `API_KEY_PATH_NOT_ALLOWED`): `auth`, `me` (including `/me/api-keys`), `api-keys`, `platform`, `users`, `roles`, `authorization`, `invitations` and so on, as well as any path not listed above. The reason is that a key must not manage identities, permissions or keys, so that a leaked key cannot extend its own permissions or lifetime.
+
+Further rules:
+
+- The OpenAPI document `/api/v1/openapi.json` is not in the list, but any authenticated key can download it (section 7).
+- Firmware download `/api/v1/ota/download/**` is called by devices with an upgrade token, and key authentication does not process it at all; paths outside `/api/v1/`, such as `/actuator/**`, do not recognize keys either and treat the request as unauthenticated.
+- Requests with a manipulated path (`..`, encoded `.` `/` `\`, semicolons and so on) are rejected with 400 before authentication.
+
+## 4. Access levels
+
+**Permissions of a key = current permissions of its user ∩ access level ∩ open API list.**
+
+- `FULL` (Same as user): the key can do every business operation the user can do in the console (a `FULL` key of a read-only member is effectively read-only). The platform's authorization mode (compatible mode `shadow`, fine-grained authorization `enforce`, read-only mode `read-only`) and the project / site data scope are exactly the same as when that user signs in to the console.
+- `READ_ONLY` (Read-only): every write request returns 403 `API_KEY_READ_ONLY`, regardless of the authorization mode. How reads and writes are told apart:
+  - `GET` and `HEAD` are reads, with two GET exceptions treated as writes: alarm assignee candidates `GET /api/v1/alarms/{id}/assignees` and report recipient candidates `GET /api/v1/report-schedules/recipients`;
+  - `POST /api/v1/telemetry/latest/batch` (latest values of multiple devices) is a read;
+  - a read-only key can also call `POST /api/v1/batch-jobs/preview` (batch job preview, which only counts matching devices and creates no job);
+  - **the device import preview `POST /api/v1/device-imports` is treated as a write even with `dryRun=true`** (telling them apart would require parsing the multipart form), so a read-only key cannot preview an import;
+  - all other methods (`POST`, `PUT`, `PATCH`, `DELETE`, and `OPTIONS`) are writes. An `OPTIONS` request with a read-only key gets 403; browser CORS preflight requests carry no `Authorization` header and are not affected.
+
+## 5. Rate limiting
+
+- Each key can make at most `rateLimit` requests per second; all keys of one tenant together can make at most the tenant-wide limit per second (configured by the platform admin, 200 by default). Tenants do not affect each other. Requests are counted in fixed windows of one **calendar second**, shared across all platform instances.
+- Normal responses carry the headers `X-RateLimit-Limit` (this key's limit per second) and `X-RateLimit-Remaining` (what is left in this second, never below 0).
+- Exceeding either limit returns 429 `RATE_LIMITED` "Too many requests" with `Retry-After: 1`, `X-RateLimit-Limit` and `X-RateLimit-Remaining: 0`. Rejected requests still count towards the key's own counter, so hammering the API gains nothing; requests beyond the key's own limit **do not count towards the tenant total**, so one runaway key does not use up the quota of the tenant's other keys. After a 429, wait at least 1 second before retrying.
+- A 403 caused by the open API list or by a read-only key happens before rate limiting and does not consume quota.
+- If the rate-limit counter service fails, requests are let through (without rate-limit headers).
+- Rate limiting happens after authentication: it protects the business APIs, but does not shield the database from the authentication queries caused by a flood of requests with keys, including invalid ones (see section 10).
+- With fixed windows, up to 2 times the limit can briefly pass around a second boundary; an export counts as one request, just like an ordinary list.
+
+## 6. Call log
+
+- Every call that passes key authentication (including 403, 429 and business errors) is recorded asynchronously: method, path (without the query string, at most 256 characters), HTTP status, duration, source IP and time of the call. **Query strings, request bodies, response bodies and request headers are never recorded.** Calls that fail authentication with 401 or 503 have no trusted identity and are not recorded.
+- To view it: "Call log" on each row of the "API Keys" page (can be filtered by 2xx / 4xx / 5xx); API `GET /api/v1/me/api-keys/{id}/calls` (your own keys), or `GET /api/v1/api-keys/{id}/calls` for tenant admins. Newest first, 20 per page by default.
+- The key list also shows when and from which IP each key was last used: this is updated only after the request has passed the open API list, the access level and rate limiting, and not again within 60 seconds of the previous update (the previous time is already read during authentication, so no extra update statement is sent).
+- Records are kept for 30 days. The log is best effort: a process crash loses at most one batch (about 1 second), and new records are dropped when the queue is full.
+- The source IP is the connection address: behind a reverse proxy or load balancer at the platform's entry point it is the proxy's address (forwarding headers can be forged and are not parsed for now).
+
+## 7. OpenAPI document
+
+- Address: `GET /api/v1/openapi.json` (OpenAPI 3). It can be downloaded with the JWT of a signed-in user or any valid key; unauthenticated requests get 401. "Download OpenAPI document" at the top right of the "API Keys" page saves it as `conduit-openapi.json`.
+- Online documentation: the "API docs" tab under "System → Access Center" (also reachable through "API docs" at the top right of the "API Keys" page) renders the same document with swagger-ui, grouped by resource. Platform admins, tenant users and platform admins who have entered a tenant can all see it after signing in.
+  - Try it out runs as the **currently signed-in identity** (requests automatically carry the sign-in token, with the same permissions as in the console); after you enter a full `cdk_…` key under "Authorize", the key is used instead, so you can check its access level and the open API list.
+  - A platform admin has no tenant, so trying a tenant API returns 401 / 403: enter a tenant first, or use a key of a tenant user.
+  - Try-it-out requests do not go through the console's automatic session renewal: once the sign-in expires (15 minutes) they return 401; refresh the page to continue. The page stores neither the token nor the key you entered; both are gone when you leave the page.
+- The same content as YAML, `GET /api/v1/openapi.json.yaml` (again only the APIs in the open list), is available only to the JWT of tenant users: it is not in the open API list, so **requests with a key get 403 `API_KEY_PATH_NOT_ALLOWED`**; platform admins get 403; when the platform uses fine-grained authorization (enforce), everyone gets 403 `FORBIDDEN`. Integrations should use the JSON address.
+- The document contains only the APIs in the open list of section 3, the same list used for authentication; the security scheme is HTTP Bearer (`cdk_…`), and `servers` is always `/`, so change the server address to your actual address after importing.
+- The title, introduction and group names follow the `Accept-Language` request header, like error messages (section 8); paths, parameters and data structures do not depend on the language.
+- Import into Postman: Import → choose the file → `conduit-openapi.json` → generate the collection; under the collection's Authorization choose Bearer Token and enter the full key. Import into Apifox: project settings → import data → OpenAPI / Swagger → choose the file; set the base URL and Bearer authentication in the environment.
+- Known gaps in the document:
+  - operation summaries and descriptions are still incomplete, though every API in the open list is covered, grouped by resource;
+  - request bodies the server reads **strictly** (APIs that return 400 `UNKNOWN_FIELD` for unknown fields: alarm handling, alarm rules, batch jobs, batch reassignment of devices, latest values of multiple devices, dashboards, report schedules and so on) appear as empty structures without fields; field descriptions are still to be added, so ask the platform admin for them when needed.
+
+## 8. Error codes
+
+Error responses are `application/problem+json;charset=UTF-8` and **every error carries a `code`**; use it to tell errors apart. `detail` is a description for people and may change, so do not rely on it.
+
+- The language of `detail` follows the `Accept-Language` request header: it is English when the preferred language is English (`en`, `en-US`, `en-GB` and so on in first place), and Chinese otherwise, including when the header is absent. For example, `curl -H "Accept-Language: en" …` gets an English `detail`; codes do not change with the language. System texts such as alarm messages and recovery reasons, as well as the column names and statuses in CSV exports, follow the same header and are Chinese without it; programs that parse CSV should always send the same value.
+- Invalid request parameters or bodies (missing fields, wrong types, unparseable JSON, values out of range) return 400 `INVALID_REQUEST` with the offending field in `path`; a body containing undeclared fields (on APIs that read strictly) returns 400 `UNKNOWN_FIELD`.
+- Generic errors without a dedicated code use a generic code per status: `BAD_REQUEST`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `CONFLICT`, `UNSUPPORTED_MEDIA_TYPE`, `PAYLOAD_TOO_LARGE`, `TOO_MANY_REQUESTS`, `INTERNAL_ERROR`, `SERVICE_UNAVAILABLE` and so on.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 401 | `API_KEY_INVALID` | The API key is invalid, revoked or expired: wrong format, not found, revoked, expired, its user or tenant is disabled, or the secret does not match. All cases share one code and the reason is not disclosed |
+| 503 | `API_KEY_AUTH_UNAVAILABLE` | The authentication service is temporarily unavailable: the platform's internal storage could not be reached while checking the key. Try again later; the call is not recorded in the call log |
+| 403 | `API_KEY_PATH_NOT_ALLOWED` | The API is not in the open list |
+| 403 | `API_KEY_READ_ONLY` | A read-only key attempted a write |
+| 403 | `PASSWORD_CHANGE_REQUIRED` | The key's user must first sign in and change the password (newly created account or reset password) |
+| 403 | `FORBIDDEN` | No permission: the key's user lacks the permission the API requires (collection APIs and actions), or an access control rule rejected the request |
+| 404 | `NOT_FOUND` | Resource not found: it does not exist or is outside the user's scope (the two are not distinguished). Where an API has its own code, that code applies |
+| 401 | `UNAUTHENTICATED` | Not authenticated or session expired: the request carries no recognizable credentials at all (no `Authorization`, or one that is neither `Bearer cdk_…` nor a valid sign-in token) |
+| 429 | `RATE_LIMITED` | Too many requests: the per-second limit of the key or tenant was exceeded; carries `Retry-After: 1` |
+| 400 | — | The path contains `..`, encoded separators, semicolons or similar manipulation and was rejected by the firewall before authentication |
+| Other | Codes of the individual APIs | Same as for a signed-in user (409 state conflicts, 400 parameter errors and so on) |
+
+When managing keys (`/api/v1/me/api-keys` and `/api/v1/api-keys`, with a JWT only) there are also:
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 403 | `API_KEY_NOT_ALLOWED` | Platform admins cannot create API keys, including while inside a tenant: returned for any API under `/me/api-keys` (including the list and the call log) |
+| 409 | `TOO_MANY_API_KEYS` | More than 10 unrevoked keys per user or 200 per tenant |
+| 409 | `API_KEY_NAME_EXISTS` | You already have an unrevoked key with this name |
+| 409 | `API_KEY_REVOKED` | The key has already been revoked |
+| 400 | `INVALID_REQUEST` / `UNKNOWN_FIELD` | Invalid value (with `path`) / unknown field in the request body |
+
+## 9. Managing and revoking keys
+
+- Your own keys: view, revoke and check the call log under "API Keys → My keys"; APIs `GET /api/v1/me/api-keys`, `POST /api/v1/me/api-keys/{id}/revoke`, `GET /api/v1/me/api-keys/{id}/calls`. Keys that are not yours return 404.
+- Tenant admins (permission `apikey.manage` held at tenant level; built-in roles TENANT_OWNER and TENANT_ADMIN): "API Keys → All keys" shows the keys of everyone in the tenant and lets you revoke them, but you cannot create keys for others; APIs `GET /api/v1/api-keys` (`keyword` matches the name or keyId, `status` = `ACTIVE` / `REVOKED`, `username`), `POST /api/v1/api-keys/{id}/revoke`, `GET /api/v1/api-keys/{id}/calls`. A platform admin who has entered the tenant can also call these three APIs to revoke a leaked key (the console does not show the page to them).
+- Revocation takes effect immediately and cannot be undone. If a key leaks, revoke it and create a new one immediately; if the password of an integration account leaks, resetting the password suspends all of its keys (see section 1), and they work again after the password has been changed.
+- When a user is deleted, their keys and call logs are deleted with them; while a user is disabled, key authentication fails, and it works again once the user is re-enabled.
+
+## 10. Known limitations
+
+- There are only two access levels and no per-API scopes; there are no request signatures (HMAC), idempotency keys (`Idempotency-Key`) or OAuth2 (planned for later versions).
+- Rate limiting uses fixed windows and can briefly let through 2 times the limit around a second boundary; the tenant-wide limit does not distinguish heavy from light APIs (an export and a list each count once).
+- The call log is best effort: a process crash loses at most one batch, and records are dropped when the queue is full.
+- Behind a proxy, the source IP is the proxy's address; there is no per-key IP allowlist (planned for later versions).
+- Every call with a key costs one database authentication query (comparable to checking a sign-in session), and the last-used time adds at most one update per key every 60 seconds. The database load of high-frequency integrations has not been load tested.
+- Rate limiting comes after authentication and cannot stop a flood of requests with keys (including invalid or revoked ones) from hitting the database authentication query; if you need protection, the platform admin should limit the rate per source at the entry point (reverse proxy / load balancer).
+- Operation summaries in the OpenAPI document are incomplete, and strictly read request bodies appear as empty structures (the same applies to the online documentation); the online documentation has a light style only, so its area stays white in the dark theme.
+- Integration accounts appear in user lists such as assignee candidates and report recipient candidates (an integration account is simply a user).

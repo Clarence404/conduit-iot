@@ -29,9 +29,9 @@ public class AlarmWriter {
     private static final Logger log = LoggerFactory.getLogger(AlarmWriter.class);
     /** 开启时库里已有活跃告警时记的系统备注。 */
     static final String DUPLICATE_OPEN_NOTE = "重复开启已忽略";
-    /** 值与恢复原因列宽（varchar(64)）。 */
+    /** 值列宽（varchar(64)）。 */
     private static final int VALUE_LEN = 64;
-    /** 说明与备注列宽（varchar(256)）。 */
+    /** 说明、恢复原因与备注列宽（varchar(256)）。 */
     private static final int MESSAGE_LEN = 256;
 
     private final AlarmEffectKeyMapper keys;
@@ -99,7 +99,7 @@ public class AlarmWriter {
      *
      * @param at     恢复时刻（数据时间，毫秒）
      * @param value  恢复时的值（截断到 64 字符）
-     * @param reason 恢复原因（截断到 64 字符）
+     * @param reason 恢复原因（截断到 256 字符）
      */
     public void recover(String effectKey, AlarmRule rule, long deviceId, long at, String value, String reason) {
         long tenantId = TenantContext.require();
@@ -113,7 +113,7 @@ public class AlarmWriter {
         }
         OffsetDateTime time = time(at);
         String v = cut(value, VALUE_LEN);
-        String r = cut(reason, VALUE_LEN);
+        String r = cut(reason, MESSAGE_LEN);
         if (alarms.recoverActive(a.getId(), time, v, r) == 0) {
             return;
         }

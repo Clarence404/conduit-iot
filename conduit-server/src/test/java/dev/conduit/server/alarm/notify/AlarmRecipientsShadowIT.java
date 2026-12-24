@@ -39,7 +39,8 @@ class AlarmRecipientsShadowIT extends IntegrationTestBase {
         user(tenant, Roles.TENANT_VIEWER, null);
         user(other, Roles.TENANT_ADMIN, "other-tenant@example.test");
 
-        assertThat(recipients.emails(tenant, deviceId, List.of("Viewer@Example.test", "ops@example.test")))
+        assertThat(recipients.emails(tenant, deviceId, List.of("Viewer@Example.test", "ops@example.test"), null))
+                .extracting(AlarmRecipients.Recipient::email)
                 .containsExactlyInAnyOrder("viewer@example.test", "admin@example.test", "ops@example.test");
     }
 }

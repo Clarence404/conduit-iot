@@ -1,5 +1,6 @@
 package dev.conduit.server.report;
 
+import dev.conduit.server.web.Localized;
 import dev.conduit.server.alarm.AlarmDtos.AlarmView;
 import dev.conduit.server.alarm.AlarmService;
 import dev.conduit.server.export.AlarmExporter;
@@ -60,8 +61,8 @@ public class AlarmSummaryGenerator implements ReportGenerator {
             throw new RowLimitException(total, limit);
         }
         Tally tally = new Tally();
-        long rows = exporter.writeRows(ctx.owner(), query, ctx.zone(), csv, limit, tally);
-        return new Generated(rows, tally.summary());
+        long rows = exporter.writeRows(ctx.owner(), query, ctx.zone(), csv, limit, tally, ctx.texts());
+        return new Generated(rows, tally.summary(ctx.texts()));
     }
 
     /** 摘要累计器：按级别、按当前状态、按设备计数。 */
@@ -83,21 +84,21 @@ public class AlarmSummaryGenerator implements ReportGenerator {
          * 三段：「按级别：紧急 a 条，重要 b 条，次要 c 条」「按状态：活跃 x 条，待确认 y 条，已关闭 z 条」
          * 「告警最多的设备：」后接至多 10 行「设备名（Key）N 条」（条数倒序、同数按 Key 升序；没有告警时写「无」）。
          */
-        String summary() {
+        String summary(Localized t) {
             StringBuilder s = new StringBuilder();
-            s.append("按级别：紧急 ").append(n(severities, "CRITICAL")).append(" 条，重要 ").append(n(severities, "MAJOR"))
-                    .append(" 条，次要 ").append(n(severities, "MINOR")).append(" 条\n");
-            s.append("按状态：活跃 ").append(n(states, "ACTIVE")).append(" 条，待确认 ").append(n(states, "UNACKED"))
-                    .append(" 条，已关闭 ").append(n(states, "CLOSED")).append(" 条\n");
-            s.append("告警最多的设备：");
+            s.append(t.get("summary.alarm.severities", n(severities, "CRITICAL"), n(severities, "MAJOR"),
+                    n(severities, "MINOR"))).append('\n');
+            s.append(t.get("summary.alarm.states", n(states, "ACTIVE"), n(states, "UNACKED"), n(states, "CLOSED")))
+                    .append('\n');
             if (perDevice.isEmpty()) {
-                return s.append("无").toString();
+                return s.append(t.get("summary.alarm.none")).toString();
             }
+            s.append(t.get("summary.alarm.top"));
             String top = perDevice.entrySet().stream()
                     .sorted(Comparator.<Map.Entry<String, Long>>comparingLong(Map.Entry::getValue).reversed()
                             .thenComparing(Map.Entry::getKey, Comparator.nullsLast(Comparator.naturalOrder())))
                     .limit(TOP_DEVICES)
-                    .map(e -> name(e.getKey()) + "（" + e.getKey() + "）" + e.getValue() + " 条")
+                    .map(e -> t.get("summary.alarm.device", name(e.getKey()), e.getKey(), e.getValue()))
                     .collect(Collectors.joining("\n"));
             return s.append('\n').append(top).toString();
         }

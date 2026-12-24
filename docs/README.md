@@ -17,6 +17,7 @@
 | [`authorization.md`](authorization.md) | 项目 / 站点授权模型（V0.3-B2） |
 | [`platform-api.md`](platform-api.md) | 平台接口与平台密钥（`cdp_…`）：平台管理员用脚本调平台接口的范围、有效期、限流、错误码与更换吊销 |
 | [`open-api.md`](open-api.md) | 开放 API 接入说明：API 密钥、开放接口、访问级别、限流、调用记录、OpenAPI 文档、错误码（V0.7-A）。同时在界面「接入中心 → 系统接入」展示，措辞规则同上 |
+| [`en/`](en/) | 设备接入、开放 API 两份说明的英文版，接入中心英文界面显示；与中文版结构须一致，前端测试比对，改一份同步改另一份 |
 | [`identity-governance.md`](identity-governance.md) | 会话、邀请与身份治理（V0.3-B3） |
 | [`telemetry-value-semantics.md`](telemetry-value-semantics.md) | 遥测缺测与零值的全局语义 |
 | [`i18n-glossary.md`](i18n-glossary.md) | 界面英文术语表：前端词条与后端错误目录的英文用词（国际化 A） |

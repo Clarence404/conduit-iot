@@ -1,5 +1,6 @@
 package dev.conduit.server.report;
 
+import dev.conduit.server.web.Localized;
 import dev.conduit.server.notification.MailText;
 import dev.conduit.server.report.ReportDefinition.ScopeSnapshot;
 
@@ -48,42 +49,46 @@ public final class ReportMailContent {
      * @param scheduleId 计划 id（详情链接）
      * @param attachment 附件处理方式
      * @param publicUrl  平台对外地址（{@code conduit.notification.public-url}）；空白时不附链接
+     * @param t          报表语言（运行上记的，与附件、摘要一致）
      */
     public static Mail compose(ReportDefinition d, ReportRun run, long scheduleId, Attachment attachment,
-                               String publicUrl) {
-        String subject = "[报表] " + MailText.oneLine(d.name() == null ? "" : d.name()) + " · "
-                + MailText.oneLine(run.getPeriodLabel());
+                               String publicUrl, Localized t) {
+        String subject = t.get("mail.report.subject", MailText.oneLine(d.name() == null ? "" : d.name()),
+                MailText.oneLine(run.getPeriodLabel()));
         ZoneId zone = zone(d.timezone());
         StringBuilder b = new StringBuilder();
-        b.append("报表：").append(d.name()).append('\n');
-        b.append("类型：").append(d.type().label()).append('\n');
-        b.append("范围：").append(scope(d.scope())).append('\n');
-        b.append("周期：").append(at(run.getPeriodStart(), zone, MINUTE)).append(" ～ ")
-                .append(at(run.getPeriodEnd(), zone, MINUTE)).append('（').append(zone.getId()).append("）\n");
+        line(b, t, "mail.report.name", d.name());
+        line(b, t, "mail.report.type", switch (d.type()) {
+            case ALARM_SUMMARY -> t.get("mail.report.type.ALARM_SUMMARY");
+            case DEVICE_STATUS -> t.get("mail.report.type.DEVICE_STATUS");
+            case TELEMETRY -> t.get("mail.report.type.TELEMETRY");
+        });
+        line(b, t, "mail.report.scope", scope(d.scope(), t));
+        line(b, t, "mail.report.period", at(run.getPeriodStart(), zone, MINUTE), at(run.getPeriodEnd(), zone, MINUTE),
+                zone.getId());
         if (run.getGeneratedAt() != null) {
-            b.append("生成时刻：").append(at(run.getGeneratedAt(), zone, SECOND)).append('\n');
+            line(b, t, "mail.report.generatedAt", at(run.getGeneratedAt(), zone, SECOND));
         }
         if (attachment != Attachment.TOO_LARGE && run.getRowCount() != null) {
-            b.append("行数：").append(run.getRowCount()).append('\n');
+            line(b, t, "mail.report.rows", run.getRowCount());
         }
         b.append('\n');
         String summary = run.getSummary();
         if (attachment == Attachment.TOO_LARGE) {
-            b.append(summary == null || summary.isBlank()
-                    ? "报表超过上限，未生成文件，请缩小范围或改用筛选后导出" : summary).append('\n');
+            b.append(summary == null || summary.isBlank() ? t.get("summary.tooLarge") : summary).append('\n');
         } else {
             if (summary != null && !summary.isBlank()) {
                 b.append(summary).append('\n');
             }
             if (d.type() == ReportType.DEVICE_STATUS) {
-                b.append("设备状态为生成时刻的快照，不是周期末的状态。\n");
+                line(b, t, "mail.report.snapshot");
             }
             b.append('\n');
             if (attachment == Attachment.ATTACHED) {
-                b.append("报表文件见附件。\n");
+                line(b, t, "mail.report.attached");
             } else {
                 long size = run.getSizeBytes() == null ? 0 : run.getSizeBytes();
-                b.append("文件较大（").append(String.format(Locale.ROOT, "%.1f", size / MIB)).append(" MiB），请登录平台下载。\n");
+                line(b, t, "mail.report.tooBigToAttach", String.format(Locale.ROOT, "%.1f", size / MIB));
             }
         }
         if (publicUrl != null && !publicUrl.isBlank()) {
@@ -91,17 +96,23 @@ public final class ReportMailContent {
             while (base.endsWith("/")) {
                 base = base.substring(0, base.length() - 1);
             }
-            b.append("\n详情：").append(base).append("/reports/").append(scheduleId).append('\n');
+            b.append('\n');
+            line(b, t, "mail.report.link", base + "/reports/" + scheduleId);
         }
         return new Mail(subject, b.toString());
     }
 
-    private static String scope(ScopeSnapshot s) {
+    private static void line(StringBuilder b, Localized t, String key, Object... args) {
+        b.append(t.get(key, args)).append('\n');
+    }
+
+    private static String scope(ScopeSnapshot s, Localized t) {
         if (s == null || ReportDefinition.SCOPE_TENANT.equals(s.type())) {
-            return "全租户";
+            return t.get("mail.report.scope.tenant");
         }
-        String label = ReportDefinition.SCOPE_SITE.equals(s.type()) ? "站点：" : "项目：";
-        return label + (s.name() != null ? s.name() : s.code());
+        String name = s.name() != null ? s.name() : s.code();
+        return ReportDefinition.SCOPE_SITE.equals(s.type()) ? t.get("mail.report.scope.site", name)
+                : t.get("mail.report.scope.project", name);
     }
 
     private static ZoneId zone(String tz) {

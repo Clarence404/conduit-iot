@@ -45,7 +45,15 @@ public class AlarmRecipients {
     private final AlarmAssigneeService assignees;
 
     /** 指派邮件的收件人：邮箱与邮件里显示的名字（显示名，未填时为用户名）。 */
-    public record Assignee(String email, String name) {
+    public record Assignee(String email, String name, String locale) {
+    }
+
+    /**
+     * 一个收件地址。
+     *
+     * @param locale 邮件语言：用户为自己的界面语言，规则另填的邮箱为规则创建人的界面语言；null 为中文
+     */
+    public record Recipient(String email, String locale) {
     }
 
     public AlarmRecipients(AppUserMapper users, TenantMapper tenants, DeviceMapper devices, SiteMapper sites,
@@ -88,7 +96,7 @@ public class AlarmRecipients {
             }
             String name = u.getDisplayName() == null || u.getDisplayName().isBlank() ? u.getUsername()
                     : u.getDisplayName();
-            return Optional.of(new Assignee(u.getEmail().strip(), name));
+            return Optional.of(new Assignee(u.getEmail().strip(), name, u.getLocale()));
         });
     }
 
@@ -98,15 +106,16 @@ public class AlarmRecipients {
      * @param tenantId 设备所属租户
      * @param deviceId 设备 id；设备不存在时只取另填邮箱
      * @param extra    规则另填的邮箱（可为 null）
-     * @return 去重后的地址，可能为空
+     * @param extraLocale 另填邮箱的语言（规则创建人的界面语言），null 为中文
+     * @return 去重后的地址与各自的语言（同一地址既是用户又被另填时按用户），可能为空
      */
-    public List<String> emails(long tenantId, long deviceId, List<String> extra) {
+    public List<Recipient> emails(long tenantId, long deviceId, List<String> extra, String extraLocale) {
         return TenantContext.callAs(tenantId, () -> {
             Tenant tenant = tenants.selectById(tenantId);
             if (tenant == null || !Tenant.ACTIVE.equals(tenant.getStatus())) {
                 return List.of();
             }
-            Map<String, String> byLower = new LinkedHashMap<>();
+            Map<String, Recipient> byLower = new LinkedHashMap<>();
             Device device = devices.selectById(deviceId);
             Site site = device == null || device.getSiteId() == null ? null : sites.selectById(device.getSiteId());
             if (site != null) {
@@ -122,22 +131,22 @@ public class AlarmRecipients {
                         continue;
                     }
                     if (authorization.userAllowedAt(u.getId(), AlarmService.READ, site.getProjectId(), site.getId())) {
-                        add(byLower, u.getEmail());
+                        add(byLower, u.getEmail(), u.getLocale());
                     }
                 }
             }
             if (extra != null) {
-                extra.forEach(e -> add(byLower, e));
+                extra.forEach(e -> add(byLower, e, extraLocale));
             }
             return new ArrayList<>(byLower.values());
         });
     }
 
-    private static void add(Map<String, String> byLower, String email) {
+    private static void add(Map<String, Recipient> byLower, String email, String locale) {
         if (email == null || email.isBlank()) {
             return;
         }
         String v = email.strip();
-        byLower.putIfAbsent(v.toLowerCase(Locale.ROOT), v);
+        byLower.putIfAbsent(v.toLowerCase(Locale.ROOT), new Recipient(v, locale));
     }
 }

@@ -1,5 +1,10 @@
 package dev.conduit.server.alarm.notify;
 
+import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.function.Function;
+import dev.conduit.server.web.Texts;
+import dev.conduit.server.web.Localized;
 import dev.conduit.server.alarm.AlarmNotificationEntity;
 import dev.conduit.server.alarm.AlarmProperties;
 import dev.conduit.server.alarm.notify.AlarmMailContent.Facts;
@@ -97,6 +102,7 @@ public class AlarmNotificationSender implements SmartLifecycle {
     private final Clock clock;
     private final TransactionTemplate tx;
     private final String publicUrl;
+    private final Texts texts;
     /** 上次记 WARN 的时刻与其后被压下的失败条数；只在持有本对象锁时读写。 */
     private Instant lastWarn;
     private int suppressed;
@@ -106,9 +112,9 @@ public class AlarmNotificationSender implements SmartLifecycle {
     public AlarmNotificationSender(AlarmNotifyMapper mapper, AlarmRecipients recipients,
                                    ObjectProvider<AlarmNotificationChannel> channels, AlarmProperties props, Clock clock,
                                    PlatformTransactionManager txManager,
-                                   @Value("${conduit.notification.public-url:}") String publicUrl) {
+                                   @Value("${conduit.notification.public-url:}") String publicUrl, Texts texts) {
         this(mapper, recipients, channels.orderedStream().findFirst().orElse(null), props, clock,
-                new TransactionTemplate(txManager), publicUrl);
+                new TransactionTemplate(txManager), publicUrl, texts);
     }
 
     /**
@@ -117,7 +123,8 @@ public class AlarmNotificationSender implements SmartLifecycle {
      * @param channel 通知通道；null 表示未配置（不认领）
      */
     AlarmNotificationSender(AlarmNotifyMapper mapper, AlarmRecipients recipients, AlarmNotificationChannel channel,
-                            AlarmProperties props, Clock clock, TransactionTemplate tx, String publicUrl) {
+                            AlarmProperties props, Clock clock, TransactionTemplate tx, String publicUrl, Texts texts) {
+        this.texts = texts;
         this.mapper = mapper;
         this.recipients = recipients;
         this.channel = channel;
@@ -241,9 +248,8 @@ public class AlarmNotificationSender implements SmartLifecycle {
             return;
         }
         Facts facts = facts(f);
-        Mail mail = "RECOVERED".equals(n.getEvent()) ? AlarmMailContent.recovered(facts, publicUrl)
-                : AlarmMailContent.opened(facts, publicUrl);
-        Outcome outcome = deliver(n, mail);
+        Outcome outcome = deliver(n, t -> "RECOVERED".equals(n.getEvent())
+                ? AlarmMailContent.recovered(facts, publicUrl, t) : AlarmMailContent.opened(facts, publicUrl, t));
         if (outcome == Outcome.FAILED) {
             stats.failed++;
             return;
@@ -286,7 +292,7 @@ public class AlarmNotificationSender implements SmartLifecycle {
             outcome = Outcome.NO_RECIPIENTS;
         } else {
             Mail mail = AlarmMailContent.assigned(facts(f), to.get().name(), n.getAssignedByName(), n.getAssignNote(),
-                    publicUrl);
+                    publicUrl, texts.of(to.get().locale()));
             outcome = send(n, List.of(to.get().email()), mail);
         }
         if (outcome == Outcome.FAILED) {
@@ -347,9 +353,8 @@ public class AlarmNotificationSender implements SmartLifecycle {
         }
         int opened = (int) unreported.stream().filter(u -> "OPENED".equals(u.getEvent())).count();
         int recovered = (int) unreported.stream().filter(u -> "RECOVERED".equals(u.getEvent())).count();
-        Mail mail = AlarmMailContent.digest(facts(f), opened, recovered, last == null ? null : last.toInstant(),
-                publicUrl);
-        Outcome outcome = deliver(n, mail);
+        Outcome outcome = deliver(n, t -> AlarmMailContent.digest(facts(f), opened, recovered,
+                last == null ? null : last.toInstant(), publicUrl, t));
         if (outcome == Outcome.FAILED) {
             stats.failed++;
             return;
@@ -375,18 +380,39 @@ public class AlarmNotificationSender implements SmartLifecycle {
     }
 
     /**
-     * 计算收件人并经通道发送；失败时记一次失败（退避或 FAILED）。
+     * 计算收件人，按语言分组、每种语言成文一次并经通道发送；失败时记一次失败（退避或 FAILED）。每组都要试到：
+     * 某一组一直被拒收不能让别的语言收不到。有任何一组失败则整条只记一次失败、稍后重试，已发出的组会再收到一次（邮件至少一次）。
      *
+     * @param compose 按语言生成邮件
      * @return SENT、NO_RECIPIENTS（未发送，由调用方记 SENT）或 FAILED（已记失败）
      */
-    private Outcome deliver(AlarmNotificationEntity n, Mail mail) {
+    private Outcome deliver(AlarmNotificationEntity n, Function<Localized, Mail> compose) {
         List<String> extra = n.getRuleId() == null ? List.of() : system(() -> mapper.extraEmails(n.getRuleId()));
-        List<String> to = recipients.emails(n.getTenantId(), n.getDeviceId(), extra);
+        String extraLocale = extra == null || extra.isEmpty() ? null
+                : system(() -> mapper.ruleCreatorLocale(n.getRuleId()));
+        List<AlarmRecipients.Recipient> to = recipients.emails(n.getTenantId(), n.getDeviceId(), extra, extraLocale);
         if (to.isEmpty()) {
             log.debug("Alarm notification {} has no recipients", n.getId());
             return Outcome.NO_RECIPIENTS;
         }
-        return send(n, to, mail);
+        Map<Localized, List<String>> byLanguage = new LinkedHashMap<>();
+        to.forEach(r -> byLanguage.computeIfAbsent(texts.of(r.locale()), t -> new ArrayList<>()).add(r.email()));
+        RuntimeException failure = null;
+        for (Map.Entry<Localized, List<String>> group : byLanguage.entrySet()) {
+            try {
+                Mail mail = compose.apply(group.getKey());
+                channel.send(group.getValue(), mail.subject(), mail.body());
+                log.debug("Alarm notification {} ({}) sent to {} recipient(s)", n.getId(), n.getEvent(),
+                        group.getValue().size());
+            } catch (RuntimeException e) {
+                failure = failure == null ? e : failure;
+            }
+        }
+        if (failure != null) {
+            recordFailure(n, failure);
+            return Outcome.FAILED;
+        }
+        return Outcome.SENT;
     }
 
     /**

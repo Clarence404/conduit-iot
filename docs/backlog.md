@@ -473,10 +473,9 @@
 
 ## 2026-12-23 国际化 A 遗留
 
-设计层面的已知限制见国际化 A spec 第 10 节；国际化 B 的计划项（已存库的服务端中文、OpenAPI 文档、邮件、CSV / 报表、接入说明英文版）见 `docs/roadmap-saas.md` V0.7。以下为延后事项。
+设计层面的已知限制见国际化 A spec 第 10 节。以下为延后事项。
 
 **后端**
-- MVC 之外的错误仍可能没有 `code`、`detail` 不随语言：Servlet 容器转发到 `/error` 的错误（容器层拒绝、过滤器里意外抛出的异常等）由 Spring Boot 的 `BasicErrorController` 生成，不经 `GlobalExceptionHandler` / `ProblemWriter`（实施裁定 4，归国际化 B 统一）。
 - `ROLE_NOT_FOUND` 用在授权绑定的 400 上（绑定里的角色不存在），可考虑改为 `INVALID_BINDINGS` 的变体；租户停用登录的 401 `TENANT_DISABLED` 与其他接口的 409 同码不同状态（原有行为）。
 - 批量任务按码分支的冻结扫描只认字面码，经常量引用的码不在扫描内；`badRequestJoined` 在参数里放了调试用字符串；`ServiceRules` 派生的服务参数键没有目录存在性检查；目录中 `LAYOUT_OVERLAP` / `INVALID_LAYOUT` 的基础键未被使用。
 - 英文个别措辞待统一：「failed with 1 errors」单复数、"Only tenant admin passwords can be reset"、升级有效期 "upgrade validity"、代入提示等。
@@ -491,3 +490,12 @@
 
 **文案**
 - 英文文案（前端词条、后端错误目录）由开发方翻译，用词见 `docs/i18n-glossary.md`，待所有者审校。
+
+## 2026-12-24 国际化 B 遗留
+
+- `GET /codecs` 的 `displayName` 与内置角色名仍为中文，界面按名称 / 角色键翻译，直接调接口的只能看到中文。
+- 告警邮件按语言分组发送，各组都会尝试，某一组失败时整行重试，已发出的语言组会重复收到；彻底解决要逐收件人记录发送结果。
+- 恢复原因在 V34 之前被截断到 64 字的旧告警认不出句式，英文界面显示中文原文。
+- 设备接入说明的示例代码（翻译时发现，中英文两份相同，尚未改）：9.6 节 OTA 示例没有在开始下载前先报 `DOWNLOADING`、`requests.get` 未用流式读取因而续传实际不起作用；10.9 节网关示例没有等 `login` 发出就开始代报。
+- 界面语言：以前只在本机选过英文、账号没有保存过语言的用户，后台邮件仍为中文，再点一次「English」即保存；接口文档标签切换语言会重建 swagger-ui，已填的密钥与试调参数丢失；带勾选的表格切换语言后勾选清空；接入说明滚到中间时切换语言，目录高亮要滚动一下才更新。
+- `docsParity.spec.ts` 不比对正文里的数字与行内代码，只改一份的正文数字发现不了；`NoHardcodedChineseTest` 按整个文件豁免，已登记文件里新增的中文不会报警。

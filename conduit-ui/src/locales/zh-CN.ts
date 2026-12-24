@@ -47,7 +47,6 @@ const zhCN = {
   language: {
     menu: '语言',
     saveFailed: '语言偏好保存失败',
-    chineseOnlyNotice: '本说明暂只有中文版',
   },
   route: {
     home: '首页',
@@ -553,6 +552,10 @@ const zhCN = {
     },
   },
   deviceImport: {
+    keysFilePrefix: '设备密钥',
+    templateFilename: '设备导入模板.csv',
+    templateExample1: '1号楼配电室 电表01',
+    templateExample2: '1号楼配电室 电表02（自定义 Key）',
     title: '批量导入设备',
     closeWarning: '密钥只显示这一次，关闭后无法再查看。请确认已保存下载的密钥文件。',
     closeTitle: '关闭导入结果',
@@ -1157,6 +1160,7 @@ const zhCN = {
       limit: '限值',
       emails: '另填邮箱',
       emailsPlaceholder: '每行或用逗号分隔一个，最多 10 个',
+      emailsLanguage: '这些邮箱收到的语言与规则创建人的界面语言相同',
       description: '说明',
       nameRequired: '请输入规则名称',
       nameTooLong: '规则名称最多 64 个字符',
@@ -1973,7 +1977,7 @@ const zhCN = {
       emailPlaceholder: '输入邮箱后回车',
       limitEmails: '最多填写 {max} 个邮箱，已填满',
       external: '报表内容将发送到平台外的地址',
-      ownerHint: '保存后报表将以你的权限生成',
+      ownerHint: '保存后报表将以你的权限生成，报表与邮件使用你的界面语言',
       conflict: '报表计划已被 {name} 修改，已重新加载最新内容，请确认后再保存',
       someoneElse: '其他人',
       nameLength: '名称须为 1～64 字',

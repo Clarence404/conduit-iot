@@ -1,5 +1,8 @@
 package dev.conduit.server.export;
 
+import dev.conduit.server.alarm.notify.AlarmMailContent;
+import dev.conduit.server.web.Texts;
+import dev.conduit.server.web.Localized;
 import dev.conduit.server.alarm.AlarmDtos.AlarmView;
 import dev.conduit.server.alarm.AlarmDtos.UserRef;
 import dev.conduit.server.alarm.AlarmEventMapper;
@@ -20,20 +23,15 @@ import java.util.function.IntConsumer;
 /**
  * 告警 CSV 导出（V0.6-B spec 4.3）：与告警列表同一筛选（{@link AlarmService#count} / {@link AlarmService#page}），
  * 先计数，超过 {@code conduit.export.max-rows} 整次拒绝；再按列表顺序键集分页（每页 1,000 条）、逐页写出。
- * 评论数每页一次 GROUP BY；指派人写显示名，没有显示名写用户名。级别、状态、规则类型写中文，恢复原因 MANUAL 写「手工关闭」。
+ * 评论数每页一次 GROUP BY；指派人写显示名，没有显示名写用户名。列名、级别、状态、规则类型与系统说明按语言写出（国际化 B），恢复原因 MANUAL 写「手工关闭」。
  */
 @Component
 public class AlarmExporter {
 
-    /** 列头（spec 4.3 原样）；V0.6-C 告警汇总报表复用。 */
-    public static final List<String> HEADER = List.of("告警ID", "级别", "状态", "规则", "规则类型", "产品", "设备Key", "设备", "站点",
-            "开启时刻", "开启值", "开启说明", "恢复时刻", "恢复值", "恢复原因", "确认时刻", "确认人", "确认备注", "关闭时刻", "关闭人",
-            "指派人", "评论数");
     static final int CHUNK = 1000;
 
-    private static final Map<String, String> SEVERITY = Map.of("CRITICAL", "紧急", "MAJOR", "重要", "MINOR", "次要");
-    private static final Map<String, String> STATE = Map.of("ACTIVE", "活跃", "UNACKED", "待确认", "CLOSED", "已关闭");
-    private static final Map<String, String> TYPE = Map.of("THRESHOLD", "阈值持续", "OFFLINE", "离线超时", "DAILY", "按日累计");
+    /** 列数（两种语言的列头列数、顺序相同）。 */
+    private static final int COLUMNS = 22;
 
     /**
      * 写出一行后的回调（V0.6-C 报表在写行的同一遍中累计摘要）。
@@ -55,8 +53,11 @@ public class AlarmExporter {
     private final AlarmEventMapper events;
     private final ExportProperties properties;
     private final Clock clock;
+    private final Texts texts;
 
-    public AlarmExporter(AlarmService alarms, AlarmEventMapper events, ExportProperties properties, Clock clock) {
+    public AlarmExporter(AlarmService alarms, AlarmEventMapper events, ExportProperties properties, Clock clock,
+                         Texts texts) {
+        this.texts = texts;
         this.alarms = alarms;
         this.events = events;
         this.properties = properties;
@@ -83,9 +84,10 @@ public class AlarmExporter {
         if (total > limit) {
             throw ExportSupport.tooLarge(total, limit);
         }
-        ExportSupport.attachment(response, "告警", clock.instant(), zone);
+        Localized t = texts.current();
+        ExportSupport.attachment(response, t.get("csv.file.alarm"), clock.instant(), zone);
         ExportSupport.write(response, "alarm", actor.username(), started,
-                csv -> writeRows(actor, query, zone, csv, limit, null));
+                csv -> writeRows(actor, query, zone, csv, limit, null, t));
     }
 
     /**
@@ -100,12 +102,13 @@ public class AlarmExporter {
      * @param csv      写出目标
      * @param limit    最多写出的数据行数
      * @param listener 每写出一行回调一次；可为 null
+     * @param t        列名、状态与系统说明的语言（导出为请求语言，报表为报表语言）
      * @return 数据行数（不含表头）
      * @throws IOException 写出失败
      */
     public long writeRows(AuthPrincipal actor, AlarmService.AlarmQuery query, ZoneId zone, CsvWriter csv, int limit,
-                          RowListener listener) throws IOException {
-        csv.row(HEADER);
+                          RowListener listener, Localized t) throws IOException {
+        csv.row(header(t));
         long rows = 0;
         AlarmService.Cursor after = null;
         int size = chunkSize;
@@ -116,7 +119,7 @@ public class AlarmExporter {
             }
             Map<Long, Long> comments = events.countComments(chunk.stream().map(AlarmView::id).toList());
             for (AlarmView a : chunk) {
-                csv.row(row(a, comments.getOrDefault(a.id(), 0L), zone));
+                csv.row(row(a, comments.getOrDefault(a.id(), 0L), zone, t));
                 rows++;
                 if (listener != null) {
                     listener.onRow(a);
@@ -135,24 +138,29 @@ public class AlarmExporter {
         return rows;
     }
 
-    /** 一条告警的 CSV 行（列顺序同 {@link #HEADER}）；V0.6-C 告警汇总报表复用。 */
-    public static List<String> row(AlarmView a, long comments, ZoneId zone) {
-        List<String> r = new ArrayList<>(HEADER.size());
+    /** 列头（spec 4.3）；V0.6-C 告警汇总报表复用。 */
+    public static List<String> header(Localized t) {
+        return t.list("csv.alarm.header");
+    }
+
+    /** 一条告警的 CSV 行（列顺序同 {@link #header}）；V0.6-C 告警汇总报表复用。 */
+    public static List<String> row(AlarmView a, long comments, ZoneId zone, Localized t) {
+        List<String> r = new ArrayList<>(COLUMNS);
         r.add(String.valueOf(a.id()));
-        r.add(SEVERITY.getOrDefault(a.severity(), a.severity()));
-        r.add(STATE.getOrDefault(a.state(), a.state()));
+        r.add(a.severity() == null ? null : AlarmMailContent.severity(a.severity(), t));
+        r.add(state(a.state(), t));
         r.add(a.ruleName());
-        r.add(TYPE.getOrDefault(a.ruleType(), a.ruleType()));
+        r.add(type(a.ruleType(), t));
         r.add(a.productName());
         r.add(a.deviceKey());
         r.add(a.deviceName());
         r.add(a.siteName());
         r.add(ExportSupport.time(a.openedAt(), zone));
-        r.add(a.openValue());
-        r.add(a.openMessage());
+        r.add(t.stored(a.openValue()));
+        r.add(t.stored(a.openMessage()));
         r.add(ExportSupport.time(a.recoveredAt(), zone));
-        r.add(a.recoverValue());
-        r.add("MANUAL".equals(a.recoverReason()) ? "手工关闭" : a.recoverReason());
+        r.add(t.stored(a.recoverValue()));
+        r.add("MANUAL".equals(a.recoverReason()) ? t.get("message.alarm.manualClose") : t.stored(a.recoverReason()));
         r.add(ExportSupport.time(a.ackedAt(), zone));
         r.add(a.ackedByName());
         r.add(a.ackNote());
@@ -161,6 +169,26 @@ public class AlarmExporter {
         r.add(assignee(a.assignee()));
         r.add(String.valueOf(comments));
         return r;
+    }
+
+    /** 告警状态名称；不认识的原样返回。 */
+    private static String state(String s, Localized t) {
+        return switch (s == null ? "" : s) {
+            case "ACTIVE" -> t.get("csv.alarm.state.ACTIVE");
+            case "UNACKED" -> t.get("csv.alarm.state.UNACKED");
+            case "CLOSED" -> t.get("csv.alarm.state.CLOSED");
+            default -> s;
+        };
+    }
+
+    /** 规则类型名称；不认识的原样返回。 */
+    private static String type(String s, Localized t) {
+        return switch (s == null ? "" : s) {
+            case "THRESHOLD" -> t.get("csv.alarm.type.THRESHOLD");
+            case "OFFLINE" -> t.get("csv.alarm.type.OFFLINE");
+            case "DAILY" -> t.get("csv.alarm.type.DAILY");
+            default -> s;
+        };
     }
 
     private static String assignee(UserRef u) {

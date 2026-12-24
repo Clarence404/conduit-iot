@@ -1,5 +1,6 @@
 package dev.conduit.server.auth;
 
+import dev.conduit.server.web.Texts;
 import dev.conduit.server.authorization.AuthorizationService;
 import dev.conduit.server.notification.InvitationNotificationChannel;
 import dev.conduit.server.tenant.TenantContext;
@@ -34,11 +35,13 @@ public class InvitationService {
     private final Clock clock;
     private final String channelKey;
     private final String publicUrl;
+    private final Texts texts;
 
     public InvitationService(JdbcTemplate jdbc, PasswordEncoder encoder, AuthorizationService authorization,
                              List<InvitationNotificationChannel> channels, Clock clock,
                              @Value("${conduit.notification.invitation.channel:email}") String channelKey,
-                             @Value("${conduit.notification.public-url:}") String publicUrl) {
+                             @Value("${conduit.notification.public-url:}") String publicUrl, Texts texts) {
+        this.texts = texts;
         this.jdbc = jdbc;
         this.encoder = encoder;
         this.authorization = authorization;
@@ -79,7 +82,8 @@ public class InvitationService {
                 """, id, TenantContext.require(), request.email().strip(), username, request.role(), actor.userId(),
                 hash(token), java.sql.Timestamp.from(clock.instant().plus(Duration.ofHours(48))));
         try {
-            channel.send(request.email().strip(), publicUrl.replaceAll("/+$", "") + "/invitations/accept?token=" + token);
+            channel.send(request.email().strip(), publicUrl.replaceAll("/+$", "") + "/invitations/accept?token=" + token,
+                    texts.current());
         } catch (MailException | IllegalStateException e) {
             throw ApiException.unavailable("INVITATION_SEND_FAILED");
         }

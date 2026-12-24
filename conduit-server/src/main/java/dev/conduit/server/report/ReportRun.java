@@ -41,6 +41,8 @@ public class ReportRun {
     /** 未压缩的 CSV 字节数。 */
     private Integer sizeBytes;
     private String summary;
+    /** 生成时取的语言（负责人的界面语言，zh-CN / en）；尚未生成与升级前的运行为空（中文）。 */
+    private String locale;
     private Integer recipientCount;
     private OffsetDateTime createdAt;
     private OffsetDateTime generatedAt;

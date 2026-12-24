@@ -7,7 +7,7 @@
  * 令牌只在内存中使用：persistAuthorization 关闭，不写 localStorage；showMutatedRequest 关闭，试调后的 curl 片段不含注入的登录令牌；卸载页面时清空渲染节点。试调请求不经 axios，401 不自动刷新，说明文字提示刷新页面。
  * 错误：文档加载失败经 apiKeyErrorMessage 显示原因，swagger-ui 加载失败显示固定文案，均可重试。
  * 平台管理员本人另有「平台接口 / 租户接口」切换（缺省平台接口，对平台密钥 cdp_… 开放的那些）；其他身份只有租户接口，看不到切换。
- * 接口说明暂只有中文版：英文界面在顶部显示提示。
+ * 标题、介绍与分组名由后端按 Accept-Language 给出，切换界面语言后重新加载。
  * swagger-ui 只有浅色样式，渲染区放在固定浅色背景的卡片里（深色主题下同样可读）；隐藏顶部栏（不使用 standalone 布局）与 Servers 下拉。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -25,7 +25,7 @@ const auth = useAuthStore()
 const { isPlatformAdmin } = usePermission()
 /** 当前显示哪份文档；只有平台管理员能切换 */
 const scope = ref<OpenApiScope>(isPlatformAdmin.value ? 'platform' : 'tenant')
-/** 接口文档的接口说明来自后端（中文），英文界面在顶部提示 */
+/** 当前界面语言，变化时重新取文档 */
 const locale = useLocaleRef()
 
 /** 加载状态：loading 显示骨架屏，error 显示错误与重试，ready 显示渲染区 */
@@ -104,8 +104,8 @@ onMounted(() => {
   void load()
 })
 
-/** 切换文档即重新加载；上一份的迟到结果由加载代数丢弃 */
-watch(scope, () => void load())
+/** 切换文档或界面语言即重新加载；上一份的迟到结果由加载代数丢弃 */
+watch([scope, locale], () => void load())
 
 onBeforeUnmount(() => {
   disposed = true
@@ -115,7 +115,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <el-alert v-if="locale === 'en'" class="doc-notice" data-test="chinese-only" type="info" :closable="false" show-icon :title="$t('language.chineseOnlyNotice')" />
     <div class="toolbar">
       <el-radio-group v-if="isPlatformAdmin" v-model="scope" data-test="docs-scope">
         <el-radio-button value="platform">{{ $t('access.docsPlatform') }}</el-radio-button>
@@ -140,9 +139,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.doc-notice {
-  margin-bottom: var(--cd-space-3);
-}
 .toolbar {
   display: flex;
   flex-wrap: wrap;

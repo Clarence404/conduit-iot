@@ -1,5 +1,6 @@
 package dev.conduit.server.export;
 
+import dev.conduit.server.web.TestErrorMessages;
 import com.jayway.jsonpath.JsonPath;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.device.DeviceExportRow;
@@ -220,7 +221,7 @@ class DeviceExportIT extends IntegrationTestBase {
                         new CsvWriter(out), mode, (DeviceExportRow d, DeviceExporter.PresenceBatch p) -> {
                             seenKeys.add(d.getDeviceKey());
                             seenPresence.add(p);
-                        });
+                        }, TestErrorMessages.zh());
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             }

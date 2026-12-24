@@ -92,7 +92,8 @@ const poller = createVisiblePoller(async () => {
 }, 10_000)
 onMounted(() => poller.start())
 onBeforeUnmount(() => poller.dispose())
-watch(() => props.id, () => void load())
+// 说明与时间线由服务端按语言给出，切换语言后重新取
+watch([() => props.id, locale], () => void load())
 </script>
 
 <template>

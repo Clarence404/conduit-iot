@@ -182,12 +182,15 @@ describe('ApiDocsPanel', () => {
     expect(node.innerHTML).toBe('')
   })
 
-  it('renders in English with the Chinese-only notice', async () => {
+  it('renders in English and reloads the document when the language changes', async () => {
     setLocale('en', { persist: false })
     const wrapper = await mountView()
-    expect(wrapper.find('[data-test="chinese-only"]').text()).toBe('This guide is currently available in Chinese only.')
     expect(wrapper.find('[data-test="intro"]').text()).toContain('APIs open to API keys')
     expect(wrapper.text()).toContain('Download OpenAPI document')
     expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+    const calls = vi.mocked(fetchOpenApi).mock.calls.length
+    setLocale('zh-CN', { persist: false })
+    await settle()
+    expect(vi.mocked(fetchOpenApi).mock.calls.length).toBe(calls + 1)
   })
 })

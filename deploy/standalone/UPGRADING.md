@@ -3,6 +3,19 @@
 部署方式见 [`README.md`](README.md)。常规升级：删除旧的 `artifacts/`，把新包解压到同一目录（`.env` 不在包内，会保留），`docker compose up -d --build`。
 **跨越下列任一版本时，按对应小节的顺序与额外步骤执行**；按时间倒序排列，从旧版本连跳多个版本时由旧到新逐节检查。
 
+## 升级到国际化 B：告警说明、邮件、报表与接入文档（2026-12-24）
+
+只改 server 与 web，一起升级（`docker compose up -d --build`）；transport 与 EMQX 不变，不新增部署变量。Flyway V34 把 `alarm.recover_reason` 加宽到 256 个字符、给 `report_run` 加可空列 `locale`，没有演示数据。
+
+行为变化：
+- 选了英文界面的用户收到英文告警邮件；规则「另填邮箱」收到的语言跟随规则创建人，报表跟随负责人，邀请邮件跟随邀请人当时的界面。没选过语言的仍为中文。
+- 带 `Accept-Language: en`（首选）的请求得到英文列名与状态的 CSV、英文的告警说明；**不带该头的脚本得到的内容与之前相同**。
+- 英文界面的接入中心显示英文说明；OpenAPI 文档的标题与分组名随 `Accept-Language`，不带该头时与之前相同。
+- 已有告警直接有英文说明，数据库内容不改写。
+- 多台 server 滚动升级期间，新 server 生成的英文报表可能由旧 server 发出，邮件正文为中文、附件为英文；升级完成后不再出现。
+
+**回滚**：回滚 server 与 web。新列与加宽的列留在库中，库里的文字一直是中文，不需要处理数据。
+
 ## 升级到平台密钥（V0.7-A 补充，2026-12-24）
 
 只改 server 与 web，transport 与 EMQX 不变；Flyway V33 只含表结构（`platform_api_key`、`platform_api_call_log`）。使用说明见 `docs/platform-api.md`。

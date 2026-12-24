@@ -10,14 +10,12 @@
  * 跳转锚点 anchor 带 nonce：只在文档处于可见标签（active）时滚动，每个 nonce 只滚动一次——标签切换前收到的锚点等可见后再滚，
  * 同一锚点再次跳转（新 nonce）会再滚一次。
  * 点击跳标签的链接发出 navigate（{ tab, hash }），由接入中心切换标签。渲染异常时显示「说明加载失败，请刷新页面」。
- * 两份说明暂只有中文版：英文界面在顶部显示提示（language.chineseOnlyNotice），中文界面不显示。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import MarkdownIt, { type Token } from 'markdown-it'
 import ScrollArea from './ScrollArea.vue'
 import { HEADING_GAP, scrollToElement } from '@/utils/scrollContainer'
 import { createSlugger, rewriteDocLink, type DocTab } from '@/utils/docLinks'
-import { useLocaleRef } from '@/i18n'
 
 const props = defineProps<{
   /** Markdown 原文 */
@@ -112,7 +110,6 @@ const rendered = computed<{ html: string; toc: TocItem[]; failed: boolean }>(() 
   }
 })
 
-const locale = useLocaleRef()
 const body = ref<HTMLElement | null>(null)
 const area = ref<InstanceType<typeof ScrollArea> | null>(null)
 
@@ -189,7 +186,6 @@ watch(() => [props.anchor, props.active], scrollToPendingAnchor)
 <template>
   <div class="markdown-doc">
     <ScrollArea ref="area" class="doc-column" @scroll="updateActive">
-      <el-alert v-if="locale === 'en'" class="doc-notice" data-test="chinese-only" type="info" :closable="false" show-icon :title="$t('language.chineseOnlyNotice')" />
       <slot />
       <div v-if="rendered.failed" class="doc-error" role="alert">{{ $t('access.docFailed') }}</div>
       <!-- html 已关闭、链接已按白名单改写，v-html 不会执行文档中的原始 HTML -->
@@ -215,9 +211,6 @@ watch(() => [props.anchor, props.active], scrollToPendingAnchor)
 </template>
 
 <style scoped>
-.doc-notice {
-  margin-bottom: var(--cd-space-3);
-}
 .doc-error {
   padding: var(--cd-space-5);
   text-align: center;

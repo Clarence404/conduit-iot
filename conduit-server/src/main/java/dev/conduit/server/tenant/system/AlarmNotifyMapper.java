@@ -238,4 +238,16 @@ public interface AlarmNotifyMapper {
     @InterceptorIgnore(tenantLine = "true")
     @Select("select unnest(extra_emails) from alarm_rule where id = #{ruleId}")
     List<String> extraEmails(@Param("ruleId") long ruleId);
+
+    /**
+     * 规则创建人保存的界面语言（另填邮箱的邮件语言跟随他）。按用户名快照查账号，只认本租户用户与平台管理员（代入时创建）；
+     * 规则或账号已删除、从没选过语言时为 null（中文）。
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("""
+            select u.locale from alarm_rule r
+              join app_user u on u.username = r.created_by_name and (u.tenant_id = r.tenant_id or u.tenant_id is null)
+             where r.id = #{ruleId}
+            """)
+    String ruleCreatorLocale(@Param("ruleId") long ruleId);
 }

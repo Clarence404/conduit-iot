@@ -48,7 +48,6 @@ public class TelemetryGenerator implements ReportGenerator {
 
     /** 查询的桶宽：1 小时。 */
     static final long HOUR_SECONDS = 3600;
-    private static final List<String> LEAD = List.of("时间", "设备Key", "设备名");
 
     private final HistoryService history;
     private final ThingModelCache thingModels;
@@ -100,8 +99,8 @@ public class TelemetryGenerator implements ReportGenerator {
         List<AggColumn> columns = props.stream().filter(Resolved::exists)
                 .map(r -> new AggColumn(r.identifier(), r.state())).toList();
 
-        List<String> header = new ArrayList<>(LEAD);
-        List<String> cellsHeader = HistoryCells.header(props, true);
+        List<String> header = new ArrayList<>(ctx.texts().list("csv.telemetry.lead"));
+        List<String> cellsHeader = HistoryCells.header(props, true, ctx.texts());
         header.addAll(cellsHeader.subList(1, cellsHeader.size()));
         csv.row(header);
 
@@ -131,11 +130,11 @@ public class TelemetryGenerator implements ReportGenerator {
                 csv.row(line);
                 rows++;
             }
-            summary.add(d.getName() + "（" + d.getDeviceKey() + "）：有数据 " + withData + " 桶 / 共 " + buckets.size()
-                    + " 桶，空桶 " + (buckets.size() - withData));
+            summary.add(ctx.texts().get("summary.telemetry.device", d.getName(), d.getDeviceKey(), withData,
+                    buckets.size(), buckets.size() - withData));
         }
         if (!missing.isEmpty()) {
-            summary.add(missing.size() + " 台设备无权查看或已删除：" + String.join("、", missing));
+            summary.add(ctx.texts().get("summary.telemetry.missing", missing.size(), missing));
         }
         return new Generated(rows, String.join("\n", summary));
     }

@@ -166,21 +166,19 @@ describe('AccessCenterView', () => {
     expect(impersonating.find('[data-test="open-api-keys"]').exists()).toBe(false)
   })
 
-  it('renders in English and says the guides are Chinese only', async () => {
+  it('shows the guides in the interface language and switches with it', async () => {
     setLocale('en', { persist: false })
-    const NOTICE = 'This guide is currently available in Chinese only.'
     const { wrapper } = await mountView()
     expect(wrapper.find('h2').text()).toBe('Access Center')
     expect(wrapper.findAll('.el-tabs__item').map((t) => t.text())).toEqual(['Quick start', 'Device access', 'System access', 'API docs'])
-    expect(wrapper.text()).not.toContain(NOTICE)
+    const HAN = /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/
     for (const tab of ['device', 'api']) {
       const w = (await mountView(`/access?tab=${tab}`)).wrapper
-      expect(w.find('[data-test="chinese-only"]').text()).toBe(NOTICE)
+      expect(w.find('[data-test="doc-body"]').text()).not.toMatch(HAN)
+      setLocale('zh-CN', { persist: false })
+      await settle()
+      expect(w.find('[data-test="doc-body"]').text()).toMatch(HAN)
+      setLocale('en', { persist: false })
     }
-  })
-
-  it('shows no Chinese-only notice in Chinese', async () => {
-    const { wrapper } = await mountView('/access?tab=device')
-    expect(wrapper.find('[data-test="chinese-only"]').exists()).toBe(false)
   })
 })

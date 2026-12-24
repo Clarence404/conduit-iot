@@ -4,7 +4,7 @@
  * 防止表格软件把名称当公式执行。文件只在浏览器内生成，不经服务器落盘。
  */
 import type { CreatedDevice } from '@/api/types'
-import { KEYS_FILE_PREFIX, TEMPLATE_EXAMPLES } from './keysCsvHeaders'
+import { t } from '@/i18n'
 
 const BOM = '\uFEFF'
 const CRLF = '\r\n'
@@ -39,16 +39,17 @@ export function keysCsvFilename(productName: string, at: Date = new Date()): str
   const p = (n: number) => String(n).padStart(2, '0')
   const ts = `${at.getFullYear()}${p(at.getMonth() + 1)}${p(at.getDate())}${p(at.getHours())}${p(at.getMinutes())}${p(at.getSeconds())}`
   const safe = productName.replace(/[\/:*?"<>|]/g, '_')
-  return `${KEYS_FILE_PREFIX}-${safe}-${ts}.csv`
+  return `${t('deviceImport.keysFilePrefix')}-${safe}-${ts}.csv`
 }
 
 /**
- * 导入模板：表头 name,siteCode,assetCode,deviceKey,gatewayKey（最后一列可选，填网关的设备 Key 即导入后绑定为其子设备）与两行中文示例。
+ * 导入模板：表头 name,siteCode,assetCode,deviceKey,gatewayKey（最后一列可选，填网关的设备 Key 即导入后绑定为其子设备）与两行示例（文件名与示例按当前界面语言）。
  * 第一行只填名称（归入默认站点、由平台生成 Key）；第二行指定默认站点与自定义 Key（如出厂序列号）。
  */
 export function importTemplateCsv(): string {
   return toCsv([
     ['name', 'siteCode', 'assetCode', 'deviceKey', 'gatewayKey'],
-    ...TEMPLATE_EXAMPLES,
+    [t('deviceImport.templateExample1'), '', '', '', ''],
+    [t('deviceImport.templateExample2'), 'default', '', 'SN20261204001', ''],
   ])
 }

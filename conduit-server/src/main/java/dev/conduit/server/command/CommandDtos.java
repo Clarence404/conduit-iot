@@ -1,5 +1,7 @@
 package dev.conduit.server.command;
 
+import dev.conduit.server.web.StoredTextSerializer;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,7 +41,8 @@ public final class CommandDtos {
      * @param lateReply     回执是否在超时或判定未发送之后才到
      */
     public record CommandView(String id, String service, String serviceName, Map<String, Object> params,
-                              String status, String failureReason, String createdByName, boolean impersonated,
+                              String status, String failureReason,
+                              @JsonSerialize(using = StoredTextSerializer.class) String createdByName, boolean impersonated,
                               Instant createdAt, Instant sentAt, Instant finishedAt, Instant expiresAt,
                               Integer replyCode, String replyMessage, JsonNode replyData, boolean lateReply) {
 

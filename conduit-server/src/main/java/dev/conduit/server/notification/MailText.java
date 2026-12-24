@@ -29,7 +29,7 @@ public final class MailText {
     /** 异常的简短说明：类型与消息，去掉邮件地址与控制字符，截断到 200 个字符（写库与日志都用它）。 */
     public static String describe(Throwable e) {
         String msg = e.getMessage() == null ? "" : ": " + e.getMessage();
-        String s = ADDRESS.matcher(e.getClass().getSimpleName() + msg).replaceAll("<地址>")
+        String s = ADDRESS.matcher(e.getClass().getSimpleName() + msg).replaceAll("<address>")
                 .replaceAll("[\\p{Cntrl}]", " ");
         return s.length() > ERROR_LEN ? s.substring(0, ERROR_LEN) : s;
     }

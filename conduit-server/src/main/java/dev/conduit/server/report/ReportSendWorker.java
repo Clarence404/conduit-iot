@@ -1,5 +1,6 @@
 package dev.conduit.server.report;
 
+import dev.conduit.server.web.Texts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.authorization.AuthorizationService;
@@ -75,6 +76,7 @@ public class ReportSendWorker {
     private final ReportProperties props;
     private final ObjectMapper json;
     private final String publicUrl;
+    private final Texts texts;
     private final ReportMailChannel configured;
 
     /** 邮件通道；null 表示未配置（不认领）。测试可替换（同包可见）。 */
@@ -92,7 +94,8 @@ public class ReportSendWorker {
                             ReportScheduleMapper schedules, SiteMapper sites, ReportRecipients recipients,
                             AuthorizationService authorization, ReportProperties props, ObjectMapper json,
                             ObjectProvider<ReportMailChannel> channels, Clock clock,
-                            @Value("${conduit.notification.public-url:}") String publicUrl) {
+                            @Value("${conduit.notification.public-url:}") String publicUrl, Texts texts) {
+        this.texts = texts;
         this.systemMapper = systemMapper;
         this.runs = runs;
         this.schedules = schedules;
@@ -227,7 +230,8 @@ public class ReportSendWorker {
             }
             attachmentName = ReportFiles.fileName(def.name(), run.getPeriodLabel());
         }
-        Mail mail = ReportMailContent.compose(def, run, claim.scheduleId(), kind, publicUrl);
+        Mail mail = ReportMailContent.compose(def, run, claim.scheduleId(), kind, publicUrl,
+                texts.of(run.getLocale()));
         try {
             ch.send(to, mail.subject(), mail.body(), attachmentName, attachment);
         } catch (RuntimeException e) {

@@ -1,5 +1,6 @@
 package dev.conduit.server.report;
 
+import dev.conduit.server.web.TestErrorMessages;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.report.ReportDefinition.ScopeSnapshot;
 import dev.conduit.server.report.ReportMailContent.Attachment;
@@ -42,11 +43,11 @@ class ReportMailContentTest {
     void subjectIsOneLine() {
         Mail weekly = ReportMailContent.compose(def("光伏逆变器周报", ReportType.TELEMETRY, ScopeSnapshot.tenant(),
                 ReportFrequency.WEEKLY), run("2026-12-06T16:00:00Z", "2026-12-13T16:00:00Z", "2026-12-07~2026-12-13"),
-                5, Attachment.ATTACHED, URL);
+                5, Attachment.ATTACHED, URL, TestErrorMessages.zh());
         assertThat(weekly.subject()).isEqualTo("[报表] 光伏逆变器周报 · 2026-12-07~2026-12-13");
 
         Mail evil = ReportMailContent.compose(def("日报\r\nBcc: x@y.z\u2028尾", ReportType.ALARM_SUMMARY,
-                ScopeSnapshot.tenant(), ReportFrequency.DAILY), daily(), 5, Attachment.ATTACHED, URL);
+                ScopeSnapshot.tenant(), ReportFrequency.DAILY), daily(), 5, Attachment.ATTACHED, URL, TestErrorMessages.zh());
         assertThat(evil.subject()).isEqualTo("[报表] 日报  Bcc: x@y.z 尾 · 2026-12-15")
                 .doesNotContain("\r").doesNotContain("\n").doesNotContain("\u2028");
     }
@@ -55,7 +56,7 @@ class ReportMailContentTest {
     void bodyHasPeriodScopeAndLink() {
         Mail m = ReportMailContent.compose(def("告警日报", ReportType.ALARM_SUMMARY,
                 new ScopeSnapshot(ReportDefinition.SCOPE_SITE, 3L, "s1", "一号站"), ReportFrequency.DAILY), daily(), 5,
-                Attachment.ATTACHED, URL);
+                Attachment.ATTACHED, URL, TestErrorMessages.zh());
         assertThat(m.body())
                 .contains("告警日报")
                 .contains("告警汇总")
@@ -73,7 +74,7 @@ class ReportMailContentTest {
     @Test
     void deviceStatusMentionsSnapshot() {
         Mail m = ReportMailContent.compose(def("设备日报", ReportType.DEVICE_STATUS, ScopeSnapshot.tenant(),
-                ReportFrequency.DAILY), daily(), 5, Attachment.ATTACHED, URL);
+                ReportFrequency.DAILY), daily(), 5, Attachment.ATTACHED, URL, TestErrorMessages.zh());
         assertThat(m.body()).contains("设备状态为生成时刻的快照").contains("全租户");
     }
 
@@ -82,7 +83,7 @@ class ReportMailContentTest {
         ReportRun r = daily();
         r.setSizeBytes(12 * 1024 * 1024 + 1000);
         Mail m = ReportMailContent.compose(def("告警日报", ReportType.ALARM_SUMMARY, ScopeSnapshot.tenant(),
-                ReportFrequency.DAILY), r, 9, Attachment.TOO_BIG_TO_ATTACH, URL + "/");
+                ReportFrequency.DAILY), r, 9, Attachment.TOO_BIG_TO_ATTACH, URL + "/", TestErrorMessages.zh());
         assertThat(m.body()).contains("文件较大（12.0 MiB），请登录平台下载").contains("http://localhost:8090/reports/9")
                 .doesNotContain("见附件");
     }
@@ -94,12 +95,12 @@ class ReportMailContentTest {
         r.setSizeBytes(null);
         r.setSummary("报表超过上限（60000 行，上限 50000 行），未生成文件，请缩小范围或改用筛选后导出");
         Mail m = ReportMailContent.compose(def("告警日报", ReportType.ALARM_SUMMARY, ScopeSnapshot.tenant(),
-                ReportFrequency.DAILY), r, 9, Attachment.TOO_LARGE, URL);
+                ReportFrequency.DAILY), r, 9, Attachment.TOO_LARGE, URL, TestErrorMessages.zh());
         assertThat(m.body()).contains("报表超过上限").contains("60000 行").doesNotContain("见附件");
 
         r.setSummary(null);
         assertThat(ReportMailContent.compose(def("告警日报", ReportType.ALARM_SUMMARY, ScopeSnapshot.tenant(),
-                ReportFrequency.DAILY), r, 9, Attachment.TOO_LARGE, URL).body()).contains("报表超过上限");
+                ReportFrequency.DAILY), r, 9, Attachment.TOO_LARGE, URL, TestErrorMessages.zh()).body()).contains("报表超过上限");
     }
 
     @Test
@@ -107,7 +108,7 @@ class ReportMailContentTest {
         for (String url : new String[]{null, "", "  "}) {
             Mail m = ReportMailContent.compose(def("告警日报", ReportType.ALARM_SUMMARY,
                     new ScopeSnapshot(ReportDefinition.SCOPE_PROJECT, 2L, "p1", "华东项目"), ReportFrequency.DAILY),
-                    daily(), 5, Attachment.TOO_BIG_TO_ATTACH, url);
+                    daily(), 5, Attachment.TOO_BIG_TO_ATTACH, url, TestErrorMessages.zh());
             assertThat(m.body()).doesNotContain("/reports/").contains("项目：华东项目").contains("请登录平台下载");
         }
     }

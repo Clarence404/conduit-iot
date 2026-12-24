@@ -1,5 +1,6 @@
 package dev.conduit.server.dashboard;
 
+import dev.conduit.server.web.Texts;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -60,7 +61,6 @@ public class DashboardService {
     static final int MAX_NAME = 64;
     /** 说明最大字符数。 */
     static final int MAX_DESCRIPTION = 256;
-    private static final String COPY_SUFFIX = " 副本";
     private static final String SCOPE_TENANT = "TENANT";
     private static final String SCOPE_PROJECT = "PROJECT";
     private static final String SCOPE_SITE = "SITE";
@@ -72,9 +72,11 @@ public class DashboardService {
     private final SiteMapper sites;
     private final TenantMapper tenants;
     private final TransactionTemplate tx;
+    private final Texts texts;
 
     public DashboardService(DashboardMapper dashboards, DashboardAccess access, ProjectMapper projects, SiteMapper sites,
-                            TenantMapper tenants, TransactionTemplate tx) {
+                            TenantMapper tenants, TransactionTemplate tx, Texts texts) {
+        this.texts = texts;
         this.dashboards = dashboards;
         this.access = access;
         this.projects = projects;
@@ -252,7 +254,7 @@ public class DashboardService {
             }
             Set<String> taken = dashboards.selectList(new LambdaQueryWrapper<Dashboard>().select(Dashboard::getName))
                     .stream().map(Dashboard::getName).collect(Collectors.toCollection(HashSet::new));
-            return copyName(src.getName(), taken);
+            return copyName(src.getName(), taken, texts.current().get("message.dashboard.copy", ""));
         });
         log.info("Dashboard copied: id={} name={} source={} scope={} widgets={} operator={}", d.getId(), d.getName(),
                 id, describe(d), LayoutValidator.widgetCount(d.getLayout()), actor.username());
@@ -273,10 +275,11 @@ public class DashboardService {
      *
      * @param base  源仪表盘名称
      * @param taken 本租户已有的名称
+     * @param copySuffix 「 副本」/「 copy」（带前导空格，按请求语言）
      */
-    static String copyName(String base, Set<String> taken) {
+    static String copyName(String base, Set<String> taken, String copySuffix) {
         for (int n = 1; ; n++) {
-            String suffix = n == 1 ? COPY_SUFFIX : COPY_SUFFIX + " " + n;
+            String suffix = n == 1 ? copySuffix : copySuffix + " " + n;
             int room = MAX_NAME - suffix.codePointCount(0, suffix.length());
             String head = base.codePointCount(0, base.length()) <= room ? base
                     : base.substring(0, base.offsetByCodePoints(0, room));

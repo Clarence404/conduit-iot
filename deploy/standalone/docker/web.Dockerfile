@@ -17,6 +17,7 @@ WORKDIR /src/conduit-ui
 COPY conduit-ui/package.json conduit-ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund --loglevel=error
 COPY docs/device-integration.md docs/open-api.md /src/docs/
+COPY docs/en/device-integration.md docs/en/open-api.md /src/docs/en/
 COPY docs/images/reliable-uplink.svg /src/docs/images/
 COPY conduit-ui/ ./
 ENV VITE_MQTT_PORT=${VITE_MQTT_PORT}

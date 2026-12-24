@@ -1,5 +1,6 @@
 package dev.conduit.server.alarm.notify;
 
+import dev.conduit.server.alarm.notify.AlarmRecipients.Recipient;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.support.IntegrationTestBase;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,7 +73,8 @@ class AlarmRecipientsIT extends IntegrationTestBase {
 
     @Test
     void recipientsExcludeRevokedDisabledAndOptedOut() throws Exception {
-        viewerAt(site1, "In.Scope@Example.test");
+        String english = viewerAt(site1, "In.Scope@Example.test");
+        jdbc.update("update app_user set locale = 'en' where username = ?", english);
         viewerAt(site2, "other-site@example.test");
         String revoked = viewerAt(site1, "revoked@example.test");
         bind(revoked, "[]");
@@ -82,10 +84,12 @@ class AlarmRecipientsIT extends IntegrationTestBase {
         jdbc.update("update app_user set alarm_email_enabled = false where username = ?", optedOut);
         viewerAt(site1, null);
 
-        List<String> to = recipients.emails(tenant, deviceId, List.of("in.scope@example.test", "ops@example.test",
-                "OPS@example.test"));
+        List<Recipient> to = recipients.emails(tenant, deviceId, List.of("in.scope@example.test", "ops@example.test",
+                "OPS@example.test"), "zh-CN");
 
-        assertThat(to).containsExactly("In.Scope@Example.test", "ops@example.test");
+        // 语言：用户按自己的，另填邮箱按规则创建人的；同一地址既是用户又被另填时按用户
+        assertThat(to).containsExactly(new Recipient("In.Scope@Example.test", "en"),
+                new Recipient("ops@example.test", "zh-CN"));
     }
 
     @Test
@@ -97,7 +101,7 @@ class AlarmRecipientsIT extends IntegrationTestBase {
         bind(projectWide, "[{\"roleKey\":\"VIEWER\",\"scopeType\":\"PROJECT\",\"projectCode\":\"%s\"}]".formatted(project));
         jdbc.update("update app_user set email = 'project@example.test' where username = ?", projectWide);
 
-        assertThat(recipients.emails(tenant, deviceId, List.of()))
+        assertThat(recipients.emails(tenant, deviceId, List.of(), null)).extracting(Recipient::email)
                 .containsExactlyInAnyOrder("tenant-wide@example.test", "project@example.test");
     }
 
@@ -105,6 +109,6 @@ class AlarmRecipientsIT extends IntegrationTestBase {
     void disabledTenantHasNoRecipients() throws Exception {
         viewerAt(site1, "in@example.test");
         jdbc.update("update tenant set status = 'DISABLED' where id = ?", tenant);
-        assertThat(recipients.emails(tenant, deviceId, List.of("ops@example.test"))).isEmpty();
+        assertThat(recipients.emails(tenant, deviceId, List.of("ops@example.test"), null)).isEmpty();
     }
 }

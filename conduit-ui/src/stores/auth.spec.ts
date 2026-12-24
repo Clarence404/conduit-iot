@@ -132,8 +132,29 @@ describe('useAuthStore', () => {
     setLocale('en', { persist: false })
     vi.mocked(authApi.refresh).mockResolvedValue(session('t1', { locale: null }))
 
-    expect(await useAuthStore().restore()).toBe(true)
+    vi.mocked(meApi.update).mockResolvedValue(user({ locale: 'en' }))
+    const auth = useAuthStore()
+    // 共用浏览器：本机的英文可能是上一个人的，不得存进这个账号
+    expect(await auth.restore()).toBe(true)
+    expect(meApi.update).not.toHaveBeenCalled()
+    auth.chosenLocale = 'en'
+    expect(await auth.restore()).toBe(true)
+    await Promise.resolve()
 
     expect(currentLocale()).toBe('en')
+    // 本人在登录页选过：存到账号，只存一次
+    expect(auth.chosenLocale).toBeNull()
+    expect(meApi.update).toHaveBeenCalledWith({ locale: 'en' })
+    expect(auth.user?.locale).toBe('en')
+  })
+
+  it('does not save the default language nor before a required password change', async () => {
+    setLocale('zh-CN', { persist: false })
+    useAuthStore().setSession(session('t1', { locale: null }))
+    setLocale('en', { persist: false })
+    useAuthStore().chosenLocale = 'en'
+    useAuthStore().setSession(session('t2', { locale: null, mustChangePassword: true }))
+    expect(meApi.update).not.toHaveBeenCalled()
+    setLocale('zh-CN', { persist: false })
   })
 })

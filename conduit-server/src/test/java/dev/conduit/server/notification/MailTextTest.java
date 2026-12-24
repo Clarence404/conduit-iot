@@ -23,7 +23,7 @@ class MailTextTest {
     @Test
     void describeStripsAddressesAndControlCharacters() {
         String d = MailText.describe(new IllegalStateException("550 rejected <ops@example.test>\r\nnext"));
-        assertThat(d).isEqualTo("IllegalStateException: 550 rejected <<地址>>  next");
+        assertThat(d).isEqualTo("IllegalStateException: 550 rejected <<address>>  next");
         assertThat(MailText.describe(new IOException())).isEqualTo("IOException");
     }
 

@@ -80,13 +80,13 @@ describe('QuickStart', () => {
     expect(noRead.find('[data-test="go-api-keys"]').exists()).toBe(true)
   })
 
-  it('renders in English and keeps the uplink anchor of the Chinese guide', async () => {
+  it('renders in English and links to the section of the English guide', async () => {
     setLocale('en', { persist: false })
     const { wrapper } = await mountQuick()
     expect(wrapper.text()).toContain('Create a product: ')
     expect(wrapper.text()).toContain('conduit/{productKey}/{deviceKey}/up/property')
     expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
     await wrapper.findAll('[data-test="go-tab"]')[1].trigger('click')
-    expect(wrapper.emitted('navigate')).toEqual([[{ tab: 'device', hash: '4-上报格式' }]])
+    expect(wrapper.emitted('navigate')).toEqual([[{ tab: 'device', hash: '4-reporting-format' }]])
   })
 })

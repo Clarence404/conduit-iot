@@ -1,5 +1,7 @@
 package dev.conduit.server.alarm.notify;
 
+import dev.conduit.server.auth.Roles;
+import dev.conduit.server.web.TestErrorMessages;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.IntNode;
@@ -147,7 +149,7 @@ class AlarmNotificationSenderIT extends IntegrationTestBase {
         AlarmProperties defaults = AlarmProperties.defaults();
         AlarmProperties props = new AlarmProperties(defaults.rulePoll(), defaults.deviceCacheTtl(),
                 defaults.notifyPoll(), WINDOW, defaults.reconcileInterval(), defaults.retention());
-        return new AlarmNotificationSender(mapper, recipients, ch, props, clock, tx, "");
+        return new AlarmNotificationSender(mapper, recipients, ch, props, clock, tx, "", TestErrorMessages.texts());
     }
 
     private void open(long device) {
@@ -614,6 +616,64 @@ class AlarmNotificationSenderIT extends IntegrationTestBase {
             }
             assertThat(mineSubjects).hasSize(1);
             assertThat(mineSubjects.getFirst()).contains("绕组温度过高").contains("开启");
+        }
+    }
+
+    /** 用户按自己的界面语言、另填邮箱按规则创建人的界面语言；一种语言一封，不同语言分开发送。 */
+    @Test
+    void mailLanguageFollowsEachRecipient() {
+        String english = createUser(tenant, Roles.TENANT_ADMIN, false);
+        String chinese = createUser(tenant, Roles.TENANT_ADMIN, false);
+        jdbc.update("update app_user set email = username || '@example.test', locale = 'en' where username = ?", english);
+        jdbc.update("update app_user set email = username || '@example.test' where username = ?", chinese);
+        AlarmNotificationSender s = sender(channel);
+
+        jdbc.update("update alarm_rule set created_by_name = ? where id = ?", english, rule.id());
+        open();
+        drain(s);
+        assertThat(channel.sent.stream().filter(m -> m.body().contains(deviceKey)).toList()).hasSize(2)
+                .anySatisfy(m -> {
+                    assertThat(m.to()).containsExactlyInAnyOrder(english + "@example.test", ops);
+                    assertThat(m.subject()).startsWith("[Critical] Alarm opened: ");
+                    assertThat(m.body()).contains("Severity: Critical");
+                })
+                .anySatisfy(m -> {
+                    assertThat(m.to()).containsExactly(chinese + "@example.test");
+                    assertThat(m.subject()).startsWith("[紧急] 告警开启：");
+                });
+
+        // 创建人不在本租户（同名账号属于别的租户）或已删除：另填邮箱按中文
+        String outsider = createUser(createTenant("ans-other-"), Roles.TENANT_ADMIN, false);
+        jdbc.update("update app_user set locale = 'en' where username = ?", outsider);
+        jdbc.update("update alarm_rule set created_by_name = ? where id = ?", outsider, rule.id());
+        assertThat(mapper.ruleCreatorLocale(rule.id())).isNull();
+        jdbc.update("update alarm_rule set created_by_name = 'gone' where id = ?", rule.id());
+        assertThat(mapper.ruleCreatorLocale(rule.id())).isNull();
+    }
+
+    /** 一种语言的收件人一直被拒收：另一种语言照常收到；整条每轮只记一次失败。 */
+    @Test
+    void rejectedLanguageGroupDoesNotBlockTheOther() {
+        for (String locale : List.of("en", "zh-CN")) {
+            String user = createUser(tenant, Roles.TENANT_ADMIN, false);
+            jdbc.update("update app_user set email = username || '@example.test', locale = ? where username = ?", locale, user);
+        }
+        for (String rejected : List.of("Alarm opened", "告警开启")) {
+            FakeChannel partial = new FakeChannel() {
+                @Override
+                public void send(List<String> to, String subject, String body) {
+                    if (subject.contains(rejected)) {
+                        throw new IllegalStateException("550 rejected");
+                    }
+                    super.send(to, subject, body);
+                }
+            };
+            jdbc.update("delete from alarm_notification where rule_id = ?", rule.id());
+            jdbc.update("delete from alarm where rule_id = ?", rule.id());
+            open();
+            drain(sender(partial));
+            assertThat(partial.sent.stream().filter(m -> m.body().contains(deviceKey))).as(rejected).hasSize(1);
+            assertThat(rows().getFirst()).containsEntry("status", "PENDING").containsEntry("attempts", 1);
         }
     }
 }

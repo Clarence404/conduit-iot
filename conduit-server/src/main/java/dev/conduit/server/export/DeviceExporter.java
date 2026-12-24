@@ -1,5 +1,7 @@
 package dev.conduit.server.export;
 
+import dev.conduit.server.web.Texts;
+import dev.conduit.server.web.Localized;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceExportRow;
 import dev.conduit.server.device.DeviceFilter;
@@ -39,15 +41,11 @@ public class DeviceExporter {
 
     private static final Logger log = LoggerFactory.getLogger(DeviceExporter.class);
 
-    /** 列头（spec 4.2 原样）；V0.6-C 设备状态报表复用。 */
-    public static final List<String> HEADER = List.of("deviceKey", "名称", "产品", "产品Key", "状态", "在线", "接入方式", "网关Key",
-            "项目", "站点", "资产", "固件版本", "最近上报", "创建时间");
+    /** 列数（两种语言的列头列数、顺序相同）。 */
+    private static final int COLUMNS = 14;
     static final int CHUNK = 1000;
     /** Redis 不可用、在线相关列为空时的响应头。 */
     public static final String PARTIAL_HEADER = "X-Conduit-Partial";
-
-    private static final Map<String, String> STATUS = Map.of(Device.ENABLED, "启用", Device.DISABLED, "停用",
-            Device.RETIRED, "已退役");
 
     private final DeviceService devices;
     private final DeviceMapper mapper;
@@ -55,9 +53,11 @@ public class DeviceExporter {
     private final LatestValueStore latest;
     private final ExportProperties properties;
     private final Clock clock;
+    private final Texts texts;
 
     public DeviceExporter(DeviceService devices, DeviceMapper mapper, PresenceStore presence, LatestValueStore latest,
-                          ExportProperties properties, Clock clock) {
+                          ExportProperties properties, Clock clock, Texts texts) {
+        this.texts = texts;
         this.devices = devices;
         this.mapper = mapper;
         this.presence = presence;
@@ -126,11 +126,12 @@ public class DeviceExporter {
         if (!presenceAvailable) {
             response.setHeader(PARTIAL_HEADER, "presence");
         }
-        ExportSupport.attachment(response, "设备", clock.instant(), zone);
+        Localized t = texts.current();
+        ExportSupport.attachment(response, t.get("csv.file.device"), clock.instant(), zone);
         PresenceMode mode = presenceAvailable ? PresenceMode.READ : PresenceMode.SKIP;
         PresenceBatch first = firstPresence;
         ExportSupport.write(response, "device", user, started,
-                csv -> writeRows(chunks, firstRows, first, zone, csv, mode, null));
+                csv -> writeRows(chunks, firstRows, first, zone, csv, mode, null, t));
     }
 
     /**
@@ -142,22 +143,24 @@ public class DeviceExporter {
      * @param csv      写出目标
      * @param mode     在线状态读取方式
      * @param listener 每写出一行回调一次；可为 null
+     * @param t        列名与状态的语言（导出为请求语言，报表为报表语言）
      * @return 数据行数（不含表头）
      * @throws IOException         写出失败
      * @throws DataAccessException {@link PresenceMode#READ} 下读 Redis 失败；明细查询失败
      */
-    public long writeRows(ExportIds ids, ZoneId zone, CsvWriter csv, PresenceMode mode, RowListener listener)
-            throws IOException {
-        return writeRows(chunks(ids.ids()), null, null, zone, csv, mode, listener);
+    public long writeRows(ExportIds ids, ZoneId zone, CsvWriter csv, PresenceMode mode, RowListener listener,
+                          Localized t) throws IOException {
+        return writeRows(chunks(ids.ids()), null, null, zone, csv, mode, listener, t);
     }
 
     /**
-     * 同 {@link #writeRows(ExportIds, ZoneId, CsvWriter, PresenceMode, RowListener)}；HTTP 导出在写出前已读过第一批的明细与在线状态，
+     * 同 {@link #writeRows(ExportIds, ZoneId, CsvWriter, PresenceMode, RowListener, Localized)}；HTTP 导出在写出前已读过第一批的明细与在线状态，
      * 经 {@code firstRows} / {@code firstPresence} 传入、不再重读（{@code firstRows} 为 null 表示没有预读）。
      */
     private long writeRows(List<List<Long>> chunks, List<DeviceExportRow> firstRows, PresenceBatch firstPresence,
-                           ZoneId zone, CsvWriter csv, PresenceMode mode, RowListener listener) throws IOException {
-        csv.row(HEADER);
+                           ZoneId zone, CsvWriter csv, PresenceMode mode, RowListener listener, Localized t)
+            throws IOException {
+        csv.row(header(t));
         long written = 0;
         boolean read = mode != PresenceMode.SKIP;
         for (int i = 0; i < chunks.size(); i++) {
@@ -180,7 +183,7 @@ public class DeviceExporter {
                 }
             }
             for (DeviceExportRow r : rows) {
-                csv.row(row(r, p, zone));
+                csv.row(row(r, p, zone, t));
                 written++;
                 if (listener != null) {
                     listener.onRow(r, p);
@@ -219,21 +222,36 @@ public class DeviceExporter {
         return new PresenceBatch(presence.getAll(keys), latest.lastReportTimes(keys));
     }
 
-    /** 一台设备的 CSV 行（列顺序同 {@link #HEADER}）；{@code p} 为 null 时在线与最近上报两列为空。V0.6-C 报表复用。 */
-    public static List<String> row(DeviceExportRow d, PresenceBatch p, ZoneId zone) {
-        List<String> r = new ArrayList<>(HEADER.size());
+    /** 列头（spec 4.2）；V0.6-C 设备状态报表复用。 */
+    public static List<String> header(Localized t) {
+        return t.list("csv.device.header");
+    }
+
+    /** 设备状态名称；不认识的原样返回。 */
+    private static String status(String s, Localized t) {
+        return switch (s == null ? "" : s) {
+            case Device.ENABLED -> t.get("csv.device.status.ENABLED");
+            case Device.DISABLED -> t.get("csv.device.status.DISABLED");
+            case Device.RETIRED -> t.get("csv.device.status.RETIRED");
+            default -> s;
+        };
+    }
+
+    /** 一台设备的 CSV 行（列顺序同 {@link #header}）；{@code p} 为 null 时在线与最近上报两列为空。V0.6-C 报表复用。 */
+    public static List<String> row(DeviceExportRow d, PresenceBatch p, ZoneId zone, Localized t) {
+        List<String> r = new ArrayList<>(COLUMNS);
         r.add(d.getDeviceKey());
         r.add(d.getName());
         r.add(d.getProductName());
         r.add(d.getProductKey());
-        r.add(STATUS.getOrDefault(d.getStatus(), d.getStatus()));
+        r.add(status(d.getStatus(), t));
         if (p == null) {
             r.add(null);
         } else {
             Presence online = p.presence().get(d.getDeviceKey());
-            r.add(online != null && online.online() ? "在线" : "离线");
+            r.add(online != null && online.online() ? t.get("csv.device.online") : t.get("csv.device.offline"));
         }
-        r.add(d.getGatewayDeviceId() == null ? "直连" : "经网关");
+        r.add(d.getGatewayDeviceId() == null ? t.get("csv.device.direct") : t.get("csv.device.viaGateway"));
         r.add(d.getGatewayKey());
         r.add(d.getProjectName());
         r.add(d.getSiteName());

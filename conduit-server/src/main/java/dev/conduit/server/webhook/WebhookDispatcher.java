@@ -292,14 +292,15 @@ public class WebhookDispatcher implements SmartLifecycle {
             return true;
         }
         int attempt = d.getAttempts() + 1;
+        boolean probing = s.webhook().getProbeAt() != null;
         system(() -> mapper.fail(d.getId(), d.getNextAttemptAt(), r.error(), r.httpStatus(), r.durationMs(),
                 now.plus(backoff(attempt)), MAX_ATTEMPTS, now));
-        Integer failures = system(() -> mapper.unhealthy(id, now, r.error(), r.httpStatus()));
+        Integer failures = system(() -> mapper.unhealthy(id, now, r.error(), r.httpStatus(), probing, BREAK_AFTER));
         if (failures == null || failures < BREAK_AFTER) {
             return true;
         }
         system(() -> mapper.probeLater(id, now.plus(probeDelay(failures)), r.error(), failures));
-        if (failures == BREAK_AFTER) {
+        if (!probing) {
             log.warn("Webhook marked abnormal after {} consecutive failures: webhook={} error={}", failures, id, r.error());
         }
         return false;

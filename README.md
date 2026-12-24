@@ -72,6 +72,8 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 **平台密钥（V0.7-A 补充）**：不改拓扑。平台管理员创建 `cdp_<keyId>_<secret>` 密钥（最长 90 天），供运维脚本调用平台接口。同一个 `ApiKeyAuthFilter` 按前缀分派：范围按 `PlatformApiCatalog` 逐个「方法 + 路径」登记（总览、租户列表 / 新建 / 改名、规则运行时、总线扩容、数据重放），停用 / 启用 / 删除 / 进入租户、重置管理员密码、租户用户名单都不开放；身份为创建人、不绑定租户，两类密钥互不通用。存 `platform_api_key` / `platform_api_call_log`（Flyway V33），文档 `GET /api/v1/openapi.json/platform` 只给平台管理员与平台密钥。说明见 [`docs/platform-api.md`](docs/platform-api.md)，设计见 [spec](docs/superpowers/specs/2026-12-24-conduit-v0.7a-platform-api-keys-design.md)。
 
+**数据推送（V0.7-B 第一批：事件推送）**：租户管理员在「系统管理 → 数据推送」配置外部地址，告警变化与设备上下线发生时 server 主动 `POST` 带签名的 JSON。告警时间线每插入一行，数据库触发器在同一事务里为匹配的推送各写一条待发记录（告警回滚就没有记录，提交了就一定会发）；设备上下线由规则运行时里的处理器写入，不占用入库流水线。每台 server 的发送器以 `skip locked` 认领，每个推送用自己的任务并发发送，慢的地址只占住自己；失败重试到事件后 72 小时，连续失败 10 次后只间隔试探，恢复后补发积压；同一条告警的事件按先后送达，至少一次、按 `id` 去重。出站地址在建立连接时检查解析出的 IP（防 DNS 重绑定），默认只允许公网 `https`，内网须由 `CONDUIT_PUSH_ALLOWED_NETWORKS` 放行，本机与链路本地地址永远禁止。接收方说明见 [`docs/open-api.md`](docs/open-api.md) 第 11 节，设计见 [spec](docs/superpowers/specs/2026-12-24-conduit-v0.7b-webhooks-design.md)。
+
 ### transport 身份池多活、共享订阅与内存持久会话
 
 - EMQX 使用**内存**持久会话（磁盘持久会话 `durable_sessions` 已关闭：压测证明它在积压下会静默楔死，恢复只能丢弃会话与积压，见 `docs/test-reports/2026-10-28-emqx-durable-session-wedge.md`）。

@@ -169,3 +169,77 @@ curl -H "Authorization: Bearer cdk_<keyId>_<secret>" https://<平台地址>/api/
 - 限流在认证之后，挡不住大量带密钥（含无效、已吊销密钥）的请求冲击数据库认证查询；需要防护时由平台管理员在入口（反向代理 / 负载均衡）按来源限速。
 - OpenAPI 文档摘要不完整，严格读取的请求体显示为空结构（在线文档同样如此）；在线文档只有浅色样式，深色主题下文档区保持白底。
 - 集成账号会出现在指派候选人、报表收件人候选等用户列表中（它就是一个用户）。
+
+## 11. 接收事件推送
+
+不想反复查询时，可以让平台主动推：告警或设备上下线发生时，平台向你的地址发一个 HTTP `POST`。由租户管理员在「系统管理 → 数据推送」配置，不能用 API 密钥管理。
+
+### 11.1 配置
+
+1. 准备一个能接收 `POST` 的地址。公网地址必须是 `https` 且证书有效；内网地址可以用 `http`，但要先由平台的部署人员放行。
+2. 新建推送：选择内容（告警开启与恢复、告警处理、设备上下线）、告警级别与范围；你的地址需要认证时填写 `Authorization`。
+3. 保存后显示一次**签名密钥**（`whsec_…`），请立即保存，用它验证消息。
+4. 点「测试」，平台当场发一条 `test` 事件并显示结果。
+
+### 11.2 消息
+
+```http
+POST /hook HTTP/1.1
+Content-Type: application/json; charset=UTF-8
+X-Conduit-Event: alarm.opened
+X-Conduit-Delivery: 5b0c3c1e-6a5e-4f0e-9d57-0a3f1f6f2b11
+X-Conduit-Timestamp: 1798106065
+X-Conduit-Signature: v1=5f2c…
+```
+
+```json
+{
+  "id": "5b0c3c1e-6a5e-4f0e-9d57-0a3f1f6f2b11",
+  "event": "alarm.opened",
+  "occurredAt": "2026-12-24T09:41:05.120Z",
+  "tenant": "acme",
+  "device": {"key": "tr-01", "name": "T1", "productKey": "p1", "siteCode": "default", "projectCode": "default"},
+  "alarm": {
+    "id": 1006, "ruleId": 1, "ruleName": "R1", "ruleType": "THRESHOLD", "severity": "CRITICAL", "state": "ACTIVE",
+    "openedAt": "2026-12-24T09:41:05.120Z", "recoveredAt": null, "closedAt": null,
+    "value": "94.3", "message": "94.3 > 90", "operator": null, "note": null
+  }
+}
+```
+
+| `event` | 含义 |
+|---|---|
+| `alarm.opened`、`alarm.recovered` | 告警开启、恢复。规则停用、设备退役等引起的自动恢复也会推送 |
+| `alarm.acknowledged`、`alarm.closed`、`alarm.reopened` | 告警被确认、关闭、重新打开，`operator` 为操作人，`note` 为备注 |
+| `device.online`、`device.offline` | 设备上线、离线，没有 `alarm` |
+| `test` | 测试，只有前四个字段 |
+
+- `state` 为生成报文那一刻的状态：`ACTIVE` 活跃、`UNACKED` 已恢复待确认、`CLOSED` 已关闭。以 `event` 判断发生了什么。
+- `message` 是给人看的说明，语言与创建推送的人的界面语言相同，可能调整；程序请用其他字段。
+- 时刻一律为 UTC。以后可能增加字段，请忽略不认识的字段。
+
+### 11.3 验证签名
+
+签名为 `HMAC-SHA256(签名密钥, 时间戳 + "." + 请求正文原文)` 的十六进制。先验证再解析，并拒绝时间戳与当前相差超过 5 分钟的请求。请求头里可能有多个以逗号分隔的签名，任意一个相符即可。
+
+```python
+import hashlib, hmac, time
+
+def verify(secret: str, headers, body: bytes) -> bool:
+    timestamp = headers["X-Conduit-Timestamp"]
+    if abs(time.time() - int(timestamp)) > 300:
+        return False
+    expected = "v1=" + hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(expected, s.strip()) for s in headers["X-Conduit-Signature"].split(","))
+```
+
+重新生成密钥后 24 小时内，每条消息同时带新旧两个签名，请在此期间换上新密钥。
+
+### 11.4 响应、重试与去重
+
+- 收到后在 10 秒内返回 `2xx` 即为成功，耗时的处理请放到之后。其他状态码（含重定向）、超时与连接失败都算失败。
+- 失败后依次在 10 秒、30 秒、1 分钟、5 分钟、15 分钟、30 分钟后重试，之后每小时一次，直到事件发生后 72 小时。
+- **同一条消息可能收到多次**，重试与重新发送的 `id` 和正文都不变，请按 `id` 去重。
+- 同一条告警（或同一台设备）的事件按先后到达；不同告警之间不保证先后。
+- 连续失败 10 次后推送显示为「异常」，平台只每隔 1～30 分钟试探一条，恢复后自动补发积压。
+- 每次推送的结果见「推送记录」，保留 30 天；失败的可以重新发送。单个推送最多积压 1 万条，超出时放弃最早的。

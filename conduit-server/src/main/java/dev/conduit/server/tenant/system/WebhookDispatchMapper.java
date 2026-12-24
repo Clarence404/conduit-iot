@@ -213,15 +213,21 @@ public interface WebhookDispatchMapper {
             """)
     int wake(@Param("id") long id, @Param("now") OffsetDateTime now, @Param("idleBefore") OffsetDateTime idleBefore);
 
-    /** 推送失败一次：连续失败加一，返回新的次数。 */
+    /**
+     * 推送失败一次：连续失败加一，返回新的次数。不是试探（{@code probing} 为 false）时最多加到 {@code breakAfter}：
+     * 同一批并发失败一起越过门槛，不应让首次试探就等上几分钟。
+     */
     @InterceptorIgnore(tenantLine = "true")
     @Select("""
-            update webhook set consecutive_failures = consecutive_failures + 1, last_result_at = #{now}, last_error = #{error},
+            update webhook set consecutive_failures = case when #{probing} then consecutive_failures + 1
+                                    else least(consecutive_failures + 1, greatest(consecutive_failures, #{breakAfter})) end,
+                   last_result_at = #{now}, last_error = #{error},
                    last_http_status = #{httpStatus} where id = #{id} returning consecutive_failures
             """)
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     Integer unhealthy(@Param("id") long id, @Param("now") OffsetDateTime now, @Param("error") String error,
-                      @Param("httpStatus") Integer httpStatus);
+                      @Param("httpStatus") Integer httpStatus, @Param("probing") boolean probing,
+                      @Param("breakAfter") int breakAfter);
 
     /** 转为（或继续）异常，下次试探在 {@code probeAt}；期间已有成功的不改。 */
     @InterceptorIgnore(tenantLine = "true")

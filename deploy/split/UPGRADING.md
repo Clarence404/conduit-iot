@@ -2,6 +2,15 @@
 
 部署方式见 [`README.md`](README.md)。按时间倒序排列；从旧版本连跳多个版本时由旧到新逐节检查。没有列出的版本只需在应用主机换上新包后 `docker compose up -d --build`，EMQX 主机不动。
 
+## 升级到数据推送（V0.7-B 第一批，2026-12-24）
+
+只改 server 与 web，一起升级（`docker compose up -d --build`）；transport 与 EMQX 不变。Flyway V35 新增 `webhook`、`webhook_delivery` 两张表与告警时间线上的一个触发器，没有演示数据。新增可选变量 `CONDUIT_PUSH_ALLOWED_NETWORKS`，见 README。
+
+- 平台管理员的「规则运行时」页改名为「规则引擎」，地址与接口不变。
+- server 须能访问外网（或放行的内网地址）才能推送；不走系统代理。
+
+**回滚**：回滚 server 与 web。两张表与触发器留在库中：旧版写告警时仍会为已有推送产生待发记录，但没有人发送，**回滚前请先停用或删除全部推送**；忘了停用时执行 `update webhook set enabled = false;`。自定义角色里勾选过 `push.manage` 的，旧版编辑该角色会 400，须先取消勾选。
+
 ## 升级到国际化 B：告警说明、邮件、报表与接入文档（2026-12-24）
 
 只改 server 与 web，一起升级（`docker compose up -d --build`）；transport 与 EMQX 不变，不新增部署变量。Flyway V34 把 `alarm.recover_reason` 加宽到 256 个字符、给 `report_run` 加可空列 `locale`，没有演示数据。

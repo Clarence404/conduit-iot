@@ -282,6 +282,8 @@ services:
       CONDUIT_OTA_DOWNLOAD_BASE_URL: ${CONDUIT_OTA_DOWNLOAD_BASE_URL:-}
       # 开放 API（V0.7-A）：同一租户全部 API 密钥合计的每秒请求数上限（Redis 计数，三台共享）
       CONDUIT_API_TENANT_RATE_LIMIT: ${CONDUIT_API_TENANT_RATE_LIMIT:-200}
+      # 数据推送（V0.7-B）：允许推送的内网网段，缺省为空（只能推公网 https）
+      CONDUIT_PUSH_ALLOWED_NETWORKS: ${CONDUIT_PUSH_ALLOWED_NETWORKS:-}
     # 只发布到本机节点地址，供各节点 HAProxy 转发
     ports: !override
       - "${NODE_ADDR}:${SERVER_NODE_PORT:-28091}:8080"

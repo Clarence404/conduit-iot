@@ -107,6 +107,10 @@ V0.7-A 新增权限点 `apikey.manage`（查看与吊销本租户全部密钥）
 - `/api/v1/api-keys`（本租户全部密钥）：enforce 下读写都要求**租户级**持有 `apikey.manage`（加入 `tenantOnly`；单个密钥 `/api-keys/{id}…` 越权 404、集合 403）；shadow 下 `SecurityConfig` 含 GET 在内只放行租户管理员（不落入「GET 只读成员可调」的通用规则）。代入的平台管理员按权限照常可用（吊销泄露密钥是合理的支持操作），界面对代入身份不显示该页。
 - OpenAPI 文档 `GET /api/v1/openapi.json`：任何已认证身份（含平台管理员与密钥），权限网关跳过该路径、不映射权限码。
 
+## 数据推送
+
+V0.7-B 新增权限点 `push.manage`（查看与管理本租户的数据推送），只给 TENANT_OWNER、TENANT_ADMIN，且必须**租户级**持有（加入 `tenantOnly`，缺权限 403）：配置推送等于把数据发到外部。读写同码，只读成员与运维人员看不到；shadow 下只给租户管理员。进入租户的平台管理员可用。不在 API 密钥的开放清单里。
+
 ## 兼容迁移
 
 Flyway V8 只扩展表，不删除旧 `app_user.role` 或 JWT role。`authz_managed=false` 的用户继续按数据库当前旧角色获得兼容权限：最早创建且启用的未接管管理员为兼容 OWNER，其他管理员为 TENANT_ADMIN，旧 viewer 为租户级 VIEWER。新建账号同样适用，直到显式保存资源权限。

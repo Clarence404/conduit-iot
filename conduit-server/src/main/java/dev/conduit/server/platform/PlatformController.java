@@ -1,5 +1,6 @@
 package dev.conduit.server.platform;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import dev.conduit.server.auth.AuthDtos.TokenResponse;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.auth.SessionService;
@@ -35,6 +36,7 @@ import java.util.List;
  * 逻辑在 {@link PlatformOverviewService} 与 {@link TenantAdminService}。
  */
 @RestController
+@Tag(name = "租户管理", description = "平台总览与租户")
 @RequestMapping("/api/v1/platform")
 public class PlatformController {
 

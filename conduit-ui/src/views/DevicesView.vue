@@ -437,7 +437,7 @@ onMounted(() => {
           <el-table-column :label="$t('device.list.firmwareVersion')" width="150">
             <template #default="{ row }"><span data-test="firmware-cell">{{ row.firmwareVersion ?? '—' }}</span></template>
           </el-table-column>
-          <el-table-column :label="$t('common.actions')" width="180">
+          <el-table-column :label="$t('common.actions')" width="180" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" @click="router.push({ name: 'device-detail', params: { deviceKey: row.deviceKey } })">
                 {{ $t('device.list.detail') }}

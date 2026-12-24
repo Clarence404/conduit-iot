@@ -58,6 +58,7 @@
 | 另填邮箱 | Extra email addresses | |
 | 发送时间 | Send time | |
 | API 密钥 | API key | |
+| 平台密钥 | platform key | 平台管理员创建、只能调平台接口 |
 | 死信 | Dead letter | |
 | 代入租户 | Enter tenant | 动作（按钮、接口）用 Enter tenant；代入期间的状态说明用「operating (this / another) tenant」，如提示条 "Operating tenant X as platform admin"（2026-12-24 所有者确认）；不用 impersonate |
 | 退出租户 | Exit tenant | |

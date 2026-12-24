@@ -38,6 +38,7 @@ describe('accessRedirect', () => {
     expect(accessRedirect({ meta: ROUTE_META['device-detail'] }, platform)).toEqual({ name: 'tenants' })
     expect(accessRedirect({ meta: ROUTE_META.users }, platform)).toEqual({ name: 'tenants' })
     expect(accessRedirect({ meta: ROUTE_META.tenants }, platform)).toBeNull()
+    expect(accessRedirect({ meta: ROUTE_META['platform-api-keys'] }, platform)).toBeNull()
     expect(accessRedirect({ meta: ROUTE_META.home }, platform)).toBeNull()
   })
 

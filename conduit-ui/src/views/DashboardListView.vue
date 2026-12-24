@@ -191,7 +191,7 @@ defineExpose({ form, submitCreate })
           <el-table-column :label="$t('dashboard.updatedAtColumn')" width="120">
             <template #default="{ row }"><RelativeTime :value="row.updatedAt" /></template>
           </el-table-column>
-          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 270 : 210">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 270 : 210" fixed="right">
             <template #default="{ row }">
               <el-button data-test="open" link type="primary" @click="open(row)">{{ $t('dashboard.open') }}</el-button>
               <el-button data-test="screen" link type="primary" @click="openScreen(row)">{{ $t('dashboard.screen') }}</el-button>

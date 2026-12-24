@@ -8,12 +8,14 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import ApiKeyCreateDialog from './ApiKeyCreateDialog.vue'
 import { createApiKey } from '@/api/apiKeys'
+import { createPlatformApiKey } from '@/api/platformApiKeys'
 import { copyText } from '@/utils/clipboard'
 import { settle } from '@/test/viewTestUtils'
 import { apiKey, httpError } from '@/views/apiKeyTestData'
 import { setLocale } from '@/i18n'
 
 vi.mock('@/api/apiKeys', () => ({ createApiKey: vi.fn() }))
+vi.mock('@/api/platformApiKeys', () => ({ createPlatformApiKey: vi.fn() }))
 vi.mock('@/utils/clipboard', () => ({ copyText: vi.fn().mockResolvedValue(true) }))
 vi.mock('element-plus', async (importOriginal) => {
   const actual = await importOriginal<typeof import('element-plus')>()
@@ -48,6 +50,25 @@ describe('ApiKeyCreateDialog', () => {
   })
   afterEach(() => {
     mounted.splice(0).forEach((w) => w.unmount())
+  })
+
+  it('creates platform keys with 7/30/60/90 days, 30 by default, and never without expiry', async () => {
+    vi.mocked(createPlatformApiKey).mockResolvedValue({ key: apiKey(), token: 'cdp_x' })
+    const wrapper = mount(ApiKeyCreateDialog, {
+      props: { modelValue: true, maxRateLimit: 50, platform: true },
+      global: { plugins: [ElementPlus] },
+      attachTo: document.body,
+    })
+    mounted.push(wrapper)
+    await settle()
+    expect(wrapper.findAll('[data-test="expires"] .el-radio-button').map((b) => b.text())).toEqual(['7 天', '30 天', '60 天', '90 天'])
+    expect(wrapper.find('[data-test="full-hint"]').text()).toContain('不能停用、启用、删除或进入租户')
+    const vm = wrapper.vm as unknown as Vm
+    vm.form.name = '巡检脚本'
+    await vm.submit()
+    expect(createPlatformApiKey).toHaveBeenCalledWith({ name: '巡检脚本', access: 'READ_ONLY', rateLimit: 10, expiresInDays: 30 })
+    expect(createApiKey).not.toHaveBeenCalled()
+    expect(vm.token).toBe('cdp_x')
   })
 
   it('caps the rate limit at maxRateLimit from the list', async () => {

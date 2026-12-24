@@ -254,7 +254,7 @@ defineExpose({ filters, search, toggle })
               </div>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 250 : 190">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 250 : 190" fixed="right">
             <template #default="{ row }">
               <router-link :to="{ name: 'report-detail', params: { id: row.id } }" class="op-link">{{ $t('common.detail') }}</router-link>
               <template v-if="row.permissions.manage">

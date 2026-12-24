@@ -313,7 +313,7 @@ onBeforeUnmount(() => {
           <el-table-column :label="$t('report.detail.time')" width="170">
             <template #default="{ row }">{{ runTime(row) }}</template>
           </el-table-column>
-          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 110 : 90">
+          <el-table-column :label="$t('common.actions')" :width="locale === 'en' ? 110 : 90" fixed="right">
             <template #default="{ row }">
               <el-button v-if="downloadable(row)" data-test="download" link type="primary" :disabled="exporting" @click="downloadRun(row)">{{ $t('report.action.download') }}</el-button>
             </template>

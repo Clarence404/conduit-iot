@@ -5,21 +5,25 @@
  * 成功后切到结果视图：完整密钥只读输入框、复制按钮与「只显示一次」的警告；关闭（按钮、右上角、Esc）前确认。
  * 完整密钥只存在本组件的局部状态里，关闭即清空，不进 store / localStorage。
  * 接口错误停留在表单，经 apiKeyErrorMessage 显示原因。
+ * platform 为 true 时创建平台密钥（平台密钥页）：有效期 7 / 30 / 60 / 90 天（缺省 30，没有「不过期」）、缺省 10 次/秒，「完整」的说明写明能做与不能做的事。
  * 显隐通过 modelValue / update:modelValue 由父组件控制；创建成功发出 created（密钥视图），父组件据此刷新列表。
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createApiKey, type ApiKey, type ApiKeyAccess } from '@/api/apiKeys'
+import { createPlatformApiKey } from '@/api/platformApiKeys'
 import { apiKeyErrorMessage } from '@/utils/apiKeyErrors'
 import { copyText } from '@/utils/clipboard'
 import { t, useLocaleRef } from '@/i18n'
 import { confirmAction } from '@/utils/confirm'
 
-const props = defineProps<{ modelValue: boolean; maxRateLimit: number }>()
+const props = defineProps<{ modelValue: boolean; maxRateLimit: number; platform?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; created: [key: ApiKey] }>()
 
 /** 缺省限流（与服务端 conduit.api.default-rate-limit 一致），不超过上限 */
 const DEFAULT_RATE_LIMIT = 20
+/** 平台密钥的缺省限流（与服务端 PlatformApiKeyService 一致） */
+const PLATFORM_RATE_LIMIT = 10
 /** 名称最多码点数 */
 const NAME_MAX = 64
 
@@ -32,14 +36,25 @@ const EXPIRES_OPTIONS: readonly { value: number | 'never'; key: string }[] = [
   { value: 'never', key: 'apiKey.neverExpires' },
 ]
 
+/** 平台密钥的有效期选项：最长 90 天，没有不过期 */
+const PLATFORM_EXPIRES_OPTIONS: readonly { value: number; key: string }[] = [
+  { value: 7, key: 'platformKey.days7' },
+  { value: 30, key: 'apiKey.days30' },
+  { value: 60, key: 'platformKey.days60' },
+  { value: 90, key: 'apiKey.days90' },
+]
+
+const expiresOptions = computed(() => (props.platform ? PLATFORM_EXPIRES_OPTIONS : EXPIRES_OPTIONS))
+
 const locale = useLocaleRef()
 
 /** 限流上限：至少 1 */
 const rateMax = computed(() => Math.max(1, props.maxRateLimit))
 
-/** 一份新表单（缺省只读、20 次/秒、1 年） */
+/** 一份新表单（缺省只读；租户密钥 20 次/秒、1 年，平台密钥 10 次/秒、30 天） */
 function blankForm(): { name: string; access: ApiKeyAccess; rateLimit: number; expires: number | 'never' } {
-  return { name: '', access: 'READ_ONLY', rateLimit: Math.min(DEFAULT_RATE_LIMIT, rateMax.value), expires: 365 }
+  const rate = props.platform ? PLATFORM_RATE_LIMIT : DEFAULT_RATE_LIMIT
+  return { name: '', access: 'READ_ONLY', rateLimit: Math.min(rate, rateMax.value), expires: props.platform ? 30 : 365 }
 }
 
 const form = reactive(blankForm())
@@ -77,7 +92,7 @@ async function submit(): Promise<void> {
   if (error.value) return
   submitting.value = true
   try {
-    const res = await createApiKey({
+    const res = await (props.platform ? createPlatformApiKey : createApiKey)({
       name,
       access: form.access,
       rateLimit: form.rateLimit,
@@ -129,7 +144,7 @@ defineExpose({ form, error, token, submit, requestClose })
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="$t(token ? 'apiKey.createdTitle' : 'apiKey.createTitle')"
+    :title="$t(token ? 'apiKey.createdTitle' : platform ? 'platformKey.createTitle' : 'apiKey.createTitle')"
     width="560px"
     :close-on-click-modal="false"
     :before-close="() => void requestClose()"
@@ -145,16 +160,16 @@ defineExpose({ form, error, token, submit, requestClose })
       <el-alert v-if="error" data-test="form-error" type="error" :closable="false" show-icon :title="error" class="form-error" />
       <el-form :label-width="locale === 'en' ? '110px' : '88px'" @submit.prevent="submit">
         <el-form-item :label="$t('common.name')" required>
-          <el-input data-test="name" v-model="form.name" :maxlength="NAME_MAX" show-word-limit :placeholder="$t('apiKey.namePlaceholder')" />
+          <el-input data-test="name" v-model="form.name" :maxlength="NAME_MAX" show-word-limit :placeholder="$t(platform ? 'platformKey.namePlaceholder' : 'apiKey.namePlaceholder')" />
         </el-form-item>
         <el-form-item :label="$t('apiKey.access')" required>
           <el-radio-group v-model="form.access" data-test="access">
             <el-radio value="READ_ONLY">{{ $t('apiKey.readOnly') }}</el-radio>
-            <el-radio value="FULL">{{ $t('apiKey.full') }}</el-radio>
+            <el-radio value="FULL">{{ $t(platform ? 'platformKey.full' : 'apiKey.full') }}</el-radio>
           </el-radio-group>
           <div class="hint">
             <div>{{ $t('apiKey.readOnlyHint') }}</div>
-            <div>{{ $t('apiKey.fullHint') }}</div>
+            <div data-test="full-hint">{{ $t(platform ? 'platformKey.fullHint' : 'apiKey.fullHint') }}</div>
           </div>
         </el-form-item>
         <el-form-item :label="$t('apiKey.rateLimit')">
@@ -163,7 +178,7 @@ defineExpose({ form, error, token, submit, requestClose })
         </el-form-item>
         <el-form-item :label="$t('apiKey.expiry')">
           <el-radio-group v-model="form.expires" data-test="expires">
-            <el-radio-button v-for="o in EXPIRES_OPTIONS" :key="String(o.value)" :value="o.value">{{ $t(o.key) }}</el-radio-button>
+            <el-radio-button v-for="o in expiresOptions" :key="String(o.value)" :value="o.value">{{ $t(o.key) }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
       </el-form>

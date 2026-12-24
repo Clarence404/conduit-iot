@@ -241,12 +241,7 @@ public class ApiKeyService {
      * @param statusClass {@code 2xx} / {@code 4xx} / {@code 5xx} 或空（不筛选），其他 400 {@code INVALID_REQUEST}
      */
     public PageView<CallView> calls(ApiKey key, String statusClass, int page, int size) {
-        Integer from = statusClass == null || statusClass.isBlank() ? null : switch (statusClass) {
-            case "2xx" -> 200;
-            case "4xx" -> 400;
-            case "5xx" -> 500;
-            default -> throw ApiException.badRequest("INVALID_REQUEST", "callStatus").with("path", "status");
-        };
+        Integer from = statusFrom(statusClass);
         LambdaQueryWrapper<ApiCallLog> q = new LambdaQueryWrapper<ApiCallLog>().eq(ApiCallLog::getApiKeyId, key.getId());
         if (from != null) {
             q.ge(ApiCallLog::getStatus, from).lt(ApiCallLog::getStatus, from + 100);
@@ -261,6 +256,16 @@ public class ApiKeyService {
     }
 
     // ------------------------------------------------------------------ 内部
+
+    /** 调用记录的状态筛选 {@code 2xx} / {@code 4xx} / {@code 5xx} → 起始状态码；空为 null，其他 400。 */
+    static Integer statusFrom(String statusClass) {
+        return statusClass == null || statusClass.isBlank() ? null : switch (statusClass) {
+            case "2xx" -> 200;
+            case "4xx" -> 400;
+            case "5xx" -> 500;
+            default -> throw ApiException.badRequest("INVALID_REQUEST", "callStatus").with("path", "status");
+        };
+    }
 
     /** 带条件的吊销：只改仍为 ACTIVE 的行，0 行即已吊销（409）。 */
     private KeyView revoke(AuthPrincipal actor, ApiKey k) {
@@ -311,7 +316,8 @@ public class ApiKeyService {
         }
     }
 
-    private static String name(String raw) {
+    /** 校验并去首尾空白的密钥名称（租户与平台密钥共用）。 */
+    static String name(String raw) {
         String n = raw == null ? "" : raw.strip();
         int length = n.codePointCount(0, n.length());
         if (length < 1 || length > MAX_NAME) {
@@ -329,7 +335,8 @@ public class ApiKeyService {
         return t == Character.CONTROL || t == Character.LINE_SEPARATOR || t == Character.PARAGRAPH_SEPARATOR;
     }
 
-    private static ApiKeyAccess access(String raw) {
+    /** 解析访问级别，不合法 400（租户与平台密钥共用）。 */
+    static ApiKeyAccess access(String raw) {
         if (raw != null) {
             for (ApiKeyAccess a : ApiKeyAccess.values()) {
                 if (a.name().equals(raw)) {

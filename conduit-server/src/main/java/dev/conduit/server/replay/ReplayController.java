@@ -1,5 +1,6 @@
 package dev.conduit.server.replay;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import dev.conduit.server.auth.AuthPrincipal;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 任务存 PostgreSQL，多个 server 实例时任意实例都能提交、查询、取消。逻辑在 {@link ReplayService}。
  */
 @RestController
+@Tag(name = "数据重放", description = "从总线恢复遥测")
 @RequestMapping("/api/v1/platform/telemetry/replay")
 public class ReplayController {
 

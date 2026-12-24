@@ -24,7 +24,7 @@ class ApiCallRecordTest {
 
     @Test
     void methodAndIpFitColumns() {
-        ApiCallRecord r = new ApiCallRecord(1, 2, "PROPPATCHX", "/p", 200, 3, "f".repeat(80), Instant.EPOCH);
+        ApiCallRecord r = new ApiCallRecord(1L, 2, "PROPPATCHX", "/p", 200, 3, "f".repeat(80), Instant.EPOCH);
         assertThat(r.method()).hasSize(8);
         assertThat(r.clientIp()).hasSize(64);
     }

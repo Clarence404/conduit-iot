@@ -346,7 +346,7 @@ onMounted(() => {
                     <span v-else class="cd-muted">—</span>
                   </template>
                 </el-table-column>
-                <el-table-column v-if="canWrite" :label="$t('common.actions')" width="140">
+                <el-table-column v-if="canWrite" :label="$t('common.actions')" width="140" fixed="right">
                   <template #default="{ row }">
                     <el-button link type="primary" @click="openEdit(row)">{{ $t('common.edit') }}</el-button>
                     <el-button link type="danger" @click="remove(row)">{{ $t('common.delete') }}</el-button>

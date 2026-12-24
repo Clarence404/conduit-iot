@@ -208,7 +208,7 @@ onMounted(() => {
           <el-table-column :label="$t('common.createdAt')" width="180">
             <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column :label="$t('common.actions')" width="360">
+          <el-table-column :label="$t('common.actions')" width="360" fixed="right">
             <template #default="{ row }">
               <el-button v-if="can('role.manage', true)" link type="primary" @click="authorizing = row.username; authorizationVisible = true">{{ $t('userAdmin.permissions') }}</el-button>
               <el-button link type="primary" @click="openEdit(row)">{{ $t('common.edit') }}</el-button>

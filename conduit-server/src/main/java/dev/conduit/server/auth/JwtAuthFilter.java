@@ -24,6 +24,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
     /** API 密钥的 Authorization 值前缀（V0.7-A），JWT 过滤器不处理。 */
     static final String API_KEY_PREFIX = "Bearer cdk_";
+    /** 平台密钥同样不当 JWT 解析。 */
+    static final String PLATFORM_KEY_PREFIX = "Bearer cdp_";
 
     private final JwtService jwt;
     private final UserSessionRegistry registry;
@@ -41,7 +43,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if (header != null && header.startsWith("Bearer ") && !header.startsWith(API_KEY_PREFIX)) {
+        if (header != null && header.startsWith("Bearer ") && !header.startsWith(API_KEY_PREFIX)
+                && !header.startsWith(PLATFORM_KEY_PREFIX)) {
             try {
                 AuthPrincipal principal = jwt.parse(header.substring(7), JwtService.TokenType.ACCESS);
                 if (!registry.valid(principal)) throw new JwtException("Session inactive");

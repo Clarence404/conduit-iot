@@ -10,11 +10,13 @@ import java.time.Duration;
  *
  * @param tenantRateLimit  同一租户全部密钥合计每秒请求数上限
  * @param defaultRateLimit 创建密钥时缺省的每秒请求数
+ * @param platformRateLimit 全部平台密钥合计每秒请求数上限
  * @param audit            调用审计（{@code conduit.api.audit.*}）
  */
 @ConfigurationProperties("conduit.api")
 public record ApiKeyProperties(@DefaultValue("200") int tenantRateLimit,
                                @DefaultValue("20") int defaultRateLimit,
+                               @DefaultValue("100") int platformRateLimit,
                                @DefaultValue Audit audit) {
 
     /**
@@ -44,8 +46,8 @@ public record ApiKeyProperties(@DefaultValue("200") int tenantRateLimit,
 
     /** 限流值非正则启动失败。 */
     public ApiKeyProperties {
-        if (tenantRateLimit <= 0 || defaultRateLimit <= 0) {
-            throw new IllegalArgumentException("conduit.api 的 tenant-rate-limit / default-rate-limit 必须为正数");
+        if (tenantRateLimit <= 0 || defaultRateLimit <= 0 || platformRateLimit <= 0) {
+            throw new IllegalArgumentException("conduit.api 的 tenant-rate-limit / default-rate-limit / platform-rate-limit 必须为正数");
         }
     }
 

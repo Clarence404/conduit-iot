@@ -8,6 +8,7 @@ import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 import io.swagger.v3.oas.models.servers.Server;
 import org.springdoc.core.customizers.OpenApiCustomizer;
+import org.springdoc.core.models.GroupedOpenApi;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.context.annotation.Bean;
@@ -34,6 +35,15 @@ public class OpenApiConfig {
     private static final String SCHEME = "apiKey";
 
     private static final Pattern SCHEMA_REF = Pattern.compile("#/components/schemas/([^\"]+)\"");
+
+    private static final String PLATFORM_DESCRIPTION = """
+            供运维脚本调用的平台接口，只有平台管理员与平台密钥能访问。完整说明见仓库 `docs/platform-api.md`。
+
+            - 认证：请求头 `Authorization: Bearer cdp_…`（平台管理员在「平台密钥」页面创建，完整密钥只显示一次，最长 90 天）。
+            - 范围：只有本文档列出的接口；不能进入租户，也不能停用、启用、删除租户。只读密钥不能执行写操作。
+            - 限流：响应头 `X-RateLimit-Limit` / `X-RateLimit-Remaining`，超限返回 429 与 `Retry-After`。
+            - 错误：`application/problem+json`，用其中的 `code` 字段区分错误。
+            """;
 
     private static final String DESCRIPTION = """
             供第三方系统调用的接口。完整说明见仓库 `docs/open-api.md`。
@@ -70,16 +80,46 @@ public class OpenApiConfig {
                 return;
             }
             openApi.getPaths().keySet().removeIf(path -> !OpenApiCatalog.allows(path));
-            if (openApi.getTags() != null) {
-                Set<String> used = openApi.getPaths().values().stream()
-                        .flatMap(item -> item.readOperations().stream())
-                        .filter(operation -> operation.getTags() != null)
-                        .flatMap(operation -> operation.getTags().stream())
-                        .collect(Collectors.toSet());
-                openApi.getTags().removeIf(tag -> !used.contains(tag.getName()));
-            }
+            removeUnusedTags(openApi);
             removeUnusedSchemas(openApi);
         };
+    }
+
+    /**
+     * 平台接口文档（{@link PlatformApiCatalog#DOC_PATH}）：独立分组，只留 {@link PlatformApiCatalog} 登记的方法与路径。
+     * 分组有自己的文档实例，不影响上面的租户接口文档；上面的过滤器也不作用于分组。
+     */
+    @Bean
+    GroupedOpenApi platformOpenApi() {
+        return GroupedOpenApi.builder().group(PlatformApiCatalog.DOC_GROUP).pathsToMatch("/api/v1/platform/**")
+                .addOpenApiCustomizer(openApi -> {
+                    String version = openApi.getInfo() == null ? null : openApi.getInfo().getVersion();
+                    openApi.setInfo(new Info().title("Conduit IoT 平台接口").version(version)
+                            .description(PLATFORM_DESCRIPTION));
+                    openApi.getPaths().forEach((path, item) -> item.readOperationsMap().keySet().stream()
+                            .filter(method -> !PlatformApiCatalog.opens(method.name(), path))
+                            .forEach(method -> item.operation(method, null)));
+                    openApi.getPaths().values().removeIf(item -> item.readOperations().isEmpty());
+                    if (openApi.getComponents() != null && openApi.getComponents().getSecuritySchemes() != null) {
+                        openApi.getComponents().getSecuritySchemes().put(SCHEME, new SecurityScheme()
+                                .type(SecurityScheme.Type.HTTP).scheme("bearer").bearerFormat("cdp_…"));
+                    }
+                    removeUnusedTags(openApi);
+                    removeUnusedSchemas(openApi);
+                }).build();
+    }
+
+    /** 删除不再被任何操作引用的 Tag。 */
+    private static void removeUnusedTags(OpenAPI openApi) {
+        if (openApi.getTags() == null) {
+            return;
+        }
+        Set<String> used = openApi.getPaths().values().stream()
+                .flatMap(item -> item.readOperations().stream())
+                .filter(operation -> operation.getTags() != null)
+                .flatMap(operation -> operation.getTags().stream())
+                .collect(Collectors.toSet());
+        openApi.getTags().removeIf(tag -> !used.contains(tag.getName()));
     }
 
     /** 只保留从剩余路径出发、直接或经其他结构间接引用到的 {@code components.schemas}。 */

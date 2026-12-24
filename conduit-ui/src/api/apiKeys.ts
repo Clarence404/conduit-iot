@@ -127,22 +127,32 @@ export async function listTenantApiKeyCalls(id: number, query: ApiCallQuery): Pr
   return (await http.get<PageView<ApiCall>>(`/api/v1/api-keys/${id}/calls`, { params: clean(query) })).data
 }
 
-/** OpenAPI 文档的保存文件名 */
+/** 接口文档范围：tenant 为对租户 API 密钥开放的接口，platform 为对平台密钥开放的接口（只有平台管理员能取） */
+export type OpenApiScope = 'tenant' | 'platform'
+
+/** 租户接口文档的保存文件名 */
 export const OPENAPI_FILENAME = 'conduit-openapi.json'
+
+/** 两份文档的地址与保存文件名 */
+const OPENAPI: Record<OpenApiScope, { url: string; filename: string }> = {
+  tenant: { url: '/api/v1/openapi.json', filename: OPENAPI_FILENAME },
+  platform: { url: '/api/v1/openapi.json/platform', filename: 'conduit-platform-openapi.json' },
+}
 
 /**
  * 取 OpenAPI 文档（JSON 对象），供「接口文档」页交给 swagger-ui 渲染；经共用的 axios 实例（带当前令牌、401 自动刷新）。
  * 与下载的是同一份按开放清单过滤的文档。失败时抛出 Axios 错误，由调用方按 apiKeyErrorMessage 提示。
  */
-export async function fetchOpenApi(): Promise<Record<string, unknown>> {
-  return (await http.get<Record<string, unknown>>('/api/v1/openapi.json')).data
+export async function fetchOpenApi(scope: OpenApiScope = 'tenant'): Promise<Record<string, unknown>> {
+  return (await http.get<Record<string, unknown>>(OPENAPI[scope].url)).data
 }
 
 /**
- * 下载 OpenAPI 文档：经共用的 axios 实例以 Blob 取 /api/v1/openapi.json（令牌在请求头），保存为 conduit-openapi.json。
+ * 下载 OpenAPI 文档：经共用的 axios 实例以 Blob 取文档（令牌在请求头），租户接口保存为 conduit-openapi.json。
  * 失败时错误 Blob 已解析为 ProblemDetail 后抛出。
  */
-export async function downloadOpenApi(): Promise<void> {
-  const file = await fetchFile('/api/v1/openapi.json', {}, OPENAPI_FILENAME)
-  downloadBlob(file.blob, OPENAPI_FILENAME)
+export async function downloadOpenApi(scope: OpenApiScope = 'tenant'): Promise<void> {
+  const { url, filename } = OPENAPI[scope]
+  const file = await fetchFile(url, {}, filename)
+  downloadBlob(file.blob, filename)
 }

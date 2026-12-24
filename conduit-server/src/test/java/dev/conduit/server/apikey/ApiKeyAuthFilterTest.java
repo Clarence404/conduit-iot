@@ -92,7 +92,7 @@ class ApiKeyAuthFilterTest {
         ApiKeyAuthenticator authenticator = mock(ApiKeyAuthenticator.class);
         when(authenticator.authenticate(anyString(), any())).thenReturn(new ApiKeyAuthenticator.Ok(
                 new AuthPrincipal(1, 42L, "u", Roles.TENANT_ADMIN),
-                new ApiKeyCaller(7, "abcdefghijkl", 42, ApiKeyAccess.FULL, 5)));
+                new ApiKeyCaller(7, "abcdefghijkl", 42L, ApiKeyAccess.FULL, 5)));
         ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
         when(limiter.check(any())).thenReturn(new ApiKeyRateLimiter.Decision(true, 5, 4));
         ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, TestErrorMessages.problemWriter(),
@@ -124,7 +124,7 @@ class ApiKeyAuthFilterTest {
     @Test
     void successRecorded() throws Exception {
         runAuthenticated(mock(FilterChain.class));
-        assertThat(queued()).isEqualTo(new ApiCallRecord(42, 7, "GET", "/api/v1/devices", 200, 0, "127.0.0.1",
+        assertThat(queued()).isEqualTo(new ApiCallRecord(42L, 7, "GET", "/api/v1/devices", 200, 0, "127.0.0.1",
                 Instant.ofEpochMilli(1000)));
     }
 
@@ -166,7 +166,7 @@ class ApiKeyAuthFilterTest {
         ApiKeyAuthenticator authenticator = mock(ApiKeyAuthenticator.class);
         when(authenticator.authenticate(anyString(), any())).thenReturn(new ApiKeyAuthenticator.Ok(
                 new AuthPrincipal(1, 42L, "u", Roles.TENANT_ADMIN),
-                new ApiKeyCaller(7, "abcdefghijkl", 42, access, 5), recentlyUsed));
+                new ApiKeyCaller(7, "abcdefghijkl", 42L, access, 5), recentlyUsed));
         ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
         when(limiter.check(any())).thenReturn(decision);
         ApiKeyAuthFilter filter = new ApiKeyAuthFilter(authenticator, TestErrorMessages.problemWriter(),
@@ -206,7 +206,7 @@ class ApiKeyAuthFilterTest {
             ApiKeyAuthenticator authenticator = mock(ApiKeyAuthenticator.class);
             when(authenticator.authenticate(anyString(), any())).thenReturn(new ApiKeyAuthenticator.Ok(
                     new AuthPrincipal(1, 42L, "u", Roles.TENANT_ADMIN),
-                    new ApiKeyCaller(7, "abcdefghijkl", 42, ApiKeyAccess.FULL, 5)));
+                    new ApiKeyCaller(7, "abcdefghijkl", 42L, ApiKeyAccess.FULL, 5)));
             doThrow(new IllegalStateException("touch")).when(authenticator).touch(anyLong(), any());
             ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
             when(limiter.check(any())).thenReturn(ALLOW);
@@ -241,5 +241,33 @@ class ApiKeyAuthFilterTest {
                 mock(FilterChain.class));
         assertThat(readOnly.response().getStatus()).isEqualTo(403);
         verify(readOnly.authenticator(), never()).touch(anyLong(), any());
+    }
+
+    /** 平台密钥按 {@code cdp_} 分派：不碰租户校验器、全程不绑定租户（线程上残留的也清掉）、审计记录没有租户。 */
+    @Test
+    void platformKeyDispatchedWithoutTenant() throws Exception {
+        ApiKeyAuthenticator tenantKeys = mock(ApiKeyAuthenticator.class);
+        PlatformApiKeyAuthenticator platformKeys = org.mockito.Mockito.spy(new PlatformApiKeyAuthenticator(
+                mock(org.springframework.jdbc.core.JdbcTemplate.class), new SimpleMeterRegistry(), Clock.systemUTC()));
+        org.mockito.Mockito.doReturn(new ApiKeyAuthenticator.Ok(new AuthPrincipal(1, null, "root", Roles.PLATFORM_ADMIN),
+                new ApiKeyCaller(7, "abcdefghijkl", null, ApiKeyAccess.FULL, 5))).when(platformKeys)
+                .authenticate(anyString(), any());
+        ApiKeyRateLimiter limiter = mock(ApiKeyRateLimiter.class);
+        when(limiter.check(any())).thenReturn(ALLOW);
+        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(tenantKeys, platformKeys, TestErrorMessages.problemWriter(),
+                new SimpleMeterRegistry(), Clock.systemUTC(), limiter, queue);
+        TenantContext.set(42L);
+        Object[] inside = new Object[2];
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/platform/overview");
+        request.addHeader("Authorization", "Bearer cdp_abcdefghijkl_" + "A".repeat(43));
+        filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
+            inside[0] = TenantContext.get();
+            inside[1] = SecurityContextHolder.getContext().getAuthentication().getAuthorities().toString();
+        });
+        assertThat(inside[0]).isNull();
+        assertThat(inside[1]).isEqualTo("[ROLE_PLATFORM_ADMIN]");
+        assertThat(TenantContext.get()).isNull();
+        assertThat(queued().tenantId()).isNull();
+        verifyNoInteractions(tenantKeys);
     }
 }

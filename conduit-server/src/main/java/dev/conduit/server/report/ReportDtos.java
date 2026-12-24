@@ -1,5 +1,7 @@
 package dev.conduit.server.report;
 
+import dev.conduit.server.web.StoredTextSerializer;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.conduit.server.dashboard.DashboardDtos.ScopeRequest;
 import dev.conduit.server.dashboard.DashboardDtos.ScopeView;
@@ -86,7 +88,7 @@ public final class ReportDtos {
      */
     public record RunView(long id, String trigger, String triggeredByName, OffsetDateTime periodStart,
                           OffsetDateTime periodEnd, String periodLabel, RunState state, RunReason reason, int attempts,
-                          String lastError, Integer rowCount, Integer sizeBytes, Integer recipientCount,
+                          @JsonSerialize(using = StoredTextSerializer.class) String lastError, Integer rowCount, Integer sizeBytes, Integer recipientCount,
                           OffsetDateTime createdAt, OffsetDateTime generatedAt, OffsetDateTime sentAt,
                           boolean canDownload) {
     }

@@ -1,5 +1,6 @@
 package dev.conduit.server.dashboard;
 
+import dev.conduit.server.web.TestErrorMessages;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,20 +30,20 @@ class DashboardServiceTest {
 
     @Test
     void copyNameAddsSuffixAndTruncates() {
-        assertThat(DashboardService.copyName("光伏总览", Set.of())).isEqualTo("光伏总览 副本");
-        assertThat(DashboardService.copyName("光伏总览", Set.of("光伏总览 副本"))).isEqualTo("光伏总览 副本 2");
+        assertThat(DashboardService.copyName("光伏总览", Set.of(), " 副本")).isEqualTo("光伏总览 副本");
+        assertThat(DashboardService.copyName("光伏总览", Set.of("光伏总览 副本"), " 副本")).isEqualTo("光伏总览 副本 2");
 
         // 63 字原名：「 副本」3 字，原名截到 61 字；已有「X 副本」「X 副本 2」时得「 副本 3」，原名截到 59 字
         String base = "长".repeat(63);
         String x = "长".repeat(61);
-        assertThat(DashboardService.copyName(base, Set.of())).isEqualTo(x + " 副本").hasSize(64);
-        String third = DashboardService.copyName(base, Set.of(x + " 副本", "长".repeat(59) + " 副本 2"));
+        assertThat(DashboardService.copyName(base, Set.of(), " 副本")).isEqualTo(x + " 副本").hasSize(64);
+        String third = DashboardService.copyName(base, Set.of(x + " 副本", "长".repeat(59) + " 副本 2"), " 副本");
         assertThat(third).isEqualTo("长".repeat(59) + " 副本 3");
         assertThat(third.codePointCount(0, third.length())).isEqualTo(64);
 
         // 按 Unicode 字符计（代理对不被截半）
         String emoji = "😀".repeat(63);
-        String copied = DashboardService.copyName(emoji, Set.of());
+        String copied = DashboardService.copyName(emoji, Set.of(), " 副本");
         assertThat(copied.codePointCount(0, copied.length())).isEqualTo(64);
         assertThat(copied).startsWith("😀".repeat(61)).endsWith(" 副本");
     }
@@ -89,7 +90,8 @@ class DashboardServiceTest {
         when(mapper.update(any(), any())).thenReturn(0);
         when(access.allows(old, DashboardAccess.MANAGE)).thenReturn(true);
         when(access.allows(eq(moved), any())).thenReturn(false);
-        DashboardService service = new DashboardService(mapper, access, null, null, null, null);
+        DashboardService service = new DashboardService(mapper, access, null, null, null, null,
+                TestErrorMessages.texts());
         AuthPrincipal actor = new AuthPrincipal(1, 1L, "u", Roles.TENANT_ADMIN);
         UpdateDashboardRequest r = new UpdateDashboardRequest("看板", null, new ScopeRequest("TENANT", null, null),
                 new ObjectMapper().createObjectNode().set("widgets", new ObjectMapper().createArrayNode()), 1);

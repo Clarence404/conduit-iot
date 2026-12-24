@@ -1,5 +1,7 @@
 package dev.conduit.server.export;
 
+import dev.conduit.server.web.Localized;
+import dev.conduit.server.web.Texts;
 import dev.conduit.server.device.DeviceDtos.DeviceView;
 import dev.conduit.server.telemetry.HistoryQueryBuilder;
 import dev.conduit.server.telemetry.HistoryQueryBuilder.AggColumn;
@@ -48,11 +50,13 @@ public class HistoryExporter {
     private final HistoryService history;
     private final ExportProperties properties;
     private final Clock clock;
+    private final Texts texts;
 
     /** 原始导出每段行数；测试可调小以覆盖多段游标（同包可见）。 */
     volatile int segmentRows = SEGMENT;
 
-    public HistoryExporter(HistoryService history, ExportProperties properties, Clock clock) {
+    public HistoryExporter(HistoryService history, ExportProperties properties, Clock clock, Texts texts) {
+        this.texts = texts;
         this.history = history;
         this.properties = properties;
         this.clock = clock;
@@ -110,7 +114,9 @@ public class HistoryExporter {
         Scope scope = new Scope(tenantId, device.productKey(), device.deviceKey(), request.from(), request.to());
         int limit = properties.maxHistoryRows();
         String detail = " deviceKey=" + device.deviceKey() + " bucket=" + (bucket == null ? "raw" : label(bucket));
-        List<String> header = HistoryCells.header(props, bucket != null);
+        Localized t = texts.current();
+        List<String> header = HistoryCells.header(props, bucket != null, t);
+        String fileName = t.get("csv.file.history", device.deviceKey());
 
         if (bucket != null) {
             long total = estimateBuckets(request.from(), request.to(), bucket);
@@ -125,7 +131,7 @@ public class HistoryExporter {
                     byBucket.put(InfluxTime.epochMillis(row.get("t")), row);
                 }
             }
-            ExportSupport.attachment(response, "历史-" + device.deviceKey(), clock.instant(), zone);
+            ExportSupport.attachment(response, fileName, clock.instant(), zone);
             long width = bucket.toMillis();
             ExportSupport.write(response, "history", detail, user, started, csv -> {
                 csv.row(header);
@@ -150,7 +156,7 @@ public class HistoryExporter {
                 firstSegment = history.execute(HistoryQueryBuilder.rawSegment(scope, ids, null, Math.min(size, limit)));
             }
         }
-        ExportSupport.attachment(response, "历史-" + device.deviceKey(), clock.instant(), zone);
+        ExportSupport.attachment(response, fileName, clock.instant(), zone);
         List<Map<String, Object>> first = firstSegment;
         ExportSupport.write(response, "history", detail, user, started, csv -> {
             csv.row(header);

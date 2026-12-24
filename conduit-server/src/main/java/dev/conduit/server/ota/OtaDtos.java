@@ -1,5 +1,7 @@
 package dev.conduit.server.ota;
 
+import dev.conduit.server.web.StoredTextSerializer;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import java.time.OffsetDateTime;
 
 /**
@@ -104,7 +106,8 @@ public final class OtaDtos {
      */
     public record UpgradeView(String id, String fromVersion, String targetVersion, Long packageId, String state,
                               String step, Integer percent, String reason, Integer deviceCode, String deviceMessage,
-                              boolean lateResult, String createdByName, Long batchJobId, OffsetDateTime createdAt,
+                              boolean lateResult,
+                              @JsonSerialize(using = StoredTextSerializer.class) String createdByName, Long batchJobId, OffsetDateTime createdAt,
                               OffsetDateTime progressAt, OffsetDateTime finishedAt, OffsetDateTime expiresAt) {
 
         /** 由升级记录构建视图（不取令牌哈希）。 */

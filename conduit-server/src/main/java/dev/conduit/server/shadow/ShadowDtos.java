@@ -1,5 +1,7 @@
 package dev.conduit.server.shadow;
 
+import dev.conduit.server.web.StoredTextSerializer;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.conduit.server.thingmodel.DataType;
 import dev.conduit.server.thingmodel.EnumItem;
@@ -136,7 +138,8 @@ public final class ShadowDtos {
      */
     public record PropertyRow(String id, String name, DataType type, String unit, Double min, Double max,
                               Integer decimals, List<EnumItem> enumItems, boolean writable, JsonNode desired,
-                              long desiredVersion, long updatedAt, String updatedBy, Object reported, Long reportedTs,
+                              long desiredVersion, long updatedAt,
+                              @JsonSerialize(using = StoredTextSerializer.class) String updatedBy, Object reported, Long reportedTs,
                               ShadowPropertyState state, ShadowPendingReason reason) {
     }
 

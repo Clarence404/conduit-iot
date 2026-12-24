@@ -1,5 +1,7 @@
 package dev.conduit.server.report;
 
+import dev.conduit.server.web.Texts;
+import dev.conduit.server.web.Localized;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.export.ExportSupport;
@@ -73,6 +75,7 @@ public class ReportGenerationWorker {
     private final ReportProperties props;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
+    private final Texts texts;
 
     /** 时钟；测试可替换为可前进的时钟（同包可见）。 */
     volatile Clock clock;
@@ -89,7 +92,8 @@ public class ReportGenerationWorker {
                                   ReportScheduleMapper schedules, ReportScopeResolver scopes,
                                   ReportRunIdentity identity, List<ReportGenerator> generators,
                                   ReportProperties props, ObjectMapper json, PlatformTransactionManager txManager,
-                                  Clock clock) {
+                                  Clock clock, Texts texts) {
+        this.texts = texts;
         this.systemMapper = systemMapper;
         this.runs = runs;
         this.schedules = schedules;
@@ -253,7 +257,9 @@ public class ReportGenerationWorker {
                           ReportRunIdentity.Result who) {
         long startedNanos = System.nanoTime();
         ReportGenerator generator = generators.get(def.type());
-        GenerationContext ctx = new GenerationContext(run, def, who.actor(), scope, zone);
+        // 报表语言跟随负责人，在这里取一次并记在运行上：附件、摘要与之后的邮件一致
+        Localized t = texts.of(who.locale());
+        GenerationContext ctx = new GenerationContext(run, def, who.actor(), scope, zone, t);
         ReportContent content = new ReportContent(maxContentBytes);
         Generated[] result = new Generated[1];
         byte[] gz;
@@ -267,11 +273,10 @@ public class ReportGenerationWorker {
             });
             gz = content.gzipped();
         } catch (RowLimitException e) {
-            tooLarge(claim, c, "报表超过上限（" + e.total() + " 行，上限 " + e.limit() + " 行），未生成文件，"
-                    + "请缩小范围或改用筛选后导出");
+            tooLarge(claim, c, t.get("summary.tooManyRows", e.total(), e.limit()), t);
             return;
         } catch (ReportContent.TooLargeException e) {
-            tooLarge(claim, c, "报表超过上限（超过 " + mib(maxContentBytes) + " MiB），未生成文件，请缩小范围或改用筛选后导出");
+            tooLarge(claim, c, t.get("summary.tooManyBytes", mib(maxContentBytes)), t);
             return;
         } catch (ReportGenerator.CorruptSnapshotException e) {
             corrupt(claim, c, e);
@@ -288,7 +293,7 @@ public class ReportGenerationWorker {
         }
         long size = content.uncompressedBytes();
         int n = runs.completeGeneration(claim.id(), claim.token(), gz, result[0].rows(), size,
-                ReportGenerator.truncateSummary(result[0].summary()), now(c));
+                ReportGenerator.truncateSummary(result[0].summary()), t.tag(), now(c));
         if (n == 0) {
             warn(c, "Report run {} lost its lease during generation, result discarded", claim.id());
             return;
@@ -298,8 +303,8 @@ public class ReportGenerationWorker {
     }
 
     /** 超限：READY + TOO_LARGE，不存内容。 */
-    private void tooLarge(Claim claim, Clock c, String summary) {
-        if (runs.markTooLarge(claim.id(), claim.token(), summary, now(c)) == 0) {
+    private void tooLarge(Claim claim, Clock c, String summary, Localized t) {
+        if (runs.markTooLarge(claim.id(), claim.token(), summary, t.tag(), now(c)) == 0) {
             warn(c, "Report run {} lost its lease during generation, result discarded", claim.id());
             return;
         }

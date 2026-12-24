@@ -1,5 +1,6 @@
 package dev.conduit.server.report;
 
+import dev.conduit.server.web.TestErrorMessages;
 import dev.conduit.server.alarm.AlarmDtos.AlarmView;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +28,7 @@ class AlarmSummaryGeneratorTest {
         tally.onRow(alarm("CRITICAL", "UNACKED", "k01", "一号"));
         tally.onRow(alarm("MAJOR", "CLOSED", "k02", "二号"));
 
-        List<String> lines = List.of(tally.summary().split("\n"));
+        List<String> lines = List.of(tally.summary(TestErrorMessages.zh()).split("\n"));
 
         assertThat(lines.get(0)).isEqualTo("按级别：紧急 2 条，重要 1 条，次要 0 条");
         assertThat(lines.get(1)).isEqualTo("按状态：活跃 1 条，待确认 1 条，已关闭 1 条");
@@ -47,7 +48,7 @@ class AlarmSummaryGeneratorTest {
             }
         }
 
-        List<String> lines = List.of(tally.summary().split("\n"));
+        List<String> lines = List.of(tally.summary(TestErrorMessages.zh()).split("\n"));
 
         assertThat(lines.get(0)).isEqualTo("按级别：紧急 0 条，重要 0 条，次要 18 条");
         assertThat(lines.subList(3, lines.size())).containsExactly(
@@ -57,7 +58,7 @@ class AlarmSummaryGeneratorTest {
 
     @Test
     void noAlarms() {
-        String summary = new AlarmSummaryGenerator.Tally().summary();
+        String summary = new AlarmSummaryGenerator.Tally().summary(TestErrorMessages.zh());
         assertThat(summary).isEqualTo("按级别：紧急 0 条，重要 0 条，次要 0 条\n按状态：活跃 0 条，待确认 0 条，已关闭 0 条\n"
                 + "告警最多的设备：无");
     }

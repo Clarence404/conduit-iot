@@ -1,5 +1,6 @@
 package dev.conduit.server.export;
 
+import dev.conduit.server.web.TestErrorMessages;
 import dev.conduit.server.telemetry.HistoryQueryBuilder;
 import dev.conduit.server.telemetry.HistoryService.Resolved;
 import dev.conduit.server.thingmodel.DataType;
@@ -39,13 +40,13 @@ class HistoryCellsTest {
 
     @Test
     void rawHeaderUsesNameIdentifierAndUnit() {
-        assertThat(HistoryCells.header(List.of(PAC, STATE, ON, GHOST), false)).containsExactly(
+        assertThat(HistoryCells.header(List.of(PAC, STATE, ON, GHOST), false, TestErrorMessages.zh())).containsExactly(
                 "时间", "交流功率[pac](kW)", "运行状态[st]", "运行状态[st] 名称", "开关[on]", "ghost");
     }
 
     @Test
     void aggregateHeaderSplitsNumericIntoAvgMinMax() {
-        assertThat(HistoryCells.header(List.of(PAC, STATE, ON), true)).containsExactly(
+        assertThat(HistoryCells.header(List.of(PAC, STATE, ON), true, TestErrorMessages.zh())).containsExactly(
                 "时间", "交流功率[pac](kW) 平均", "交流功率[pac](kW) 最小", "交流功率[pac](kW) 最大",
                 "运行状态[st]", "运行状态[st] 名称", "开关[on]");
     }

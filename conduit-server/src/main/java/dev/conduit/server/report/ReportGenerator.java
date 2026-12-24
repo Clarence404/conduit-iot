@@ -1,5 +1,6 @@
 package dev.conduit.server.report;
 
+import dev.conduit.server.web.Localized;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.auth.AuthPrincipal;
@@ -39,9 +40,10 @@ public interface ReportGenerator {
      * @param owner      执行身份（负责人；代入时为代入该租户的平台管理员）
      * @param scope      按编码重新解析出的范围
      * @param zone       计划时区（时间列与本地日）
+     * @param texts      报表语言（负责人的界面语言）：列名、状态与摘要
      */
     record GenerationContext(ReportRun run, ReportDefinition definition, AuthPrincipal owner,
-                             ReportScopeResolver.Resolved scope, ZoneId zone) {
+                             ReportScopeResolver.Resolved scope, ZoneId zone, Localized texts) {
     }
 
     /**

@@ -1,5 +1,6 @@
 package dev.conduit.server.auth;
 
+import dev.conduit.server.web.Localized;
 import com.jayway.jsonpath.JsonPath;
 import dev.conduit.server.notification.InvitationNotificationChannel;
 import dev.conduit.server.support.IntegrationTestBase;
@@ -20,13 +21,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(InvitationIT.Delivery.class)
 class InvitationIT extends IntegrationTestBase {
     private static final AtomicReference<String> SENT = new AtomicReference<>();
+    /** 邮件语言：邀请人发出邀请时的界面语言。 */
+    private static final AtomicReference<String> LANGUAGE = new AtomicReference<>();
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Delivery {
         @Bean InvitationNotificationChannel testChannel() {
             return new InvitationNotificationChannel() {
                 public String key() { return "email"; }
-                public void send(String address, String url) { SENT.set(url); }
+                public void send(String address, String url, Localized texts) {
+                    SENT.set(url);
+                    LANGUAGE.set(texts.tag());
+                }
             };
         }
     }
@@ -41,6 +47,7 @@ class InvitationIT extends IntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"member@example.test\",\"username\":\"%s\",\"role\":\"TENANT_VIEWER\"}".formatted(username)))
                 .andExpect(status().isCreated());
+        assertThat(LANGUAGE.get()).isEqualTo("zh-CN");
         assertThat(SENT.get()).contains("/invitations/accept?token=");
         String inviteToken = SENT.get().split("token=")[1];
         assertThat(jdbc.queryForObject("select token_hash from user_invitation where username=?", String.class, username))
@@ -61,10 +68,11 @@ class InvitationIT extends IntegrationTestBase {
         String token = login(admin, TEST_PASSWORD);
         String username = unique("invite");
         String id = JsonPath.read(mvc.perform(post("/api/v1/invitations")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token)).header(HttpHeaders.ACCEPT_LANGUAGE, "en")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"member@example.test\",\"username\":\"%s\",\"role\":\"TENANT_VIEWER\"}".formatted(username)))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        assertThat(LANGUAGE.get()).isEqualTo("en");
         String inviteToken = SENT.get().split("token=")[1];
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/invitations/{id}", id)
                 .header(HttpHeaders.AUTHORIZATION, bearer(token))).andExpect(status().isNoContent());

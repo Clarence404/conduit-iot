@@ -50,8 +50,9 @@ public class ReportRunIdentity {
      * @param actor  执行身份（允许时非空）
      * @param scope  enforce / read-only 下负责人的授权快照（取数时设为授权上下文）；shadow 为 null（不设上下文）
      * @param denied 不允许时的原因，允许时为 null
+     * @param locale 负责人保存的界面语言，没选过或不允许时为 null（按中文）
      */
-    public record Result(AuthPrincipal actor, AuthorizedScope scope, RunReason denied) {
+    public record Result(AuthPrincipal actor, AuthorizedScope scope, RunReason denied, String locale) {
 
         /** 是否允许生成。 */
         public boolean allowed() {
@@ -59,7 +60,7 @@ public class ReportRunIdentity {
         }
 
         static Result deny(RunReason reason) {
-            return new Result(null, null, reason);
+            return new Result(null, null, reason, null);
         }
     }
 
@@ -99,7 +100,7 @@ public class ReportRunIdentity {
             if (!impersonated && !Roles.TENANT_ADMIN.equals(user.getRole())) {
                 return Result.deny(RunReason.OWNER_NO_ACCESS);
             }
-            return new Result(actor, null, null);
+            return new Result(actor, null, null, user.getLocale());
         }
         AuthorizedScope scope;
         try {
@@ -112,6 +113,6 @@ public class ReportRunIdentity {
                 || !ScopeAccess.holds(scope, type.dataPermission(), projectId, siteId)) {
             return Result.deny(RunReason.OWNER_NO_ACCESS);
         }
-        return new Result(actor, scope, null);
+        return new Result(actor, scope, null, user.getLocale());
     }
 }

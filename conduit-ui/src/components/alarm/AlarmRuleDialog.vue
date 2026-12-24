@@ -367,6 +367,7 @@ defineExpose({ form, propertyOptions, opOptions, emailError, typeHint, submit })
       <el-form-item :label="$t('alarmRule.dialog.emails')">
         <el-input v-model="form.emails" type="textarea" :rows="2" :placeholder="$t('alarmRule.dialog.emailsPlaceholder')" />
         <div v-if="emailError" data-test="email-error" class="field-error">{{ emailError }}</div>
+        <div class="cd-muted">{{ $t('alarmRule.dialog.emailsLanguage') }}</div>
       </el-form-item>
       <el-form-item :label="$t('alarmRule.dialog.description')">
         <el-input v-model="form.description" type="textarea" :rows="2" maxlength="256" />

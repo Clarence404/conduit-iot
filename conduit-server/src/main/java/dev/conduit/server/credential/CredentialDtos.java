@@ -1,5 +1,7 @@
 package dev.conduit.server.credential;
 
+import dev.conduit.server.web.StoredTextSerializer;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import java.time.OffsetDateTime;
 
 /**
@@ -22,7 +24,7 @@ public final class CredentialDtos {
      * @param batchJobId    发起该轮换的批量任务 id，单台发起为 null
      */
     public record RotationView(String id, String state, String reason, Integer deviceCode, String deviceMessage,
-                               String createdByName, Long batchJobId, OffsetDateTime createdAt,
+                               @JsonSerialize(using = StoredTextSerializer.class) String createdByName, Long batchJobId, OffsetDateTime createdAt,
                                OffsetDateTime ackedAt, OffsetDateTime completedAt, OffsetDateTime expiresAt) {
 
         /** 由轮换记录构建视图。 */

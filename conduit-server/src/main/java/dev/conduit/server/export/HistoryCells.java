@@ -1,5 +1,6 @@
 package dev.conduit.server.export;
 
+import dev.conduit.server.web.Localized;
 import dev.conduit.server.telemetry.HistoryQueryBuilder;
 import dev.conduit.server.telemetry.HistoryService.Resolved;
 import dev.conduit.server.thingmodel.DataType;
@@ -40,20 +41,21 @@ public final class HistoryCells {
      *
      * @param props     按请求顺序的测点
      * @param aggregate 是否聚合
+     * @param t         列名语言
      */
-    public static List<String> header(List<Resolved> props, boolean aggregate) {
+    public static List<String> header(List<Resolved> props, boolean aggregate, Localized t) {
         List<String> header = new ArrayList<>();
-        header.add("时间");
+        header.add(t.get("csv.history.time"));
         for (Resolved r : props) {
             String title = title(r);
             if (aggregate && !r.state()) {
-                header.add(title + " 平均");
-                header.add(title + " 最小");
-                header.add(title + " 最大");
+                header.add(t.get("csv.history.avg", title));
+                header.add(t.get("csv.history.min", title));
+                header.add(t.get("csv.history.max", title));
             } else {
                 header.add(title);
                 if (r.dataType() == DataType.ENUM) {
-                    header.add(title + " 名称");
+                    header.add(t.get("csv.history.label", title));
                 }
             }
         }

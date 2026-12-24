@@ -1,5 +1,7 @@
 package dev.conduit.server.alarm;
 
+import dev.conduit.server.web.StoredTextSerializer;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -10,7 +12,7 @@ public final class AlarmDtos {
     }
 
     /**
-     * 告警行视图。
+     * 告警行视图。触发值、开启说明、恢复值与恢复原因是系统写的中文，输出时按请求语言显示（国际化 B）；组件本身仍是库中原文。
      *
      * @param state          ACTIVE（活跃）、UNACKED（已恢复待确认）、CLOSED（已关闭，已恢复且已确认）
      * @param status         库中状态 ACTIVE / RECOVERED（活跃告警被确认后仍是 ACTIVE，{@code ackedAt} 非空）
@@ -24,8 +26,12 @@ public final class AlarmDtos {
      */
     public record AlarmView(long id, Long ruleId, String ruleName, String ruleType, String severity, String productKey,
                             String productName, String deviceKey, String deviceName, String siteName, String state,
-                            String status, OffsetDateTime openedAt, String openValue, String openMessage,
-                            OffsetDateTime recoveredAt, String recoverValue, String recoverReason,
+                            String status, OffsetDateTime openedAt,
+                            @JsonSerialize(using = StoredTextSerializer.class) String openValue,
+                            @JsonSerialize(using = StoredTextSerializer.class) String openMessage,
+                            OffsetDateTime recoveredAt,
+                            @JsonSerialize(using = StoredTextSerializer.class) String recoverValue,
+                            @JsonSerialize(using = StoredTextSerializer.class) String recoverReason,
                             OffsetDateTime ackedAt, String ackedByName, String ackNote, OffsetDateTime closedAt,
                             boolean canAck, UserRef assignee, OffsetDateTime assignedAt, String closedByName) {
     }
@@ -38,7 +44,9 @@ public final class AlarmDtos {
      * 时间线的一行；系统事件 {@code actorName} 为空。V0.6-B 新增 kind：ASSIGNED（{@code value} = 被指派人用户名）、
      * UNASSIGNED（{@code value} = 原指派人用户名）、COMMENT（{@code note} = 评论正文）、REOPENED。
      */
-    public record EventView(String kind, OffsetDateTime at, String value, String message, String actorName,
+    public record EventView(String kind, OffsetDateTime at,
+                            @JsonSerialize(using = StoredTextSerializer.class) String value,
+                            @JsonSerialize(using = StoredTextSerializer.class) String message, String actorName,
                             String note) {
     }
 

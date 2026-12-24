@@ -1,5 +1,6 @@
 package dev.conduit.server.export;
 
+import dev.conduit.server.web.TestErrorMessages;
 import com.jayway.jsonpath.JsonPath;
 import dev.conduit.server.alarm.AlarmDtos.AlarmView;
 import dev.conduit.server.alarm.AlarmService;
@@ -244,7 +245,7 @@ class AlarmExportIT extends IntegrationTestBase {
             AlarmService.AlarmQuery query = alarmService.prepare(actor, "ALL", Set.of(Severity.CRITICAL, Severity.MAJOR),
                     null, null, null, null, null, null, null);
             try {
-                return exporter.writeRows(actor, query, zone, new CsvWriter(out), 10, seen::add);
+                return exporter.writeRows(actor, query, zone, new CsvWriter(out), 10, seen::add, TestErrorMessages.zh());
             } catch (java.io.IOException e) {
                 throw new IllegalStateException(e);
             }
@@ -256,7 +257,7 @@ class AlarmExportIT extends IntegrationTestBase {
                 .containsExactly(String.valueOf(active), String.valueOf(unacked));
         assertThat(seen).extracting(AlarmView::severity).containsExactly("CRITICAL", "MAJOR");
         assertThat(lines.get(1)).isEqualTo(String.join(",",
-                AlarmExporter.row(seen.getFirst(), 2, zone).stream().map(CsvWriter::escape).toList()));
+                AlarmExporter.row(seen.getFirst(), 2, zone, TestErrorMessages.zh()).stream().map(CsvWriter::escape).toList()));
 
         // 空集合 = 全部级别；listener 可为 null
         StringWriter all = new StringWriter();
@@ -264,7 +265,7 @@ class AlarmExportIT extends IntegrationTestBase {
             AlarmService.AlarmQuery query = alarmService.prepare(actor, "ALL", Set.of(), null, null, null, null, null,
                     null, null);
             try {
-                return exporter.writeRows(actor, query, zone, new CsvWriter(all), 10, null);
+                return exporter.writeRows(actor, query, zone, new CsvWriter(all), 10, null, TestErrorMessages.zh());
             } catch (java.io.IOException e) {
                 throw new IllegalStateException(e);
             }

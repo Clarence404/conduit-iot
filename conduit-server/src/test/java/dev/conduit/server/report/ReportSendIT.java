@@ -455,8 +455,8 @@ class ReportSendIT extends IntegrationTestBase {
                         + runMapper.completeSend(r, token, RunState.SENT, null, 3, now)
                         + runMapper.release(r, token, RunState.READY, now)
                         + runMapper.retry(r, token, RunState.GENERATING, 1, now, "x", RunState.PENDING)
-                        + runMapper.completeGeneration(r, token, new byte[0], 0, 0, "", now)
-                        + runMapper.markTooLarge(r, token, "", now));
+                        + runMapper.completeGeneration(r, token, new byte[0], 0, 0, "", "en", now)
+                        + runMapper.markTooLarge(r, token, "", "en", now));
 
         assertThat(changed).isZero();
         assertThat(row(r)).containsEntry("state", "SENT").containsEntry("attempts", 0);
@@ -504,5 +504,25 @@ class ReportSendIT extends IntegrationTestBase {
             assertThat(new String(bytes, StandardCharsets.UTF_8)).isEqualTo("\uFEFF时间,设备\r\n");
             assertThat(detail.path("Text").asText()).contains("光伏逆变器周报");
         }
+    }
+
+    /** 报表语言跟随负责人（国际化 B）：附件、摘要、邮件与运行上记的语言一致。 */
+    @Test
+    void englishOwnerGetsEnglishReportAndMail() throws Exception {
+        jdbc.update("update app_user set locale = 'en' where username = ?", owner);
+        String name = unique("daily");
+        long s = schedule(name, true, "array['extra@example.com']");
+        long r = generated(s, name);
+        // 生成之后负责人改语言，已生成的运行仍按生成时的语言发送
+        jdbc.update("update app_user set locale = 'zh-CN' where username = ?", owner);
+
+        send(r);
+
+        assertThat(jdbc.queryForObject("select locale from report_run where id = ?", String.class, r)).isEqualTo("en");
+        assertThat(new String(inflated(r), java.nio.charset.StandardCharsets.UTF_8)).startsWith("\uFEFFAlarm ID,Severity,");
+        FakeChannel.Sent mail = channel.about(name).getFirst();
+        assertThat(mail.subject()).isEqualTo("[Report] " + name + " · " + LABEL);
+        assertThat(mail.body()).contains("Type: Alarm summary", "By severity: critical", "The report file is attached.")
+                .doesNotContain("级别");
     }
 }

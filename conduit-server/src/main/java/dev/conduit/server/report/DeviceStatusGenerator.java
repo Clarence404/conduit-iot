@@ -1,5 +1,6 @@
 package dev.conduit.server.report;
 
+import dev.conduit.server.web.Localized;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceExportRow;
 import dev.conduit.server.device.DeviceFilter;
@@ -52,8 +53,8 @@ public class DeviceStatusGenerator implements ReportGenerator {
             throw new RowLimitException(ids.total(), limit);
         }
         Tally tally = new Tally();
-        long rows = exporter.writeRows(ids, ctx.zone(), csv, PresenceMode.READ_OR_SKIP, tally);
-        return new Generated(rows, tally.summary());
+        long rows = exporter.writeRows(ids, ctx.zone(), csv, PresenceMode.READ_OR_SKIP, tally, ctx.texts());
+        return new Generated(rows, tally.summary(ctx.texts()));
     }
 
     /** 摘要累计器：按状态与在线计数；任一批在线状态不可用即整体视为不可用。 */
@@ -85,11 +86,11 @@ public class DeviceStatusGenerator implements ReportGenerator {
         }
 
         /** 三行：总数与按状态台数；在线 / 离线台数（或「在线状态暂不可用」）；生成时刻快照的说明。 */
-        String summary() {
-            String presenceLine = presenceUnavailable ? "在线状态暂不可用"
-                    : "在线 " + online + " 台，离线 " + (total - online) + " 台";
-            return "设备共 " + total + " 台：启用 " + enabled + " 台，停用 " + disabled + " 台，退役 " + retired + " 台\n"
-                    + presenceLine + "\n以上为生成时刻快照，不是周期末的状态";
+        String summary(Localized t) {
+            String presenceLine = presenceUnavailable ? t.get("summary.device.presenceUnavailable")
+                    : t.get("summary.device.presence", online, total - online);
+            return t.get("summary.device.total", total, enabled, disabled, retired) + "\n" + presenceLine + "\n"
+                    + t.get("summary.device.snapshot");
         }
     }
 }

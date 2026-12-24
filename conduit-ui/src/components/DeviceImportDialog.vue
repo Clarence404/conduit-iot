@@ -14,7 +14,6 @@ import type { ImportPreview, ImportResult, ImportRowError, ProductView } from '@
 import { buildKeysCsv, importTemplateCsv, keysCsvFilename } from '@/utils/keysCsv'
 import { downloadText } from '@/utils/download'
 import { createRequestSeq } from '@/utils/requestSeq'
-import { TEMPLATE_FILENAME } from '@/utils/keysCsvHeaders'
 import { confirmAction } from '@/utils/confirm'
 import { t } from '@/i18n'
 
@@ -66,7 +65,7 @@ watch(
 
 /** 下载导入模板（表头 + 两行中文示例） */
 function downloadTemplate() {
-  downloadText(TEMPLATE_FILENAME, importTemplateCsv())
+  downloadText(t('deviceImport.templateFilename'), importTemplateCsv())
 }
 
 /** 选择文件后自动预览 */

@@ -1,5 +1,6 @@
 package dev.conduit.server.report;
 
+import dev.conduit.server.web.TestErrorMessages;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceExportRow;
 import dev.conduit.server.export.DeviceExporter.PresenceBatch;
@@ -31,7 +32,7 @@ class DeviceStatusGeneratorTest {
         tally.onRow(row("c", Device.DISABLED), batch);
         tally.onRow(row("d", Device.RETIRED), batch);
 
-        assertThat(tally.summary()).isEqualTo("""
+        assertThat(tally.summary(TestErrorMessages.zh())).isEqualTo("""
                 设备共 4 台：启用 2 台，停用 1 台，退役 1 台
                 在线 1 台，离线 3 台
                 以上为生成时刻快照，不是周期末的状态""".stripIndent());
@@ -44,7 +45,7 @@ class DeviceStatusGeneratorTest {
                 Map.of()));
         tally.onRow(row("b", Device.ENABLED), null);
 
-        assertThat(tally.summary()).isEqualTo("""
+        assertThat(tally.summary(TestErrorMessages.zh())).isEqualTo("""
                 设备共 2 台：启用 2 台，停用 0 台，退役 0 台
                 在线状态暂不可用
                 以上为生成时刻快照，不是周期末的状态""".stripIndent());

@@ -1,6 +1,7 @@
 /** keysCsv 的单元测试：导入结果密钥 CSV（BOM、表头、CRLF、RFC 4180 引号、防公式注入）、文件名与导入模板。 */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { CreatedDevice } from '@/api/types'
+import { setLocale } from '@/i18n'
 import { buildKeysCsv, importTemplateCsv, keysCsvFilename } from './keysCsv'
 
 function created(patch: Partial<CreatedDevice> = {}): CreatedDevice {
@@ -68,5 +69,15 @@ describe('importTemplateCsv gatewayKey column (V0.4-D)', () => {
     const lines = importTemplateCsv().replace(/^﻿/, '').trim().split('\r\n')
     expect(lines[0]).toBe('name,siteCode,assetCode,deviceKey,gatewayKey')
     for (const l of lines) expect(l.split(',')).toHaveLength(5)
+  })
+})
+
+describe('English interface', () => {
+  afterEach(() => setLocale('zh-CN', { persist: false }))
+
+  it('uses English file name prefix and example rows', () => {
+    setLocale('en', { persist: false })
+    expect(keysCsvFilename('Meter', new Date(2026, 0, 1, 0, 0, 0))).toBe('device-secrets-Meter-20260101000000.csv')
+    expect(importTemplateCsv()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
   })
 })

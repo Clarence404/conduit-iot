@@ -1,7 +1,6 @@
 /**
  * 中文守护测试（国际化 A spec 2.1 第 8 条）：src 下非测试的 .vue / .ts 去掉注释后不得出现中文，界面文字一律放进词条。
- * 豁免：测试文件（*.spec.ts、*TestData.ts、src/test/**）、中文词条 src/locales/zh-CN.ts、语言自称 src/i18n/languages.ts、
- * 浏览器内生成 CSV 的中文 src/utils/keysCsvHeaders.ts（国际化 B 处理）。
+ * 豁免：测试文件（*.spec.ts、*TestData.ts、src/test/**）、中文词条 src/locales/zh-CN.ts、语言自称 src/i18n/languages.ts。
  * 迁移已全部完成，PENDING 保持为空（pendingIsEmpty），不得再把文件加回清单。
  * 另禁止直接调用 ElMessageBox.confirm（含 ElMessageBox['confirm']、解构出的 confirm、全局 $confirm），统一用 utils/confirm.ts 的
  * confirmAction（按当前语言补齐按钮文字等统一选项）。
@@ -21,7 +20,7 @@ const DIRECT_CONFIRM =
   /ElMessageBox\s*(?:\.\s*confirm\b|\[\s*['"`]confirm['"`]\s*\])|\{[^}]*\bconfirm\b[^}]*\}\s*=\s*ElMessageBox\b|\$confirm\b/
 
 /** 永久豁免的非测试文件 */
-const EXEMPT = new Set(['src/locales/zh-CN.ts', 'src/i18n/languages.ts', 'src/utils/keysCsvHeaders.ts'])
+const EXEMPT = new Set(['src/locales/zh-CN.ts', 'src/i18n/languages.ts'])
 
 /** 允许直接调用 ElMessageBox.confirm 的文件（统一封装本身，Task 10 创建） */
 const CONFIRM_ALLOWED = new Set(['src/utils/confirm.ts'])

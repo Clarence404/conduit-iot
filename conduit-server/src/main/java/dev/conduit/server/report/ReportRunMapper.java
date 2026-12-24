@@ -99,13 +99,13 @@ public interface ReportRunMapper extends BaseMapper<ReportRun> {
     @Update("""
             update report_run
                set state = 'READY', reason = null, content = #{content}, row_count = #{rowCount},
-                   size_bytes = #{sizeBytes}, summary = #{summary}, generated_at = #{now}, attempts = 0,
+                   size_bytes = #{sizeBytes}, summary = #{summary}, locale = #{locale}, generated_at = #{now}, attempts = 0,
                    last_error = null, next_attempt_at = #{now}
              where id = #{id} and next_attempt_at = #{token} and state = 'GENERATING'
             """)
     int completeGeneration(@Param("id") long id, @Param("token") Instant token, @Param("content") byte[] content,
                            @Param("rowCount") long rowCount, @Param("sizeBytes") long sizeBytes,
-                           @Param("summary") String summary, @Param("now") Instant now);
+                           @Param("summary") String summary, @Param("locale") String locale, @Param("now") Instant now);
 
     /**
      * 超限（spec 5.5）：不存内容，{@code state = READY}、{@code reason = TOO_LARGE}，摘要写明超限说明；发送阶段发一封没有附件的
@@ -114,11 +114,12 @@ public interface ReportRunMapper extends BaseMapper<ReportRun> {
     @Update("""
             update report_run
                set state = 'READY', reason = 'TOO_LARGE', content = null, row_count = null, size_bytes = null,
-                   summary = #{summary}, generated_at = #{now}, attempts = 0, last_error = null, next_attempt_at = #{now}
+                   summary = #{summary}, locale = #{locale}, generated_at = #{now}, attempts = 0, last_error = null,
+                   next_attempt_at = #{now}
              where id = #{id} and next_attempt_at = #{token} and state = 'GENERATING'
             """)
     int markTooLarge(@Param("id") long id, @Param("token") Instant token, @Param("summary") String summary,
-                     @Param("now") Instant now);
+                     @Param("locale") String locale, @Param("now") Instant now);
 
     /**
      * 可重试失败：写失败次数、下次尝试时刻与上次错误，状态由 {@code from} 改为 {@code back}（生成 GENERATING → PENDING，

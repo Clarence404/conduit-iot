@@ -227,4 +227,24 @@ class AlarmApiIT extends IntegrationTestBase {
     private List<String> events(long alarmId) {
         return jdbc.queryForList("select kind from alarm_event where alarm_id = ? order by id", String.class, alarmId);
     }
+
+    /** 已存的系统中文按请求语言显示；人写的备注不翻译，中文请求与库中一致。 */
+    @Test
+    void storedSystemTextFollowsRequestLanguage() throws Exception {
+        jdbc.update("update alarm set open_message = '油温 92.3 ℃ > 90 ℃ 持续 3 分钟', recover_value = '无数据', "
+                + "recover_reason = '设备已停用' where id = ?", unacked);
+        jdbc.update("insert into alarm_event (tenant_id, alarm_id, kind, at, value, message, note) "
+                + "values (?, ?, 'RECOVERED', now(), '无数据', '设备已停用', '设备已停用')", tenant, unacked);
+        mvc.perform(get("/api/v1/alarms/" + unacked).header(HttpHeaders.AUTHORIZATION, admin)
+                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.alarm.openMessage").value("油温 92.3 ℃ > 90 ℃ for 3 min"))
+                .andExpect(jsonPath("$.alarm.recoverValue").value("No data"))
+                .andExpect(jsonPath("$.alarm.recoverReason").value("Device disabled"));
+        String body = mvc.perform(get("/api/v1/alarms/" + unacked).header(HttpHeaders.AUTHORIZATION, admin)
+                .header(HttpHeaders.ACCEPT_LANGUAGE, "en")).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(body).contains("\"message\":\"Device disabled\"");
+        list(admin, "?state=UNACKED").andExpect(jsonPath("$.items[0].openMessage").value("油温 92.3 ℃ > 90 ℃ 持续 3 分钟"))
+                .andExpect(jsonPath("$.items[0].recoverReason").value("设备已停用"));
+    }
 }

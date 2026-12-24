@@ -1,5 +1,6 @@
 package dev.conduit.server.report;
 
+import dev.conduit.server.web.TestErrorMessages;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.server.alarm.AlarmDtos.AlarmView;
 import dev.conduit.server.alarm.AlarmService;
@@ -180,9 +181,9 @@ class ReportGenerationIT extends IntegrationTestBase {
                         START.toEpochMilli(), END.toEpochMilli(), null, null), null, 100));
         StringWriter expected = new StringWriter();
         ExportSupport.writeTo(expected, csv -> {
-            csv.row(AlarmExporter.HEADER);
+            csv.row(AlarmExporter.header(TestErrorMessages.zh()));
             for (AlarmView v : views) {
-                csv.row(AlarmExporter.row(v, 0, SHANGHAI));
+                csv.row(AlarmExporter.row(v, 0, SHANGHAI, TestErrorMessages.zh()));
             }
             return views.size();
         });
@@ -211,7 +212,7 @@ class ReportGenerationIT extends IntegrationTestBase {
         assertThat(row.get("state")).isEqualTo("READY");
         assertThat(row.get("row_count")).isEqualTo(3);
         List<String> lines = lines(content(jdbc, r));
-        assertThat(lines.get(0)).isEqualTo(String.join(",", DeviceExporter.HEADER));
+        assertThat(lines.get(0)).isEqualTo(String.join(",", DeviceExporter.header(TestErrorMessages.zh())));
         assertThat(lines).hasSize(4);
         assertThat(String.join("\n", lines)).contains(device.deviceKey(), disabled.deviceKey(), retired.deviceKey());
         assertThat((String) row.get("summary")).isEqualTo("""

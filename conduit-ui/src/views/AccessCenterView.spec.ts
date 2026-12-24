@@ -1,6 +1,6 @@
 /**
  * AccessCenterView 组件测试：四个标签（快速开始缺省 / 设备接入 / 系统接入 / 接口文档）与 query tab 双向同步（含前进后退、非法值回落），
- * 快速开始与文档内链接跳到对应标签并滚动到锚点，系统接入页首的「API 密钥」入口按身份显示，接口文档标签挂载 ApiDocsPanel。
+ * 快速开始与文档内链接跳到对应标签并滚动到锚点（只滚动标签内容区，不滚动页面），各标签内容在自己的滚动区内，系统接入页首的「API 密钥」入口按身份显示，接口文档标签挂载 ApiDocsPanel。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
@@ -9,6 +9,7 @@ import AccessCenterView from './AccessCenterView.vue'
 import type { UserView } from '@/api/types'
 import { createTestPinia, createTestRouter, settle } from '@/test/viewTestUtils'
 import { setLocale } from '@/i18n'
+import { stubScrollGeometry } from '@/test/scrollGeometry'
 
 const mounted: VueWrapper[] = []
 async function mountView(path = '/access', user: Partial<UserView> = {}) {
@@ -33,10 +34,20 @@ function activeTab(wrapper: VueWrapper): string {
 }
 
 describe('AccessCenterView', () => {
+  let geo: ReturnType<typeof stubScrollGeometry>
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn()
+    geo = stubScrollGeometry()
   })
-  afterEach(() => mounted.splice(0).forEach((w) => w.unmount()))
+  afterEach(() => {
+    mounted.splice(0).forEach((w) => w.unmount())
+    geo.restore()
+  })
+
+  /** 指定标签面板内的滚动区 */
+  function area(wrapper: VueWrapper, tab: string): Element {
+    return wrapper.find(`#pane-${tab} [data-test="scroll-area"]`).element
+  }
 
   it('opens on 快速开始 with the page header', async () => {
     const { wrapper } = await mountView()
@@ -85,15 +96,38 @@ describe('AccessCenterView', () => {
     expect(activeTab(wrapper)).toBe('tab-device')
   })
 
-  it('jumps from 快速开始 step 4 to the 上报格式 section of 设备接入', async () => {
-    const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
+  it('puts every tab inside its own scroll area', async () => {
+    for (const tab of ['quick', 'device', 'api', 'docs']) {
+      const { wrapper } = await mountView(`/access?tab=${tab}`)
+      expect(wrapper.find(`#pane-${tab} [data-test="scroll-area"]`).exists()).toBe(true)
+      expect(wrapper.find('.el-tabs__header [data-test="scroll-area"]').exists()).toBe(false)
+    }
+  })
+
+  it('jumps from 快速开始 step 4 to the 上报格式 section of 设备接入, scrolling only that tab\'s scroll area', async () => {
     const { wrapper, router } = await mountView()
     await wrapper.findAll('[data-test="go-tab"]')[1].trigger('click')
     await settle()
     expect(router.currentRoute.value.query.tab).toBe('device')
     expect(activeTab(wrapper)).toBe('tab-device')
-    expect((scroll.mock.contexts.at(-1) as HTMLElement).id).toBe('4-上报格式')
+    const call = geo.calls.at(-1)
+    expect(call?.container).toBe(area(wrapper, 'device'))
+    expect(geo.headingId(call)).toBe('4-上报格式')
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('shows 回到顶部 on 快速开始 after scrolling and returns that area to the top', async () => {
+    const { wrapper } = await mountView()
+    const quick = area(wrapper, 'quick')
+    const button = () => wrapper.find('#pane-quick [data-test="back-to-top"]')
+    expect(button().isVisible()).toBe(false)
+    geo.scroll(quick, 200)
+    await settle()
+    expect(button().isVisible()).toBe(true)
+    await button().trigger('click')
+    await settle()
+    expect(geo.calls.at(-1)).toEqual({ container: quick, top: 0 })
+    expect(button().isVisible()).toBe(false)
   })
 
   it('scrolls to §4 only once 设备接入 is the active tab, also when that tab was rendered before, and again on repeat', async () => {
@@ -103,11 +137,13 @@ describe('AccessCenterView', () => {
     await settle()
     await wrapper.find('#tab-quick').trigger('click')
     await settle()
-    const seen: { id: string; tab: unknown; visible: boolean }[] = []
-    Element.prototype.scrollIntoView = vi.fn(function (this: HTMLElement) {
+    const seen: { id: string | undefined; tab: unknown; visible: boolean }[] = []
+    const record = Element.prototype.scrollTo
+    Element.prototype.scrollTo = function (this: HTMLElement, options?: ScrollToOptions | number) {
+      (record as (o?: ScrollToOptions) => void).call(this, options as ScrollToOptions)
       const pane = this.closest('.el-tab-pane') as HTMLElement | null
-      seen.push({ id: this.id, tab: router.currentRoute.value.query.tab, visible: pane?.style.display !== 'none' })
-    })
+      seen.push({ id: geo.headingId(geo.calls.at(-1)), tab: router.currentRoute.value.query.tab, visible: pane?.style.display !== 'none' })
+    } as typeof Element.prototype.scrollTo
     await wrapper.findAll('[data-test="go-tab"]')[1].trigger('click')
     await settle()
     expect(seen).toEqual([{ id: '4-上报格式', tab: 'device', visible: true }])

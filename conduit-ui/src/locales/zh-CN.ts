@@ -2365,6 +2365,7 @@ const zhCN = {
     toApiKeys: '前往「API 密钥」创建密钥',
     docFailed: '说明加载失败，请刷新页面',
     toc: '本文目录',
+    backToTop: '回到顶部',
     docsIntro: '以下为对 API 密钥开放的接口，与「下载 OpenAPI 文档」内容相同。在线试调以当前登录身份执行（也可在 Authorize 中填写 cdk_… 密钥）；平台管理员请代入租户或使用租户用户的密钥；登录过期请刷新页面。',
     docsComponentFailed: '接口文档组件加载失败，请刷新页面重试',
     sep: '：',

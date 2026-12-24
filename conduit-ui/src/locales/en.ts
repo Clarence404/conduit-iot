@@ -2365,6 +2365,7 @@ const en: MessageSchema = {
     toApiKeys: 'Create a key under "API Keys"',
     docFailed: 'Failed to load the guide; please refresh the page',
     toc: 'On this page',
+    backToTop: 'Back to top',
     docsIntro: 'These are the APIs open to API keys, the same content as "Download OpenAPI document". Try-it-out runs as the signed-in identity (or enter a cdk_… key in Authorize). Platform admins should enter a tenant or use a tenant user\'s key; refresh the page if your session has expired.',
     docsComponentFailed: 'Failed to load the API docs component; refresh the page and try again',
     sep: ': ',

@@ -6,6 +6,8 @@
  * 快速开始不带 tab。两份文档在构建时以原文导入（?raw），与仓库文档是同一份；标签内容首次打开时才渲染（接口文档标签此时才加载 swagger-ui）。
  * 快速开始与文档内链接跳到其他标签时可带锚点：先等 query 改完（标签切换），文档在标签可见后才滚动到该标题；
  * 每次跳转带新的 nonce，同一锚点再次跳转也会再滚动。
+ * 页内滚动：页面占满内容区高度，页面头与标签栏固定，只有当前标签的内容区（ScrollArea / MarkdownDoc 的正文滚动区）滚动，
+ * 锚点滚动也只作用于该滚动区；各滚动区滚过 150 像素后显示「回到顶部」。
  */
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -19,6 +21,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import QuickStart from '@/components/access/QuickStart.vue'
 import MarkdownDoc from '@/components/access/MarkdownDoc.vue'
 import ApiDocsPanel from '@/components/access/ApiDocsPanel.vue'
+import ScrollArea from '@/components/access/ScrollArea.vue'
 
 type Tab = 'quick' | 'device' | 'api' | 'docs'
 const TABS: readonly Tab[] = ['quick', 'device', 'api', 'docs']
@@ -62,24 +65,29 @@ const canOpenApiKeys = computed(() => accessRedirect({ meta: ROUTE_META['api-key
 </script>
 
 <template>
-  <div>
+  <div class="access-center">
     <PageHeader :title="$t('access.title')" :subtitle="$t('access.subtitle')" />
-    <el-card shadow="never">
-      <el-tabs v-model="activeTab">
+    <el-card shadow="never" class="access-card">
+      <el-tabs v-model="activeTab" class="access-tabs">
         <el-tab-pane :label="$t('access.quick')" name="quick" lazy>
-          <QuickStart @navigate="navigate" />
+          <ScrollArea>
+            <QuickStart @navigate="navigate" />
+          </ScrollArea>
         </el-tab-pane>
         <el-tab-pane :label="$t('access.device')" name="device" lazy>
           <MarkdownDoc :source="deviceDoc" :anchor="anchors.device" :active="activeTab === 'device'" @navigate="navigate" />
         </el-tab-pane>
         <el-tab-pane :label="$t('access.system')" name="api" lazy>
-          <div v-if="canOpenApiKeys" class="api-entry">
-            <el-button data-test="open-api-keys" type="primary" :icon="Key" @click="router.push({ name: 'api-keys' })">{{ $t('access.toApiKeys') }}</el-button>
-          </div>
-          <MarkdownDoc :source="apiDoc" :anchor="anchors.api" :active="activeTab === 'api'" @navigate="navigate" />
+          <MarkdownDoc :source="apiDoc" :anchor="anchors.api" :active="activeTab === 'api'" @navigate="navigate">
+            <div v-if="canOpenApiKeys" class="api-entry">
+              <el-button data-test="open-api-keys" type="primary" :icon="Key" @click="router.push({ name: 'api-keys' })">{{ $t('access.toApiKeys') }}</el-button>
+            </div>
+          </MarkdownDoc>
         </el-tab-pane>
         <el-tab-pane :label="$t('access.docs')" name="docs" lazy>
-          <ApiDocsPanel />
+          <ScrollArea>
+            <ApiDocsPanel />
+          </ScrollArea>
         </el-tab-pane>
       </el-tabs>
     </el-card>
@@ -87,6 +95,38 @@ const canOpenApiKeys = computed(() => accessRedirect({ meta: ROUTE_META['api-key
 </template>
 
 <style scoped>
+/* 页面占满 el-main 的可用高度：页面头与标签栏固定，标签内容区占满其余高度、自己滚动 */
+.access-center {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.access-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.access-card :deep(.el-card__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.access-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.access-tabs :deep(.el-tabs__content) {
+  flex: 1;
+  min-height: 0;
+}
+.access-tabs :deep(.el-tab-pane) {
+  height: 100%;
+}
 .api-entry {
   margin-bottom: var(--cd-space-3);
 }

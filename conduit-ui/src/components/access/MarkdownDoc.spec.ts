@@ -1,8 +1,9 @@
 /**
  * MarkdownDoc 组件测试：markdown-it 渲染（不执行原始 HTML）、h2 / h3 锚点与只含 h2 的目录、点击目录滚动、
+ * 滚动只作用于正文滚动区、滚动时目录高亮当前章节、滚过 150 像素显示「回到顶部」，
  * 两份接入文档之间的链接发出 navigate、仓库内链接成为纯文本、外链新窗口、图片换成构建资源、anchor 变化时滚动；接入中心实际渲染的两份文档能渲染出各自的标题。
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import MarkdownDoc from './MarkdownDoc.vue'
@@ -10,6 +11,7 @@ import deviceDoc from '../../../../docs/device-integration.md?raw'
 import apiDoc from '../../../../docs/open-api.md?raw'
 import { DOC_ASSETS, headingSlug } from '@/utils/docLinks'
 import { setLocale } from '@/i18n'
+import { stubScrollGeometry } from '@/test/scrollGeometry'
 
 const mounted: VueWrapper[] = []
 function render(source: string, anchor?: { id: string; nonce: number }, active = true) {
@@ -17,10 +19,24 @@ function render(source: string, anchor?: { id: string; nonce: number }, active =
   mounted.push(wrapper)
   return wrapper
 }
+let geo: ReturnType<typeof stubScrollGeometry>
+beforeEach(() => {
+  geo = stubScrollGeometry()
+})
 afterEach(() => {
   mounted.splice(0).forEach((w) => w.unmount())
+  geo.restore()
   vi.restoreAllMocks()
 })
+
+/** 每次滚动的目标标题 id（都必须作用于正文滚动区） */
+function scrolledTo(wrapper: VueWrapper): (string | undefined)[] {
+  const area = wrapper.find('[data-test="scroll-area"]').element
+  return geo.calls.map((c) => {
+    expect(c.container).toBe(area)
+    return geo.headingId(c)
+  })
+}
 
 const SAMPLE = `# 标题
 
@@ -62,13 +78,50 @@ describe('MarkdownDoc', () => {
     expect(wrapper.findAll('[data-test="toc-item"]').map((a) => a.text())).toEqual(['1. 第一节', '2. 第二节', '2. 第二节'])
   })
 
-  it('scrolls to the heading when an outline item is clicked', async () => {
-    const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
+  it('scrolls the document scroll area (not the page) to the heading when an outline item is clicked', async () => {
+    const intoView = vi.fn()
+    Element.prototype.scrollIntoView = intoView
     const wrapper = render(SAMPLE)
     await wrapper.findAll('[data-test="toc-item"]')[1].trigger('click')
-    expect(scroll).toHaveBeenCalledTimes(1)
-    expect((scroll.mock.contexts[0] as HTMLElement).id).toBe('2-第二节')
+    expect(scrolledTo(wrapper)).toEqual(['2-第二节'])
+    expect(intoView).not.toHaveBeenCalled()
+  })
+
+  it('highlights the outline item of the section at the top of the scroll area', async () => {
+    const wrapper = render(SAMPLE)
+    const active = () => wrapper.findAll('[data-test="toc-item"]').filter((a) => a.classes('active')).map((a) => a.text())
+    expect(active()).toEqual(['1. 第一节'])
+    const area = wrapper.find('[data-test="scroll-area"]').element
+    // 标题顶部：1-第一节 100、1.1 小节 200、2-第二节 300、2-第二节-1 400
+    geo.scroll(area, 290)
+    await flushPromises()
+    expect(active()).toEqual(['2. 第二节'])
+    expect(wrapper.find('.toc-item.active').attributes('aria-current')).toBe('location')
+    geo.scroll(area, 250)
+    await flushPromises()
+    expect(active()).toEqual(['1. 第一节'])
+    geo.scroll(area, 500)
+    await flushPromises()
+    expect(wrapper.findAll('.toc-item.active')).toHaveLength(1)
+    expect(wrapper.findAll('[data-test="toc-item"]')[2].classes('active')).toBe(true)
+  })
+
+  it('shows 回到顶部 after scrolling down and scrolls the area back to the top', async () => {
+    const wrapper = render(SAMPLE)
+    const button = () => wrapper.find('[data-test="back-to-top"]')
+    expect(button().isVisible()).toBe(false)
+    const area = wrapper.find('[data-test="scroll-area"]').element
+    geo.scroll(area, 100)
+    await flushPromises()
+    expect(button().isVisible()).toBe(false)
+    geo.scroll(area, 400)
+    await flushPromises()
+    expect(button().isVisible()).toBe(true)
+    expect(button().attributes('aria-label')).toBe('回到顶部')
+    await button().trigger('click')
+    await flushPromises()
+    expect(geo.calls.at(-1)).toEqual({ container: area, top: 0 })
+    expect(button().isVisible()).toBe(false)
   })
 
   it('emits navigate for links to the integration docs and renders other repository links as text', async () => {
@@ -101,43 +154,35 @@ describe('MarkdownDoc', () => {
   })
 
   it('scrolls to the anchor given on mount and when it changes', async () => {
-    const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
     const wrapper = render(SAMPLE, { id: '2-第二节', nonce: 1 })
     await flushPromises()
-    expect((scroll.mock.contexts.at(-1) as HTMLElement).id).toBe('2-第二节')
+    expect(scrolledTo(wrapper).at(-1)).toBe('2-第二节')
     await wrapper.setProps({ anchor: { id: '1-第一节', nonce: 2 } })
     await flushPromises()
-    expect((scroll.mock.contexts.at(-1) as HTMLElement).id).toBe('1-第一节')
+    expect(scrolledTo(wrapper).at(-1)).toBe('1-第一节')
   })
 
   it('waits until the document is active before scrolling to a pending anchor', async () => {
-    const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
     const wrapper = render(SAMPLE, undefined, false)
     await wrapper.setProps({ anchor: { id: '2-第二节', nonce: 1 } })
     await flushPromises()
-    expect(scroll).not.toHaveBeenCalled()
+    expect(geo.calls).toHaveLength(0)
     await wrapper.setProps({ active: true })
     await flushPromises()
-    expect(scroll).toHaveBeenCalledTimes(1)
-    expect((scroll.mock.contexts[0] as HTMLElement).id).toBe('2-第二节')
+    expect(scrolledTo(wrapper)).toEqual(['2-第二节'])
   })
 
   it('scrolls again when the same anchor comes with a new nonce, but not for the same nonce', async () => {
-    const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
     const wrapper = render(SAMPLE, { id: '2-第二节', nonce: 1 })
     await flushPromises()
-    expect(scroll).toHaveBeenCalledTimes(1)
+    expect(scrolledTo(wrapper)).toEqual(['2-第二节'])
     await wrapper.setProps({ active: false })
     await wrapper.setProps({ active: true })
     await flushPromises()
-    expect(scroll).toHaveBeenCalledTimes(1)
+    expect(geo.calls).toHaveLength(1)
     await wrapper.setProps({ anchor: { id: '2-第二节', nonce: 2 } })
     await flushPromises()
-    expect(scroll).toHaveBeenCalledTimes(2)
-    expect((scroll.mock.contexts[1] as HTMLElement).id).toBe('2-第二节')
+    expect(scrolledTo(wrapper)).toEqual(['2-第二节', '2-第二节'])
   })
 
   it('renders both integration docs with their sections, and the image of the device doc', () => {

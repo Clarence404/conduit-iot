@@ -16,6 +16,7 @@ import json
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -164,10 +165,13 @@ class Demo:
 
         # 5. 新一秒起点连发 → 出现 429
         time.sleep(1 - (time.time() % 1) + 0.01)
-        statuses = [call(self.base, 'GET', '/platform/tenants?page=1&size=1', token).status for _ in range(BURST)]
+        # 并发发出：租户列表要逐个统计，设备多时一次就要几百毫秒，逐个发每秒不到上限
+        with ThreadPoolExecutor(max_workers=BURST) as pool:
+            statuses = list(pool.map(lambda _: call(self.base, 'GET', '/platform/telemetry/replay', token).status,
+                                     range(BURST)))
         ok_count, limited = statuses.count(200), statuses.count(429)
         self.check(limited > 0 and ok_count + limited == BURST,
-                   f'连发 {BURST} 次：{ok_count} 次 200，{limited} 次 429 RATE_LIMITED', f'状态 {statuses}')
+                   f'同时发 {BURST} 次：{ok_count} 次 200，{limited} 次 429 RATE_LIMITED', f'状态 {statuses}')
 
         # 6. 调用记录（异步批量写入，约 1 秒落库）
         time.sleep(3)

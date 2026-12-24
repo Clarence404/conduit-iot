@@ -67,6 +67,12 @@ describe('PlatformApiKeysView', () => {
     expect(rows[3].text()).toContain('（已过期）')
   })
 
+  it('still warns on a fresh 7-day key when the browser clock is behind the server', async () => {
+    vi.mocked(listPlatformApiKeys).mockResolvedValue(keyPage([apiKey({ expiresAt: new Date(Date.now() + 7 * 86_400_000 + 120_000).toISOString() })], 50))
+    const { wrapper } = await mountView()
+    expect(wrapper.find('[data-test="expiring"]').text()).toBe('7 天内到期')
+  })
+
   it('applies filters on search and drops them on reset', async () => {
     const { wrapper } = await mountView()
     const vm = wrapper.vm as unknown as { filters: { keyword: string; status: string }; search(): Promise<void> }

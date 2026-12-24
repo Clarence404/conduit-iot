@@ -29,6 +29,8 @@ const locale = useLocaleRef()
 /** 剩余不超过这么多天即提示快到期 */
 const EXPIRING_DAYS = 7
 const DAY_MS = 24 * 60 * 60 * 1000
+/** 容许浏览器时钟比服务器慢这么多：否则刚建的 7 天密钥会算成剩余 8 天 */
+const CLOCK_SLACK_MS = 60 * 60 * 1000
 
 /** 单把密钥可设的每秒请求数上限（取最近一次列表响应） */
 const maxRateLimit = ref(50)
@@ -64,7 +66,7 @@ function reset(): Promise<void> {
  */
 function expiringDays(row: ApiKey): number | null {
   if (row.status !== 'ACTIVE' || row.expired || !row.expiresAt) return null
-  const days = Math.ceil((new Date(row.expiresAt).getTime() - Date.now()) / DAY_MS)
+  const days = Math.ceil((new Date(row.expiresAt).getTime() - Date.now() - CLOCK_SLACK_MS) / DAY_MS)
   return days <= EXPIRING_DAYS ? Math.max(1, days) : null
 }
 
@@ -126,28 +128,28 @@ defineExpose({ filters, search })
       <el-skeleton v-if="!loaded" :rows="5" animated />
       <template v-else>
         <el-table v-loading="loading" :data="items" row-key="id">
-          <el-table-column :label="$t('common.name')" prop="name" min-width="140" />
-          <el-table-column :label="$t('apiKey.key')" min-width="190">
+          <el-table-column :label="$t('common.name')" prop="name" min-width="120" />
+          <el-table-column :label="$t('apiKey.key')" min-width="180">
             <template #default="{ row }"><span data-test="masked" class="mono">cdp_{{ row.keyId }}_…</span></template>
           </el-table-column>
-          <el-table-column :label="$t('apiKey.access')" width="120">
+          <el-table-column :label="$t('apiKey.access')" width="100">
             <template #default="{ row }">
               <el-tag :type="row.access === 'READ_ONLY' ? 'info' : 'warning'" size="small" disable-transitions>
                 {{ $t(row.access === 'READ_ONLY' ? 'apiKey.readOnly' : 'platformKey.full') }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('apiKey.rateLimit')" width="100">
+          <el-table-column :label="$t('apiKey.rateLimit')" width="90">
             <template #default="{ row }">{{ $t('apiKey.rate', { n: row.rateLimit }) }}</template>
           </el-table-column>
-          <el-table-column :label="$t('platformKey.createdBy')" prop="createdByName" width="120" show-overflow-tooltip />
+          <el-table-column :label="$t('platformKey.createdBy')" prop="createdByName" width="100" show-overflow-tooltip />
           <el-table-column :label="$t('apiKey.lastUsed')" min-width="150">
             <template #default="{ row }">
               <RelativeTime :value="row.lastUsedAt" />
               <span v-if="row.lastUsedIp" class="cd-muted ip">{{ row.lastUsedIp }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('apiKey.expiresAt')" width="180">
+          <el-table-column :label="$t('apiKey.expiresAt')" width="170">
             <template #default="{ row }">
               <span data-test="expires" :class="{ expired: row.expired, expiring: expiringDays(row) !== null }">
                 {{ formatDateTime(row.expiresAt) }}<template v-if="row.expired">{{ $t('apiKey.expired') }}</template>
@@ -155,7 +157,7 @@ defineExpose({ filters, search })
               </span>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('common.status')" width="100">
+          <el-table-column :label="$t('common.status')" width="85">
             <template #default="{ row }">
               <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small" disable-transitions>
                 {{ $t(row.status === 'ACTIVE' ? 'apiKey.active' : 'apiKey.revoked') }}

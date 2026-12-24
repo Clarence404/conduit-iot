@@ -139,7 +139,9 @@ class AuthorizationIT extends IntegrationTestBase {
                 .filter(p->p.startsWith("/api/v1/"))
                 .filter(p->!p.startsWith("/api/v1/auth/") && !p.equals("/api/v1/me") && !p.startsWith("/api/v1/me/") && !p.startsWith("/api/v1/platform/")
                         && !p.equals("/api/v1/ota/download/{id}")
-                        && !p.equals("/api/v1/openapi.json") && !p.equals("/api/v1/openapi.json.yaml"))
+                        && !p.equals("/api/v1/openapi.json") && !p.equals("/api/v1/openapi.json.yaml")
+                        // 分组文档：平台接口文档只给平台管理员、其余一律拒绝，由 SecurityConfig 管住（PlatformApiKeyIT）
+                        && !p.equals("/api/v1/openapi.json/{group}") && !p.equals("/api/v1/openapi.json.yaml/{group}"))
                 .forEach(p->{assertThat(PermissionGateFilter.permission(p,true)).as(p).isIn(PermissionCatalog.ALL);
                     assertThat(PermissionGateFilter.permission(p,false)).as(p).isIn(PermissionCatalog.ALL);});
     }

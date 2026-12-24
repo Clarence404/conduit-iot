@@ -63,7 +63,7 @@ class Receiver:
             self.seen[message['id']] = message['event']
             alarm, device = message.get('alarm') or {}, message.get('device') or {}
             print(f'  {"重复 " if repeat else ""}{message["occurredAt"]} {message["event"]} '
-                  f'{device.get("name", "")} {alarm.get("ruleName", "")} {alarm.get("message", "")}'.rstrip())
+                  f'{device.get("name", "")} {alarm.get("ruleName", "")} {alarm.get("message") or ""}'.rstrip())
             return 204
 
 

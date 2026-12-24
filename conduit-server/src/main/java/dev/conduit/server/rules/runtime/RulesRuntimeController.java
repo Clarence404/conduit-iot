@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 由 SecurityConfig 统一限定为未代入的平台管理员（租户管理员 403）。
  * 本类不依赖运行时专有 bean：计数查询只在本实例启用运行时时存在，缺失时返回 503。
  */
-@Tag(name = "规则运行时", description = "布局、扩容与运行状态")
+@Tag(name = "规则引擎", description = "布局、扩容与运行状态")
 @RestController
 public class RulesRuntimeController {
 

@@ -149,7 +149,7 @@ class Demo:
         tenants = self.expect('GET', '/platform/tenants?page=1&size=10', token, 200, None, '租户列表')
         if tenants.status == 200:
             print(f'  共 {tenants.body.get("total")} 个租户，限流头 X-RateLimit-Limit={overview.headers.get("x-ratelimit-limit")}')
-        self.expect('GET', '/platform/rules-runtime', token, 200, None, '规则运行时状态')
+        self.expect('GET', '/platform/rules-runtime', token, 200, None, '规则引擎状态')
         doc = self.expect('GET', '/openapi.json/platform', token, 200, None, '平台接口文档')
         if doc.status == 200:
             print(f'  文档列出 {len(doc.body.get("paths") or {})} 个路径')

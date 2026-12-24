@@ -50,7 +50,7 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 **按设备分区与规则运行时（V0.5-A）**：上行总线按设备分区。设备按 `murmur3(deviceKey) mod 1024` 落到固定的 1024 个槽之一（永不改变），槽再按 `槽 mod S` 落到 S 条上行流 `conduit:stream:up:e{epoch}:{i}`（S 起步 16，取 2 的幂）。布局存在 Redis `conduit:bus:layout`（`epoch`、`streams`，切换中另有上一布局）。transport 同一批按流分组、在一个 pipeline 中写入，每 2 秒刷新一次布局；入库流水线读当前与上一 epoch 的全部流，处理逻辑与 ack 语义不变；全部流的 `MAXLEN` 合计仍为 100 万条。规则运行时在每个 server 进程内（`CONDUIT_RULES_RUNTIME_ENABLED`，缺省开启）：
 - 按 PostgreSQL 中的流租约（带栅栏号，时间取数据库 `now()`）把流分给存活的 server，每条流只由一个实例不经消费组顺序读取；
 - 按槽保存「设备 × 处理器 × 实例」的状态，每 5 秒或 5 万条带租约栅栏存档到 PostgreSQL；换主后从存档恢复并重放，副作用以确定性键去重；
-- 平台管理员在「系统管理 → 规则运行时」把 S 翻倍（`POST /api/v1/platform/bus/layout`）。新布局立即生效；全部存活 transport 切换且满 30 秒后旧流封口，旧流读完后逐槽交接给新流，入库确认完毕并再保留 24 小时后删除。切换期间规则延迟约 30～60 秒，入库不受影响。
+- 平台管理员在「系统管理 → 规则引擎」把 S 翻倍（`POST /api/v1/platform/bus/layout`）。新布局立即生效；全部存活 transport 切换且满 30 秒后旧流封口，旧流读完后逐槽交接给新流，入库确认完毕并再保留 24 小时后删除。切换期间规则延迟约 30～60 秒，入库不受影响。
 - 内置自检处理器按设备去重计数（可在平台页按 deviceKey 查询），用于验收与演示；告警处理器见下文「规则与告警」。
 
 升级时**先升级 server，再升级 transport**（与 V0.4 各版本相反），新旧 transport 可以混跑。步骤与回滚见各部署包的 `UPGRADING.md`，设计见 [spec](docs/superpowers/specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md)。

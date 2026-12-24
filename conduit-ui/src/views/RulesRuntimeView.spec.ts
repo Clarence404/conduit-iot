@@ -179,7 +179,7 @@ describe('RulesRuntimeView', () => {
     vi.mocked(rulesRuntimeApi.counter).mockRejectedValueOnce(httpError(503, 'RUNTIME_DISABLED'))
     await vm.lookup()
     await settle()
-    expect(wrapper.find('[data-test="counter-disabled"]').text()).toContain('未运行规则运行时')
+    expect(wrapper.find('[data-test="counter-disabled"]').text()).toContain('未运行规则引擎')
   })
 
   it('polls every 5 seconds while visible, pauses when hidden and stops on unmount', async () => {

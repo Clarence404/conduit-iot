@@ -76,7 +76,7 @@ describe('AppLayout', () => {
   it('gives the platform admin the overview, the tenant list, the data replay and the rules runtime pages', async () => {
     const { wrapper } = await mountAt('/tenants', PLATFORM)
 
-    expect(menuLabels(wrapper)).toEqual(['首页', '租户管理', '数据重放', '规则运行时', '平台密钥', '接入中心'])
+    expect(menuLabels(wrapper)).toEqual(['首页', '租户管理', '数据重放', '规则引擎', '平台密钥', '接入中心'])
     expect(wrapper.find('.el-menu-item.is-active').text()).toBe('租户管理')
     expect(wrapper.text()).not.toContain('设备接入')
     expect(wrapper.find('.tenant').exists()).toBe(false)

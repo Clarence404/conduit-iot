@@ -21,7 +21,7 @@ deploy/package.sh       # 生成 target/conduit-standalone-<短提交>.tar.gz
 ```bash
 mkdir -p conduit && tar -xzf conduit-standalone-<短提交>.tar.gz -C conduit
 cd conduit/deploy/standalone
-cp .env.example .env    # 替换全部 change-me-* 口令；BUILD_FROM 保持 prebuilt
+cp .env.example .env    # 替换全部 change-me-* 口令（登录账号演示缺省口令 123456，对外使用须改）；BUILD_FROM 保持 prebuilt
 docker compose up -d --build
 ```
 

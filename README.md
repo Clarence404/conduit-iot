@@ -173,7 +173,7 @@ conduit/
 
 > **安全提示**
 >
-> - `.env` 中所有 `change-me-*` 值必须在宿主机可被他人访问之前替换掉，例如用 `openssl rand -hex 32` 生成。
+> - `.env` 中所有 `change-me-*` 值，以及两个登录账号（`admin`、`sysadmin`）的演示缺省口令 `123456`，必须在宿主机可被他人访问之前替换掉，例如用 `openssl rand -hex 32` 生成。
 > - 端口按 `.env` 的 `BIND_ADDR` 绑定：开发环境包默认 `0.0.0.0`（开发机要连接这些端口），独立部署包默认 `127.0.0.1`。对外开放时确保网络可信。
 > - API 端口同时暴露 `/internal/mqtt/auth`（EMQX 鉴权回调，受内部 token 保护）和健康检查端点。
 > - `EMQX_DASHBOARD_PASSWORD` 仅在首次启动（`emqx-data` 卷为空）时生效；之后修改请在控制台中操作，或 `down -v` 清卷重来。

@@ -83,6 +83,7 @@ cp .env.example .env
 
 - 本节点三项，三台各不相同：`NODE_ID`（1 / 2 / 3）、`NODE_ADDR`（等于下面对应的 `NODE<ID>_ADDR`，启动时校验）、`NODE_PRIORITY`（缺省 110 / 100 / 90；任意两台差值须小于 30）。
 - 其余所有值三台**必须完全相同**，尤其是 `CONDUIT_JWT_SECRET`（不一致则 server 之间互不认令牌）、`EMQX_NODE_COOKIE`（不一致则 EMQX 无法组网）、各类口令。
+- 登录账号 `admin`、`sysadmin` 的演示缺省口令为 `123456`，对外使用须改。
 - 必改项：`NODE1_ADDR` ~ `NODE3_ADDR`、`VIP`、`VIP_INTERFACE`（实际网卡名；三台网卡名不同时各按各台填）、`VRRP_PASSWORD`（只用字母与数字，只有前 8 位有效），以及全部标注「必须改」的口令。
 
 启动：

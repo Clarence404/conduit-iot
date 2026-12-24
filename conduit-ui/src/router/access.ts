@@ -5,7 +5,7 @@
  */
 import type { RouteLocationRaw, RouteMeta } from 'vue-router'
 import type { UserView } from '@/api/types'
-import { canRead, canReadAlarm, canReadBatch, permissionsOf } from '@/utils/permissions'
+import { canRead, canReadAlarm, canReadBatch, hasPermission, permissionsOf } from '@/utils/permissions'
 
 /**
  * 计算应当改去的地址。
@@ -37,6 +37,9 @@ export function accessRedirect(to: { meta: RouteMeta }, user: UserView | null): 
     return { name: 'home' }
   }
   if (to.meta.requires === 'reportRead' && !canRead(user, 'report.read')) {
+    return { name: 'home' }
+  }
+  if (to.meta.requires === 'pushManage' && !hasPermission(user, 'push.manage', true)) {
     return { name: 'home' }
   }
   if (to.meta.requires === 'apiKeys' && p.isImpersonating) {

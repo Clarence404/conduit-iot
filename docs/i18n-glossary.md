@@ -63,6 +63,7 @@
 | 代入租户 | Enter tenant | 动作（按钮、接口）用 Enter tenant；代入期间的状态说明用「operating (this / another) tenant」，如提示条 "Operating tenant X as platform admin"（2026-12-24 所有者确认）；不用 impersonate |
 | 退出租户 | Exit tenant | |
 | 规则引擎 | Rules engine | 界面与接口文档用此名；代码与设计文档中的组件名仍为「规则运行时」 |
+| 数据推送 | Data push | 菜单与标题 Data Push；推送记录 Deliveries，签名密钥 Signing secret，接收方 receiver |
 | 数据重放 | Data replay | |
 | 接入中心 | Access center | |
 

@@ -25,6 +25,9 @@ public class NetworkRules {
     private static final Cidr GLOBAL_V6 = Cidr.parse("2000::/3");
     private static final List<Cidr> NON_PUBLIC_V6 = cidrs("2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20");
 
+    /** 不在链路本地网段里的云主机元数据地址，放行了所在网段也不允许。 */
+    private static final List<Cidr> METADATA = cidrs("100.100.100.200/32", "168.63.129.16/32", "fd00:ec2::254/128");
+
     private final List<Cidr> allowed;
 
     public NetworkRules(WebhookProperties props) {
@@ -34,7 +37,7 @@ public class NetworkRules {
     /** 判断一个已解析的地址。 */
     public Verdict check(InetAddress address) {
         if (address.isLoopbackAddress() || address.isLinkLocalAddress() || address.isAnyLocalAddress()
-                || address.isMulticastAddress()) {
+                || address.isMulticastAddress() || METADATA.stream().anyMatch(c -> c.contains(address))) {
             return Verdict.BLOCKED;
         }
         if (allowed.stream().anyMatch(c -> c.contains(address))) {

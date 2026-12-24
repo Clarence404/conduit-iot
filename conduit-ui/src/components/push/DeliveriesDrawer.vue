@@ -39,7 +39,8 @@ const poller = createVisiblePoller(async () => {
 }, 5000)
 
 watch(
-  () => [props.modelValue, props.webhook?.id] as const,
+  // 分别监听：父页面定时刷新会换成新对象，id 不变时不得重置筛选与页码
+  [() => props.modelValue, () => props.webhook?.id],
   ([open]) => {
     poller.stop()
     if (!open) return
@@ -55,7 +56,7 @@ onBeforeUnmount(() => poller.dispose())
 
 /** 展开时取报文；尚未生成（还没发过）时写明 */
 async function expand(row: Delivery): Promise<void> {
-  if (!props.webhook || bodies[row.id] !== undefined) return
+  if (!props.webhook || (bodies[row.id] && bodies[row.id] !== t('push.deliveries.noBody'))) return
   try {
     const { body } = await webhookApi.delivery(props.webhook.id, row.id)
     bodies[row.id] = body ? JSON.stringify(JSON.parse(body), null, 2) : t('push.deliveries.noBody')

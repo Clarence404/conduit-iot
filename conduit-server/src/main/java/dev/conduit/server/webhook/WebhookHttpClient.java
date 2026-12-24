@@ -63,6 +63,8 @@ public class WebhookHttpClient {
         }
     }
 
+    private static final int MAX_ADDRESSES = 3;
+
     private final WebhookProperties props;
     /** https：公网与放行的内网；http：只有放行的内网。 */
     private final CloseableHttpClient https;
@@ -87,7 +89,8 @@ public class WebhookHttpClient {
             public InetAddress[] resolve(String host) throws UnknownHostException {
                 InetAddress[] all = lookup(host);
                 requirePermitted(all, allowedOnly);
-                return all;
+                // 逐个尝试连接，限制个数，否则解析出很多不通的地址时总时长会超过认领租约
+                return all.length <= MAX_ADDRESSES ? all : java.util.Arrays.copyOf(all, MAX_ADDRESSES);
             }
 
             @Override

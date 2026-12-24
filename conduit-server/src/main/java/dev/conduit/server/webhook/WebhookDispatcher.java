@@ -59,6 +59,8 @@ public class WebhookDispatcher implements SmartLifecycle {
     static final int BREAK_AFTER = 10;
     /** 地址正常时单条最多尝试次数。 */
     static final int MAX_ATTEMPTS = 10;
+    /** 地址恢复后，积压的每条把已试次数压到这个值，至少再试 3 次才可能放弃。 */
+    static final int ATTEMPTS_AFTER_RECOVERY = 7;
     static final int BACKLOG_CAP = 10_000;
     static final Duration LEASE = Duration.ofSeconds(60);
     static final Duration PROBE_MIN = Duration.ofMinutes(1);
@@ -283,10 +285,9 @@ public class WebhookDispatcher implements SmartLifecycle {
         if (r.ok()) {
             system(() -> mapper.finish(d.getId(), d.getNextAttemptAt(), WebhookDelivery.SENT, 1, null, r.httpStatus(),
                     r.durationMs(), now));
-            boolean recovered = s.webhook().getProbeAt() != null;
-            system(() -> mapper.healthy(id, now, r.httpStatus()));
+            boolean recovered = Boolean.TRUE.equals(system(() -> mapper.healthy(id, now, r.httpStatus())));
             if (recovered) {
-                int woken = system(() -> mapper.wake(id, now, now.minus(LEASE)));
+                int woken = system(() -> mapper.wake(id, now, now.minus(LEASE), ATTEMPTS_AFTER_RECOVERY));
                 log.info("Webhook recovered: webhook={} pending={}", id, woken);
             }
             return true;
@@ -294,7 +295,7 @@ public class WebhookDispatcher implements SmartLifecycle {
         int attempt = d.getAttempts() + 1;
         boolean probing = s.webhook().getProbeAt() != null;
         system(() -> mapper.fail(d.getId(), d.getNextAttemptAt(), r.error(), r.httpStatus(), r.durationMs(),
-                now.plus(backoff(attempt)), MAX_ATTEMPTS, now));
+                now.plus(backoff(attempt)), MAX_ATTEMPTS, BREAK_AFTER, now));
         Integer failures = system(() -> mapper.unhealthy(id, now, r.error(), r.httpStatus(), probing, BREAK_AFTER));
         if (failures == null || failures < BREAK_AFTER) {
             return true;
@@ -355,7 +356,7 @@ public class WebhookDispatcher implements SmartLifecycle {
         OffsetDateTime now = now();
         int expired = system(() -> mapper.expire(now, now));
         int disabled = system(() -> mapper.abandonDisabled(now));
-        int trimmed = system(() -> mapper.trimBacklog(BACKLOG_CAP, now));
+        int trimmed = system(() -> mapper.trimBacklog(BACKLOG_CAP, now, now.minus(LEASE)));
         int purged = 0;
         if (lastPurge == null || !instant.isBefore(lastPurge.plus(PURGE_INTERVAL))) {
             int n;

@@ -72,6 +72,7 @@ create table webhook_delivery (
 create index idx_webhook_delivery_pending on webhook_delivery (webhook_id, next_attempt_at) where status = 'PENDING';
 create index idx_webhook_delivery_order on webhook_delivery (webhook_id, order_key, id) where status = 'PENDING';
 create index idx_webhook_delivery_list on webhook_delivery (webhook_id, id desc);
+create index idx_webhook_delivery_failed on webhook_delivery (webhook_id) where status = 'FAILED';
 create index idx_webhook_delivery_created on webhook_delivery (created_at);
 create index idx_webhook_delivery_alarm_event on webhook_delivery (alarm_event_id) where alarm_event_id is not null;
 create index idx_webhook_delivery_device on webhook_delivery (device_id) where device_id is not null;
@@ -98,7 +99,9 @@ begin
        and case when new.kind in ('OPENED', 'RECOVERED') then w.on_alarm else w.on_handling end
        and (cardinality(w.severities) = 0 or a.severity = any (w.severities))
        and (w.scope_site_id is null or w.scope_site_id = s.id)
-       and (w.scope_project_id is null or w.scope_project_id = s.project_id);
+       and (w.scope_project_id is null or w.scope_project_id = s.project_id)
+       -- 推送正被删除时等它提交后跳过；不加锁则外键检查报错，告警会跟着回滚
+       for key share of w;
     return null;
 end $$;
 

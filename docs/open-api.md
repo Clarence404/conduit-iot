@@ -233,13 +233,27 @@ def verify(secret: str, headers, body: bytes) -> bool:
     return any(hmac.compare_digest(expected, s.strip()) for s in headers["X-Conduit-Signature"].split(","))
 ```
 
+```java
+static boolean verify(String secret, String timestamp, String signatures, byte[] body) throws Exception {
+    if (Math.abs(System.currentTimeMillis() / 1000 - Long.parseLong(timestamp)) > 300) {
+        return false;
+    }
+    Mac mac = Mac.getInstance("HmacSHA256");
+    mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+    mac.update((timestamp + ".").getBytes(StandardCharsets.UTF_8));
+    byte[] expected = ("v1=" + HexFormat.of().formatHex(mac.doFinal(body))).getBytes(StandardCharsets.UTF_8);
+    return Arrays.stream(signatures.split(","))
+            .anyMatch(s -> MessageDigest.isEqual(expected, s.strip().getBytes(StandardCharsets.UTF_8)));
+}
+```
+
 重新生成密钥后 24 小时内，每条消息同时带新旧两个签名，请在此期间换上新密钥。
 
 ### 11.4 响应、重试与去重
 
 - 收到后在 10 秒内返回 `2xx` 即为成功，耗时的处理请放到之后。其他状态码（含重定向）、超时与连接失败都算失败。
-- 失败后依次在 10 秒、30 秒、1 分钟、5 分钟、15 分钟、30 分钟后重试，之后每小时一次，直到事件发生后 72 小时。
+- 失败后依次在 10 秒、30 秒、1 分钟、5 分钟、15 分钟、30 分钟后重试，之后每小时一次，直到事件发生后 72 小时。地址正常、只有某一条一直被拒时，这一条试满 10 次后记为失败。
 - **同一条消息可能收到多次**，重试与重新发送的 `id` 和正文都不变，请按 `id` 去重。
-- 同一条告警（或同一台设备）的事件按先后到达；不同告警之间不保证先后。
+- 同一条告警（或同一台设备）的事件按先后到达；不同告警之间不保证先后。人工重新发送的旧消息会晚于后面的事件，请以 `occurredAt` 判断新旧。
 - 连续失败 10 次后推送显示为「异常」，平台只每隔 1～30 分钟试探一条，恢复后自动补发积压。
 - 每次推送的结果见「推送记录」，保留 30 天；失败的可以重新发送。单个推送最多积压 1 万条，超出时放弃最早的。

@@ -233,13 +233,27 @@ def verify(secret: str, headers, body: bytes) -> bool:
     return any(hmac.compare_digest(expected, s.strip()) for s in headers["X-Conduit-Signature"].split(","))
 ```
 
+```java
+static boolean verify(String secret, String timestamp, String signatures, byte[] body) throws Exception {
+    if (Math.abs(System.currentTimeMillis() / 1000 - Long.parseLong(timestamp)) > 300) {
+        return false;
+    }
+    Mac mac = Mac.getInstance("HmacSHA256");
+    mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+    mac.update((timestamp + ".").getBytes(StandardCharsets.UTF_8));
+    byte[] expected = ("v1=" + HexFormat.of().formatHex(mac.doFinal(body))).getBytes(StandardCharsets.UTF_8);
+    return Arrays.stream(signatures.split(","))
+            .anyMatch(s -> MessageDigest.isEqual(expected, s.strip().getBytes(StandardCharsets.UTF_8)));
+}
+```
+
 For 24 hours after the secret is regenerated, every message carries both the old and the new signature; switch to the new secret within that time.
 
 ### 11.4 Responses, retries and deduplication
 
 - Return a `2xx` within 10 seconds to accept a message, and do time-consuming work afterwards. Any other status code (including redirects), a timeout or a connection failure counts as a failure.
-- After a failure, the platform retries after 10 seconds, 30 seconds, 1 minute, 5 minutes, 15 minutes and 30 minutes, then every hour until 72 hours after the event.
+- After a failure, the platform retries after 10 seconds, 30 seconds, 1 minute, 5 minutes, 15 minutes and 30 minutes, then every hour until 72 hours after the event. If the address works and only one particular message keeps being rejected, that message is marked as failed after 10 attempts.
 - **The same message may arrive more than once.** Retries and resends keep the same `id` and body, so deduplicate by `id`.
-- Events of the same alarm (or the same device) arrive in order; the order between different alarms is not guaranteed.
+- Events of the same alarm (or the same device) arrive in order; the order between different alarms is not guaranteed. A message resent manually arrives after later events, so use `occurredAt` to tell which is newer.
 - After 10 consecutive failures the push is shown as "Abnormal": the platform only tries one message every 1 to 30 minutes, and sends everything that is waiting once your address recovers.
 - "Deliveries" shows the result of every push and keeps it for 30 days; failed ones can be resent. At most 10,000 messages wait per push; beyond that the oldest are dropped.

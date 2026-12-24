@@ -61,6 +61,7 @@ public class WebhookService {
 
     static final int MAX_PER_TENANT = 10;
     static final int MAX_NAME = 64;
+    private static final int DELETE_BATCH = 5000;
     static final int MAX_URL = 1024;
     static final int MAX_AUTHORIZATION = 2048;
     /** 重新生成密钥后旧密钥继续签名的时长。 */
@@ -201,9 +202,13 @@ public class WebhookService {
         return get(id);
     }
 
-    /** 删除，记录随之级联删除。 */
+    /** 删除推送与全部记录：先停用使告警不再写入，再分批删记录，最后删推送。 */
     public void delete(AuthPrincipal actor, long id) {
         Webhook w = require(id);
+        webhooks.update(null, new LambdaUpdateWrapper<Webhook>().eq(Webhook::getId, id).set(Webhook::getEnabled, false));
+        while (deliveries.deleteBatch(w.getTenantId(), id, DELETE_BATCH) == DELETE_BATCH) {
+            // 继续删下一批
+        }
         webhooks.deleteById(id);
         audit("deleted", id, w.getName(), URI.create(w.getUrl()), actor);
     }
@@ -369,13 +374,14 @@ public class WebhookService {
                 .eq(WebhookDelivery::getStatus, WebhookDelivery.PENDING);
     }
 
-    /** 积压改为立即到期；正在发送的（租约内）不动。 */
+    /** 积压改为立即到期，并至少再给几次机会；正在发送的（租约内）不动。 */
     private void wake(long id) {
         OffsetDateTime now = now();
-        deliveries.update(null, pending(id).gt(WebhookDelivery::getNextAttemptAt, now)
+        deliveries.update(null, pending(id)
                 .and(q -> q.isNull(WebhookDelivery::getLastAttemptAt)
                         .or().le(WebhookDelivery::getLastAttemptAt, now.minus(WebhookDispatcher.LEASE)))
-                .set(WebhookDelivery::getNextAttemptAt, now));
+                .set(WebhookDelivery::getNextAttemptAt, now)
+                .setSql("attempts = least(attempts, " + WebhookDispatcher.ATTEMPTS_AFTER_RECOVERY + ")"));
     }
 
     private Fields fields(SaveRequest r, boolean scopeRequired) {
@@ -518,7 +524,7 @@ public class WebhookService {
 
     private long count(long id, String status) {
         return deliveries.selectCount(new LambdaQueryWrapper<WebhookDelivery>().eq(WebhookDelivery::getWebhookId, id)
-                .eq(WebhookDelivery::getStatus, status));
+                .eq(WebhookDelivery::getStatus, status).ne(WebhookDelivery::getEvent, WebhookPayloads.TEST));
     }
 
     private Map<Long, String> deviceKeys(List<WebhookDelivery> rows) {

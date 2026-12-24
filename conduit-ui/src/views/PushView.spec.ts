@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import PushView from './PushView.vue'
+import DeliveriesDrawer from '@/components/push/DeliveriesDrawer.vue'
 import WebhookDialog from '@/components/push/WebhookDialog.vue'
 import { webhookApi, type Delivery, type Webhook } from '@/api/webhooks'
 import { setLocale } from '@/i18n'
@@ -216,6 +217,19 @@ describe('PushView', () => {
     expect(document.body.querySelector('[data-test="delivery-body"]')?.textContent).toContain('"event": "alarm.opened"')
     await click('resend')
     expect(webhookApi.resend).toHaveBeenCalledWith(1, 9)
+  })
+
+  it('keeps the filter when the parent refreshes the same push', async () => {
+    vi.mocked(webhookApi.deliveries).mockResolvedValue({ items: [delivery()], total: 1, page: 1, size: 20 })
+    const wrapper = mount(DeliveriesDrawer, { props: { modelValue: true, webhook: hook() }, global: { plugins: [ElementPlus] }, attachTo: document.body })
+    await settle()
+    wrapper.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', 'FAILED')
+    await settle()
+    const calls = vi.mocked(webhookApi.deliveries).mock.calls.length
+    await wrapper.setProps({ webhook: hook({ pending: 5 }) })
+    await settle()
+    expect(webhookApi.deliveries).toHaveBeenCalledTimes(calls)
+    expect(wrapper.findComponent({ name: 'ElSelect' }).props('modelValue')).toBe('FAILED')
   })
 
   it('renders in English', async () => {

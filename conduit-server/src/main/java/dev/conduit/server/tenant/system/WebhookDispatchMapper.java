@@ -169,24 +169,27 @@ public interface WebhookDispatchMapper {
                @Param("durationMs") Integer durationMs, @Param("now") OffsetDateTime now);
 
     /**
-     * 记一次失败：次数加一、推后到 {@code next}。地址是好的（这条产生之后有别的发成功过）而它已失败满 {@code maxAttempts} 次，
-     * 说明对方只拒绝这一条，记 FAILED；地址整体不可用时不按次数放弃，等恢复或到期。
+     * 记一次失败：次数加一、推后到 {@code next}。已失败满 {@code maxAttempts} 次而推送的连续失败还不到 {@code breakAfter}
+     * （期间有别的发成功过），说明对方只拒绝这一条，记 FAILED；地址整体不可用时不按次数放弃，等恢复或到期。
      */
     @InterceptorIgnore(tenantLine = "true")
     @Update("""
             update webhook_delivery d
                set attempts = d.attempts + 1, error = #{error}, http_status = #{httpStatus}, duration_ms = #{durationMs},
                    next_attempt_at = #{next},
-                   status = case when d.attempts + 1 >= #{maxAttempts} and w.last_success_at > d.created_at
+                   status = case when d.attempts + 1 >= #{maxAttempts} and w.probe_at is null
+                                      and w.consecutive_failures + 1 < #{breakAfter}
                                  then 'FAILED' else 'PENDING' end,
-                   finished_at = case when d.attempts + 1 >= #{maxAttempts} and w.last_success_at > d.created_at
+                   finished_at = case when d.attempts + 1 >= #{maxAttempts} and w.probe_at is null
+                                           and w.consecutive_failures + 1 < #{breakAfter}
                                       then #{now}::timestamptz end
               from webhook w
              where d.id = #{id} and d.status = 'PENDING' and d.next_attempt_at = #{token} and w.id = d.webhook_id
             """)
     int fail(@Param("id") long id, @Param("token") OffsetDateTime token, @Param("error") String error,
              @Param("httpStatus") Integer httpStatus, @Param("durationMs") Integer durationMs,
-             @Param("next") OffsetDateTime next, @Param("maxAttempts") int maxAttempts, @Param("now") OffsetDateTime now);
+             @Param("next") OffsetDateTime next, @Param("maxAttempts") int maxAttempts, @Param("breakAfter") int breakAfter,
+             @Param("now") OffsetDateTime now);
 
     /** 没有发出就退回（密钥解不开等），不计次数。 */
     @InterceptorIgnore(tenantLine = "true")
@@ -196,22 +199,26 @@ public interface WebhookDispatchMapper {
             """)
     int release(@Param("id") long id, @Param("token") OffsetDateTime token, @Param("next") OffsetDateTime next);
 
-    /** 推送成功一次：清连续失败，结束异常。 */
+    /** 推送成功一次：清连续失败，结束异常。返回更新前是否异常（以库为准：可能是同批的另一条刚置的）；已删除返回 null。 */
     @InterceptorIgnore(tenantLine = "true")
-    @Update("""
-            update webhook set consecutive_failures = 0, probe_at = null, last_success_at = #{now}, last_result_at = #{now},
-                   last_error = null, last_http_status = #{httpStatus} where id = #{id}
+    @Select("""
+            update webhook w set consecutive_failures = 0, probe_at = null, last_success_at = #{now}, last_result_at = #{now},
+                   last_error = null, last_http_status = #{httpStatus}
+              from (select id, probe_at from webhook where id = #{id} for no key update) o
+             where w.id = o.id returning o.probe_at is not null
             """)
-    int healthy(@Param("id") long id, @Param("now") OffsetDateTime now, @Param("httpStatus") Integer httpStatus);
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    Boolean healthy(@Param("id") long id, @Param("now") OffsetDateTime now, @Param("httpStatus") Integer httpStatus);
 
-    /** 恢复后把积压的全部改为立即到期（租约内的除外）。 */
+    /** 恢复后把积压的全部改为立即到期，已试次数最多记 {@code attempts}（租约内的除外）。 */
     @InterceptorIgnore(tenantLine = "true")
     @Update("""
-            update webhook_delivery set next_attempt_at = #{now}
-             where webhook_id = #{id} and status = 'PENDING' and next_attempt_at > #{now}
+            update webhook_delivery set next_attempt_at = #{now}, attempts = least(attempts, #{attempts})
+             where webhook_id = #{id} and status = 'PENDING'
                and (last_attempt_at is null or last_attempt_at <= #{idleBefore})
             """)
-    int wake(@Param("id") long id, @Param("now") OffsetDateTime now, @Param("idleBefore") OffsetDateTime idleBefore);
+    int wake(@Param("id") long id, @Param("now") OffsetDateTime now, @Param("idleBefore") OffsetDateTime idleBefore,
+             @Param("attempts") int attempts);
 
     /**
      * 推送失败一次：连续失败加一，返回新的次数。不是试探（{@code probing} 为 false）时最多加到 {@code breakAfter}：
@@ -254,15 +261,15 @@ public interface WebhookDispatchMapper {
             """)
     int abandonDisabled(@Param("now") OffsetDateTime now);
 
-    /** 每个推送只留最新的 {@code cap} 条待发，更早的记失败。 */
+    /** 每个推送只留最新的 {@code cap} 条待发，更早的记失败；正在发送的（租约内）留给发送结果。 */
     @InterceptorIgnore(tenantLine = "true")
     @Update("""
             update webhook_delivery set status = 'FAILED', error = 'BACKLOG', finished_at = #{now}
-             where status = 'PENDING' and id in (
+             where status = 'PENDING' and (last_attempt_at is null or last_attempt_at <= #{idleBefore}) and id in (
                    select id from (select id, row_number() over (partition by webhook_id order by id desc) as rn
                                      from webhook_delivery where status = 'PENDING') r where r.rn > #{cap})
             """)
-    int trimBacklog(@Param("cap") int cap, @Param("now") OffsetDateTime now);
+    int trimBacklog(@Param("cap") int cap, @Param("now") OffsetDateTime now, @Param("idleBefore") OffsetDateTime idleBefore);
 
     /** 删除创建早于 cutoff 的已结束记录，每次最多 limit 条。 */
     @InterceptorIgnore(tenantLine = "true")

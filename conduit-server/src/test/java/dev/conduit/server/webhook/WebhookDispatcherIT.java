@@ -197,6 +197,46 @@ class WebhookDispatcherIT extends WebhookTestBase {
         assertThat(view(only).path("health").asText()).isNotEqualTo("ABNORMAL");
     }
 
+    /** 这条产生之后成功过别的、随后对方宕机：按次数早已试满 10 次也不放弃，恢复后补到。 */
+    @Test
+    void outageLongerThanTenAttemptsStillDelivers() throws Exception {
+        long id = createId("/o", "");
+        long stuck = opened();
+        opened();
+        respond = r -> r.json().path("alarm").path("id").asLong() == stuck ? 500 : 200;
+        dispatcher.runOnce();
+        respond = r -> 503;
+        for (int i = 0; i < 20; i++) {
+            clock.advance(Duration.ofHours(1));
+            dispatcher.runOnce();
+        }
+        assertThat(rows(id).getFirst()).containsEntry("status", "PENDING");
+        respond = r -> 200;
+        clock.advance(Duration.ofHours(1));
+        dispatcher.runOnce();
+        assertThat(rows(id)).allMatch(r -> "SENT".equals(r.get("status")));
+    }
+
+    /** 推送正在删除时写告警：等删除提交后跳过，告警照常写入。 */
+    @Test
+    void deletingPushDoesNotFailAlarms() throws Exception {
+        long id = createId("/gone", "");
+        opened();
+        CompletableFuture<Long> alarm;
+        try (java.sql.Connection c = jdbc.getDataSource().getConnection()) {
+            c.setAutoCommit(false);
+            try (var st = c.createStatement()) {
+                st.executeUpdate("delete from webhook where id = " + id);
+                alarm = CompletableFuture.supplyAsync(this::opened);
+                Thread.sleep(300);
+                assertThat(alarm).isNotDone();
+            }
+            c.commit();
+            c.setAutoCommit(true);
+        }
+        assertThat(alarm.get(10, java.util.concurrent.TimeUnit.SECONDS)).isPositive();
+    }
+
     /** 72 小时仍没发出的记失败；前一条到期后，同一条告警的后一条可以继续。 */
     @Test
     void expiresAndUnblocks() throws Exception {
@@ -233,7 +273,7 @@ class WebhookDispatcherIT extends WebhookTestBase {
         for (int i = 0; i < 5; i++) {
             opened();
         }
-        dispatch.trimBacklog(3, java.time.OffsetDateTime.now());
+        dispatch.trimBacklog(3, java.time.OffsetDateTime.now(), java.time.OffsetDateTime.now());
         assertThat(rows(id).stream().filter(r -> "BACKLOG".equals(r.get("error")))).hasSize(2);
         assertThat(rows(id).getLast()).containsEntry("status", "PENDING");
     }

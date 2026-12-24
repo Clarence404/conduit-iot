@@ -33,6 +33,13 @@ class NetworkRulesTest {
         assertThat(check(ip)).isEqualTo(Verdict.BLOCKED);
     }
 
+    @Test
+    void metadataAddressesStayBlockedEvenWhenAllowed() throws Exception {
+        assertThat(check("100.100.100.200", "100.64.0.0/10")).isEqualTo(Verdict.BLOCKED);
+        assertThat(check("fd00:ec2::254", "fd00::/8")).isEqualTo(Verdict.BLOCKED);
+        assertThat(check("168.63.129.16")).isEqualTo(Verdict.BLOCKED);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"8.8.8.8", "172.32.0.1", "100.128.0.1", "2606:4700::1111"})
     void publicAddresses(String ip) throws Exception {

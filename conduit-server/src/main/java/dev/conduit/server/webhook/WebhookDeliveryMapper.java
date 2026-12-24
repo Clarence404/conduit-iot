@@ -27,7 +27,16 @@ public interface WebhookDeliveryMapper extends BaseMapper<WebhookDelivery> {
              where w.tenant_id = #{tenantId} and w.enabled and w.on_presence
                and (w.scope_site_id is null or w.scope_site_id = s.id)
                and (w.scope_project_id is null or w.scope_project_id = s.project_id)
+               for key share of w
             """)
     int enqueuePresence(@Param("tenantId") long tenantId, @Param("deviceKey") String deviceKey,
                         @Param("event") String event, @Param("at") OffsetDateTime at);
+
+    /** 删除一个推送的一批记录，返回条数；分批避免一次级联删除长时间占住推送行、挡住写告警。 */
+    @com.baomidou.mybatisplus.annotation.InterceptorIgnore(tenantLine = "true")
+    @org.apache.ibatis.annotations.Delete("""
+            delete from webhook_delivery where id in (
+                   select id from webhook_delivery where tenant_id = #{tenantId} and webhook_id = #{webhookId} limit #{limit})
+            """)
+    int deleteBatch(@Param("tenantId") long tenantId, @Param("webhookId") long webhookId, @Param("limit") int limit);
 }

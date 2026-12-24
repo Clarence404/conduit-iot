@@ -47,10 +47,14 @@ function links(md: string): string[] {
   return [...md.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1].replace(/#.*$/, '').replace(/^(?:\.\.\/)+/, ''))
 }
 
-/** 含中文的行（注释、示例名称）只要求英文版同一行也有内容且不含中文；其余逐字相同 */
+/** 去掉行尾的 # 注释 */
+const uncomment = (line: string) => line.replace(/(^|\s)#.*$/, '').trimEnd()
+
+/** 代码部分逐字相同（注释不比）；代码里仍含中文的行（示例名称）只要求英文版同一行也有内容 */
 function expectSameCode(zh: string[], en: string[], where: string) {
   expect(en.length, `${where} 行数`).toBe(zh.length)
   zh.forEach((line, i) => {
+    if (!HAN.test(uncomment(line))) expect(uncomment(en[i]), `${where} 第 ${i} 行`).toBe(uncomment(line))
     if (HAN.test(line)) expect(en[i].trim(), `${where} 第 ${i} 行`).not.toBe('')
     else expect(en[i], `${where} 第 ${i} 行`).toBe(line)
   })

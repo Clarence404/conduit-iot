@@ -502,7 +502,7 @@ def on_credential(client, msg: dict):
 
 ### 8.6 Demo
 
-The demo device simulator subscribes to `down/credential`, decrypts and acknowledges as described in this section (with a random delay of 200 to 800 milliseconds), reconnects with the new secret, and falls back to the old one on failure. The first device of the PV inverter product by device key always replies `code = 1` "Online rotation is not supported by the device", to demonstrate rejection by the device. The demo tenant Northwest New Energy comes with a completed batch job, "Quarterly inverter secret rotation".
+(Names in the demo data are shown in Chinese on the platform; this guide translates them.) The demo device simulator subscribes to `down/credential`, decrypts and acknowledges as described in this section (with a random delay of 200 to 800 milliseconds), reconnects with the new secret, and falls back to the old one on failure. The first device of the PV inverter product by device key always replies `code = 1` "Online rotation is not supported by the device", to demonstrate rejection by the device. The demo tenant Northwest New Energy comes with a completed batch job, "Quarterly inverter secret rotation".
 
 ## 9. OTA firmware upgrade
 
@@ -654,7 +654,7 @@ def on_ota(msg: dict):                              # run in a separate thread s
 
 ### 9.7 Demo
 
-In the demo environment, the smart water meter and the PV inverter each have two firmware packages, `1.0.0` and `1.1.0` (about 256 KiB of demo content), and Northwest New Energy comes with a completed batch job, "Inverter firmware upgrade 1.1.0" (5 devices: 4 succeeded, 1 reported a failure). The demo device simulator sends `inform` after every connection (initially `1.0.0`). When it receives a notification, it really downloads and verifies the firmware, reports Downloading → Verifying → Installing in turn, disconnects after 2 seconds, and reconnects with the new version 3 seconds later. The second device of the PV inverter by device key reports `code = 3` "Not enough storage space" during installation.
+(Names in the demo data are shown in Chinese on the platform; this guide translates them.) In the demo environment, the smart water meter and the PV inverter each have two firmware packages, `1.0.0` and `1.1.0` (about 256 KiB of demo content), and Northwest New Energy comes with a completed batch job, "Inverter firmware upgrade 1.1.0" (5 devices: 4 succeeded, 1 reported a failure). The demo device simulator sends `inform` after every connection (initially `1.0.0`). When it receives a notification, it really downloads and verifies the firmware, reports Downloading → Verifying → Installing in turn, disconnects after 2 seconds, and reconnects with the new version 3 seconds later. The second device of the PV inverter by device key reports `code = 3` "Not enough storage space" during installation.
 
 ## 10. Gateways and sub-devices
 

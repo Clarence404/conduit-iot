@@ -99,9 +99,9 @@ export function useTable<T>(fetch: PageFetcher<T>, options: TableOptions = {}): 
     return load()
   }
 
-  // 告警说明、操作人后缀等由服务端按语言给出：切换语言后重新取当前页（还没加载过的不管）
+  // 告警说明、操作人后缀等由服务端按语言给出：切换语言后重新取当前页（还没开始加载的不管；正在途中的旧语言响应由请求序号丢弃）
   watch(useLocaleRef(), () => {
-    if (loaded.value) void load()
+    if (loaded.value || loading.value) void load()
   })
 
   return { items, total, page, size, loading, loaded, failed, load, search, onSizeChange: search, onPageChange: load }

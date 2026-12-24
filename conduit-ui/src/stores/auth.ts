@@ -3,7 +3,7 @@
  * 同时保存当前用户（有效角色、所属租户、代入者、是否需改密码）与「接口要求先改密码」标记，
  * 并提供进入/退出租户、修改密码、修改显示名称；这些操作返回的新会话都经 setSession 写入。
  * 登录、登出 / 清空、进入 / 退出租户时清除组织树缓存（换了身份或租户）；自动刷新 token 不清除。
- * 账号语言：每次签发会话（登录、用 refresh Cookie 恢复、进入 / 退出租户、改密码）后，user.locale 非空即切换界面语言并写入本机偏好，为空沿用本机（本机为英文时存到账号）。
+ * 账号语言：每次签发会话（登录、用 refresh Cookie 恢复、进入 / 退出租户、改密码）后，user.locale 非空即切换界面语言并写入本机偏好，为空沿用本机（本人在登录页选过的存到账号）。
  */
 
 import { defineStore } from 'pinia'
@@ -22,6 +22,8 @@ export const useAuthStore = defineStore('auth', {
     passwordChangeRequired: false,
     /** 会话代数：每次签发（setSession）或清空会话时递增，供自动刷新判断自己是否已被更新的会话取代 */
     generation: 0,
+    /** 登录前在登录页亲手选的语言（只在内存），登录后账号没有保存过语言时存进去；登出即清除 */
+    chosenLocale: null as AppLocale | null,
   }),
   getters: {
     isAuthenticated: (state) => state.token !== null,
@@ -32,8 +34,8 @@ export const useAuthStore = defineStore('auth', {
   actions: {
     /**
      * 写入一次签发的会话（token 与用户），清除「接口要求先改密码」标记，并递增会话代数使在途的旧刷新作废；
-     * 账号保存了界面语言时以它为准；为空沿用本机，本机已选英文时顺带存到账号——邮件与报表按账号的语言发，
-     * 只在登录页选过语言的人否则会收到中文。
+     * 账号保存了界面语言时以它为准；为空沿用本机，并把本人刚在登录页选的语言存到账号——邮件与报表按账号的语言发。
+     * 不能拿本机偏好当作本人的选择：共用浏览器时它可能是上一个人的。
      */
     setSession(res: TokenResponse) {
       this.generation++
@@ -42,16 +44,18 @@ export const useAuthStore = defineStore('auth', {
       this.passwordChangeRequired = false
       if (isAppLocale(res.user?.locale)) {
         setLocale(res.user.locale)
-      } else if (res.user && !res.user.mustChangePassword && currentLocale() !== 'zh-CN') {
-        void this.saveLocale(currentLocale())
+        this.chosenLocale = null
+      } else if (res.user && !res.user.mustChangePassword && this.chosenLocale) {
+        void this.saveLocale(this.chosenLocale)
+        this.chosenLocale = null
       }
     },
-    /** 把本机语言存到账号；尽力而为，失败不提示（下次登录会再试），会话已更换时丢弃结果。 */
+    /** 把本机语言存到账号；尽力而为，失败不提示；会话已更换或又切换了语言时丢弃结果。 */
     async saveLocale(locale: AppLocale) {
       const generation = this.generation
       try {
         await meApi.update({ locale })
-        if (this.user && this.generation === generation) this.user = { ...this.user, locale }
+        if (this.user && this.generation === generation && currentLocale() === locale) this.user = { ...this.user, locale }
       } catch {
         // 不影响登录
       }
@@ -107,6 +111,7 @@ export const useAuthStore = defineStore('auth', {
       this.token = null
       this.user = null
       this.passwordChangeRequired = false
+      this.chosenLocale = null
     },
   },
 })

@@ -15,12 +15,16 @@ export function useLanguageSwitch(): { locale: ComputedRef<AppLocale>; switchTo(
 
   /**
    * 切换到指定语言：立即生效；已登录时保存到账号，成功后同步会话里的 user.locale，失败时提示且保持已切换的语言。
-   * 选择当前语言时什么也不做。
+   * 未登录时记下选择，登录后由 auth store 存到账号。选择当前语言且账号已是该语言时什么也不做；账号还没保存过则照样保存。
    */
   async function switchTo(target: AppLocale): Promise<void> {
-    if (target === locale.value) return
+    if (!auth.isAuthenticated) {
+      auth.chosenLocale = target
+      setLocale(target)
+      return
+    }
+    if (target === locale.value && auth.user?.locale === target) return
     setLocale(target)
-    if (!auth.isAuthenticated) return
     try {
       await meApi.update({ locale: target })
       if (auth.user) auth.user = { ...auth.user, locale: target }

@@ -399,8 +399,8 @@ public class AlarmNotificationSender implements SmartLifecycle {
         to.forEach(r -> byLanguage.computeIfAbsent(texts.of(r.locale()), t -> new ArrayList<>()).add(r.email()));
         RuntimeException failure = null;
         for (Map.Entry<Localized, List<String>> group : byLanguage.entrySet()) {
-            Mail mail = compose.apply(group.getKey());
             try {
+                Mail mail = compose.apply(group.getKey());
                 channel.send(group.getValue(), mail.subject(), mail.body());
                 log.debug("Alarm notification {} ({}) sent to {} recipient(s)", n.getId(), n.getEvent(),
                         group.getValue().size());

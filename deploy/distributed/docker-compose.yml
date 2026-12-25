@@ -162,17 +162,21 @@ services:
   # EMQX 三节点静态集群：定义、会话上限、模板与渲染命令全部沿用 ../dev（extends），这里只改集群、节点名与监听地址。
   # host 网络下除下面三个监听器外，集群还监听 Erlang 分布式端口 4370 与集群 RPC 端口 5369（rpc.port_discovery = manual，
   # 2026-12-03 以本镜像实测），两者绑定全部网卡，三台之间须互通、对其他主机封闭。
-  # 许可：EMQX 5.9 起镜像自带社区许可，没有商业许可时节点加入集群即报 SINGLE_NODE_LICENSE 退出（2026-12-25 实测）
   emqx:
     extends:
       <<: *dev
       service: emqx
+    # 与其他部署包（5.10.5）不同：5.9 起没有商业许可时，节点加入集群即报 SINGLE_NODE_LICENSE 退出（2026-12-25 实测），
+    # 所以这里用 Apache 2.0 的最后一个开源系列
+    image: ${EMQX_IMAGE:-emqx/emqx:5.8.9}
     container_name: conduit-dist-emqx
     network_mode: host
     ports: !reset []
     environment:
       # 鉴权回调经 VIP → HAProxy → 三个 server：本机 server 挂了不影响鉴权
       CONDUIT_AUTH_URL: http://${VIP:?VIP is required}:${DIST_API_PORT:-8091}
+      # 开源版 5.8 的 API 密钥只有管理员角色；换用有许可的 5.9+ 时可在 .env 设为 viewer
+      CONDUIT_EMQX_API_ROLE: ${EMQX_API_KEY_ROLE:-administrator}
       EMQX_NODE__NAME: emqx@${NODE_ADDR:?NODE_ADDR is required}
       EMQX_NODE__COOKIE: ${EMQX_NODE_COOKIE:?EMQX_NODE_COOKIE is required}
       EMQX_CLUSTER__DISCOVERY_STRATEGY: static

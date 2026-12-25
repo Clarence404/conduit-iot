@@ -3,7 +3,7 @@
 三台主机运行同一份编排，每台的 `.env` 只有「本节点」三项不同。除 InfluxDB 外，任意一台失效后不需要人工操作即可继续服务。
 设计与通过标准见 `docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md`（第 5、11 节）。
 
-> 状态：2026-12-25 完成首次三机故障演练（正常停止与断电各三轮），见 `docs/test-reports/2026-12-25-distributed-drill.md`。演练用的是 EMQX 5.8.9，**缺省的 5.10.5 没有商业许可不能组成集群**，见第 2 节「EMQX 许可」。
+> 状态：2026-12-25 完成首次三机故障演练（正常停止与断电各三轮），见 `docs/test-reports/2026-12-25-distributed-drill.md`。缺省镜像为开源的 EMQX 5.8.9（演练所用），与其他部署包的 5.10.5 不同，原因见第 2 节「EMQX 版本」。
 
 ## 1. 组件与拓扑
 
@@ -65,14 +65,14 @@
 > 它们的安全**完全依赖三台主机各自的防火墙**：只放行另外两台节点（以及上表注明的使用者网段）。
 > 4370 / 5369 也只能对三台开放：知道 `EMQX_NODE_COOKIE` 的人可以加入集群并在节点上执行任意代码。
 
-### EMQX 许可（由使用者负责）
+### EMQX 版本
 
-**没有商业许可时，EMQX 5.9 及以上版本（含缺省的 5.10.5）不能组成集群**：节点一加入就报 `SINGLE_NODE_LICENSE` 并退出、反复重启（2026-12-25 演练实测；此前写的「技术上不阻止组网」有误）。可选：
+缺省用 Apache 2.0 的开源版 `emqx/emqx:5.8.9`。**5.9 及以上版本没有商业许可不能组成集群**：节点一加入就报 `SINGLE_NODE_LICENSE` 并退出、反复重启（2026-12-25 演练实测）。
 
-- 向 EMQ 购买许可，在三台配置许可证；
-- 改用 Apache 2.0 的开源版 `EMQX_IMAGE=emqx/emqx:5.8.9`（演练验证过），并把 `deploy/dev/emqx/api-key.bootstrap.tpl` 末尾的 `viewer` 改为 `administrator`：开源版不支持只读角色的 API 密钥。
+- 5.8 的 API 密钥只有管理员角色，`EMQX_API_KEY_ROLE` 因此缺省为 `administrator`；这对密钥能修改 EMQX 配置，只交给 transport 与 Prometheus。
+- 已购买商业许可、想用 5.9+ 时：在三台配置许可证，改 `EMQX_IMAGE`，并把 `EMQX_API_KEY_ROLE` 设为 `viewer`。
 
-缺省镜像是否更换待所有者决定。
+正常交接与故障场景在 5.8.9 上的验证见仓库 `docs/test-reports/2026-12-25-emqx-589-handover.md`。
 
 ## 3. 首次安装
 

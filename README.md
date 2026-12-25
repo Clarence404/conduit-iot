@@ -87,7 +87,7 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 - 微批与监控：每个实例把本实例全部连接的消息合成微批一次写入 Redis 总线，写入成功后各连接再回 PUBACK（`conduit.transport.mqtt.batch-size` 不得大于 EMQX `mqtt.max_inflight`，且窗口应为批的若干倍，默认 64 / 512）。各实例经 EMQX REST API（只读 API key，`.env` 必填 `CONDUIT_EMQX_API_KEY` / `CONDUIT_EMQX_API_SECRET`）只轮询自己持有的会话，仅「投递停滞」使健康检查为 DOWN。本地开发需在 `application-local.yml` 设 `conduit.transport.monitor.enabled: false`。
 - 健康检查：transport（端口 8081）的 `GET /actuator/health` 在 `components.allocation.details` 中显示 `instanceId`、`held`（持有身份数）、`members`（存活实例数）、`poolSize`（K）与 `connected`；持有的身份全部已连接且订阅获批时为 UP，未持有身份的实例也是 UP。
 - 独立部署包与拆分部署包起两个同时工作的 transport，都配置 `stop_grace_period: 20s`，以便正常停止时释放身份租约；开发时 IDE 中一个 transport 持有全部身份。
-- 已解决的旧版问题（磁盘持久会话时期）：EMQX 5.8.6/5.8.9 在正常停止交接时会出现持久会话补发错位并丢少量消息；升级到当前项目版本 5.10.5 后，专项实验 9 次均未复现。该结论只覆盖 transport 正常交接，Broker 自身被强杀或客户机断电的持久性风险仍见「已知限制」。
+- 已解决的旧版问题（磁盘持久会话时期）：EMQX 5.8.6/5.8.9 在正常停止交接时会出现持久会话补发错位并丢少量消息；升级到当前项目版本 5.10.5 后，专项实验 9 次均未复现。磁盘持久会话关闭后，5.8.9 上也不再出现（2026-12-25，9 轮共 90 万条零丢失，见 [测试报告](docs/test-reports/2026-12-25-emqx-589-handover.md)）。该结论只覆盖 transport 正常交接，Broker 自身被强杀或客户机断电的持久性风险仍见「已知限制」。
 
 ## 代码结构
 
@@ -167,7 +167,7 @@ conduit/
 
 ![Conduit 分布式部署：三台主机经 VIP 接入，EMQX 集群、Patroni 同步复制与 Redis 哨兵，InfluxDB 为节点 1 单点](docs/images/distributed-deployment.svg)
 
-分布式部署：三台主机运行同一份编排，任一台失效时除 InfluxDB（只在节点 1，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用。应用侧为多实例补了三项：数据重放任务存 PostgreSQL、任意实例可提交查询取消，平台吞吐改为全集群口径，多个 server 同时首次启动不再因唯一约束失败；另有两个缺省不启用的选项：总线复制确认 `conduit.bus.replica-acks`（至少一个 Redis 从库确认后 transport 才回 PUBACK）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`。目前只通过了配置渲染与各组件自带的配置检查，**三机部署、故障演练与 1 节点对 3 节点的吞吐对比尚未执行**；EMQX 5.10.5 社区许可要求多节点集群购买商业许可，项目不处理，由使用者自行购买（不需要时可只用单节点）。步骤与通过标准见 `deploy/distributed/README.md`，设计见 [spec](docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md)，测试记录见 [测试报告](docs/test-reports/2026-12-03-distributed-deployment.md)。
+分布式部署：三台主机运行同一份编排，任一台失效时除 InfluxDB（只在节点 1，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用。应用侧为多实例补了三项：数据重放任务存 PostgreSQL、任意实例可提交查询取消，平台吞吐改为全集群口径，多个 server 同时首次启动不再因唯一约束失败；另有两个缺省不启用的选项：总线复制确认 `conduit.bus.replica-acks`（至少一个 Redis 从库确认后 transport 才回 PUBACK）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`。2026-12-25 已完成三机故障演练（[报告](docs/test-reports/2026-12-25-distributed-drill.md)），**1 节点对 3 节点的吞吐对比尚未执行**；EMQX 用开源的 5.8.9（5.9 起没有商业许可不能组集群），其他部署包仍为 5.10.5。步骤与通过标准见 `deploy/distributed/README.md`，设计见 [spec](docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md)，测试记录见 [测试报告](docs/test-reports/2026-12-03-distributed-deployment.md)。
 
 ## 部署：开发环境包与独立部署包
 
@@ -467,7 +467,7 @@ cd conduit-ui && npm install && npm test && npm run dev
 
 ## 端到端测试：故障场景不丢数据
 
-`conduit-e2e`（`-Pe2e` 时才参与构建）在完全独立的临时环境中验证故障与 transport 扩缩容下数据不丢。Testcontainers 在 Docker 宿主机上起 PostgreSQL 16.8、Redis 7.4.2、InfluxDB 3.12.0-core，以及 EMQX 5.10.5（端口随机，与 `conduit` 开发环境互不影响）；测试机本地以 jar 启动 2 个 server（都开规则运行时与副作用探针）与 3 个 transport，3 个 transport 按身份池多活同时工作（初始 K = 16，与部署默认一致）。场景 1～9 新建产品「e2e 场景 N 电表」与 10 台设备，每台发送 50 条（场景 6 为 200 条），发送中途注入故障；场景 10 验证设备指令：
+`conduit-e2e`（`-Pe2e` 时才参与构建）在完全独立的临时环境中验证故障与 transport 扩缩容下数据不丢。Testcontainers 在 Docker 宿主机上起 PostgreSQL 16.8、Redis 7.4.2、InfluxDB 3.12.0-core，以及 EMQX 5.10.5（环境变量 `E2E_EMQX_IMAGE` 可换版本；端口随机，与 `conduit` 开发环境互不影响）；测试机本地以 jar 启动 2 个 server（都开规则运行时与副作用探针）与 3 个 transport，3 个 transport 按身份池多活同时工作（初始 K = 16，与部署默认一致）。场景 1～9 新建产品「e2e 场景 N 电表」与 10 台设备，每台发送 50 条（场景 6 为 200 条），发送中途注入故障；场景 10 验证设备指令：
 
 | 场景 | 故障 | 验证的机制 |
 |---|---|---|

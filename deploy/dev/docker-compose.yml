@@ -125,6 +125,7 @@ services:
         /conduit/base.hocon.tpl > /opt/emqx/etc/base.hocon
         && sed -e "s|__EMQX_API_KEY__|$$(esc "$${CONDUIT_EMQX_API_KEY}")|"
         -e "s|__EMQX_API_SECRET__|$$(esc "$${CONDUIT_EMQX_API_SECRET}")|"
+        -e "s|__EMQX_API_ROLE__|$${CONDUIT_EMQX_API_ROLE}|"
         /conduit/api-key.bootstrap.tpl > /opt/emqx/data/api-key.bootstrap
         && exec /usr/bin/docker-entrypoint.sh /opt/emqx/bin/emqx foreground
     environment:
@@ -133,6 +134,8 @@ services:
       CONDUIT_AUTH_URL: ${CONDUIT_AUTH_URL:?CONDUIT_AUTH_URL is required}
       # transport 读取会话指标用的只读 API key（EMQX 5 的 REST API 不接受控制台账号密码），经 bootstrap 文件下发
       EMQX_API_KEY__BOOTSTRAP_FILE: /opt/emqx/data/api-key.bootstrap
+      # 只读角色；分布式部署用的开源版 5.8 不支持 viewer，由它覆盖为 administrator
+      CONDUIT_EMQX_API_ROLE: viewer
       CONDUIT_EMQX_API_KEY: ${CONDUIT_EMQX_API_KEY:?CONDUIT_EMQX_API_KEY is required}
       CONDUIT_EMQX_API_SECRET: ${CONDUIT_EMQX_API_SECRET:?CONDUIT_EMQX_API_SECRET is required}
       EMQX_DASHBOARD__DEFAULT_USERNAME: ${EMQX_DASHBOARD_USERNAME:-admin}

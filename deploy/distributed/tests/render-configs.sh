@@ -109,6 +109,7 @@ for k, v in {"EMQX_MQTT__MAX_MQUEUE_LEN": "50000", "EMQX_FORCE_SHUTDOWN__MAX_MAI
              "EMQX_ZONES__TRANSPORT__MQTT__MAX_MQUEUE_LEN": "60000",
              "EMQX_MQTT__SHARED_SUBSCRIPTION_STRATEGY": "local",
              "EMQX_DURABLE_SESSIONS__ENABLE": "false",
+             "CONDUIT_EMQX_API_ROLE": "administrator",
              "EMQX_LISTENERS__TCP__DEFAULT__BIND": f"{addr}:21883",
              "EMQX_LISTENERS__TCP__INTERNAL__BIND": f"{addr}:21884",
              "EMQX_DASHBOARD__LISTENERS__HTTP__BIND": f"{addr}:28083"}.items():

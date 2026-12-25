@@ -73,6 +73,8 @@ final class E2eEnvironment implements AutoCloseable {
     static final String SERVER_HOST_PREFIX = "e2e-server-";
     /** 平台管理员用户名（server 缺省值），口令每次随机。 */
     static final String PLATFORM_ADMIN_USERNAME = "sysadmin";
+    /** EMQX 镜像：缺省与独立、拆分部署相同；E2E_EMQX_IMAGE 可换成分布式部署用的版本。 */
+    private static final String EMQX_IMAGE = System.getenv().getOrDefault("E2E_EMQX_IMAGE", "emqx/emqx:5.10.5");
 
     private static final Logger log = LoggerFactory.getLogger(E2eEnvironment.class);
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -231,7 +233,7 @@ final class E2eEnvironment implements AutoCloseable {
         for (int attempt = 1; attempt <= 5; attempt++) {
             int hostPort = 20000 + ThreadLocalRandom.current().nextInt(10000);
             int internalHostPort = hostPort + 10000;
-            GenericContainer<?> c = new GenericContainer<>(DockerImageName.parse("emqx/emqx:5.10.5"))
+            GenericContainer<?> c = new GenericContainer<>(DockerImageName.parse(EMQX_IMAGE))
                     .withExposedPorts(EMQX_MQTT_PORT, EMQX_INTERNAL_PORT)
                     .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withPortBindings(
                             new PortBinding(Ports.Binding.bindPort(hostPort), new ExposedPort(EMQX_MQTT_PORT)),

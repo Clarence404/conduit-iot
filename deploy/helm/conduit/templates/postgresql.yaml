@@ -1,0 +1,55 @@
+{{- if .Values.postgresql.enabled }}
+{{- $c := list . "postgresql" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "conduit.selector" $c | nindent 4 }}
+  ports: [{ name: postgres, port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  serviceName: {{ include "conduit.name" $c }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "conduit.labels" $c | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.postgresql.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: { fsGroup: 999 }
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: {{ .Values.postgresql.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ name: postgres, containerPort: 5432 }]
+          env:
+            - { name: POSTGRES_DB, value: {{ .Values.postgresql.database | quote }} }
+            - { name: POSTGRES_USER, value: {{ .Values.postgresql.username | quote }} }
+            {{- include "conduit.secretEnv" (list . "POSTGRES_PASSWORD" "postgres-password") | nindent 12 }}
+            # 用子目录：有的存储卷根目录自带 lost+found，不是空目录就初始化不了
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          readinessProbe: { exec: { command: [pg_isready, -U, {{ .Values.postgresql.username | quote }}, -d, {{ .Values.postgresql.database | quote }}] }, periodSeconds: 5, timeoutSeconds: 3 }
+          livenessProbe: { tcpSocket: { port: postgres }, initialDelaySeconds: 30, periodSeconds: 10, failureThreshold: 6 }
+          # 停止时镜像自带 SIGINT（快速关闭：断开连接、写完检查点），不需要额外处理
+          resources: {{- toYaml .Values.postgresql.resources | nindent 12 }}
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }, { name: shm, mountPath: /dev/shm }]
+      volumes: [{ name: shm, emptyDir: { medium: Memory, sizeLimit: 256Mi } }]
+  # 卸载时保留数据卷
+  volumeClaimTemplates: {{- include "conduit.volumeClaim" .Values.postgresql.storage | nindent 4 }}
+{{- end }}

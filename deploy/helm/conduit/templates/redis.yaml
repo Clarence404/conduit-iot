@@ -1,0 +1,50 @@
+{{- if .Values.redis.enabled }}
+{{- $c := list . "redis" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "conduit.selector" $c | nindent 4 }}
+  ports: [{ name: redis, port: 6379 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  serviceName: {{ include "conduit.name" $c }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "conduit.labels" $c | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.redis.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: { fsGroup: 999 }
+      containers:
+        - name: redis
+          image: {{ .Values.redis.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # 写命令回复前刷盘，重写期间也不例外：总线里已确认的消息不能只留在内存
+          args: [redis-server, --appendonly, "yes", --appendfsync, always, --no-appendfsync-on-rewrite, "no"]
+          ports: [{ name: redis, containerPort: 6379 }]
+          # 加载大的 AOF 可能要几分钟，期间 ping 返回 LOADING
+          startupProbe: { exec: { command: [sh, -c, "redis-cli ping | grep -q PONG"] }, periodSeconds: 3, failureThreshold: 200 }
+          readinessProbe: { exec: { command: [sh, -c, "redis-cli ping | grep -q PONG"] }, periodSeconds: 5, timeoutSeconds: 3 }
+          livenessProbe: { tcpSocket: { port: redis }, periodSeconds: 10, failureThreshold: 6 }
+          resources: {{- toYaml .Values.redis.resources | nindent 12 }}
+          volumeMounts: [{ name: data, mountPath: /data }]
+  # 卸载时保留数据卷
+  volumeClaimTemplates: {{- include "conduit.volumeClaim" .Values.redis.storage | nindent 4 }}
+{{- end }}

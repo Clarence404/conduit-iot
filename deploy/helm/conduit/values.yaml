@@ -1,0 +1,133 @@
+# Conduit 部署参数。含义与 Compose 部署包的 .env 对应，数值沿用已压测过的缺省值。
+# 口令不写在这里：先用 deploy/helm/create-secret.sh 建好 Secret，再把名字填到 existingSecret。
+
+# 存放口令的 Secret（必填），需要的键见 create-secret.sh
+existingSecret: ""
+
+image:
+  # 镜像前缀，例如 registry.example.com/conduit；空表示节点上已导入的本地镜像
+  registry: ""
+  tag: ""                      # 空则用 Chart 的 appVersion
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+timezone: Asia/Shanghai
+
+# 机器失联后多久把应用移到别的机器（另需约 40 秒由集群判定失联）
+failoverSeconds: 30
+
+# ── 应用 ──────────────────────────────────────────────────
+server:
+  replicas: 2
+  resources: { requests: { cpu: 200m, memory: 700Mi }, limits: { memory: 1500Mi } }
+  authorizationMode: shadow     # shadow / enforce / read-only
+  adminUsername: admin
+  platformAdminUsername: sysadmin
+  publicUrl: ""                 # 浏览器访问地址，用于邮件里的链接
+  otaDownloadBaseUrl: ""        # 设备能访问的网页入口，例如 http://192.0.2.10:30090；不填不能升级固件
+  apiTenantRateLimit: 200
+  pushAllowedNetworks: ""       # 允许推送的内网网段，逗号分隔；空则只能推公网 https
+  forwardMaxBacklog: 1GB
+  extraEnv: []
+
+transport:
+  replicas: 2
+  resources: { requests: { cpu: 100m, memory: 350Mi }, limits: { memory: 512Mi } }
+  poolSize: 16                  # MQTT 身份数，装好后只能按手册调大
+  extraEnv: []
+
+web:
+  replicas: 2
+  resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 128Mi } }
+  service:
+    type: NodePort              # NodePort / LoadBalancer / ClusterIP
+    port: 80
+    nodePort: 30090
+    annotations: {}
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    tlsSecret: ""
+    annotations: {}
+
+smtp:
+  host: ""                      # 空：开了 demo 时用自带的演示收件箱，否则不发邮件
+  port: 25
+  username: ""                  # 密码放在 Secret 的 smtp-password
+  from: conduit@localhost
+
+# ── 数据服务：每个只跑一份，数据在持久卷里。enabled: false 时改用 external 的地址 ──────────
+# storageClass 空表示用集群缺省的；k3s 自带的 local-path 把数据放在某一台机器的本地盘上，那台坏了要等它恢复
+postgresql:
+  enabled: true
+  image: postgres:16.8
+  database: conduit
+  username: conduit
+  storage: { size: 20Gi, storageClass: "" }
+  resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 2Gi } }
+  nodeSelector: {}
+  external: { host: "", port: 5432 }
+
+redis:
+  enabled: true
+  image: redis:7.4.2
+  storage: { size: 20Gi, storageClass: "" }
+  resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 4Gi } }
+  nodeSelector: {}
+  external: { host: "", port: 6379 }   # 不支持 Redis Cluster；有密码时放在 Secret 的 redis-password
+
+influxdb:
+  enabled: true
+  image: influxdb:3.12.0-core
+  queryFileLimit: 5000
+  storage: { size: 50Gi, storageClass: "" }
+  resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { memory: 4Gi } }
+  nodeSelector: {}
+  external: { url: "" }
+
+emqx:
+  enabled: true
+  image: emqx/emqx:5.10.5
+  storage: { size: 2Gi, storageClass: "" }
+  resources: { requests: { cpu: 200m, memory: 512Mi }, limits: { memory: 4Gi } }
+  nodeSelector: {}
+  service:
+    type: NodePort
+    nodePort: 30883             # 设备接入端口
+    annotations: {}
+  dashboardUsername: admin
+  apiRole: viewer              # 5.8 只支持 administrator
+  # 会话上限：窗口、队列、信箱的关系见 CLAUDE.md「transport 微批与会话监控」，不要单独调大
+  maxInflight: 512
+  maxMqueueLen: 50000
+  maxMailboxSize: 10000
+  maxHeapSize: 256MB
+  transportMaxMailboxSize: 200000
+  transportMaxMqueueLen: 60000
+  # 外部 EMQX 须自行配置鉴权回调、ACL 与内部监听器，参照 files/ 下的模板
+  external: { host: "", port: 1884, apiUrl: "" }
+
+# ── 自动备份（V0.8-A）：数据库每小时，历史数据每天；只备份自带的数据服务 ──────────
+backup:
+  enabled: true
+  image: postgres:16.8
+  # 正式环境应放到另一块盘或 NAS：storageClass 指向它，或在 volume 里直接写，例如 { nfs: { server: 192.0.2.20, path: /backup/conduit } }
+  storage: { size: 50Gi, storageClass: "" }
+  volume: {}
+  dbIntervalSeconds: 3600
+  dbKeep: 48
+  dbKeepDays: 14
+  historyHour: 2
+  historyKeep: 7
+  resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 512Mi } }
+
+# ── 演示：模拟设备与演示收件箱，正式环境保持关闭 ──────────────────────
+demo:
+  enabled: false
+  mailpitImage: axllent/mailpit:v1.27.4
+  mailpitNodePort: 30825
+  tenants: "*"
+  maxDevicesPerProduct: 100
+  intervalMs: 10000
+  resources: { requests: { cpu: 50m, memory: 200Mi }, limits: { memory: 384Mi } }

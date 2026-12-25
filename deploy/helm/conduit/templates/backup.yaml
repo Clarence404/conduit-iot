@@ -1,0 +1,89 @@
+{{- if and .Values.backup.enabled .Values.postgresql.enabled .Values.influxdb.enabled }}
+{{- $c := list . "backup" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+data: {{- (.Files.Glob "files/backup/*").AsConfig | nindent 2 }}
+{{- if not .Values.backup.volume }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+  # 卸载时保留备份
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.backup.storage.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.backup.storage.size }} } }
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "conduit.labels" $c | nindent 8 }}
+      annotations: { checksum/config: {{ (.Files.Glob "files/backup/*").AsConfig | sha256sum }} }
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      # 要直接读时序库的数据卷，必须和它在同一台机器
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {{- include "conduit.selector" (list . "influxdb") | nindent 18 }}
+      containers:
+        - name: backup
+          image: {{ .Values.backup.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # 先等数据库能连上：两者同时启动，数据库慢一步就会误报一次备份失败
+          command: ["/bin/sh", "-c", "until pg_isready -q; do sleep 2; done; install -m 755 /opt/backup/backup.sh /usr/local/bin/backup && exec backup loop"]
+          env:
+            - { name: TZ, value: {{ .Values.timezone | quote }} }
+            - { name: PGHOST, value: {{ include "conduit.pgHost" . | quote }} }
+            - { name: PGDATABASE, value: {{ .Values.postgresql.database | quote }} }
+            - { name: PGUSER, value: {{ .Values.postgresql.username | quote }} }
+            {{- include "conduit.secretEnv" (list . "PGPASSWORD" "postgres-password") | nindent 12 }}
+            - { name: BACKUP_DB_OWNER, value: {{ .Values.postgresql.username | quote }} }
+            - { name: BACKUP_DB_INTERVAL_SECONDS, value: {{ .Values.backup.dbIntervalSeconds | quote }} }
+            - { name: BACKUP_DB_KEEP, value: {{ .Values.backup.dbKeep | quote }} }
+            - { name: BACKUP_DB_KEEP_DAYS, value: {{ .Values.backup.dbKeepDays | quote }} }
+            - { name: BACKUP_HISTORY_HOUR, value: {{ .Values.backup.historyHour | quote }} }
+            - { name: BACKUP_HISTORY_KEEP, value: {{ .Values.backup.historyKeep | quote }} }
+          # 太久没有备份成功时显示未就绪；不设存活检查，重启它没有用
+          readinessProbe: { exec: { command: [backup, health] }, initialDelaySeconds: 60, periodSeconds: 60, timeoutSeconds: 10 }
+          resources: {{- toYaml .Values.backup.resources | nindent 12 }}
+          volumeMounts:
+            - { name: scripts, mountPath: /opt/backup }
+            - { name: influx, mountPath: /influx, readOnly: true }
+            # 只给恢复脚本用
+            - { name: influx, mountPath: /influx-rw }
+            - { name: backup, mountPath: /backup }
+      volumes:
+        - { name: scripts, configMap: { name: {{ include "conduit.name" $c }} } }
+        - { name: influx, persistentVolumeClaim: { claimName: data-{{ include "conduit.name" (list . "influxdb") }}-0 } }
+        - name: backup
+          {{- if .Values.backup.volume }}
+          {{- toYaml .Values.backup.volume | nindent 10 }}
+          {{- else }}
+          persistentVolumeClaim: { claimName: {{ include "conduit.name" $c }} }
+          {{- end }}
+{{- end }}

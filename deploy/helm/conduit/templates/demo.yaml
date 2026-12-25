@@ -1,0 +1,76 @@
+{{- if .Values.demo.enabled }}
+{{- $m := list . "mailpit" }}
+{{- $s := list . "simulator" }}
+# 演示收件箱
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "conduit.name" $m }}
+  labels: {{- include "conduit.labels" $m | nindent 4 }}
+spec:
+  type: NodePort
+  selector: {{- include "conduit.selector" $m | nindent 4 }}
+  ports:
+    - { name: smtp, port: 1025 }
+    - { name: http, port: 8025, nodePort: {{ .Values.demo.mailpitNodePort }} }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "conduit.name" $m }}
+  labels: {{- include "conduit.labels" $m | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "conduit.selector" $m | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "conduit.labels" $m | nindent 8 }}
+    spec:
+      {{- include "conduit.appPod" $m | nindent 6 }}
+      containers:
+        - name: mailpit
+          image: {{ .Values.demo.mailpitImage }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ containerPort: 1025 }, { containerPort: 8025 }]
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 256Mi } }
+---
+# 模拟设备：只能跑一个，它会重置演示设备的密钥
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "conduit.name" $s }}
+  labels: {{- include "conduit.labels" $s | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "conduit.selector" $s | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "conduit.labels" $s | nindent 8 }}
+    spec:
+      {{- include "conduit.appPod" $s | nindent 6 }}
+      initContainers:
+        {{- include "conduit.waitFor" (dict "root" . "image" "simulator" "targets" (list (printf "%s 8080" (include "conduit.name" (list . "server"))))) | nindent 8 }}
+      containers:
+        - name: simulator
+          image: {{ include "conduit.image" $s }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - { name: TZ, value: {{ .Values.timezone | quote }} }
+            - { name: CONDUIT_API_URL, value: "http://{{ include "conduit.name" (list . "server") }}:8080" }
+            - { name: CONDUIT_ADMIN_USERNAME, value: {{ .Values.server.adminUsername | quote }} }
+            {{- include "conduit.secretEnv" (list . "CONDUIT_ADMIN_PASSWORD" "admin-password") | nindent 12 }}
+            - { name: SIM_PLATFORM_USERNAME, value: {{ .Values.server.platformAdminUsername | quote }} }
+            {{- include "conduit.secretEnv" (list . "SIM_PLATFORM_PASSWORD" "platform-admin-password") | nindent 12 }}
+            - { name: MQTT_HOST, value: {{ .Values.emqx.enabled | ternary (printf "%s-mqtt" (include "conduit.name" (list . "emqx"))) .Values.emqx.external.host | quote }} }
+            - { name: SIM_TENANTS, value: {{ .Values.demo.tenants | quote }} }
+            - { name: SIM_MAX_DEVICES_PER_PRODUCT, value: {{ .Values.demo.maxDevicesPerProduct | quote }} }
+            - { name: SIM_INTERVAL_MS, value: {{ .Values.demo.intervalMs | quote }} }
+            - { name: SIM_OTA_URL_BASE, value: "http://{{ include "conduit.name" (list . "web") }}:{{ .Values.web.service.port }}" }
+            - { name: CONDUIT_LOG_DIR, value: /var/log/conduit }
+          resources: {{- toYaml .Values.demo.resources | nindent 12 }}
+          volumeMounts: [{ name: logs, mountPath: /var/log/conduit }]
+      volumes: [{ name: logs, emptyDir: { sizeLimit: 2Gi } }]
+{{- end }}

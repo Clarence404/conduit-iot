@@ -1,0 +1,45 @@
+# 可选的网页控制台。console-admin 有集群管理员权限，只用来生成登录令牌；30080 端口不要暴露到公网
+apiVersion: v1
+kind: Namespace
+metadata: { name: headlamp }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: headlamp, namespace: headlamp }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: console-admin, namespace: headlamp }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: console-admin }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin }
+subjects: [{ kind: ServiceAccount, name: console-admin, namespace: headlamp }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: headlamp, namespace: headlamp }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: headlamp } }
+  template:
+    metadata: { labels: { app: headlamp } }
+    spec:
+      serviceAccountName: headlamp
+      containers:
+        - name: headlamp
+          image: ghcr.io/headlamp-k8s/headlamp:v0.47.0
+          imagePullPolicy: IfNotPresent
+          args: ["-in-cluster", "-plugins-dir=/headlamp/plugins"]
+          ports: [{ containerPort: 4466 }]
+          readinessProbe: { httpGet: { path: /, port: 4466 } }
+          resources: { requests: { memory: 64Mi, cpu: 20m }, limits: { memory: 256Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: headlamp, namespace: headlamp }
+spec:
+  type: NodePort
+  selector: { app: headlamp }
+  ports: [{ port: 80, targetPort: 4466, nodePort: 30080 }]

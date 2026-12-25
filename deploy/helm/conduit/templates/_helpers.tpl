@@ -72,6 +72,8 @@ topologySpreadConstraints:
   - maxSkew: 1
     topologyKey: kubernetes.io/hostname
     whenUnsatisfiable: ScheduleAnyway
+    # 只和同一版本的比：不加的话滚动升级时会把还没退出的旧 Pod 算进去，新 Pod 全挤到一台
+    matchLabelKeys: [pod-template-hash]
     labelSelector:
       matchLabels: {{- include "conduit.selector" . | nindent 8 }}
 tolerations:

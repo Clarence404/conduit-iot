@@ -2,6 +2,16 @@
 
 部署方式见 [`README.md`](README.md)。按时间倒序排列；从旧版本连跳多个版本时由旧到新逐节检查。没有列出的版本只需在应用主机换上新包后 `docker compose up -d --build`，EMQX 主机不动。
 
+## 升级到数据转发（V0.7-B 第二批，2026-12-25）
+
+只改 server 与 web，一起升级（`docker compose up -d --build`）；transport 与 EMQX 不变。Flyway V36 新增 `data_forward`、`data_forward_batch`、`data_forward_stat` 三张表，没有演示数据。新增可选变量 `CONDUIT_FORWARD_MAX_BACKLOG`，见 README。
+
+- 数据转发随规则引擎运行：`CONDUIT_RULES_RUNTIME_ENABLED=false` 的部署没有数据转发。
+- **全部 server 升级完成后再新建转发**：滚动升级期间由旧 server 处理的数据不会转发。
+- 转发到 Kafka 时，server 须能访问每一台 Kafka 服务器对外公布的地址，内网地址都要写进 `CONDUIT_PUSH_ALLOWED_NETWORKS`。
+
+**回滚**：先在界面停用全部转发，再回滚 server 与 web。三张表留在库中不再使用；旧版删除被转发引用的产品、项目或站点时返回通用错误，须先在新版删除转发。
+
 ## 升级到数据推送（V0.7-B 第一批，2026-12-24）
 
 只改 server 与 web，一起升级（`docker compose up -d --build`）；transport 与 EMQX 不变。Flyway V35 新增 `webhook`、`webhook_delivery` 两张表与告警时间线上的一个触发器，没有演示数据。新增可选变量 `CONDUIT_PUSH_ALLOWED_NETWORKS`，见 README。

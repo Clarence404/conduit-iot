@@ -12,9 +12,16 @@ import java.time.ZoneId;
  * @param zone         站点时区，站点未配置或无法识别时为 Asia/Shanghai
  * @param deviceStatus 设备状态（ENABLED / DISABLED / RETIRED）
  * @param tenantStatus 租户状态（ACTIVE / DISABLED）
+ * @param name         设备名称（数据转发用），改名后最长一个缓存有效期内仍是旧名
  */
 public record DeviceScope(long deviceId, long projectId, long siteId, ZoneId zone, String deviceStatus,
-                          String tenantStatus) {
+                          String tenantStatus, String name) {
+
+    /** 不关心名称的映射（测试用）。 */
+    public DeviceScope(long deviceId, long projectId, long siteId, ZoneId zone, String deviceStatus,
+                       String tenantStatus) {
+        this(deviceId, projectId, siteId, zone, deviceStatus, tenantStatus, null);
+    }
 
     /** 启用设备、启用租户的映射（测试与只关心范围的调用方用）。 */
     public DeviceScope(long deviceId, long projectId, long siteId, ZoneId zone) {

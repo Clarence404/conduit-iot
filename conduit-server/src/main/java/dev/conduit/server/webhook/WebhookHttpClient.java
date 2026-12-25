@@ -57,7 +57,7 @@ public class WebhookHttpClient {
     }
 
     /** 解析出的地址不允许推送。 */
-    static final class BlockedAddressException extends UnknownHostException {
+    public static final class BlockedAddressException extends UnknownHostException {
         BlockedAddressException() {
             super("blocked address");
         }
@@ -87,10 +87,7 @@ public class WebhookHttpClient {
         DnsResolver resolver = new DnsResolver() {
             @Override
             public InetAddress[] resolve(String host) throws UnknownHostException {
-                InetAddress[] all = lookup(host);
-                requirePermitted(all, allowedOnly);
-                // 逐个尝试连接，限制个数，否则解析出很多不通的地址时总时长会超过认领租约
-                return all.length <= MAX_ADDRESSES ? all : java.util.Arrays.copyOf(all, MAX_ADDRESSES);
+                return resolvePermitted(host, allowedOnly);
             }
 
             @Override
@@ -115,6 +112,19 @@ public class WebhookHttpClient {
     /** 域名解析（测试替换）。 */
     InetAddress[] lookup(String host) throws UnknownHostException {
         return InetAddress.getAllByName(host);
+    }
+
+    /**
+     * 解析并检查一个主机，所有出站方式（HTTP、Kafka、MQTT）共用；调用方只能连返回的这些地址。
+     *
+     * @param allowedOnly true：不加密的连接，只允许部署放行的内网
+     * @throws BlockedAddressException 有任何一个地址不允许
+     */
+    public InetAddress[] resolvePermitted(String host, boolean allowedOnly) throws UnknownHostException {
+        InetAddress[] all = lookup(host);
+        requirePermitted(all, allowedOnly);
+        // 逐个尝试连接，限制个数，否则解析出很多不通的地址时总时长会超过认领租约
+        return all.length <= MAX_ADDRESSES ? all : java.util.Arrays.copyOf(all, MAX_ADDRESSES);
     }
 
     private void requirePermitted(InetAddress[] all, boolean allowedOnly) throws BlockedAddressException {
@@ -179,7 +189,8 @@ public class WebhookHttpClient {
         return (int) TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
     }
 
-    private static String classify(Throwable e) {
+    /** 沿异常链判断失败类别。 */
+    public static String classify(Throwable e) {
         for (Throwable t = e; t != null; t = t.getCause()) {
             if (t instanceof BlockedAddressException) {
                 return BLOCKED_ADDRESS;

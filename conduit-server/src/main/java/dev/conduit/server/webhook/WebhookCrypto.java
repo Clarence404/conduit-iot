@@ -25,7 +25,7 @@ import java.util.HexFormat;
 public class WebhookCrypto {
 
     /** 用途（附加数据的一部分）。 */
-    public enum Use { SECRET, AUTHORIZATION }
+    public enum Use { SECRET, AUTHORIZATION, PASSWORD }
 
     /** 密文解不开：主密钥已更换或数据损坏。 */
     public static class UnreadableException extends Exception {

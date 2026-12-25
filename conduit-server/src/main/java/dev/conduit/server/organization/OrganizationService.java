@@ -3,6 +3,7 @@ package dev.conduit.server.organization;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import dev.conduit.server.dashboard.DashboardMapper;
 import dev.conduit.server.report.ReportScheduleMapper;
+import dev.conduit.server.forward.DataForwardMapper;
 import dev.conduit.server.webhook.WebhookMapper;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
@@ -45,13 +46,14 @@ public class OrganizationService {
     private final DashboardMapper dashboards;
     private final ReportScheduleMapper reports;
     private final WebhookMapper webhooks;
+    private final DataForwardMapper forwards;
     private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired
     private dev.conduit.server.authorization.AuthorizationMapper authorizations;
 
     public OrganizationService(CustomerMapper customers, ProjectMapper projects, SiteMapper sites,
                                AssetMapper assets, DeviceMapper devices, DashboardMapper dashboards,
-                               ReportScheduleMapper reports, WebhookMapper webhooks, Clock clock) {
+                               ReportScheduleMapper reports, WebhookMapper webhooks, DataForwardMapper forwards, Clock clock) {
         this.customers = customers;
         this.projects = projects;
         this.sites = sites;
@@ -60,6 +62,7 @@ public class OrganizationService {
         this.dashboards = dashboards;
         this.reports = reports;
         this.webhooks = webhooks;
+        this.forwards = forwards;
         this.clock = clock;
     }
 
@@ -219,12 +222,13 @@ public class OrganizationService {
 
     /** 以该项目为范围的仪表盘数 + 报表计划数 + 数据推送数（当前租户）。 */
     private long projectReferences(long projectId) {
-        return dashboards.countByProject(projectId) + reports.countByProject(projectId) + webhooks.countByProject(projectId);
+        return dashboards.countByProject(projectId) + reports.countByProject(projectId) + webhooks.countByProject(projectId)
+                + forwards.countByProject(projectId);
     }
 
     /** 以该站点为范围的仪表盘数 + 报表计划数 + 数据推送数（当前租户）。 */
     private long siteReferences(long siteId) {
-        return dashboards.countBySite(siteId) + reports.countBySite(siteId) + webhooks.countBySite(siteId);
+        return dashboards.countBySite(siteId) + reports.countBySite(siteId) + webhooks.countBySite(siteId) + forwards.countBySite(siteId);
     }
 
     /** 引用数大于 0 时 409 {@code SCOPE_IN_USE}。 */

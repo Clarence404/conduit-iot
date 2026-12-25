@@ -172,7 +172,7 @@ When managing keys (`/api/v1/me/api-keys` and `/api/v1/api-keys`, with a JWT onl
 
 ## 11. Receive event pushes
 
-Instead of polling, you can let the platform push: when an alarm or a device status change occurs, the platform sends an HTTP `POST` to your address. A tenant admin configures this under "System → Data Push"; it cannot be managed with an API key.
+Instead of polling, you can let the platform push: when an alarm or a device status change occurs, the platform sends an HTTP `POST` to your address. A tenant admin configures this under "System → Data Push → Event push"; it cannot be managed with an API key.
 
 ### 11.1 Configure
 
@@ -257,3 +257,46 @@ For 24 hours after the secret is regenerated, every message carries both the old
 - Events of the same alarm (or the same device) arrive in order; the order between different alarms is not guaranteed. A message resent manually arrives after later events, so use `occurredAt` to tell which is newer.
 - After 10 consecutive failures the push is shown as "Abnormal": the platform only tries one message every 1 to 30 minutes, and sends everything that is waiting once your address recovers.
 - "Deliveries" shows the result of every push and keeps it for 30 days; failed ones can be resent. At most 10,000 messages wait per push; beyond that the oldest are dropped.
+
+## 12. Receive device data
+
+The platform can also continuously send the data that devices report, so that you can store it in your own database or analyze it. A tenant admin configures this under "System → Data Push → Data forwarding"; it cannot be managed with an API key. Data is sent about 5 to 10 seconds after it reaches the platform.
+
+### 12.1 Choose a type
+
+| Type | Suitable for | What you need |
+|---|---|---|
+| HTTP | Low volume; the simplest to integrate | An address that accepts `POST` |
+| Kafka | Many devices and high volume | Server addresses and a topic; an account if a login is required (PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512) |
+| MQTT | You already have an MQTT broker | A server address and a topic, protocol version 3.1.1; `{deviceKey}` and `{productKey}` in the topic are replaced with the values of each record |
+
+- Public addresses must be encrypted with a valid certificate; internal addresses may be unencrypted, but must first be allowed by whoever deployed the platform. The addresses that Kafka servers advertise must meet the same rule.
+- You can forward only one product, only some of its properties, or only the devices of a project or site.
+
+### 12.2 Data format
+
+Each record:
+
+```json
+{"deviceKey": "inv-01", "deviceName": "INV 1", "productKey": "p1", "ts": 1798106065120, "values": {"pac": 42.5, "eday": 120.3}}
+```
+
+- `ts` is the time reported by the device (UTC milliseconds). Older data that a device uploads after a network outage is sent as well.
+- `values` contains only the properties in that report. **Properties that were not reported do not appear**; do not treat them as 0.
+- Data sent by "Test" carries `"test": true`; ignore it. Fields may be added later, so ignore fields you do not recognize.
+
+An HTTP request carries at most 500 records. Headers and signature verification are the same as in section 11, and `X-Conduit-Event` is `telemetry` (`test` for a test):
+
+```json
+{"id": "5b0c3c1e-6a5e-4f0e-9d57-0a3f1f6f2b11", "event": "telemetry", "tenant": "acme", "records": [{"deviceKey": "inv-01", "ts": 1798106065120, "values": {"pac": 42.5}}]}
+```
+
+Kafka and MQTT carry one message per record. The Kafka message key is `deviceKey`, and the message headers carry `id` (the batch id), `event` and `tenant`.
+
+### 12.3 Duplicates, order and gaps
+
+- **Data may arrive more than once**: deduplicate by `deviceKey` and `ts`, or simply overwrite.
+- **Data may arrive out of order**: use `ts` to tell which is newer.
+- Retry intervals and the time limit are the same as in section 11.4: at most 72 hours, and waiting data is sent once you recover. HTTP must return a `2xx` within 10 seconds.
+- Waiting data has a size limit set by whoever deployed the platform; beyond it the oldest data is dropped, so with many devices less than 72 hours can be caught up.
+- Under "Batches", failed batches can be resent while their data is available; for data that has been removed, use the historical data endpoints, which cover the last 30 days.

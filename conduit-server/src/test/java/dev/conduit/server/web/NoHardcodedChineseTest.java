@@ -55,6 +55,7 @@ class NoHardcodedChineseTest {
             Map.entry("mqttauth/MqttAuthService.java", "指标说明"),
             Map.entry("pipeline/PipelineProcessor.java", "指标说明"),
             Map.entry("webhook/WebhookDispatcher.java", "指标说明"),
+            Map.entry("forward/ForwardDispatcher.java", "指标说明"),
             Map.entry("tenant/system/ReportScheduleSystemMapper.java", "SQL 内的注释"));
 
     /** 一段源码中会返回给用户的中文字面量。 */

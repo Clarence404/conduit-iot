@@ -19,6 +19,15 @@
       <groupId>org.apache.httpcomponents.client5</groupId>
       <artifactId>httpclient5</artifactId>
     </dependency>
+    <!-- 数据转发（V0.7-B 第二批）：Kafka 版本随 Spring Boot，升级后须重跑 KafkaForwardSenderTest（用到客户端内部接口检查地址） -->
+    <dependency>
+      <groupId>org.apache.kafka</groupId>
+      <artifactId>kafka-clients</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.hivemq</groupId>
+      <artifactId>hivemq-mqtt-client</artifactId>
+    </dependency>
     <dependency>
       <groupId>dev.conduit</groupId>
       <artifactId>conduit-common</artifactId>

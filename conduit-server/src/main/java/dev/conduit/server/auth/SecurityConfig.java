@@ -102,8 +102,9 @@ public class SecurityConfig {
                                 new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()
                                         ? authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN) || a.getAuthority().equals("ROLE_"+Roles.TENANT_VIEWER))
                                         : authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN))))
-                        // 本租户 API 密钥管理（V0.7-A）与数据推送（V0.7-B，push.manage）：含 GET 在内只给租户管理员（shadow），enforce 下交给权限网关（apikey.manage）
-                        .requestMatchers("/api/v1/api-keys", "/api/v1/api-keys/**", "/api/v1/webhooks", "/api/v1/webhooks/**").access((authentication, context) ->
+                        // 本租户 API 密钥管理（V0.7-A）与事件推送、数据转发（V0.7-B，push.manage）：含 GET 在内只给租户管理员（shadow），enforce 下交给权限网关（apikey.manage）
+                        .requestMatchers("/api/v1/api-keys", "/api/v1/api-keys/**", "/api/v1/webhooks", "/api/v1/webhooks/**",
+                                "/api/v1/data-forwards", "/api/v1/data-forwards/**").access((authentication, context) ->
                                 new org.springframework.security.authorization.AuthorizationDecision(authorization.enforcing()
                                         ? authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN) || a.getAuthority().equals("ROLE_"+Roles.TENANT_VIEWER))
                                         : authentication.get().getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_"+Roles.TENANT_ADMIN))))

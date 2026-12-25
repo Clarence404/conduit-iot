@@ -322,7 +322,7 @@ public class WebhookDispatcher implements SmartLifecycle {
     }
 
     /** 加上事件、编号、时间戳与签名头后发送；测试发送也用它。 */
-    Result post(URI uri, String secret, String previous, String authorization, String uid, String event, String body) {
+    public Result post(URI uri, String secret, String previous, String authorization, String uid, String event, String body) {
         long timestamp = clock.instant().getEpochSecond();
         Map<String, String> headers = new LinkedHashMap<>();
         if (authorization != null) {

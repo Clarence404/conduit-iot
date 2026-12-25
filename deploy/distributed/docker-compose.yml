@@ -162,7 +162,7 @@ services:
   # EMQX 三节点静态集群：定义、会话上限、模板与渲染命令全部沿用 ../dev（extends），这里只改集群、节点名与监听地址。
   # host 网络下除下面三个监听器外，集群还监听 Erlang 分布式端口 4370 与集群 RPC 端口 5369（rpc.port_discovery = manual，
   # 2026-12-03 以本镜像实测），两者绑定全部网卡，三台之间须互通、对其他主机封闭。
-  # 许可：EMQX 5.9 起镜像自带社区许可，启动横幅写明「多节点集群需要商业许可」；技术上不阻止组网（实测两节点可组成集群）
+  # 许可：EMQX 5.9 起镜像自带社区许可，没有商业许可时节点加入集群即报 SINGLE_NODE_LICENSE 退出（2026-12-25 实测）
   emqx:
     extends:
       <<: *dev
@@ -177,6 +177,12 @@ services:
       EMQX_NODE__COOKIE: ${EMQX_NODE_COOKIE:?EMQX_NODE_COOKIE is required}
       EMQX_CLUSTER__DISCOVERY_STRATEGY: static
       EMQX_CLUSTER__STATIC__SEEDS: '["emqx@${NODE1_ADDR:?NODE1_ADDR is required}","emqx@${NODE2_ADDR:?NODE2_ADDR is required}","emqx@${NODE3_ADDR:?NODE3_ADDR is required}"]'
+      # 对端断电（发不出断开通知）后多久判定失联。EMQX 缺省 2 分钟：期间共享订阅仍把消息投给已断电的节点、它上面的设备也连不回来
+      # （2026-12-25 演练实测 126 秒、不带 id 的上报丢 3.2 万条）。三台须一致，改动后一起重启；过小会在网络抖动时误判
+      EMQX_NODE__DIST_NET_TICKTIME: ${EMQX_NODE_NET_TICKTIME:-15s}
+      # 上行优先投给本节点上的 transport 身份。不能用 round_robin：断电节点的订阅会在共享订阅表里留很久，轮询时一直分到一份，
+      # 不带 id 的上报持续丢约四分之一（2026-12-25 演练：2.6 万条 → 改后 5 条）
+      EMQX_MQTT__SHARED_SUBSCRIPTION_STRATEGY: ${EMQX_SHARED_SUBSCRIPTION_STRATEGY:-local}
       # host 网络下监听地址固定到本机节点地址（不监听 VIP 与其他网卡）；设备经 HAProxy 连 tcp:default
       EMQX_LISTENERS__TCP__DEFAULT__BIND: ${NODE_ADDR}:${EMQX_NODE_MQTT_PORT:-21883}
       # transport 专用内部监听器（base.hocon 中为 0.0.0.0:1884）

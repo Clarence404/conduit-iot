@@ -42,6 +42,9 @@ services:
   influxdb:
     container_name: conduit-influxdb
     image: influxdb:3.12.0-core
+    # 断电会在 WAL 目录留下 0 字节文件：InfluxDB 启动时跳过它们，下次写到同一编号却当成「另一进程在写」而退出，被 Docker 拉起后
+    # 无限循环、入库一直停着。所以启动前先把空文件移到 empty-wal/（只移不删，日志会列出）。它们对应的最后几秒数据已丢，
+    # 可用「数据重放」从总线补回。
     # 启动时由 INFLUX_TOKEN 生成离线管理员 token 文件（只有库里还没有管理员 token 时才生效），再启动服务
     # --disable-authz 中的 metrics：让 Prometheus 免 token 抓取运行指标。InfluxDB 3 Core 只有管理员 token（能写能删整个库），
     # 为读几个运行指标把全权限凭据分发给 Prometheus 会扩大泄露面；/metrics 只暴露运行指标，泄露代价远小于管理员 token。
@@ -51,6 +54,9 @@ services:
       - >-
         case "$${INFLUX_TOKEN}" in apiv3_*) ;; *) echo "INFLUX_TOKEN must start with apiv3_" >&2; exit 1;; esac;
         umask 077
+        && mkdir -p /var/lib/influxdb3/data /var/lib/influxdb3/empty-wal
+        && find /var/lib/influxdb3/data -type f -path '*/wal/*' -size 0
+        -exec mv -v --backup=numbered -t /var/lib/influxdb3/empty-wal {} +
         && printf '{"token":"%s","name":"_admin"}' "$${INFLUX_TOKEN}" > /tmp/admin-token.json
         && exec influxdb3 serve --node-id node0 --object-store file --data-dir /var/lib/influxdb3/data
         --admin-token-file /tmp/admin-token.json --disable-authz health,ping,metrics

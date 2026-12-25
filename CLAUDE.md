@@ -213,7 +213,7 @@
 - 由 `INFLUXDB3_QUERY_FILE_LIMIT` 决定：Core 默认 432，本项目设 5000。
 - 原因：`--gen1-duration` 只接受 1m / 5m / 10m，默认 10m 已是最大，固定每天 144 个文件；Core 不做 compaction，标签过滤也不减少文件数。
 - 30 天需要 4320 个文件，故取 5000；30 天为外推，未实测。更长跨度靠分段查询，留到 V0.3-E。
-- InfluxDB 容器设 `mem_limit`。
+- InfluxDB 容器设 `mem_limit`；启动前自动把 0 字节的 WAL 文件移到 `empty-wal/`，否则断电后会无限重启、入库停住。断电会丢最后几秒未落盘的数据，用「数据重放」补回。
 
 *前端*
 - 查询失败时保留旧曲线，并常驻提示旧曲线的真实时间范围，不弹 toast；首次加载失败显示可重试的空状态。
@@ -1341,12 +1341,12 @@
 |---|---|---|---|---|
 | 独立部署（`deploy/standalone`） | 1 台 | 全部组件同机：EMQX、PostgreSQL、Redis、InfluxDB、server、两个 transport（同时工作）、web | 演示、小规模私有部署 | 已实现，已压测 |
 | 拆分部署（`deploy/split`） | 2 台 | EMQX 一台；其余全部在应用主机 | 单套环境需要更多设备连接时 | 已实现，已压测 |
-| 分布式部署（`deploy/distributed`） | 3 台 | 每台同一份编排：keepalived + HAProxy（VIP 入口）、EMQX 集群、transport、server、web、etcd + Patroni PostgreSQL、Redis + 哨兵；InfluxDB 与演示服务只在节点 1 | 高可用与水平扩展的第一步（V0.8 Compose 版） | 已实现（Compose 版），未演练 |
+| 分布式部署（`deploy/distributed`） | 3 台 | 每台同一份编排：keepalived + HAProxy（VIP 入口）、EMQX 集群、transport、server、web、etcd + Patroni PostgreSQL、Redis + 哨兵；InfluxDB 与演示服务只在节点 1 | 高可用与水平扩展的第一步（V0.8 Compose 版） | 已实现（Compose 版），2026-12-25 故障演练通过，未测吞吐 |
 
 - 独立部署：EMQX 与后端争用同一台机器的 CPU，压力测试的拐点就在这里。
 - 拆分部署：鉴权回调变成跨机的同步调用，网络抖动会直接影响设备建连；两边的 `deploy/` 须在同一绝对路径。
 - 独立与拆分部署的共同限制：都只有一个 EMQX 节点，没有高可用；EMQX 开源版没有 vhost，一个 EMQX 只服务一套环境。
-- 分布式部署：任一台失效时除 InfluxDB（节点 1 单点，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用（etcd、哨兵、EMQX 需多数派）。静态校验已通过，**三机部署、故障演练与吞吐对比尚未执行**，容量不得沿用前两种的数字。前提见 1.4「多实例前提」，详见 `deploy/distributed/README.md` 与 `2026-12-03-conduit-distributed-deployment-design.md`。
+- 分布式部署：任一台失效时除 InfluxDB（节点 1 单点，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用（etcd、哨兵、EMQX 需多数派）。2026-12-25 三节点各一次正常停止与断电演练通过（`docs/test-reports/2026-12-25-distributed-drill.md`）；**吞吐对比未做**，容量不得沿用前两种的数字。前提见 1.4「多实例前提」，详见 `deploy/distributed/README.md` 与 `2026-12-03-conduit-distributed-deployment-design.md`。
 - 容量见下文「容量结论」：单机无损 15,000 条/秒；拆分部署 1,000 台时可靠 5,000 条/秒、真实画像 2.5 万台无损。均为本地 VM 数字。
 
 **部署包**
@@ -1383,7 +1383,8 @@
 - 项目名 `conduit-dist`，三台同一份编排，`.env` 只有本节点三项（`NODE_ID` / `NODE_ADDR` / `NODE_PRIORITY`）不同；节点 1 加 `--profile node1` 运行 InfluxDB、Mailpit、模拟器、观测栈。
 - 基础组件用 host 网络（etcd、Patroni PostgreSQL、Redis、哨兵、EMQX、HAProxy、keepalived），应用三件用桥接网络；server / transport / web extends standalone，EMQX extends dev（会话上限与 zone `transport` 原样继承）。
 - 入口：keepalived VRRP 单播争 VIP（抢占模式，高优先级节点恢复后抢回 VIP），HAProxy 把 MQTT（leastconn）、Web、API 分发到三台；server 健康检查用 `/actuator/health/liveness`（不含 Redis 与数据库）。EMQX 鉴权回调与 web 的 API 上游都经 VIP。
-- EMQX：静态发现三节点，节点名 `emqx@<节点地址>`；集群端口 4370（Erlang 分布式）与 5369（RPC）固定，只能对三台开放。**EMQX 5.10.5 的社区许可写明多节点集群需要商业许可**（技术上能组网）；项目不处理，由使用者自行购买，不需要时可只用单节点（2026-12-03 所有者决定）。
+- EMQX：静态发现三节点，节点名 `emqx@<节点地址>`；集群端口 4370（Erlang 分布式）与 5369（RPC）固定，只能对三台开放。**EMQX 5.9 起没有商业许可不能组集群**（节点报 `SINGLE_NODE_LICENSE` 退出，2026-12-25 实测；缺省镜像 5.10.5 因此起不来三节点）；演练用开源的 5.8.9，正式用哪个版本待所有者决定。
+- EMQX 断电相关两项只在分布式部署设置，不得改回：`dist_net_ticktime` 15 秒（缺省 2 分钟才发现断电）；共享订阅分发 `local`（`round_robin` 会把约四分之一的上报分给已断电节点的残留订阅，不带 `id` 的持续丢失）。
 - PostgreSQL：Patroni 4.1.5 + etcd 3.5，同步复制（非 strict）；pg_rewind 沿用超级用户，`remove_data_directory_on_rewind_failure` / `_on_diverged_timelines` 开启，旧主库恢复后自动 rewind 或重新克隆加入。应用用 JDBC 多主机地址 `targetServerType=primary`，并带 `connectTimeout=3&socketTimeout=60&tcpKeepAlive=true`（`socketTimeout` 也作用于启动时的 Flyway，大迁移前需临时调大）。
 - Redis：一主两从、三哨兵 quorum 2，`min-replicas-to-write 1`（无可用从库时拒绝一切写入）、`appendfsync always`、复制积压 512mb、从库输出缓冲 `1gb 512mb 120`；应用经哨兵连接，`CONDUIT_BUS_REPLICA_ACKS=1`、`CONDUIT_REDIS_DEAD_PEER_TIMEOUT=10s`、连接超时 3s。Redis、哨兵、etcd 无口令无 TLS，安全依赖主机防火墙（放行清单见包 README）。
 - OTA（V0.4-C）：`CONDUIT_OTA_DOWNLOAD_BASE_URL` 应设为 VIP 上的 web 端口（`http://<VIP>:<DIST_WEB_PORT>`），任一台 server 都能从 PostgreSQL 读出固件；编排不兜底，未设置时不能升级（503 `OTA_NOT_CONFIGURED`）。
@@ -1534,6 +1535,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-24 国际化 B：告警说明、邮件、CSV、报表、接口文档与接入说明英文版，拓扑不变。所有者决定语言一律跟随界面语言、不另设选项（另填邮箱跟规则创建人、报表跟负责人），已有告警说明（含带数值的）也要有英文；因此库里继续存中文，显示时识别固定句式并逐字回验，不采用另存码与参数（旧数据仍须识别句式，等于两套）；代价是中文句式成为存储格式；Flyway V34；server 与 web 一起升级（`2026-12-24-conduit-i18n-b-content-design.md`、`docs/test-reports/2026-12-24-i18n-b.md`）。
 - 2026-12-24 V0.7-B 第一批 事件推送：告警变化与设备上下线由平台主动 `POST` 到租户配置的地址。所有者决定分两批（第二批为设备数据转发，先 HTTP 与 Kafka、MQTT 延后）、只给租户管理员与进入租户的平台管理员、不做跨租户的平台推送、默认禁止内网地址由部署放行、异常不发邮件；待发记录改用时间线触发器写入（四处写入一处不漏）；同期「规则运行时」页面改名「规则引擎」；新权限点 `push.manage`，`callAsSystemQuietly` 使用者增至十处，Flyway V35，server 与 web 一起升级（`2026-12-24-conduit-v0.7b-webhooks-design.md`、`docs/test-reports/2026-12-24-v0.7b-webhooks.md`）。
 - 2026-12-25 V0.7-B 第二批 数据转发：设备数据持续送到租户的 HTTP / Kafka / MQTT。所有者决定失败处理与事件推送一致（最长 72 小时）、每个转发 1 GB 空间上限、保留逐批记录且失败可重发、三种方式一起做（MQTT 提前，RabbitMQ 随后，不直写客户数据库）；取数放在规则运行时、与存档同一事务，不放入库流水线（数据库故障会拖住入库），不另开消费组（多解码一次，总线也撑不了 72 小时），不从时序库补查（漏掉晚到数据）；`callAsSystemQuietly` 使用者增至十一处，新增依赖 `kafka-clients`，Flyway V36，server 与 web 一起升级（`2026-12-25-conduit-v0.7b-data-forwarding-design.md`、`docs/test-reports/2026-12-25-v0.7b-data-forwarding.md`）。
+- 2026-12-25 分布式故障演练：三节点各正常停止与断电，修正后带 `id` 的数据最终零丢失。查出并修正 EMQX 心跳、共享订阅分发、InfluxDB 断电自愈三项；推翻「EMQX 社区许可技术上不阻止组网」（`docs/test-reports/2026-12-25-distributed-drill.md`）。
 - 2026-12-25 V0.7-C 配置导入导出：一个 JSON 文件，先预览再导入。所有者决定带上自定义角色与报表计划、项目管理员不开放；预览采用「真做一遍再撤销」，不另写一套判断，保证预览通过就能导入；有问题的项不挡其余项；不做平台内租户直接复制（跨环境仍要文件）；不加表、拓扑不变（`2026-12-25-conduit-v0.7c-config-transfer-design.md`、`docs/test-reports/2026-12-25-v0.7c-config-transfer.md`）。
 - 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。
 - 2026-12-23 所有者决定：国际化作为 V0.7-A 之后紧接着的独立子项目——vue-i18n（zh-CN + en）覆盖全部界面文案、后端错误信息按 `code` 翻译、建立全系统错误码目录与统一错误处理；V0.7-A 本身不引入 i18n 基础设施（`roadmap-saas.md` V0.7）。

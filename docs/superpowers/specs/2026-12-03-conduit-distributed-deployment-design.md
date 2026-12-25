@@ -1,6 +1,6 @@
 # 分布式部署（三节点）设计
 
-日期：2026-12-03　状态：已实现、未演练（所有者 2026-12-03 批准；代码与部署包已完成并通过静态校验，三机部署、演练与吞吐对比待资源空闲时进行，见 `docs/test-reports/2026-12-03-distributed-deployment.md`、`docs/handoffs/2026-12-03-distributed-deployment-drill.md`）
+日期：2026-12-03　状态：已实现，2026-12-25 故障演练通过（所有者 2026-12-03 批准；代码与部署包已完成并通过静态校验，三机部署、演练与吞吐对比待资源空闲时进行，见 `docs/test-reports/2026-12-03-distributed-deployment.md`、`docs/handoffs/2026-12-03-distributed-deployment-drill.md`）
 
 ## 1. 意图
 

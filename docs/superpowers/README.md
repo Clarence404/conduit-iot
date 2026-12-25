@@ -96,4 +96,4 @@
 | 12-23 | 国际化 A：界面与报错 | [设计](specs/2026-12-23-conduit-i18n-a-ui-errors-design.md) | [计划](plans/2026-12-23-conduit-i18n-a-ui-errors.md) | 已实施（2026-12-23），全量回归通过（既有偶发用例单独重跑通过）、演示验收接口项与界面项通过 | [i18n-a](../test-reports/2026-12-23-i18n-a.md) |
 | 12-24 | V0.7-A 补充：平台密钥 | [设计](specs/2026-12-24-conduit-v0.7a-platform-api-keys-design.md) | [计划](plans/2026-12-24-conduit-v0.7a-platform-api-keys.md) | 已实施（2026-12-24），演示与界面验收通过 | [platform-api-keys](../test-reports/2026-12-24-platform-api-keys.md) |
 | 12-24 | 国际化 B：告警说明、邮件、导出、报表与文档 | [设计](specs/2026-12-24-conduit-i18n-b-content-design.md) | [计划](plans/2026-12-24-conduit-i18n-b-content.md) | 已实施 | [报告](../test-reports/2026-12-24-i18n-b.md) |
-| 12-24 | V0.7-B 第一批：事件推送（Webhook） | [设计](specs/2026-12-24-conduit-v0.7b-webhooks-design.md) | [计划](plans/2026-12-24-conduit-v0.7b-webhooks.md) | 已实施，待合并 | [报告](../test-reports/2026-12-24-v0.7b-webhooks.md) |
+| 12-24 | V0.7-B 第一批：事件推送（Webhook） | [设计](specs/2026-12-24-conduit-v0.7b-webhooks-design.md) | [计划](plans/2026-12-24-conduit-v0.7b-webhooks.md) | 已实施，12-25 合并 | [报告](../test-reports/2026-12-24-v0.7b-webhooks.md) |

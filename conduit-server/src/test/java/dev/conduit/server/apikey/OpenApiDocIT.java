@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OpenApiDocIT extends IntegrationTestBase {
 
     private static final Set<String> TAGS = Set.of("产品", "编解码器", "设备", "设备导入", "设备统计", "设备导出", "遥测",
-            "告警", "告警规则", "批量任务", "组织树", "客户", "项目", "站点", "资产", "仪表盘", "报表计划", "报表运行", "总览", "配置导入导出");
+            "告警", "告警规则", "批量任务", "组织树", "客户", "项目", "站点", "资产", "仪表盘", "报表计划", "报表运行", "总览", "配置迁移");
 
     private static final List<String> CLOSED = List.of("/auth", "/me", "/platform", "/users", "/roles", "/api-keys",
             "/members", "/ota/download", "/invitations", "/authorization");

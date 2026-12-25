@@ -12,40 +12,41 @@ describe('menuGroupsFor', () => {
   it('gives the platform admin the overview and the tenant list', () => {
     expect(layout({ isPlatformAdmin: true, isImpersonating: false, canWrite: false, canManageUsers: false })).toEqual([
       '概览:/home',
-      '系统管理:/tenants,/telemetry-replay,/rules-runtime,/platform-api-keys,/access',
+      '开放集成:/platform-api-keys,/access',
+      '系统管理:/tenants,/telemetry-replay,/rules-runtime',
     ])
-    expect(menuGroupsFor({ isPlatformAdmin: true, isImpersonating: false, canWrite: false, canManageUsers: false })[1].items[0].label).toBe('租户管理')
+    expect(menuGroupsFor({ isPlatformAdmin: true, isImpersonating: false, canWrite: false, canManageUsers: false })[2].items[0].label).toBe('租户管理')
   })
 
   it('gives tenant admins devices and users', () => {
     expect(layout({ isPlatformAdmin: false, isImpersonating: true, canWrite: true, canManageUsers: true })).toEqual([
       '概览:/home',
       '组织管理:/organization',
-      '设备接入:/products,/devices',
-      '系统管理:/users,/access',
+      '设备管理:/products,/devices',
+      '开放集成:/access',
+      '系统管理:/users',
     ])
   })
 
-  it('adds the batch job menu under 设备控制 only when batch.read is held', () => {
+  it('adds the batch job menu under 设备管理 only when batch.read is held', () => {
     const viewer = { isPlatformAdmin: false, isImpersonating: false, canWrite: false, canManageUsers: false }
-    expect(menuGroupsFor(viewer, true).map((g) => `${g.title}:${g.items.map((i) => i.path).join(',')}`)).toContain('设备控制:/batch-jobs')
+    expect(menuGroupsFor(viewer, true).map((g) => `${g.title}:${g.items.map((i) => i.path).join(',')}`)).toContain('设备管理:/products,/devices,/batch-jobs')
     expect(layout(viewer).join('|')).not.toContain('/batch-jobs')
   })
 
-  it('gives viewers the overview, devices and their API keys under 系统管理 (V0.7-A)', () => {
+  it('gives viewers the overview, devices and their API keys under 开放集成 (V0.7-A)', () => {
     expect(layout({ isPlatformAdmin: false, isImpersonating: false, canWrite: false, canManageUsers: false })).toEqual([
       '概览:/home',
       '组织管理:/organization',
-      '设备接入:/products,/devices',
-      '系统管理:/api-keys,/access',
+      '设备管理:/products,/devices',
+      '开放集成:/api-keys,/access',
     ])
   })
 
-  it('gives non-impersonating tenant admins 用户 and API 密钥 under 系统管理 (V0.7-A)', () => {
+  it('gives non-impersonating tenant admins 用户 under 系统管理 and API 密钥 under 开放集成 (V0.7-A)', () => {
     const groups = menuGroupsFor({ isPlatformAdmin: false, isImpersonating: false, canWrite: true, canManageUsers: true })
-    const system = groups.find((g) => g.title === '系统管理')
-    expect(system?.items.map((i) => i.label)).toEqual(['用户', 'API 密钥', '接入中心'])
-    expect(system?.items[1].path).toBe('/api-keys')
+    expect(groups.find((g) => g.key === 'system')?.items.map((i) => i.label)).toEqual(['用户'])
+    expect(groups.find((g) => g.key === 'integration')?.items.map((i) => i.label)).toEqual(['API 密钥', '接入中心'])
   })
 
   it('leaves API 密钥 out while impersonating (V0.7-A)', () => {
@@ -53,7 +54,7 @@ describe('menuGroupsFor', () => {
     expect(groups.flatMap((g) => g.items.map((i) => i.path))).not.toContain('/api-keys')
   })
 
-  it('puts 接入中心 last under 系统管理 for every identity (V0.7-A 接入中心)', () => {
+  it('puts 接入中心 last under 开放集成 for every identity (V0.7-A 接入中心)', () => {
     const identities = [
       { isPlatformAdmin: true, isImpersonating: false, canWrite: false, canManageUsers: false },
       { isPlatformAdmin: false, isImpersonating: false, canWrite: true, canManageUsers: true },
@@ -61,8 +62,8 @@ describe('menuGroupsFor', () => {
       { isPlatformAdmin: false, isImpersonating: true, canWrite: true, canManageUsers: true },
     ]
     for (const p of identities) {
-      const system = menuGroupsFor(p).find((g) => g.title === '系统管理')
-      const last = system?.items.at(-1)
+      const integration = menuGroupsFor(p).find((g) => g.key === 'integration')
+      const last = integration?.items.at(-1)
       expect(last?.path).toBe('/access')
       expect(last?.label).toBe('接入中心')
       expect(last?.icon).toBe(Guide)

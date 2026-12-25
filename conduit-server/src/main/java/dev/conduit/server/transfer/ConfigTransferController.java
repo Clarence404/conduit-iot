@@ -39,10 +39,10 @@ import java.util.concurrent.Semaphore;
 import java.util.stream.Collectors;
 
 /**
- * 配置导入导出（V0.7-C，/api/v1/config-export 与 /api/v1/config-import）。要求租户级 {@code config.transfer}，另须对所选内容有
+ * 配置迁移（V0.7-C，/api/v1/config-export 与 /api/v1/config-import）。要求租户级 {@code config.transfer}，另须对所选内容有
  * 查看（导出）或管理（导入）权限。API 密钥可用（只读密钥能导出与预览），但不能带角色。
  */
-@Tag(name = "配置导入导出")
+@Tag(name = "配置迁移")
 @RestController
 @RequestMapping("/api/v1")
 public class ConfigTransferController {

@@ -64,7 +64,7 @@
 | 退出租户 | Exit tenant | |
 | 规则引擎 | Rules engine | 界面与接口文档用此名；代码与设计文档中的组件名仍为「规则运行时」 |
 | 数据推送 | Data push | 菜单与标题 Data Push；推送记录 Deliveries，签名密钥 Signing secret，接收方 receiver |
-| 配置导入导出 | Import and export configuration | 菜单为 Import and export；结果 新建 New、更新 Update、保留现有 Kept、不变 Unchanged、有问题 Problem |
+| 配置迁移 | Configuration migration | 菜单为 Config Migration；结果 新建 New、更新 Update、保留现有 Kept、不变 Unchanged、有问题 Problem |
 | 事件推送 / 数据转发 | Event push / Data forwarding | 数据推送页的两个标签；一个转发 data forward，转发记录 Batches，积压 waiting，送达 delivered |
 | 数据重放 | Data replay | |
 | 接入中心 | Access center | |

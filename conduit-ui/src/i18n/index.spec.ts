@@ -73,7 +73,7 @@ describe('setLocale', () => {
 
     setLocale('en')
 
-    expect(storedPrefs()).toEqual({ theme: 'dark', sidebarStyle: 'light', sidebarCollapsed: true, latestView: 'table', locale: 'en' })
+    expect(storedPrefs()).toEqual({ theme: 'dark', sidebarStyle: 'light', sidebarCollapsed: true, foldedGroups: [], latestView: 'table', locale: 'en' })
   })
 })
 

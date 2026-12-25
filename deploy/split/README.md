@@ -106,7 +106,7 @@ Redis 中的值不是正整数（写错）时 transport 记 ERROR 并保持当�
 
 ## 开放 API 配置（V0.7-A）
 
-- 租户用户在「系统管理 → API 密钥」创建密钥，外部系统以 `Authorization: Bearer cdk_…` 调用业务接口，接入说明见 [`docs/open-api.md`](../../docs/open-api.md)（离线包不含 `docs/` 时见仓库）。
+- 租户用户在「开放集成 → API 密钥」创建密钥，外部系统以 `Authorization: Bearer cdk_…` 调用业务接口，接入说明见 [`docs/open-api.md`](../../docs/open-api.md)（离线包不含 `docs/` 时见仓库）。
 - **`CONDUIT_API_TENANT_RATE_LIMIT`**（缺省 200）：同一租户全部 API 密钥合计的每秒请求数上限；单把密钥可设的上限取它与 1000 的较小值。
 - **`CONDUIT_PUSH_ALLOWED_NETWORKS`**（缺省为空）：数据推送（事件推送与数据转发）允许的内网网段（CIDR，逗号分隔）。缺省只能推到公网 `https` 地址；客户系统在内网时写它的地址，如 `10.2.0.8/32`。不要放行容器网段或本平台主机：租户管理员能借推送访问这些地址上的端口。写错格式时 server 启动失败。
 - **`CONDUIT_FORWARD_MAX_BACKLOG`**（缺省 `1GB`）：每个数据转发最多占用的数据库空间（压缩后，积压与失败的数据合计），超出时丢弃最早的。对方长时间收不到时才会用到；磁盘按「转发数 × 上限」预留，每租户最多 5 个。调大后对方宕机时能补发更久。

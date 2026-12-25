@@ -11,7 +11,12 @@ describe('parsePrefs', () => {
   it('keeps valid fields and replaces invalid ones with defaults', () => {
     const raw = JSON.stringify({ theme: 'dark', sidebarStyle: 'purple', sidebarCollapsed: 'yes', latestView: 'table' })
 
-    expect(parsePrefs(raw)).toEqual({ theme: 'dark', sidebarStyle: 'dark', sidebarCollapsed: false, latestView: 'table', locale: 'zh-CN' })
+    expect(parsePrefs(raw)).toEqual({ theme: 'dark', sidebarStyle: 'dark', sidebarCollapsed: false, foldedGroups: [], latestView: 'table', locale: 'zh-CN' })
+  })
+
+  it('keeps folded menu groups and drops anything that is not text', () => {
+    expect(parsePrefs(JSON.stringify({ foldedGroups: ['alarm', 3, null] })).foldedGroups).toEqual(['alarm'])
+    expect(parsePrefs(JSON.stringify({ foldedGroups: 'alarm' })).foldedGroups).toEqual([])
   })
 
   it('keeps a supported locale and replaces others with zh-CN', () => {
@@ -62,6 +67,7 @@ describe('useUiStore', () => {
       theme: 'dark',
       sidebarStyle: 'light',
       sidebarCollapsed: true,
+      foldedGroups: [],
       latestView: 'table',
       locale: 'zh-CN',
     })

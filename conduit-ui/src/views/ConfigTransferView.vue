@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 配置导入导出页（V0.7-C，菜单「系统管理 → 配置导入导出」，需要租户级 config.transfer）。上半部分选内容导出成一个 JSON 文件；
+ * 配置迁移页（V0.7-C，菜单「系统管理 → 配置迁移」，需要租户级 config.transfer）。上半部分选内容导出成一个 JSON 文件；
  * 下半部分选文件后自动预览，改选项或切换语言会重新预览，看清楚再导入。结果与预览不同（409）时自动重新预览，不会悄悄导入别的内容。
  */
 import { computed, onMounted, ref, watch } from 'vue'

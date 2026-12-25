@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 接入中心（V0.7-A 补充，`/access`，菜单「系统管理 → 接入中心」，平台管理员、租户用户、代入身份都可进）。
+ * 接入中心（V0.7-A 补充，`/access`，菜单「开放集成 → 接入中心」，平台管理员、租户用户、代入身份都可进）。
  * 四个标签：快速开始（缺省）/ 设备接入（渲染 docs/device-integration.md）/ 系统接入（渲染 docs/open-api.md，页首「API 密钥」入口）/
  * 接口文档（ApiDocsPanel，swagger-ui）。当前标签由 query tab 推出（非法值回落快速开始，前进 / 后退即切换），点标签以 replace 写回，
  * 快速开始不带 tab。两份文档在构建时以原文导入（?raw），与仓库文档是同一份，英文界面用 docs/en/ 下的英文版；标签内容首次打开时才渲染（接口文档标签此时才加载 swagger-ui）。

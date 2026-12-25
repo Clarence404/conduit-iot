@@ -8,14 +8,14 @@ import { buildBreadcrumb, documentTitle, useBreadcrumb, useCurrentPage } from '.
 
 describe('buildBreadcrumb', () => {
   it('appends the object name and drops the link of the last item', () => {
-    const base: BreadcrumbItem[] = [{ label: '设备接入' }, { label: '设备', to: { name: 'devices' } }]
+    const base: BreadcrumbItem[] = [{ label: '设备管理' }, { label: '设备', to: { name: 'devices' } }]
 
     expect(buildBreadcrumb(base, '1号楼配电室 电表01')).toEqual([
-      { label: '设备接入' },
+      { label: '设备管理' },
       { label: '设备', to: { name: 'devices' } },
       { label: '1号楼配电室 电表01' },
     ])
-    expect(buildBreadcrumb(base, null)).toEqual([{ label: '设备接入' }, { label: '设备' }])
+    expect(buildBreadcrumb(base, null)).toEqual([{ label: '设备管理' }, { label: '设备' }])
     expect(buildBreadcrumb(undefined, null)).toEqual([])
   })
 })
@@ -48,11 +48,11 @@ describe('useBreadcrumb and useCurrentPage', () => {
     const setter = mount(Setter, { global: { plugins: [router] } })
     const vm = reader.vm as unknown as { breadcrumb: BreadcrumbItem[]; title: string }
 
-    expect(vm.breadcrumb.map((i) => i.label)).toEqual(['设备接入', '设备', '1号楼配电室 电表01'])
+    expect(vm.breadcrumb.map((i) => i.label)).toEqual(['设备管理', '设备', '1号楼配电室 电表01'])
     expect(vm.title).toBe('1号楼配电室 电表01 · Conduit')
 
     setter.unmount()
-    expect(vm.breadcrumb.map((i) => i.label)).toEqual(['设备接入', '设备'])
+    expect(vm.breadcrumb.map((i) => i.label)).toEqual(['设备管理', '设备'])
     expect(vm.title).toBe('设备详情 · Conduit')
     reader.unmount()
   })

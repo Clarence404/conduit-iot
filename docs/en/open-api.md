@@ -4,7 +4,7 @@ External systems (MES, operations platforms, data platforms and so on) call the 
 
 ## 1. Create a key
 
-1. Sign in to the console as a tenant user and go to "System → API Keys" → "Create key". Platform admins, including platform admins who have entered a tenant, cannot create keys (the menu is hidden and the API returns 403 `API_KEY_NOT_ALLOWED`).
+1. Sign in to the console as a tenant user and go to "Integrations → API Keys" → "Create key". Platform admins, including platform admins who have entered a tenant, cannot create keys (the menu is hidden and the API returns 403 `API_KEY_NOT_ALLOWED`).
 2. Fill in:
    - Name: 1-64 characters, no control characters, unique among your own unrevoked keys;
    - Access level: "Same as user" (`FULL`) or "Read-only" (`READ_ONLY`), see section 4;
@@ -109,7 +109,7 @@ Further rules:
 ## 7. OpenAPI document
 
 - Address: `GET /api/v1/openapi.json` (OpenAPI 3). It can be downloaded with the JWT of a signed-in user or any valid key; unauthenticated requests get 401. "Download OpenAPI document" at the top right of the "API Keys" page saves it as `conduit-openapi.json`.
-- Online documentation: the "API docs" tab under "System → Access Center" (also reachable through "API docs" at the top right of the "API Keys" page) renders the same document with swagger-ui, grouped by resource. Platform admins, tenant users and platform admins who have entered a tenant can all see it after signing in.
+- Online documentation: the "API docs" tab under "Integrations → Access Center" (also reachable through "API docs" at the top right of the "API Keys" page) renders the same document with swagger-ui, grouped by resource. Platform admins, tenant users and platform admins who have entered a tenant can all see it after signing in.
   - Try it out runs as the **currently signed-in identity** (requests automatically carry the sign-in token, with the same permissions as in the console); after you enter a full `cdk_…` key under "Authorize", the key is used instead, so you can check its access level and the open API list.
   - A platform admin has no tenant, so trying a tenant API returns 401 / 403: enter a tenant first, or use a key of a tenant user.
   - Try-it-out requests do not go through the console's automatic session renewal: once the sign-in expires (15 minutes) they return 401; refresh the page to continue. The page stores neither the token nor the key you entered; both are gone when you leave the page.
@@ -173,7 +173,7 @@ When managing keys (`/api/v1/me/api-keys` and `/api/v1/api-keys`, with a JWT onl
 
 ## 11. Receive event pushes
 
-Instead of polling, you can let the platform push: when an alarm or a device status change occurs, the platform sends an HTTP `POST` to your address. A tenant admin configures this under "System → Data Push → Event push"; it cannot be managed with an API key.
+Instead of polling, you can let the platform push: when an alarm or a device status change occurs, the platform sends an HTTP `POST` to your address. A tenant admin configures this under "Integrations → Data Push → Event push"; it cannot be managed with an API key.
 
 ### 11.1 Configure
 
@@ -261,7 +261,7 @@ For 24 hours after the secret is regenerated, every message carries both the old
 
 ## 12. Receive device data
 
-The platform can also continuously send the data that devices report, so that you can store it in your own database or analyze it. A tenant admin configures this under "System → Data Push → Data forwarding"; it cannot be managed with an API key. Data is sent about 5 to 10 seconds after it reaches the platform.
+The platform can also continuously send the data that devices report, so that you can store it in your own database or analyze it. A tenant admin configures this under "Integrations → Data Push → Data forwarding"; it cannot be managed with an API key. Data is sent about 5 to 10 seconds after it reaches the platform.
 
 ### 12.1 Choose a type
 
@@ -304,7 +304,7 @@ Kafka and MQTT carry one message per record. The Kafka message key is `deviceKey
 
 ## 13. Move configuration
 
-Export products, thing models, alarm rules, dashboards, report schedules and the organization of a tenant to a JSON file, then import it into another tenant or environment, for example from test to production. In the console, go to "System > Import and export". You need the tenant-level permission `config.transfer`, plus read permissions (export) or manage permissions (import) for the selected content.
+Export products, thing models, alarm rules, dashboards, report schedules and the organization of a tenant to a JSON file, then import it into another tenant or environment, for example from test to production. In the console, go to "System > Config Migration". You need the tenant-level permission `config.transfer`, plus read permissions (export) or manage permissions (import) for the selected content.
 
 The file contains no devices, users, keys, alarm email addresses or report recipients. **Keys cannot export or import custom roles**; use the console for those.
 

@@ -3,7 +3,7 @@
 部署方式见 [`README.md`](README.md)。常规升级：删除旧的 `artifacts/`，把新包解压到同一目录（`.env` 不在包内，会保留），`docker compose up -d --build`。
 **跨越下列任一版本时，按对应小节的顺序与额外步骤执行**；按时间倒序排列，从旧版本连跳多个版本时由旧到新逐节检查。
 
-## 升级到配置导入导出（V0.7-C，2026-12-25）
+## 升级到配置迁移（V0.7-C，2026-12-25）
 
 只改 server 与 web，一起升级（`docker compose up -d --build`）；transport 与 EMQX 不变，没有数据库迁移与新变量。自行维护反向代理的，对 `/api/v1/config-import` 与 `/api/v1/config-import/preview` 放开请求体到 11 MB、读超时 300 秒。
 
@@ -72,7 +72,7 @@
 
 只改 server 与 web，transport 与 EMQX 不变；Flyway V31 只含表结构（`api_key`、`api_call_log`），没有演示种子（密钥明文不能入库，演示用 `deploy/demo/api-demo.py`）。设计见 `docs/superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md` 第 13 节，接入说明见 `docs/open-api.md`。
 
-**server 与 web 一起升级**（新页面「系统管理 → API 密钥」依赖新接口），`docker compose up -d --build` 即可。
+**server 与 web 一起升级**（新页面「开放集成 → API 密钥」依赖新接口），`docker compose up -d --build` 即可。
 
 - 新增可选部署变量 `CONDUIT_API_TENANT_RATE_LIMIT`（同一租户全部 API 密钥合计的每秒请求数上限，缺省 200；单把密钥上限取它与 1000 的较小值），`.env` 不加即用缺省值。其余 `conduit.api.*` 都有缺省值。之后调小该值不会改写已有密钥保存的 `rate_limit`（列表里仍显示原值），但租户合计上限立即按新值生效，单把密钥实际也不会超过它；需要时由用户吊销重建。
 - nginx 已原样透传 `Authorization` 头，不改。

@@ -1,5 +1,5 @@
 /**
- * 配置导入导出 REST 调用与类型（V0.7-C，/api/v1/config-export 与 /api/v1/config-import，与服务端 ConfigTransferDtos 一致；
+ * 配置迁移 REST 调用与类型（V0.7-C，/api/v1/config-export 与 /api/v1/config-import，与服务端 ConfigTransferDtos 一致；
  * 需要租户级 config.transfer）。文件内容原样送给服务端，前端只看格式名与各类数量。
  */
 import { fetchFile, type ExportFile } from './exports'

@@ -19,7 +19,7 @@ class DeviceScopeCacheTest {
     @Test
     void hitsInvalidatesAndFallsBackOnBadZone() {
         DeviceScopeMapper mapper = mock(DeviceScopeMapper.class);
-        when(mapper.find("dk")).thenReturn(new DeviceScopeMapper.Row(1, 2, 3, "Not/AZone", "DISABLED", "ACTIVE"));
+        when(mapper.find("dk")).thenReturn(new DeviceScopeMapper.Row(1, 2, 3, "Not/AZone", "DISABLED", "ACTIVE", null));
         DeviceScopeCache cache = new DeviceScopeCache(mapper, AlarmProperties.defaults());
 
         DeviceScope s = cache.of(7, "dk");

@@ -13,13 +13,13 @@ public interface DeviceScopeMapper {
 
     /** 一行关联结果。 */
     record Row(long deviceId, long projectId, long siteId, String timezone, String deviceStatus,
-               String tenantStatus) {
+               String tenantStatus, String name) {
     }
 
     /** 按 deviceKey 查设备所在站点与状态；设备不存在返回 null。 */
     @Select("""
             select d.id as device_id, s.project_id as project_id, s.id as site_id, s.timezone as timezone,
-                   d.status as device_status, t.status as tenant_status
+                   d.status as device_status, t.status as tenant_status, d.name as name
               from device d join site s on s.id = d.site_id and s.tenant_id = d.tenant_id
                             join tenant t on t.id = d.tenant_id
              where d.device_key = #{deviceKey}

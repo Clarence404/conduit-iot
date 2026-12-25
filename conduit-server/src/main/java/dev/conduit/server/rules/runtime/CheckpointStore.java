@@ -14,6 +14,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 /**
@@ -29,6 +30,9 @@ import java.util.function.LongSupplier;
 @Component
 @ConditionalOnProperty(prefix = "conduit.rules.runtime", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class CheckpointStore {
+
+    private static final Consumer<JdbcTemplate> NOTHING = jdbc -> {
+    };
 
     private static final String UPSERT_SLOT = """
             insert into rule_slot_state (slot, epoch, applied_id, state, updated_at)
@@ -120,6 +124,12 @@ public class CheckpointStore {
      * @return false 表示栅栏不符（已失去租约），事务已回滚、什么都没写
      */
     public boolean save(StreamRef ref, long token, String resumeId, Collection<SlotState> dirty, Metrics m) {
+        return save(ref, token, resumeId, dirty, m, NOTHING);
+    }
+
+    /** 同上，另在同一事务里执行旁路攒下的写入（见 {@link CheckpointTap}）。 */
+    public boolean save(StreamRef ref, long token, String resumeId, Collection<SlotState> dirty, Metrics m,
+                        Consumer<JdbcTemplate> extra) {
         List<Object[]> rows = encode(dirty, ref.epoch(), null, resumeId, ref.epoch());
         long stateBytes = m.stateBytes().getAsLong();
         Boolean ok = tx.execute(status -> {
@@ -132,6 +142,7 @@ public class CheckpointStore {
             }
             jdbc.update(UPSERT_CHECKPOINT, ref.epoch(), ref.index(), resumeId, false, m.lagMs(), m.windowMs(),
                     stateBytes);
+            extra.accept(jdbc);
             return true;
         });
         return Boolean.TRUE.equals(ok);
@@ -148,6 +159,12 @@ public class CheckpointStore {
      */
     public boolean handOver(StreamRef ref, long token, String resumeId, Collection<SlotState> allSlotsOfStream,
                             long newEpoch) {
+        return handOver(ref, token, resumeId, allSlotsOfStream, newEpoch, NOTHING);
+    }
+
+    /** 同上，另在同一事务里执行旁路攒下的写入（见 {@link CheckpointTap}）。 */
+    public boolean handOver(StreamRef ref, long token, String resumeId, Collection<SlotState> allSlotsOfStream,
+                            long newEpoch, Consumer<JdbcTemplate> extra) {
         long[] total = {0};
         List<Object[]> rows = encode(allSlotsOfStream, newEpoch, StreamIds.ZERO, StreamIds.ZERO, ref.epoch());
         allSlotsOfStream.forEach(s -> total[0] += s.encodedSize());
@@ -158,6 +175,7 @@ public class CheckpointStore {
             }
             jdbc.batchUpdate(UPSERT_SLOT, rows);
             jdbc.update(UPSERT_CHECKPOINT, ref.epoch(), ref.index(), resumeId, true, 0L, null, total[0]);
+            extra.accept(jdbc);
             leases.release(ref.epoch(), ref.index(), owner, token);
             return true;
         });

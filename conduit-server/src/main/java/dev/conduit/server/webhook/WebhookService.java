@@ -8,10 +8,6 @@ import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
-import dev.conduit.server.organization.Project;
-import dev.conduit.server.organization.ProjectMapper;
-import dev.conduit.server.organization.Site;
-import dev.conduit.server.organization.SiteMapper;
 import dev.conduit.server.tenant.TenantContext;
 import dev.conduit.server.tenant.TenantMapper;
 import dev.conduit.server.web.ApiException;
@@ -22,7 +18,6 @@ import dev.conduit.server.webhook.WebhookDtos.DeliveryDetail;
 import dev.conduit.server.webhook.WebhookDtos.DeliveryView;
 import dev.conduit.server.webhook.WebhookDtos.ResendResult;
 import dev.conduit.server.webhook.WebhookDtos.SaveRequest;
-import dev.conduit.server.webhook.WebhookDtos.ScopeRequest;
 import dev.conduit.server.webhook.WebhookDtos.ScopeView;
 import dev.conduit.server.webhook.WebhookDtos.SecretView;
 import dev.conduit.server.webhook.WebhookDtos.TestResult;
@@ -36,7 +31,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URI;
-import java.net.URISyntaxException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -47,7 +41,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -60,10 +53,7 @@ public class WebhookService {
     private static final Logger log = LoggerFactory.getLogger(WebhookService.class);
 
     static final int MAX_PER_TENANT = 10;
-    static final int MAX_NAME = 64;
     private static final int DELETE_BATCH = 5000;
-    static final int MAX_URL = 1024;
-    static final int MAX_AUTHORIZATION = 2048;
     /** 重新生成密钥后旧密钥继续签名的时长。 */
     static final Duration SECRET_OVERLAP = Duration.ofHours(24);
     static final Duration TEST_INTERVAL = Duration.ofSeconds(5);
@@ -72,13 +62,10 @@ public class WebhookService {
     private static final Set<String> SEVERITIES = Set.of("CRITICAL", "MAJOR", "MINOR");
     private static final Set<String> STATUSES = Set.of(WebhookDelivery.PENDING, WebhookDelivery.SENT,
             WebhookDelivery.FAILED, WebhookDelivery.ABANDONED);
-    private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\u2028\\u2029]");
-    private static final Pattern HEADER_VALUE = Pattern.compile("[\\x20-\\x7e]+");
 
     private final WebhookMapper webhooks;
     private final WebhookDeliveryMapper deliveries;
-    private final ProjectMapper projects;
-    private final SiteMapper sites;
+    private final PushTargets targets;
     private final DeviceMapper devices;
     private final TenantMapper tenants;
     private final WebhookCrypto crypto;
@@ -88,14 +75,13 @@ public class WebhookService {
     private final TransactionTemplate tx;
     private final Clock clock;
 
-    public WebhookService(WebhookMapper webhooks, WebhookDeliveryMapper deliveries, ProjectMapper projects,
-                          SiteMapper sites, DeviceMapper devices, TenantMapper tenants, WebhookCrypto crypto,
+    public WebhookService(WebhookMapper webhooks, WebhookDeliveryMapper deliveries, PushTargets targets,
+                          DeviceMapper devices, TenantMapper tenants, WebhookCrypto crypto,
                           WebhookHttpClient client, WebhookDispatcher dispatcher, WebhookPayloads payloads,
                           TransactionTemplate tx, Clock clock) {
         this.webhooks = webhooks;
         this.deliveries = deliveries;
-        this.projects = projects;
-        this.sites = sites;
+        this.targets = targets;
         this.devices = devices;
         this.tenants = tenants;
         this.crypto = crypto;
@@ -125,7 +111,7 @@ public class WebhookService {
     /** 新建（缺省启用），返回视图与只出现一次的签名密钥。 */
     public SecretView create(AuthPrincipal actor, SaveRequest r) {
         Fields f = fields(r, false);
-        String authorization = authorization(r.authorization());
+        String authorization = PushTargets.authorization(r.authorization());
         long tenant = TenantContext.require();
         String secret = crypto.newSecret();
         Webhook w = new Webhook();
@@ -164,7 +150,7 @@ public class WebhookService {
      */
     public WebhookView update(AuthPrincipal actor, long id, SaveRequest r) {
         Fields f = fields(r, true);
-        String authorization = authorization(r.authorization());
+        String authorization = PushTargets.authorization(r.authorization());
         Webhook old = require(id);
         if (r.expectedVersion() == null) {
             throw ApiException.badRequest("INVALID_REQUEST", "expectedVersionRequired").with("path", "expectedVersion");
@@ -388,11 +374,7 @@ public class WebhookService {
         if (r == null) {
             throw ApiException.badRequest("INVALID_REQUEST", "bodyEmpty");
         }
-        String name = r.name() == null ? "" : r.name().strip();
-        int length = name.codePointCount(0, name.length());
-        if (length < 1 || length > MAX_NAME || CONTROL.matcher(name).find()) {
-            throw ApiException.badRequest("INVALID_REQUEST", "pushName", MAX_NAME).with("path", "name");
-        }
+        String name = PushTargets.name(r.name());
         boolean alarm = Boolean.TRUE.equals(r.onAlarm());
         boolean handling = Boolean.TRUE.equals(r.onHandling());
         boolean presence = Boolean.TRUE.equals(r.onPresence());
@@ -403,72 +385,8 @@ public class WebhookService {
         if (severities.stream().anyMatch(s -> s == null || !SEVERITIES.contains(s))) {
             throw ApiException.badRequest("INVALID_REQUEST", "pushSeverity").with("path", "severities");
         }
-        ScopeRequest scope = r.scope();
-        Long project = null;
-        Long site = null;
-        if (scope == null || (scope.type() == null && scope.projectCode() == null && scope.siteCode() == null)) {
-            if (scopeRequired) {
-                throw ApiException.badRequest("INVALID_REQUEST", "scopeRequired", "{\"type\":\"TENANT\"}").with("path", "scope");
-            }
-        } else {
-            String type = scope.type() != null ? scope.type() : scope.projectCode() != null ? "PROJECT" : "SITE";
-            boolean consistent = switch (type) {
-                case "TENANT" -> scope.projectCode() == null && scope.siteCode() == null;
-                case "PROJECT" -> scope.projectCode() != null && scope.siteCode() == null;
-                case "SITE" -> scope.siteCode() != null && scope.projectCode() == null;
-                default -> throw ApiException.badRequest("INVALID_REQUEST", "scopeType").with("path", "scope.type");
-            };
-            if (!consistent) {
-                throw ApiException.badRequest("INVALID_REQUEST", "scopeMismatch").with("path", "scope");
-            }
-            // 权限是租户级的，不再按范围过滤
-            if (type.equals("PROJECT")) {
-                Project p = AuthorizationContext.unscoped(() -> projects.selectOne(new LambdaQueryWrapper<Project>()
-                        .eq(Project::getCode, scope.projectCode())));
-                project = p == null ? null : p.getId();
-            } else if (type.equals("SITE")) {
-                Site s = AuthorizationContext.unscoped(() -> sites.selectOne(new LambdaQueryWrapper<Site>()
-                        .eq(Site::getCode, scope.siteCode())));
-                site = s == null ? null : s.getId();
-            }
-            if (!type.equals("TENANT") && project == null && site == null) {
-                throw ApiException.of(HttpStatus.NOT_FOUND, "SCOPE_NOT_FOUND", "manage");
-            }
-        }
-        return new Fields(name, uri(r.url()), alarm, handling, presence, severities, project, site);
-    }
-
-    /** 地址格式校验与预检（连接时还会再查一次）。 */
-    private URI uri(String raw) {
-        URI uri;
-        try {
-            uri = raw == null || raw.length() > MAX_URL ? null : new URI(raw.strip());
-        } catch (URISyntaxException e) {
-            uri = null;
-        }
-        if (uri == null || uri.getHost() == null || uri.getRawUserInfo() != null || uri.getRawFragment() != null
-                || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
-                || uri.getPort() == 0 || uri.getPort() > 65535) {
-            throw ApiException.badRequest("WEBHOOK_URL_INVALID").with("path", "url");
-        }
-        String problem = client.precheck(uri);
-        if (problem != null) {
-            throw ApiException.badRequest(problem.equals(WebhookHttpClient.DNS_FAILED) ? "WEBHOOK_URL_UNRESOLVED"
-                    : "WEBHOOK_URL_BLOCKED").with("path", "url");
-        }
-        return uri;
-    }
-
-    /** null = 保持，空串 = 清除，其余须是合法的请求头值（防头部注入）。 */
-    private static String authorization(String raw) {
-        if (raw == null || raw.isEmpty()) {
-            return raw;
-        }
-        String v = raw.strip();
-        if (v.isEmpty() || v.length() > MAX_AUTHORIZATION || !HEADER_VALUE.matcher(v).matches()) {
-            throw ApiException.badRequest("INVALID_REQUEST", "pushAuthorization", MAX_AUTHORIZATION).with("path", "authorization");
-        }
-        return v;
+        PushTargets.Scope scope = targets.scope(r.scope(), scopeRequired);
+        return new Fields(name, targets.uri(r.url()), alarm, handling, presence, severities, scope.projectId(), scope.siteId());
     }
 
     private static int port(URI u) {
@@ -505,14 +423,7 @@ public class WebhookService {
     }
 
     private WebhookView view(Webhook w) {
-        ScopeView scope = new ScopeView("TENANT", null, null);
-        if (w.getScopeSiteId() != null) {
-            Site s = AuthorizationContext.unscoped(() -> sites.selectById(w.getScopeSiteId()));
-            scope = new ScopeView("SITE", s == null ? null : s.getCode(), s == null ? null : s.getName());
-        } else if (w.getScopeProjectId() != null) {
-            Project p = AuthorizationContext.unscoped(() -> projects.selectById(w.getScopeProjectId()));
-            scope = new ScopeView("PROJECT", p == null ? null : p.getCode(), p == null ? null : p.getName());
-        }
+        ScopeView scope = targets.scopeView(w.getScopeProjectId(), w.getScopeSiteId());
         String health = !w.getEnabled() ? "DISABLED" : w.getProbeAt() != null ? "ABNORMAL"
                 : w.getLastResultAt() == null ? "UNUSED" : w.getLastError() != null ? "FAILING" : "NORMAL";
         return new WebhookView(w.getId(), w.getName(), w.getUrl(), w.getOnAlarm(), w.getOnHandling(), w.getOnPresence(),

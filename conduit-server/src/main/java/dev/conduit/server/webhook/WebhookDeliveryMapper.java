@@ -17,7 +17,6 @@ public interface WebhookDeliveryMapper extends BaseMapper<WebhookDelivery> {
      * @param event {@code device.online} 或 {@code device.offline}
      * @return 写入条数
      */
-    @com.baomidou.mybatisplus.annotation.InterceptorIgnore(tenantLine = "true")
     @Insert("""
             insert into webhook_delivery (tenant_id, webhook_id, event, device_id, order_key, occurred_at, expires_at)
             select w.tenant_id, w.id, #{event}, d.id, 'device:' || d.id, #{at}, now() + interval '72 hours'
@@ -33,7 +32,6 @@ public interface WebhookDeliveryMapper extends BaseMapper<WebhookDelivery> {
                         @Param("event") String event, @Param("at") OffsetDateTime at);
 
     /** 删除一个推送的一批记录，返回条数；分批避免一次级联删除长时间占住推送行、挡住写告警。 */
-    @com.baomidou.mybatisplus.annotation.InterceptorIgnore(tenantLine = "true")
     @org.apache.ibatis.annotations.Delete("""
             delete from webhook_delivery where id in (
                    select id from webhook_delivery where tenant_id = #{tenantId} and webhook_id = #{webhookId} limit #{limit})

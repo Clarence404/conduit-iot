@@ -59,6 +59,11 @@ class StreamWorkerIT extends IntegrationTestBase {
     StreamReader reader;
     RuntimeDecoder decoder;
     volatile BusLayout layout;
+    CheckpointTap tap = CheckpointTap.NONE;
+    @Autowired
+    dev.conduit.server.tenant.system.ForwardDispatchMapper forwardMapper;
+    @Autowired
+    dev.conduit.server.alarm.DeviceScopeCache deviceScopes;
     final Set<Long> sealed = ConcurrentHashMap.newKeySet();
     final List<StreamWorker> workers = new ArrayList<>();
     final List<Thread> threads = new ArrayList<>();
@@ -154,7 +159,7 @@ class StreamWorkerIT extends IntegrationTestBase {
         CheckpointStore store = new CheckpointStore(jdbc, txManager, leases, registry, owner);
         StreamWorker.Context ctx = new StreamWorker.Context(props(checkpointInterval, checkpointMessages, batch), reader, decoder, store, registry,
                 () -> Optional.ofNullable(layout), sealed::contains, view, metrics, System::currentTimeMillis,
-                Duration.ofMillis(50));
+                Duration.ofMillis(50), tap);
         StreamWorker w = new StreamWorker(ref, token, ctx, null);
         workers.add(w);
         Thread t = Thread.ofVirtual().name("test-" + owner + "-" + ref.epoch() + "-" + ref.index()).start(w);
@@ -270,6 +275,8 @@ class StreamWorkerIT extends IntegrationTestBase {
         // 至少一次投递产生的重复条目（同设备同 ts），不产生新计数与副作用
         ids.add(add(key, devices.get(0).productKey(), devices.get(0).deviceKey(), tsBase, null));
         ids.add(add(key, devices.get(1).productKey(), devices.get(1).deviceKey(), tsBase + 1000, null));
+        // 恰好满 32 条存档一次；之后的 30 条不足以再触发，一定停在存档之后
+        awaitResume(ref, ids.getLast());
         for (int i = 0; i < 30; i++) {
             ids.add(add(key, devices.get(i % 3)));
         }
@@ -298,6 +305,61 @@ class StreamWorkerIT extends IntegrationTestBase {
         assertThat(total()).isEqualTo(90);
         assertThat(counts().values()).containsOnly(30);
         assertThat(effects("p:")).isEqualTo(90);
+    }
+
+    /** 数据转发（V0.7-B）：待发批次与存档同事务，中途换主后每条恰好转发一次。 */
+    @Test
+    void forwardsEachMessageExactlyOnceAcrossTakeover() {
+        layout = new BusLayout(1, 1, null, null, 0L);
+        tap = new dev.conduit.server.forward.ForwardTap(new dev.conduit.server.forward.ForwardFilters(forwardMapper),
+                deviceScopes, objectMapper);
+        long forward = jdbc.queryForObject("""
+                insert into data_forward (tenant_id, name, type, url, secret_enc, created_by_name, updated_by_name)
+                values (?, '转发', 'HTTP', 'https://example.com', 'x', 't', 't') returning id
+                """, Long.class, tenant);
+        StreamRef ref = new StreamRef(1, 0);
+        String key = BusLayout.key(1, 0);
+        TestDevice d = device(0, 1);
+        start("a", ref, claim("a", ref), dbLeases("a"), Duration.ofHours(1), 32);
+        // 先满 32 条让它存档一次，再写不足 32 条的一段：这一段已处理、未存档，换主后由 B 重放
+        for (int i = 0; i < 40; i++) {
+            add(key, d);
+        }
+        await().atMost(Duration.ofSeconds(20)).until(() -> effects("p:") == 40 && forwarded(forward).size() >= 32);
+        for (int i = 0; i < 20; i++) {
+            add(key, d);
+        }
+        await().atMost(Duration.ofSeconds(20)).until(() -> effects("p:") == 60);
+        int before = forwarded(forward).size();
+        assertThat(before).as("只有存过档的才落库").isLessThan(60);
+
+        long tokenB = takeOver("b", ref);
+        start("b", ref, tokenB);
+        String last = null;
+        for (int i = 0; i < 20; i++) {
+            last = add(key, d);
+        }
+        awaitResume(ref, last);
+        List<Long> all = forwarded(forward);
+        assertThat(all).hasSize(80).doesNotHaveDuplicates();
+        assertThat(jdbc.queryForObject("select sum(records) from data_forward_batch where forward_id = ?", Integer.class,
+                forward)).isEqualTo(80);
+
+        // 转发停用后照常存档，不再写入
+        jdbc.update("update data_forward set enabled = false where id = ?", forward);
+        awaitResume(ref, add(key, d));
+        assertThat(forwarded(forward)).hasSize(80);
+    }
+
+    /** 已落库的数据的 ts。 */
+    private List<Long> forwarded(long forward) {
+        List<Long> out = new ArrayList<>();
+        jdbc.query("select body from data_forward_batch where forward_id = ? order by id", rs -> {
+            for (String r : dev.conduit.server.forward.ForwardBody.unpack(rs.getBytes(1))) {
+                out.add(((Number) com.jayway.jsonpath.JsonPath.read(r, "$.ts")).longValue());
+            }
+        }, forward);
+        return out;
     }
 
     @Test

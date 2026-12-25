@@ -1,4 +1,5 @@
 /** 数据推送页共用的文案与地址校验（V0.7-B）。 */
+import type { DataForward } from '@/api/dataForwards'
 import type { Webhook } from '@/api/webhooks'
 import { t } from '@/i18n'
 
@@ -14,6 +15,9 @@ const ERRORS = [
   'EXPIRED',
   'BACKLOG',
   'DISABLED',
+  'AUTH_FAILED',
+  'TOPIC_NOT_FOUND',
+  'REJECTED',
 ] as const
 
 /** 失败类别的说明；对方返回了状态码时写出状态码 */
@@ -72,4 +76,28 @@ export function isPushUrl(value: string): boolean {
   } catch {
     return false
   }
+}
+
+/** 转发目标：HTTP 只显示主机名，Kafka 与 MQTT 显示服务器与主题 */
+export function forwardTarget(f: Pick<DataForward, 'type' | 'url' | 'servers'>): string {
+  return f.type === 'HTTP' ? pushHost(f.url ?? '') : (f.servers ?? '')
+}
+
+/** 失败类别的说明；转发中「积压」「停用」「凭据」的含义与事件推送不同 */
+export function forwardErrorText(error: string | null, httpStatus: number | null): string {
+  if (error === 'BACKLOG' || error === 'DISABLED' || error === 'SECRET_UNREADABLE' || error === 'BODY_LOST') return t(`forward.error.${error}`)
+  return pushErrorText(error, httpStatus)
+}
+
+/** 服务器地址格式：主机:端口，逗号分隔，最多 max 个（能否连接由服务端判断） */
+export function isServerList(value: string, max: number): boolean {
+  const all = value.split(',').map((s) => s.trim()).filter(Boolean)
+  return (
+    all.length >= 1 &&
+    all.length <= max &&
+    all.every((s) => {
+      const m = /^([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+]):(\d{1,5})$/.exec(s)
+      return m !== null && Number(m[2]) >= 1 && Number(m[2]) <= 65535
+    })
+  )
 }

@@ -109,7 +109,7 @@ V0.7-A 新增权限点 `apikey.manage`（查看与吊销本租户全部密钥）
 
 ## 数据推送
 
-V0.7-B 新增权限点 `push.manage`（查看与管理本租户的数据推送），只给 TENANT_OWNER、TENANT_ADMIN，且必须**租户级**持有（加入 `tenantOnly`，缺权限 403）：配置推送等于把数据发到外部。读写同码，只读成员与运维人员看不到；shadow 下只给租户管理员。进入租户的平台管理员可用。不在 API 密钥的开放清单里。
+V0.7-B 新增权限点 `push.manage`（查看与管理本租户的数据推送，含事件推送 `/api/v1/webhooks` 与数据转发 `/api/v1/data-forwards`），只给 TENANT_OWNER、TENANT_ADMIN，且必须**租户级**持有（加入 `tenantOnly`，缺权限 403）：配置推送等于把数据发到外部。读写同码，只读成员与运维人员看不到；shadow 下只给租户管理员。进入租户的平台管理员可用。不在 API 密钥的开放清单里。
 
 ## 兼容迁移
 

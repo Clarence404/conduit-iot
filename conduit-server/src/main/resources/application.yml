@@ -132,6 +132,10 @@ conduit:
     # 允许推送的内网网段，逗号分隔（如 10.2.0.8/32,10.3.0.0/16）；只写对方系统的地址，不要放行平台自己的容器网段。
     # 本机与链路本地地址（含云主机元数据地址）即使列出也不放行
     allowed-networks: ${CONDUIT_PUSH_ALLOWED_NETWORKS:}
+  # 数据转发（V0.7-B 第二批）：允许的内网网段与事件推送共用上面一项
+  forward:
+    # 每个转发最多占用的空间（压缩后，待发与失败合计），超出时丢弃最早的；数据库磁盘按「转发数 × 上限」预留
+    max-backlog: ${CONDUIT_FORWARD_MAX_BACKLOG:1GB}
   # OTA 固件升级（V0.4-C spec 4.3）：时长与数值任一项非正时启动失败。
   ota:
     # 设备能访问的 web 入口（如 http://<主机>:8090，分布式部署为 VIP），下载地址为它 + /api/v1/ota/download/<升级 id>。
@@ -222,6 +226,9 @@ management:
 
 # 日志写入文件：目录由 CONDUIT_LOG_DIR 指定（默认工作目录下 logs），按天 + 按大小滚动，控制台输出保持不变
 logging:
+  level:
+    # 数据转发的 Kafka 客户端：日志里带对方地址，对方不可用时每秒多条；失败的类别由转发自己记录（引号不能省：YAML 把 OFF 当作 false）
+    org.apache.kafka: "OFF"
   file:
     name: ${CONDUIT_LOG_DIR:logs}/${spring.application.name}.log
   logback:

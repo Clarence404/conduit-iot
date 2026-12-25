@@ -74,6 +74,8 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 **数据推送（V0.7-B 第一批：事件推送）**：租户管理员在「系统管理 → 数据推送」配置外部地址，告警变化与设备上下线发生时 server 主动 `POST` 带签名的 JSON。告警时间线每插入一行，数据库触发器在同一事务里为匹配的推送各写一条待发记录（告警回滚就没有记录，提交了就一定会发）；设备上下线由规则运行时里的处理器写入，不占用入库流水线。每台 server 的发送器以 `skip locked` 认领，每个推送用自己的任务并发发送，慢的地址只占住自己；失败重试到事件后 72 小时，连续失败 10 次后只间隔试探，恢复后补发积压；同一条告警的事件按先后送达，至少一次、按 `id` 去重。出站地址在建立连接时检查解析出的 IP（防 DNS 重绑定），默认只允许公网 `https`，内网须由 `CONDUIT_PUSH_ALLOWED_NETWORKS` 放行，本机与链路本地地址永远禁止。接收方说明见 [`docs/open-api.md`](docs/open-api.md) 第 11 节，设计见 [spec](docs/superpowers/specs/2026-12-24-conduit-v0.7b-webhooks-design.md)。
 
+**数据转发（V0.7-B 第二批）**：同一页的「数据转发」把设备上报的数据持续送到租户自己的 HTTP 地址、Kafka 或 MQTT 服务器，可按产品、测点、项目 / 站点筛选。规则运行时处理每条上报时顺带挑出要转发的，与它每 5 秒一次的存档在同一事务里写成待发批次（`data_forward_batch`，压缩存储），因此换主、重启都不漏写也不重写，且不在入库链路上；送达延迟约 5～10 秒，关掉规则运行时的部署没有数据转发。发送器与事件推送分开线程与名额，重试规则相同（最长 72 小时），每个转发的积压另有空间上限 `CONDUIT_FORWARD_MAX_BACKLOG`（缺省 1 GB），超出时丢弃最早的。三种方式共用同一套出站地址检查，Kafka 服务器告知的其他地址在连接前同样检查。至少一次、不保证先后，接收方按 `deviceKey` + `ts` 去重。接收方说明见 [`docs/open-api.md`](docs/open-api.md) 第 12 节，设计见 [spec](docs/superpowers/specs/2026-12-25-conduit-v0.7b-data-forwarding-design.md)。
+
 ### transport 身份池多活、共享订阅与内存持久会话
 
 - EMQX 使用**内存**持久会话（磁盘持久会话 `durable_sessions` 已关闭：压测证明它在积压下会静默楔死，恢复只能丢弃会话与积压，见 `docs/test-reports/2026-10-28-emqx-durable-session-wedge.md`）。

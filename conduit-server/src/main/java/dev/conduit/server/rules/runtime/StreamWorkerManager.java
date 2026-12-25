@@ -4,6 +4,7 @@ import dev.conduit.server.bus.BusLayoutService;
 import dev.conduit.server.rules.runtime.StreamAllocator.StreamRef;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.SmartLifecycle;
@@ -46,9 +47,10 @@ public class StreamWorkerManager implements StreamAllocator.Listener, SmartLifec
     @Autowired
     public StreamWorkerManager(StreamAllocator allocator, RuleRuntimeProperties props, StreamReader reader,
                                RuntimeDecoder decoder, CheckpointStore store, ProcessorRegistry registry,
-                               BusLayoutService layout, RuleRuntimeMetrics metrics) {
+                               BusLayoutService layout, RuleRuntimeMetrics metrics, ObjectProvider<CheckpointTap> tap) {
         this(new StreamWorker.Context(props, reader, decoder, store, registry, layout::layout, layout::isSealed,
-                        leaseView(allocator), metrics, System::currentTimeMillis, IDLE_WAIT),
+                        leaseView(allocator), metrics, System::currentTimeMillis, IDLE_WAIT,
+                        tap.getIfAvailable(() -> CheckpointTap.NONE)),
                 allocator::addListener);
     }
 

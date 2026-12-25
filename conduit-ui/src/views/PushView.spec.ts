@@ -5,6 +5,7 @@ import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import PushView from './PushView.vue'
 import DeliveriesDrawer from '@/components/push/DeliveriesDrawer.vue'
 import WebhookDialog from '@/components/push/WebhookDialog.vue'
+import { dataForwardApi } from '@/api/dataForwards'
 import { webhookApi, type Delivery, type Webhook } from '@/api/webhooks'
 import { setLocale } from '@/i18n'
 import { menuGroupsFor } from '@/layouts/menu'
@@ -29,6 +30,7 @@ vi.mock('@/api/webhooks', () => ({
     resendFailed: vi.fn(),
   },
 }))
+vi.mock('@/api/dataForwards', () => ({ dataForwardApi: { list: vi.fn() } }))
 vi.mock('@/components/org/OrgTreeSelect.vue', () => ({ default: { template: '<div data-test="scope" />' } }))
 
 enableAutoUnmount(afterEach)
@@ -230,6 +232,17 @@ describe('PushView', () => {
     await settle()
     expect(webhookApi.deliveries).toHaveBeenCalledTimes(calls)
     expect(wrapper.findComponent({ name: 'ElSelect' }).props('modelValue')).toBe('FAILED')
+  })
+
+  it('switches to data forwarding and keeps the tab in the address', async () => {
+    vi.mocked(dataForwardApi.list).mockResolvedValue([])
+    const wrapper = await mountView()
+    expect(wrapper.text()).toContain('新建推送')
+    wrapper.findComponent({ name: 'ElTabs' }).vm.$emit('update:modelValue', 'data')
+    await settle()
+    expect(wrapper.vm.$route.query.tab).toBe('data')
+    expect(wrapper.text()).toContain('还没有数据转发')
+    expect(wrapper.find('[data-test="push-create"]').text()).toBe('新建转发')
   })
 
   it('renders in English', async () => {

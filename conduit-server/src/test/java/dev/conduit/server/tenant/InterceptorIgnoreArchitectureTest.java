@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** 架构测试：租户拦截器豁免只能存在于唯一受控的 tenant.system 包。 */
 class InterceptorIgnoreArchitectureTest {
 
+    /** 只要提到注解名就算，包括写全名的 {@code @com.baomidou…InterceptorIgnore}。 */
     @Test
     void interceptorIgnoreOnlyExistsInSystemPackage() throws IOException {
         Path module = Path.of(System.getProperty("user.dir"));
@@ -19,7 +20,7 @@ class InterceptorIgnoreArchitectureTest {
                 ? module.resolve("src/main/java") : module.resolve("conduit-server/src/main/java");
         try (var files = Files.walk(source)) {
             List<String> violations = files.filter(p -> p.toString().endsWith(".java"))
-                    .filter(p -> read(p).contains("@InterceptorIgnore"))
+                    .filter(p -> read(p).contains("InterceptorIgnore"))
                     .filter(p -> !read(p).contains("package dev.conduit.server.tenant.system;"))
                     .map(source::relativize)
                     .map(Path::toString)

@@ -71,7 +71,7 @@ public class DeviceScopeCache {
             return null;
         }
         DeviceScope scope = new DeviceScope(row.deviceId(), row.projectId(), row.siteId(), zone(row.timezone()),
-                row.deviceStatus(), row.tenantStatus());
+                row.deviceStatus(), row.tenantStatus(), row.name());
         cache.put(deviceKey, new Entry(tenantId, scope));
         return scope;
     }

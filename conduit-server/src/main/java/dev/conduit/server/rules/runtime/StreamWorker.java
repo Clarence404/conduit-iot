@@ -76,10 +76,19 @@ final class StreamWorker implements Runnable {
      * @param sealed   指定 epoch 的流是否已封口
      * @param clock    服务器时钟（毫秒），用于定时器到期与存档间隔
      * @param idleWait 读到空时的休眠时长
+     * @param tap      随存档提交的旁路（数据转发）
      */
     record Context(RuleRuntimeProperties props, StreamReader reader, RuntimeDecoder decoder, CheckpointStore store,
                    ProcessorRegistry registry, Supplier<Optional<BusLayout>> layout, LongPredicate sealed,
-                   LeaseView leases, RuleRuntimeMetrics metrics, LongSupplier clock, Duration idleWait) {
+                   LeaseView leases, RuleRuntimeMetrics metrics, LongSupplier clock, Duration idleWait, CheckpointTap tap) {
+
+        /** 没有旁路。 */
+        Context(RuleRuntimeProperties props, StreamReader reader, RuntimeDecoder decoder, CheckpointStore store,
+                ProcessorRegistry registry, Supplier<Optional<BusLayout>> layout, LongPredicate sealed,
+                LeaseView leases, RuleRuntimeMetrics metrics, LongSupplier clock, Duration idleWait) {
+            this(props, reader, decoder, store, registry, layout, sealed, leases, metrics, clock, idleWait,
+                    CheckpointTap.NONE);
+        }
     }
 
     /** 会话的结局。 */
@@ -104,6 +113,7 @@ final class StreamWorker implements Runnable {
     // ---- 会话内的状态，只由本线程访问
     private Map<Integer, SlotState> slots;
     private SlotEngine engine;
+    private CheckpointTap.Session tap;
     private String position;
     private int streams;
     private long lastCheckpointAt;
@@ -202,6 +212,7 @@ final class StreamWorker implements Runnable {
             return Outcome.EXIT;
         }
         slots = loaded.slots();
+        tap = ctx.tap().open();
         engine = new SlotEngine(ctx.registry(), ctx.store().effects(ref, token, ctx.metrics()));
         position = loaded.resumeId() == null ? StreamIds.ZERO : loaded.resumeId();
         StreamReader.Info info = ctx.reader().info(key);
@@ -378,6 +389,7 @@ final class StreamWorker implements Runnable {
             if (st.appliedId() != null && StreamIds.compare(st.appliedId(), d.id()) >= 0) {
                 continue;
             }
+            tap.accept(d.event());
             try {
                 engine.apply(st, d.event());
             } catch (RuntimeException e) {
@@ -455,7 +467,7 @@ final class StreamWorker implements Runnable {
     private void maybeCheckpoint() {
         long now = ctx.clock().getAsLong();
         if (now - lastCheckpointAt >= ctx.props().checkpointInterval().toMillis()
-                || messagesSinceCheckpoint >= ctx.props().checkpointMessages()) {
+                || messagesSinceCheckpoint >= ctx.props().checkpointMessages() || tap.full()) {
             checkpoint();
         }
     }
@@ -477,11 +489,12 @@ final class StreamWorker implements Runnable {
         long window = info.windowMs();
         Timer.Sample sample = Timer.start();
         boolean ok = ctx.store().save(ref, token, resume, dirty,
-                new CheckpointStore.Metrics(lag, window, this::stateBytes));
+                new CheckpointStore.Metrics(lag, window, this::stateBytes), tap.prepare());
         sample.stop(ctx.metrics().checkpointDuration());
         if (!ok) {
             throw new LeaseLostException(ref, token);
         }
+        tap.clear();
         dirty.forEach(SlotState::markClean);
         long now = ctx.clock().getAsLong();
         lastCheckpointAt = now;
@@ -537,7 +550,7 @@ final class StreamWorker implements Runnable {
             throw new LeaseLostException(ref, token);
         }
         long newEpoch = ctx.layout().get().map(BusLayout::epoch).orElse(ref.epoch() + 1);
-        if (!ctx.store().handOver(ref, token, position, slots.values(), newEpoch)) {
+        if (!ctx.store().handOver(ref, token, position, slots.values(), newEpoch, tap.prepare())) {
             throw new LeaseLostException(ref, token);
         }
         ctx.leases().release(ref);
@@ -575,6 +588,10 @@ final class StreamWorker implements Runnable {
     }
 
     private void dropState() {
+        if (tap != null) {
+            tap.clear();
+            tap = null;
+        }
         slots = null;
         engine = null;
     }

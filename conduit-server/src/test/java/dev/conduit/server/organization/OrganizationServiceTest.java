@@ -50,7 +50,8 @@ class OrganizationServiceTest {
         reports = mock(ReportScheduleMapper.class);
         service = new OrganizationService(mock(CustomerMapper.class), projects, sites, mock(AssetMapper.class),
                 mock(DeviceMapper.class), dashboards, reports,
-                mock(dev.conduit.server.webhook.WebhookMapper.class), Clock.systemUTC());
+                mock(dev.conduit.server.webhook.WebhookMapper.class),
+                mock(dev.conduit.server.forward.DataForwardMapper.class), Clock.systemUTC());
         ReflectionTestUtils.setField(service, "authorizations", mock(AuthorizationMapper.class));
     }
 

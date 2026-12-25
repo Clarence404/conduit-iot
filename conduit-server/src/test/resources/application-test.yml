@@ -43,6 +43,9 @@ conduit:
     dispatcher-enabled: false
     connect-timeout: 1s
     request-timeout: 2s
+  forward:
+    # 数据转发的发送线程同样不运行，由测试手动驱动
+    dispatcher-enabled: false
   rules:
     runtime:
       # 规则运行时的分配线程不在测试上下文中运行；分配器的集成测试自行构造实例并手动驱动

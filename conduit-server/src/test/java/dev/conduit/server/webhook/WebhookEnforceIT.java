@@ -36,7 +36,13 @@ class WebhookEnforceIT extends IntegrationTestBase {
                 : "[{\"roleKey\":\"%s\",\"scopeType\":\"PROJECT\",\"projectCode\":\"%s\"}]".formatted(role, project);
         mvc.perform(put("/api/v1/users/{u}/bindings", username).header(HttpHeaders.AUTHORIZATION, admin)
                 .contentType(MediaType.APPLICATION_JSON).content(binding)).andExpect(status().isOk());
-        return mvc.perform(get("/api/v1/webhooks").header(HttpHeaders.AUTHORIZATION, bearer(login(username, TEST_PASSWORD))))
+        int events = httpStatus("/api/v1/webhooks", username);
+        assertThat(httpStatus("/api/v1/data-forwards", username)).as("数据转发与事件推送同权限").isEqualTo(events);
+        return events;
+    }
+
+    private int httpStatus(String path, String username) throws Exception {
+        return mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(login(username, TEST_PASSWORD))))
                 .andReturn().getResponse().getStatus();
     }
 }

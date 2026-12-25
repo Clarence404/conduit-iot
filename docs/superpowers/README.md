@@ -57,7 +57,7 @@
 | 11-16 | transport 内部监听器 | [设计](specs/2026-11-16-conduit-transport-internal-listener-design.md) | [计划](plans/2026-11-16-conduit-transport-internal-listener.md) | 已实施 | [transport-internal-listener](../test-reports/2026-11-16-transport-internal-listener.md) |
 | 11-17 | EMQX 直写 Kafka 验证 | — | [验证计划](plans/2026-11-17-conduit-emqx-kafka-sink-spike.md) | 已完成，结论为保留 transport | [emqx-kafka-sink-spike](../test-reports/2026-11-17-emqx-kafka-sink-spike.md) |
 | 11-17 | transport 身份池多活 | [设计](specs/2026-11-17-conduit-transport-multi-active-design.md) | [计划](plans/2026-11-17-conduit-transport-multi-active.md) | 已实施（11-19） | [transport-multi-active](../test-reports/2026-11-19-transport-multi-active.md) |
-| 12-03 | 三节点分布式部署 | [设计](specs/2026-12-03-conduit-distributed-deployment-design.md) | [计划](plans/2026-12-03-conduit-distributed-deployment.md) | 已实现，未演练 | [distributed-deployment](../test-reports/2026-12-03-distributed-deployment.md) |
+| 12-03 | 三节点分布式部署 | [设计](specs/2026-12-03-conduit-distributed-deployment-design.md) | [计划](plans/2026-12-03-conduit-distributed-deployment.md) | 已实现，2026-12-25 演练通过 | [distributed-deployment](../test-reports/2026-12-03-distributed-deployment.md) |
 
 ### V0.4：设备生命周期与控制
 

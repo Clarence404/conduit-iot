@@ -107,7 +107,7 @@ for k, v in {"EMQX_MQTT__MAX_MQUEUE_LEN": "50000", "EMQX_FORCE_SHUTDOWN__MAX_MAI
              "EMQX_FORCE_SHUTDOWN__MAX_HEAP_SIZE": "256MB", "EMQX_MQTT__MAX_INFLIGHT": "512",
              "EMQX_ZONES__TRANSPORT__FORCE_SHUTDOWN__MAX_MAILBOX_SIZE": "200000",
              "EMQX_ZONES__TRANSPORT__MQTT__MAX_MQUEUE_LEN": "60000",
-             "EMQX_MQTT__SHARED_SUBSCRIPTION_STRATEGY": "round_robin",
+             "EMQX_MQTT__SHARED_SUBSCRIPTION_STRATEGY": "local",
              "EMQX_DURABLE_SESSIONS__ENABLE": "false",
              "EMQX_LISTENERS__TCP__DEFAULT__BIND": f"{addr}:21883",
              "EMQX_LISTENERS__TCP__INTERNAL__BIND": f"{addr}:21884",
@@ -373,7 +373,7 @@ if [ -f "$TMP/node1.json" ]; then
         for s in 'name = "emqx@192.0.2.11"' 'discovery_strategy = static' '"emqx@192.0.2.12"' '"emqx@192.0.2.13"' \
                  'bind = "192.0.2.11:21883"' 'bind = "192.0.2.11:21884"' 'max_mqueue_len = 50000' \
                  'max_mailbox_size = 10000' 'max_mailbox_size = 200000' \
-                 'max_mqueue_len = 60000' 'shared_subscription_strategy = round_robin'; do
+                 'max_mqueue_len = 60000' 'shared_subscription_strategy = local'; do
           has "node1 emqx" "$TMP/emqx.conf" "$s"
         done
         if grep -qE 'max_heap_size = "?256MB"?' "$TMP/emqx.conf"; then ok "node1 emqx: max_heap_size = 256MB"

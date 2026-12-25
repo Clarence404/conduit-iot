@@ -7,7 +7,7 @@
 | [`dev/`](dev/) | 1 台 | 日常开发的基础服务（PostgreSQL、Redis、InfluxDB 3、Explorer、EMQX），应用在 IDE 中运行 | [README](dev/README.md) |
 | [`standalone/`](standalone/) | 1 台 | 独立部署：全部组件同机，演示与小规模私有部署；含镜像的 Dockerfile | [README](standalone/README.md) · [升级](standalone/UPGRADING.md) |
 | [`split/`](split/) | 2 台 | 拆分部署：EMQX 单独一台（`emqx/`），其余在应用主机（`app/`） | [README](split/README.md) · [升级](split/UPGRADING.md) |
-| [`distributed/`](distributed/) | 3 台 | 分布式部署：VIP、EMQX 集群、Patroni、Redis 哨兵（已实现，未演练） | [README](distributed/README.md) |
+| [`distributed/`](distributed/) | 3 台 | 分布式部署：VIP、EMQX 集群、Patroni、Redis 哨兵（2026-12-25 故障演练通过） | [README](distributed/README.md) |
 | [`demo/`](demo/) | — | 演示数据初始化脚本，经正式 API 造数据，可重复执行 | [README](demo/README.md) |
 | [`package.sh`](package.sh) | — | 在开发机从当前提交打出独立部署包 `target/conduit-standalone-<短提交>.tar.gz`（宿主机无外网时用） | 见脚本头注释 |
 

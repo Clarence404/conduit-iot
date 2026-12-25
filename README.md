@@ -161,7 +161,7 @@ conduit/
 |---|---|---|---|---|
 | 独立部署（`deploy/standalone`） | 1 台 | 全部组件同机 | 演示、小规模私有部署 | 已实现 |
 | 拆分部署（`deploy/split`，见其 README） | 2 台 | EMQX 一台，其余一台 | 单套环境需要更多设备连接 | 已实现 |
-| 分布式部署（`deploy/distributed`，见其 README） | 3 台 | 每台同一份编排：VIP 入口（keepalived + HAProxy）、EMQX 集群、transport、server、web、Patroni PostgreSQL、Redis 哨兵；InfluxDB 只在节点 1 | 高可用与水平扩展（V0.8 第一步，Compose 版） | 已实现，未演练 |
+| 分布式部署（`deploy/distributed`，见其 README） | 3 台 | 每台同一份编排：VIP 入口（keepalived + HAProxy）、EMQX 集群、transport、server、web、Patroni PostgreSQL、Redis 哨兵；InfluxDB 只在节点 1 | 高可用与水平扩展（V0.8 第一步，Compose 版） | 已实现，2026-12-25 故障演练通过 |
 
 三种使用同一代码、镜像与会话上限；前两种都只有一个 EMQX 节点，容量与限制见 `CLAUDE.md`「部署形态」与「容量结论」。
 

@@ -3,7 +3,7 @@
 三台主机运行同一份编排，每台的 `.env` 只有「本节点」三项不同。除 InfluxDB 外，任意一台失效后不需要人工操作即可继续服务。
 设计与通过标准见 `docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md`（第 5、11 节）。
 
-> 状态：编排与配置已通过静态校验（配置渲染、各组件自带的配置检查）；**尚未做三机真实演练**，本文第 5 节的步骤就是为首次演练写的。
+> 状态：2026-12-25 完成首次三机故障演练（正常停止与断电各三轮），见 `docs/test-reports/2026-12-25-distributed-drill.md`。演练用的是 EMQX 5.8.9，**缺省的 5.10.5 没有商业许可不能组成集群**，见第 2 节「EMQX 许可」。
 
 ## 1. 组件与拓扑
 
@@ -31,6 +31,7 @@
 ## 2. 前提
 
 - **三台主机时钟同步**（chrony / NTP）。在线状态按 EMQX 节点时钟比较事件时间，偏差会导致上下线误判。
+- **每台的主机名写进自己的 `/etc/hosts`**（如 `127.0.1.1 <主机名>`）。容器里解析不了主机名时，EMQX 启动与每条命令都要等十几秒超时。
 - Docker Compose **≥ 2.24.4**（编排使用 `!override` / `!reset`）。
 - 三台在同一二层网段，VIP 与三台节点地址同网段、VIP 未被占用。VRRP 单播不需要组播，但 VRRP 报文本身是 IP 协议 112，需要放行。
 - 三台都有完整的 `deploy/` 目录（`deploy/package.sh` 打的包或仓库检出）；`BUILD_FROM=prebuilt` 时还需要 `deploy/standalone/artifacts/`。
@@ -66,9 +67,12 @@
 
 ### EMQX 许可（由使用者负责）
 
-EMQX 5.10.5 镜像自带的社区许可在启动横幅中写明：多节点集群（> 1 个节点）需要商业许可。**技术上不阻止组网**（2026-12-03 在测试机实测，两节点正常组成集群，`license info` 为 `type: community`），这是条款问题而不是功能限制。
+**没有商业许可时，EMQX 5.9 及以上版本（含缺省的 5.10.5）不能组成集群**：节点一加入就报 `SINGLE_NODE_LICENSE` 并退出、反复重启（2026-12-25 演练实测；此前写的「技术上不阻止组网」有误）。可选：
 
-2026-12-03 所有者决定：项目不处理 EMQX 集群许可，部署包照常提供三节点集群配置；多节点集群的商业许可由使用者自行购买，不需要时可只用单节点。InfluxDB 维持单节点。对外提供服务前，请自行确认许可条款并按需向 EMQ 购买商业许可。如改用其他版本，需同时改 `.env` 的 `EMQX_IMAGE` 并复核配置键（`deploy/dev` 的模板按 5.10.5 编写）。
+- 向 EMQ 购买许可，在三台配置许可证；
+- 改用 Apache 2.0 的开源版 `EMQX_IMAGE=emqx/emqx:5.8.9`（演练验证过），并把 `deploy/dev/emqx/api-key.bootstrap.tpl` 末尾的 `viewer` 改为 `administrator`：开源版不支持只读角色的 API 密钥。
+
+缺省镜像是否更换待所有者决定。
 
 ## 3. 首次安装
 
@@ -165,7 +169,7 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
    - 设备重连：发压端输出的掉线 / 重连数，失效节点上的设备应在 60 秒内全部重连。
    - transport：第 5 项身份被存活实例接手（租约 TTL 15 秒），全部 K 个身份重新被持有。
    - HAProxy：第 6 项失效节点的三组后端变为 DOWN。
-3. 若 B 轮中 EMQX 判定太慢、设备重连超过 60 秒，在 `.env` 加 `EMQX_NODE__DIST_NET_TICKTIME`（三台一致，如 `15s`），并在 `docker-compose.yml` 的 emqx 服务 `environment` 中加一行 `EMQX_NODE__DIST_NET_TICKTIME: ${EMQX_NODE__DIST_NET_TICKTIME:-60s}`，`docker compose up -d emqx` 后重做该轮。注意：过小的值在网络抖动时会误判节点失联；**不要凭感觉改，先量，再决定**。
+3. EMQX 判定断电节点失联的时长由 `.env` 的 `EMQX_NODE_NET_TICKTIME` 决定（缺省 15 秒，实测约 20 秒判定；EMQX 自身缺省 2 分钟）。三台须一致，改动后一起重启；过小会在网络抖动时误判。
 4. 保持节点停止至少 2 分钟（让积压与切换完全稳定），记录发压端守恒结果。
    **加做一步（Redis 全量同步窗口）**：节点仍停着时，在存活节点中**当前是从库**的那台执行 `docker restart conduit-dist-redis`，迫使它重新同步。观察并记录：从库日志里是 `partial resynchronization accepted`（增量，积压够用）还是 `Full resync`（全量）；全量同步期间主库因 `min-replicas-to-write 1` 拒绝**一切写入**（`NOREPLICAS`），server / transport 日志出现写失败、transport 丢掉身份并在同步完成后重新抢回。记录拒写窗口时长（从库重启到 `check.py` 第 4 项从库数恢复为 1、transport 身份全部重新被持有）与守恒结果；窗口过长时按第 6 节「Redis 复制」调大积压与输出缓冲。
 5. 恢复：A 轮 `docker compose [--profile node1] start`（或 `up -d`）；B 轮开机后确认 Docker 已启动、容器按 `restart: unless-stopped` 自启，没起来则 `docker compose up -d`。
@@ -194,7 +198,7 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 
 **可用性边界**
 - 多数派：etcd、哨兵、EMQX 都要过半数存活才能选主，挂一台仍可用，**挂两台不保证可用**（三节点的上限）。
-- InfluxDB 只在节点 1，没有高可用。节点 1 失效期间入库暂停、数据积压在 Redis 各上行流，恢复后补写；超出 `MAXLEN` 的部分被截断。
+- InfluxDB 只在节点 1，没有高可用。节点 1 失效期间入库暂停、数据积压在 Redis 各上行流，恢复后补写；**若是断电，最后几秒（实测 6～12 秒）InfluxDB 已答复但未落盘的数据会丢，请在「系统管理 → 数据重放」重放断电前后几分钟补回**；超出 `MAXLEN` 的部分被截断。
 - 所有设备流量都经 VIP 所在那台的 HAProxy。TCP 转发开销小，试用足够；需要更高吞吐时，设备改为配置三个 EMQX 地址（或 DNS 轮询）。
 - 经 HAProxy 的设备连接，EMQX 看到的客户端地址是 HAProxy 所在节点的地址，在线状态里的 `clientIp` 也是它（没有启用 PROXY protocol，因为吞吐对比要求设备能直连 EMQX 监听器）。
 - 设备 keepalive 必须小于 10 分钟：HAProxy MQTT 空闲上限 15 分钟。

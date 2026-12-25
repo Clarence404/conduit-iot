@@ -147,6 +147,10 @@ if n == 1:
     check(e.get("MQTT_HOST") == vip and e.get("MQTT_PORT") == "1883", "模拟器经 VIP 接入")
     check(str(svcs["influxdb"].get("mem_limit")) in ("4g", "4294967296"), f"InfluxDB 内存上限 4g（{svcs['influxdb'].get('mem_limit')}）")
     check(ports("influxdb") == [(addr, "28181", 8181)], "InfluxDB 发布到节点 1 地址")
+    e = env("backup")
+    check(e.get("PGHOST") == ",".join(nodes) and e.get("PGTARGETSESSIONATTRS") == "read-write", "备份按三台地址找数据库主库")
+    check(e.get("PGUSER") == "postgres" and e.get("BACKUP_DB_OWNER") == "conduit", "备份用超级用户、恢复的库归应用用户")
+    check(not svcs["backup"].get("depends_on"), "备份不依赖本机数据库")
 sys.exit(1 if failed else 0)
 PY
 done

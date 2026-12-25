@@ -3,6 +3,12 @@
 部署方式见 [`README.md`](README.md)。常规升级：删除旧的 `artifacts/`，把新包解压到同一目录（`.env` 不在包内，会保留），`docker compose up -d --build`。
 **跨越下列任一版本时，按对应小节的顺序与额外步骤执行**；按时间倒序排列，从旧版本连跳多个版本时由旧到新逐节检查。
 
+## 升级到自动备份（V0.8-A，2026-12-25）
+
+新增 `conduit-backup` 容器，不改 server、web、transport 与 EMQX，没有数据库迁移。`docker compose up -d backup` 即开始备份，**先在 `.env` 设置 `BACKUP_DIR`**（另一块盘的绝对路径），说明见 [`deploy/backup/README.md`](../backup/README.md)。首次会把历史数据完整复制一份，先确认空间够。
+
+**回滚**：`docker compose rm -sf backup`，备份文件保留。
+
 ## 升级到配置迁移（V0.7-C，2026-12-25）
 
 只改 server 与 web，一起升级（`docker compose up -d --build`）；transport 与 EMQX 不变，没有数据库迁移与新变量。自行维护反向代理的，对 `/api/v1/config-import` 与 `/api/v1/config-import/preview` 放开请求体到 11 MB、读超时 300 秒。

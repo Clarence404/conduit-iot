@@ -26,6 +26,12 @@ services:
         condition: service_healthy
 
   # 演示收件箱：邀请邮件投递到这里
+  backup:
+    extends: { <<: *standalone, service: backup }
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   mailpit:
     extends: { <<: *standalone, service: mailpit }
 

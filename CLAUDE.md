@@ -1243,6 +1243,7 @@
 - 空间上限 `CONDUIT_FORWARD_MAX_BACKLOG`（每个转发，缺省 1 GB，待发与失败合计）：超出时先清最早的失败数据，再丢最早的积压；每批另计 600 字节的行与索引开销。送达后清空数据、记录留 3 天；失败的连同数据留 30 天、可重新发送，数据清理后记录再留 3 天；停用即清空积压。积压满 64 批时每分钟把从没发送过的小批合并（发送过的不动：同一编号的内容不能变），收尾与合并在单独线程上。
 - Kafka：`GuardedKafkaProducer` 放在 `org.apache.kafka.clients.producer` 包，用内部接口替换域名解析，使对方告知的服务器地址在连接前也经 `resolvePermitted` 检查；同时限制单个应答 8 MB（登录阶段由 `LimitedSaslChannelBuilder` 检查）与 SCRAM 迭代 100 万次：客户端按对方给的长度直接分配内存，地址误填成网站时 `HTTP` 会被当成 1.2 GB，整个 server 内存耗尽退出。生产者在后台线程关闭。**升级 kafka-clients 后必须通过 `KafkaForwardSenderTest`**。只由固定几项设置拼配置，不接受自由参数。MQTT 为 3.1.1、QoS 1、随机 clientId，主题可用 `{deviceKey}`、`{productKey}`。
 - 换目标或关闭 TLS 必须重填已保存的凭据。`conduit.forward.*`：`max-backlog` 1GB、`poll` 2s、`sent-retention` 3d、`failed-retention` 30d、`dispatcher-enabled` true。演示 `deploy/demo/forward-demo.py`。
+- 实测 2.5 万台真实画像全部转发（2026-12-25）：入库守恒、p99 44 ms（关转发 42 ms），server CPU 0.85 核（关 0.57），全部一次送达、无重复，延迟中位 3.9 秒。
 - 已知限制：设备很多时积压撑不满 72 小时；不支持自签证书、双向 TLS、Kafka OAuth / Kerberos；设备改名后最长约 6 分钟仍带旧名。RabbitMQ 等有客户需要再加（只需实现 `ForwardSender`），不做直写客户数据库（所有者定）。
 
 #### 配置导入导出

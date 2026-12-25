@@ -208,9 +208,9 @@ class ConfigImporter {
             // 导入期间其他请求可能又缓存了旧的物模型，结束后再清一次
             run.touchedProducts.forEach(thingModelCache::evict);
         }
-        log.info("Config import {}: tenant={} source={} mode={} counts={} operator={}", commit ? "applied"
-                : "preview finished", tenant, file.source() == null ? null : file.source().tenant(), mode,
-                result.counts(), actor.username());
+        // 不记文件里写的来源名称：内容不可信，可能很长或带换行
+        log.info("Config import {}: tenant={} mode={} counts={} operator={}", commit ? "applied" : "preview finished",
+                tenant, mode, result.counts(), actor.username());
         return result;
     }
 
@@ -714,7 +714,7 @@ class ConfigImporter {
                     problems = List.of(new Problem(null, LocalizedMessage.of("message.config.timezone")));
                 }
                 default -> {
-                    log.warn("Config import item rejected by database: type={} name={} cause={}", type, name,
+                    log.warn("Config import item rejected by database: type={} cause={}", type,
                             e.getClass().getSimpleName());
                     code = "CONFLICT";
                     problems = List.of(new Problem(null, LocalizedMessage.of("error.CONFLICT.integrity")));

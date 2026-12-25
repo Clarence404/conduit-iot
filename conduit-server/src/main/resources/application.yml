@@ -227,8 +227,8 @@ management:
 # 日志写入文件：目录由 CONDUIT_LOG_DIR 指定（默认工作目录下 logs），按天 + 按大小滚动，控制台输出保持不变
 logging:
   level:
-    # 数据转发的 Kafka 客户端：INFO 会打印整份配置（含对方地址），对方不可用时 WARN 每秒多条；失败由转发自己记录
-    org.apache.kafka: ERROR
+    # 数据转发的 Kafka 客户端：日志里带对方地址，对方不可用时每秒多条；失败的类别由转发自己记录（引号不能省：YAML 把 OFF 当作 false）
+    org.apache.kafka: "OFF"
   file:
     name: ${CONDUIT_LOG_DIR:logs}/${spring.application.name}.log
   logback:

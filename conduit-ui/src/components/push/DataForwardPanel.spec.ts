@@ -159,6 +159,7 @@ describe('DataForwardPanel', () => {
 
   it('validates and sends only the fields of the chosen type', async () => {
     const { form } = await mountDialog(null)
+    expect(document.body.querySelector('.el-select__placeholder')?.textContent).toBe('全部产品')
     Object.assign(form, { name: 'k', type: 'KAFKA', servers: 'k1', topic: '' })
     await settle()
     await click('forward-save')

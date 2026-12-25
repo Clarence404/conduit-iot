@@ -46,6 +46,8 @@ const option = computed<EChartsCoreOption>(() => {
     name: t(`forward.batches.${key}`),
     type: 'bar',
     stack: 'records',
+    // 数据少时一根柱子会占满整幅图
+    barMaxWidth: 12,
     itemStyle: { color },
     data: hours.value.map((h) => [h.hour, h[key]]),
   })
@@ -53,7 +55,8 @@ const option = computed<EChartsCoreOption>(() => {
     grid: { left: 56, right: 16, top: 28, bottom: 24 },
     tooltip: { trigger: 'axis' },
     legend: { top: 0, right: 0 },
-    xAxis: { type: 'time' },
+    // 至少画出最近一天，避免刚开始转发时横轴挤成一点
+    xAxis: { type: 'time', min: (v: { min: number }) => Math.min(v.min, Date.now() - 86_400_000), max: () => Date.now() },
     yAxis: { type: 'value', minInterval: 1 },
     series: [series('sent', '#67c23a'), series('failed', '#f56c6c')],
   }

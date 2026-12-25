@@ -241,7 +241,7 @@ defineExpose({ form })
       </el-form-item>
 
       <el-form-item :label="$t('forward.dialog.product')">
-        <el-select v-model="form.productKey" data-test="forward-product" filterable @change="onProduct">
+        <el-select v-model="form.productKey" data-test="forward-product" filterable :empty-values="[null, undefined]" @change="onProduct">
           <el-option value="" :label="$t('forward.allProducts')" />
           <el-option v-for="o in productOptions" :key="o.value" :value="o.value" :label="o.label" />
         </el-select>

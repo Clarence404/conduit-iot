@@ -28,7 +28,7 @@ public interface ReportScheduleMapper extends BaseMapper<ReportSchedule> {
     long countBySite(@Param("siteId") long siteId);
 
     /** 在事务中锁定租户行，串行化同一租户的计划创建（先锁再计数）；租户不存在返回 null。 */
-    @Select("select id from tenant where id = #{tenantId} for update")
+    @Select("select id from tenant where id = #{tenantId} for no key update")
     Long lockTenant(@Param("tenantId") long tenantId);
 
     /** 当前租户的计划总数（创建时在租户行锁内检查上限）。 */

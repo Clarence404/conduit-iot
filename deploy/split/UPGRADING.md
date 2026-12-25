@@ -2,6 +2,12 @@
 
 部署方式见 [`README.md`](README.md)。按时间倒序排列；从旧版本连跳多个版本时由旧到新逐节检查。没有列出的版本只需在应用主机换上新包后 `docker compose up -d --build`，EMQX 主机不动。
 
+## 升级到配置导入导出（V0.7-C，2026-12-25）
+
+只改 server 与 web，一起升级（只在应用主机）；transport 与 EMQX 不变，没有数据库迁移与新变量。自行维护反向代理的，对 `/api/v1/config-import` 与 `/api/v1/config-import/preview` 放开请求体到 11 MB、读超时 300 秒。
+
+**回滚**：回滚 server 与 web，已导入的配置照常使用。自定义角色里勾选过 `config.transfer` 的，旧版编辑该角色会 400，须先取消勾选。
+
 ## 升级到数据转发（V0.7-B 第二批，2026-12-25）
 
 只改 server 与 web，一起升级（`docker compose up -d --build`）；transport 与 EMQX 不变。Flyway V36 新增 `data_forward`、`data_forward_batch`、`data_forward_stat` 三张表，没有演示数据。新增可选变量 `CONDUIT_FORWARD_MAX_BACKLOG`，见 README。

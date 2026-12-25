@@ -16,6 +16,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * 按 productKey 缓存 ProductProfile：写入后 60 秒过期，最多 10 000 项。跨租户查询。
@@ -31,6 +33,8 @@ public class ThingModelCache {
     private final ProductLookupMapper products;
     private final ProductPropertyMapper properties;
     private final Cache<String, ProductProfile> cache;
+    /** 当前线程的直读方式，见 {@link #withLookup}；null = 照常走缓存。 */
+    private final ThreadLocal<Function<String, Product>> lookup = new ThreadLocal<>();
 
     @Autowired
     public ThingModelCache(ProductLookupMapper products, ProductPropertyMapper properties) {
@@ -47,6 +51,11 @@ public class ThingModelCache {
      * 按 productKey 取产品配置：命中缓存直接返回，否则读库并缓存；产品不存在返回 empty。
      */
     public Optional<ProductProfile> find(String productKey) {
+        Function<String, Product> direct = lookup.get();
+        if (direct != null) {
+            Product product = direct.apply(productKey);
+            return product == null ? Optional.empty() : Optional.of(profile(product));
+        }
         return Optional.ofNullable(cache.get(productKey, this::load));
     }
 
@@ -58,6 +67,21 @@ public class ThingModelCache {
     }
 
     /**
+     * 在一个租户事务里执行，期间 {@link #find} 直接读本事务看到的数据、不读也不写缓存（V0.7-C 配置导入：刚在同一事务里建的
+     * 产品要能被规则引用，未提交的物模型又不能进缓存）。提交后由调用方 {@link #evict}。
+     *
+     * @param products 按 productKey 查本租户的产品，查不到返回 null
+     */
+    public <T> T withLookup(Function<String, Product> products, Supplier<T> action) {
+        lookup.set(products);
+        try {
+            return action.get();
+        } finally {
+            lookup.remove();
+        }
+    }
+
+    /**
      * 从库加载：先跨租户找到产品，再以产品所属租户的身份读取其属性（按 id 升序）。产品不存在返回 null。
      */
     private ProductProfile load(String productKey) {
@@ -66,10 +90,13 @@ public class ThingModelCache {
         if (product == null) {
             return null;
         }
-        List<ProductProperty> rows = TenantContext.callAs(product.getTenantId(), () -> properties.selectList(
-                new LambdaQueryWrapper<ProductProperty>()
-                        .eq(ProductProperty::getProductId, product.getId())
-                        .orderByAsc(ProductProperty::getId)));
+        return TenantContext.callAs(product.getTenantId(), () -> profile(product));
+    }
+
+    /** 在产品所属租户的上下文中读取属性并组装。 */
+    private ProductProfile profile(Product product) {
+        List<ProductProperty> rows = properties.selectList(new LambdaQueryWrapper<ProductProperty>()
+                .eq(ProductProperty::getProductId, product.getId()).orderByAsc(ProductProperty::getId));
         Map<String, PropertySpec> specs = new LinkedHashMap<>();
         rows.forEach(row -> specs.put(row.getIdentifier(), PropertySpec.of(row)));
         return new ProductProfile(product.getCodec(), Collections.unmodifiableMap(specs));

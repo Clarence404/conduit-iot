@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 验证 ProductMapper.lockById 的 FOR UPDATE SQL 经 MyBatis-Plus 正确追加租户条件。 */
+/** 验证 ProductMapper.lockById 的 FOR NO KEY UPDATE SQL 经 MyBatis-Plus 正确追加租户条件。 */
 @Import(ProductLockTenantSqlIT.CaptureConfig.class)
 class ProductLockTenantSqlIT extends IntegrationTestBase {
 
@@ -39,7 +39,7 @@ class ProductLockTenantSqlIT extends IntegrationTestBase {
         assertThat(TenantContext.callAs(tenant, () -> products.lockById(productId))).isEqualTo(productId);
 
         String sql = capture.sql.get().replaceAll("\\s+", " ").toLowerCase();
-        assertThat(sql).contains("tenant_id = " + tenant).endsWith("for update");
+        assertThat(sql).contains("tenant_id = " + tenant).endsWith("for no key update");
     }
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -60,7 +60,7 @@ class ProductLockTenantSqlIT extends IntegrationTestBase {
         public Object intercept(Invocation invocation) throws Throwable {
             StatementHandler statement = (StatementHandler) invocation.getTarget();
             String current = statement.getBoundSql().getSql();
-            if (current.toLowerCase().contains("for update")) {
+            if (current.toLowerCase().contains("for no key update")) {
                 sql.set(current);
             }
             return invocation.proceed();

@@ -26,6 +26,16 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
+    # 配置导入（V0.7-C）：文件业务上限 10 MB，网关放宽到 11m，超限时由 server 返回中文错误；逐项在一个事务里执行，读超时放宽
+    location ~ ^/api/v1/config-import(/preview)?$ {
+        client_max_body_size 11m;
+        proxy_read_timeout 300s;
+        set $upstream ${CONDUIT_API_UPSTREAM};
+        proxy_pass $upstream;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
     # CSV 导出（设备、告警、单设备历史）：server 同步流式写出，计数与首批查询可能超过默认 60 秒，读超时放宽到 300 秒；
     # 关闭响应缓冲，边查边下发，不在网关落盘。正则 location 优先于下面的 /api/ 前缀（该前缀没有 ^~）
     location ~ ^/api/v1/(device-exports|alarms/export|telemetry/history/export)$ {

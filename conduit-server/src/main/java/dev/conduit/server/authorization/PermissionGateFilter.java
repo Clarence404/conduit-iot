@@ -56,7 +56,9 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                     // API 密钥管理（V0.7-A）：读写都要求租户级持有 apikey.manage
                     || path.startsWith("/api/v1/api-keys")
                     // 数据推送（V0.7-B）：读写都要求租户级持有 push.manage
-                    || path.startsWith("/api/v1/webhooks") || path.startsWith("/api/v1/data-forwards");
+                    || path.startsWith("/api/v1/webhooks") || path.startsWith("/api/v1/data-forwards")
+                    // 配置导入导出（V0.7-C）：读写都要求租户级持有 config.transfer
+                    || path.startsWith("/api/v1/config-");
             if(tenantOnly) allowed=allowed && scope.tenantPermission(permission);
             if(authorization.enforcing()) {
                 if(!allowed) {
@@ -175,6 +177,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         // 数据推送（V0.7-B）：读写同码（加入 tenantOnly）；推送配置含目标地址，不给只读身份看
         if(path.equals("/api/v1/webhooks") || path.startsWith("/api/v1/webhooks/")) return "push.manage";
         if(path.equals("/api/v1/data-forwards") || path.startsWith("/api/v1/data-forwards/")) return "push.manage";
+        // 配置导入导出（V0.7-C，加入 tenantOnly）：所选内容各自的权限在服务内另查
+        if(path.equals("/api/v1/config-export") || path.equals("/api/v1/config-import") || path.equals("/api/v1/config-import/preview")) return "config.transfer";
         if(path.equals("/api/v1/overview")) return "device.read";
         if(path.equals("/api/v1/codecs")) return "product.read";
         return "__unregistered__";

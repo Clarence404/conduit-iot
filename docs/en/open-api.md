@@ -63,6 +63,7 @@ A key can access only the following prefixes (after `/api/v1/`, the path equals 
 | `customers`, `projects`, `sites`, `assets` | Customers, projects, sites, assets |
 | `dashboards` | Dashboards |
 | `report-schedules`, `report-runs` | Report schedules, runs and file downloads |
+| `config-export`, `config-import` | Configuration export and import (section 13), without roles |
 | `overview` | Home overview |
 
 Within the list, project member management `/api/v1/projects/{code}/members` and everything below it is **excluded**.
@@ -83,7 +84,7 @@ Further rules:
 - `READ_ONLY` (Read-only): every write request returns 403 `API_KEY_READ_ONLY`, regardless of the authorization mode. How reads and writes are told apart:
   - `GET` and `HEAD` are reads, with two GET exceptions treated as writes: alarm assignee candidates `GET /api/v1/alarms/{id}/assignees` and report recipient candidates `GET /api/v1/report-schedules/recipients`;
   - `POST /api/v1/telemetry/latest/batch` (latest values of multiple devices) is a read;
-  - a read-only key can also call `POST /api/v1/batch-jobs/preview` (batch job preview, which only counts matching devices and creates no job);
+  - a read-only key can also call `POST /api/v1/batch-jobs/preview` (batch job preview, which only counts matching devices and creates no job) and `POST /api/v1/config-import/preview` (configuration import preview, which leaves no changes);
   - **the device import preview `POST /api/v1/device-imports` is treated as a write even with `dryRun=true`** (telling them apart would require parsing the multipart form), so a read-only key cannot preview an import;
   - all other methods (`POST`, `PUT`, `PATCH`, `DELETE`, and `OPTIONS`) are writes. An `OPTIONS` request with a read-only key gets 403; browser CORS preflight requests carry no `Authorization` header and are not affected.
 
@@ -300,3 +301,44 @@ Kafka and MQTT carry one message per record. The Kafka message key is `deviceKey
 - Retry intervals and the time limit are the same as in section 11.4: at most 72 hours, and waiting data is sent once you recover. HTTP must return a `2xx` within 10 seconds.
 - Waiting data has a size limit set by whoever deployed the platform; beyond it the oldest data is dropped, so with many devices less than 72 hours can be caught up.
 - Under "Batches", failed batches are kept for 30 days and can be resent while their data is available; for data that has been removed, use the historical data endpoints, which cover the last 30 days.
+
+## 13. Move configuration
+
+Export products, thing models, alarm rules, dashboards, report schedules and the organization of a tenant to a JSON file, then import it into another tenant or environment, for example from test to production. In the console, go to "System > Import and export". You need the tenant-level permission `config.transfer`, plus read permissions (export) or manage permissions (import) for the selected content.
+
+The file contains no devices, users, keys, alarm email addresses or report recipients. **Keys cannot export or import custom roles**; use the console for those.
+
+### 13.1 Export
+
+```bash
+curl -H "Authorization: Bearer $KEY" "$BASE/api/v1/config-export?sections=PRODUCTS,ALARM_RULES" -o config.json
+```
+
+- `sections` is optional: `ORGANIZATION`, `PRODUCTS`, `ALARM_RULES`, `DASHBOARDS`, `REPORT_SCHEDULES`, separated by commas. The default is everything.
+- `products` is optional: product keys separated by commas. Only these products and their rules are included.
+
+### 13.2 Preview and import
+
+Preview first, then import with the `digest` returned by the preview:
+
+```bash
+jq -n --slurpfile f config.json '{file: $f[0], mode: "KEEP"}' > request.json
+DIGEST=$(curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d @request.json "$BASE/api/v1/config-import/preview" | jq -r .digest)
+jq --arg d "$DIGEST" '. + {digest: $d}' request.json > apply.json
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d @apply.json "$BASE/api/v1/config-import"
+```
+
+- `mode`: `KEEP` keeps existing items (default), `OVERWRITE` overwrites them from the file. Neither deletes anything.
+- `enableRules`: `false` by default, so new alarm rules are always disabled; with `true` they follow the state at the source.
+- The `action` of each item is `CREATE`, `UPDATE`, `UNCHANGED`, `SKIP` (existing item kept) or `PROBLEM` (not imported, see `problems`). **Items with problems do not block the others**, so scripts should check `counts.PROBLEM`.
+- `notes` lists things to watch. If a product key is already in use on the platform, a new one is generated and devices must be updated; when importing into another environment the key can usually be kept.
+- A dashboard that refers to missing devices is still imported, and its widgets recover once devices with the same keys exist. **Devices in a telemetry report must exist first**; otherwise that report is a `PROBLEM`.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 409 | `CONFIG_PREVIEW_STALE` | The configuration has changed since the preview; preview again |
+| 400 | `CONFIG_FILE_INVALID` | Not a file exported by the platform, empty, or more than 3,000 items |
+| 400 | `CONFIG_VERSION_UNSUPPORTED` | The file was exported by a newer platform; upgrade first |
+| 409 | `CONFIG_CONCURRENT_CHANGE` | Someone else is changing the configuration and nothing was imported; try again |
+| 429 | `CONFIG_IMPORT_BUSY` | Other previews or imports are in progress; try again later |
+| 403 | `CONFIG_SECTION_FORBIDDEN` | Missing permissions for the selected content |

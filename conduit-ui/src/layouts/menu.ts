@@ -7,7 +7,7 @@
  * 有资产查看权限（asset.read）的租户身份在「组织管理」最前另有「资产」工作台（V0.6-A）；有仪表盘查看权限（dashboard.read）的租户身份在「概览」的「首页」之后另有「仪表盘」（V0.6-A），有报表查看权限（report.read）的另有「报表」，紧随「仪表盘」（V0.6-C）。有批量任务查看权限的租户身份另有「设备控制 → 批量任务」，有告警查看权限的另有「告警 → 告警中心 / 规则管理」。
  */
 import type { Component } from 'vue'
-import { Bell, Box, DataBoard, Document, Guide, Setting, Cpu, Grid, House, Key, Operation, OfficeBuilding, Promotion, RefreshRight, Share, User } from '@element-plus/icons-vue'
+import { Bell, Box, DataBoard, Document, Guide, Setting, Cpu, Grid, House, Key, Operation, OfficeBuilding, Promotion, RefreshRight, Share, Switch, User } from '@element-plus/icons-vue'
 import type { Permissions } from '@/utils/permissions'
 import { t } from '@/i18n'
 
@@ -52,6 +52,7 @@ export function menuGroupsFor(
   canReadDashboard = false,
   canReadReport = false,
   canManagePush = false,
+  canTransferConfig = false,
 ): MenuGroup[] {
   if (p.isPlatformAdmin) {
     return [
@@ -91,6 +92,7 @@ export function menuGroupsFor(
   const systemItems: MenuItem[] = []
   if (p.canManageUsers) systemItems.push({ path: '/users', label: t('menu.users'), icon: User })
   if (canManagePush) systemItems.push({ path: '/push', label: t('menu.push'), icon: Promotion })
+  if (canTransferConfig) systemItems.push({ path: '/config-transfer', label: t('menu.configTransfer'), icon: Switch })
   if (!p.isImpersonating) systemItems.push({ path: '/api-keys', label: t('menu.apiKeys'), icon: Key })
   systemItems.push({ path: '/access', label: t('menu.access'), icon: Guide })
   groups.push({ title: t('menu.system'), items: systemItems })

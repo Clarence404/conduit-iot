@@ -18,7 +18,8 @@ public final class OpenApiCatalog {
     /** 开放前缀（{@code /api/v1/} 之后），顺序与 spec 一致。 */
     public static final List<String> PREFIXES = List.of("products", "codecs", "devices", "device-imports",
             "device-stats", "device-exports", "telemetry", "alarms", "alarm-rules", "batch-jobs", "organization",
-            "customers", "projects", "sites", "assets", "dashboards", "report-schedules", "report-runs", "overview");
+            "customers", "projects", "sites", "assets", "dashboards", "report-schedules", "report-runs", "overview",
+            "config-export", "config-import");
 
     /** OpenAPI 文档地址：不在清单内，但认证过滤器对它单独放行（已认证的密钥可下载）。 */
     public static final String DOC_PATH = "/api/v1/openapi.json";

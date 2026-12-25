@@ -13,7 +13,7 @@ import org.apache.ibatis.annotations.Select;
 public interface ApiKeyMapper extends BaseMapper<ApiKey> {
 
     /** 在事务中锁定租户行，串行化同一租户的密钥创建（先锁再计数）；租户不存在返回 null。 */
-    @Select("select id from tenant where id = #{tenantId} for update")
+    @Select("select id from tenant where id = #{tenantId} for no key update")
     Long lockTenant(@Param("tenantId") long tenantId);
 
     /** 当前租户中该用户未吊销的密钥数。 */

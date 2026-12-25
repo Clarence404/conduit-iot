@@ -10,6 +10,8 @@ import jakarta.servlet.http.HttpServletRequest;
 record TenantApiKeyScheme(ApiKeyAuthenticator authenticator) implements ApiKeyScheme {
 
     private static final String BATCH_PREVIEW = "/api/v1/batch-jobs/preview";
+    /** 配置导入预览：在事务里试做一遍再撤销，不留改动，只读密钥可用。 */
+    private static final String CONFIG_PREVIEW = "/api/v1/config-import/preview";
 
     @Override
     public String prefix() {
@@ -35,7 +37,8 @@ record TenantApiKeyScheme(ApiKeyAuthenticator authenticator) implements ApiKeySc
     @Override
     public boolean readOnlyAllows(HttpServletRequest request) {
         return PermissionGateFilter.isRead(request)
-                || "POST".equals(request.getMethod()) && BATCH_PREVIEW.equals(request.getRequestURI());
+                || "POST".equals(request.getMethod()) && (BATCH_PREVIEW.equals(request.getRequestURI())
+                || CONFIG_PREVIEW.equals(request.getRequestURI()));
     }
 
     @Override

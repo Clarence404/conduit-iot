@@ -44,6 +44,10 @@ class PermissionCatalogTest {
 
     @Test
     void pushManageOnlyForTenantAdmins() {
+        assertThat(has("TENANT_OWNER", "config.transfer")).isTrue();
+        assertThat(has("TENANT_ADMIN", "config.transfer")).isTrue();
+        assertThat(has("PROJECT_ADMIN", "config.transfer")).isFalse();
+        assertThat(has("VIEWER", "config.transfer")).isFalse();
         assertThat(PermissionCatalog.ALL).contains("push.manage");
         assertThat(has("TENANT_OWNER", "push.manage")).isTrue();
         assertThat(has("TENANT_ADMIN", "push.manage")).isTrue();

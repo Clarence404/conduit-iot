@@ -99,3 +99,4 @@
 | 12-24 | V0.7-B 第一批：事件推送（Webhook） | [设计](specs/2026-12-24-conduit-v0.7b-webhooks-design.md) | [计划](plans/2026-12-24-conduit-v0.7b-webhooks.md) | 已实施，12-25 合并 | [报告](../test-reports/2026-12-24-v0.7b-webhooks.md) |
 | 12-25 | V0.7-B 第二批：设备数据转发（HTTP、Kafka 与 MQTT） | [设计](specs/2026-12-25-conduit-v0.7b-data-forwarding-design.md) | [计划](plans/2026-12-25-conduit-v0.7b-data-forwarding.md) | 已实施，已合并 | [报告](../test-reports/2026-12-25-v0.7b-data-forwarding.md) |
 | 12-25 | V0.7-C：配置导入导出 | [设计](specs/2026-12-25-conduit-v0.7c-config-transfer-design.md) | [计划](plans/2026-12-25-conduit-v0.7c-config-transfer.md) | 已实施，已合并 | [报告](../test-reports/2026-12-25-v0.7c-config-transfer.md) |
+| 12-25 | V0.8-A：自动备份与恢复 | [设计](specs/2026-12-25-conduit-v0.8a-backup-restore-design.md) | — | 待审阅 | — |

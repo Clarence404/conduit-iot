@@ -46,6 +46,7 @@ docker compose up -d --build
 - 升级：先删除旧的 `deploy/standalone/artifacts/`，再把新包解压到同一目录（`.env` 不在包内，会保留），然后 `docker compose up -d --build`。**升级前先看 [`UPGRADING.md`](UPGRADING.md)**：跨越其中任一版本时，按那里的顺序与额外步骤执行。
 - 更换 InfluxDB token：token 在首次启动时写入库中，之后要改需 `docker compose down`、`docker volume rm conduit_influx3-data`（会丢失时序数据）再启动。
 - 预编译前端里「连接信息」显示的 MQTT 端口在打包时确定（`VITE_MQTT_PORT`，默认 1883）；宿主机 `MQTT_PORT` 不是 1883 时，打包前设置 `VITE_MQTT_PORT`。
+- **自动备份**：随部署启用，数据库每小时、历史数据每天。正式环境必须把 `BACKUP_DIR` 指到另一块盘；查看、恢复见 [`../backup/README.md`](../backup/README.md)。
 - 日志在命名卷 `conduit_conduit-logs`（第二个 transport 在其 `transport-2` 子目录）。
 
 ## OTA 固件升级配置

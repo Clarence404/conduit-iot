@@ -199,6 +199,7 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 **可用性边界**
 - 多数派：etcd、哨兵、EMQX 都要过半数存活才能选主，挂一台仍可用，**挂两台不保证可用**（三节点的上限）。
 - InfluxDB 只在节点 1，没有高可用。节点 1 失效期间入库暂停、数据积压在 Redis 各上行流，恢复后补写；**若是断电，最后几秒（实测 6～12 秒）InfluxDB 已答复但未落盘的数据会丢，请在「系统管理 → 数据重放」重放断电前后几分钟补回**；超出 `MAXLEN` 的部分被截断。
+- 自动备份只在节点 1 运行（容器 `conduit-dist-backup`），数据库自动连当前主库；节点 1 停机期间没有新备份。**复制不能代替备份**：误删会同步到三台。正式环境必须把 `BACKUP_DIR` 指到另一块盘；恢复前要停掉另外两台的 server 与 transport，见 [`../backup/README.md`](../backup/README.md)。
 - 所有设备流量都经 VIP 所在那台的 HAProxy。TCP 转发开销小，试用足够；需要更高吞吐时，设备改为配置三个 EMQX 地址（或 DNS 轮询）。
 - 经 HAProxy 的设备连接，EMQX 看到的客户端地址是 HAProxy 所在节点的地址，在线状态里的 `clientIp` 也是它（没有启用 PROXY protocol，因为吞吐对比要求设备能直连 EMQX 监听器）。
 - 设备 keepalive 必须小于 10 分钟：HAProxy MQTT 空闲上限 15 分钟。

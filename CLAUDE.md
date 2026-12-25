@@ -1401,6 +1401,13 @@
 - `ulimits.nofile` 1048576：Docker 默认 1024 时，约 1,000 台设备即 `emfile` 崩溃。
 - 关闭磁盘持久会话；`singleton` 发现策略，节点名固定为 `emqx@127.0.0.1`，因此控制台改过的密码会恢复为 `.env` 中的值。
 
+*自动备份*（V0.8-A，`2026-12-25-conduit-v0.8a-backup-restore-design.md`；`deploy/backup/`，手册在其 README）
+- 三种部署都有 `backup` 服务（`postgres:16.8` 镜像 + 只读挂载的脚本）：PostgreSQL 每小时 `pg_dump`（`data_forward_batch` 只备结构），InfluxDB 每天复制数据目录、没变的文件硬链接；Redis 与 `.env` 不备份。只有完整写完并检查过的才改成正式名字，新备份成功后才删旧的。
+- **复制 InfluxDB 时 WAL 必须最先**，之后快照 → 数据 → 目录。官方文档的顺序（WAL 在后）会丢掉复制途中落盘并清掉的 WAL：苛刻参数下 5 轮丢了 4 轮，WAL 最先则 30 轮零丢失。升级 InfluxDB 后重跑 `docs/script/durability/influx_backup_check.py`。
+- 恢复 `restore.sh`：先恢复到新库 / 新目录，停应用后改名换上，原来的改名留着。Redis 还在就不清（只清 `conduit:auth:*`）：规则从备份时的位置重放，备份之后的告警会补出来；Redis 是新的则清掉规则的流存档、保留槽状态（`reset-runtime.sql`）。备份时在执行的批量任务一律改为暂停，防止对设备重复下发。
+- 新增「后台自动执行、会影响设备或外部系统」的任务表时，要考虑恢复后是否该暂停，并改 `reset-runtime.sql`。
+- 缺省目录 `deploy/backups` 与数据同盘，只适合演示；正式环境必须设 `BACKUP_DIR`。
+
 *观测栈*（profile `metrics`）
 - 组件：Prometheus v3.5.0、Grafana 11.6.1、node-exporter、cadvisor、redis-exporter。各设 `mem_limit`，合计约 1GB；Prometheus 保留 7 天，上限 2GB。
 - 抓取方式：
@@ -1541,6 +1548,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-25 分布式部署包的 EMQX 由 5.10.5 改为开源 5.8.9。10-19 升级到 5.10.5 的原因（transport 正常交接丢数）只出在已关闭的磁盘持久会话上：5.8.9 上 9 轮高负载正常交接共 90 万条零丢失，e2e 故障场景通过（`docs/test-reports/2026-12-25-emqx-589-handover.md`）。5.8 是旧系列，之后不再有新功能；升级 6.x 见 roadmap。
 - 2026-12-25 V0.7-C 配置导入导出：一个 JSON 文件，先预览再导入。所有者决定带上自定义角色与报表计划、项目管理员不开放；预览采用「真做一遍再撤销」，不另写一套判断，保证预览通过就能导入；有问题的项不挡其余项；不做平台内租户直接复制（跨环境仍要文件）；不加表、拓扑不变（`2026-12-25-conduit-v0.7c-config-transfer-design.md`、`docs/test-reports/2026-12-25-v0.7c-config-transfer.md`）。
 - 2026-12-25 侧栏菜单：分组可折叠并记住，「数据推送、API 密钥、平台密钥、接入中心」从系统管理拆成「开放集成」，「设备接入」与「设备控制」合并为「设备管理」；「配置导入导出」改名「配置迁移」。比较过「系统管理收成一项、页内二级导航」，因常用的「用户」要多点一次而不采用。
+- 2026-12-25 V0.8 顺序：A 自动备份与恢复 → B 监控告警 → C Kubernetes（用 k3s 实施，部署包写标准 Helm，控制台用 Headlamp）。V0.8-A：所有者接受最多丢 1 小时配置、1 天历史；整库导出而不做连续归档（多一套工具，库很小）；备份容器而不是宿主机定时任务（`2026-12-25-conduit-v0.8a-backup-restore-design.md`、`docs/test-reports/2026-12-25-v0.8a-backup-restore.md`）。
 - 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。
 - 2026-12-23 所有者决定：国际化作为 V0.7-A 之后紧接着的独立子项目——vue-i18n（zh-CN + en）覆盖全部界面文案、后端错误信息按 `code` 翻译、建立全系统错误码目录与统一错误处理；V0.7-A 本身不引入 i18n 基础设施（`roadmap-saas.md` V0.7）。
 

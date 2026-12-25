@@ -367,6 +367,23 @@ services:
     ports: !override
       - "${NODE1_ADDR:?NODE1_ADDR is required}:${INFLUX_PORT:-28181}:8181"
 
+  # 自动备份：只在节点 1（历史数据在这里）。数据库按地址顺序找当前主库；节点 1 停机期间没有新备份
+  backup:
+    extends:
+      <<: *standalone
+      service: backup
+    container_name: conduit-dist-backup
+    profiles: ["node1"]
+    environment:
+      PGHOST: ${NODE1_ADDR:?NODE1_ADDR is required},${NODE2_ADDR:?NODE2_ADDR is required},${NODE3_ADDR:?NODE3_ADDR is required}
+      PGPORT: ${PG_PORT:-15432}
+      PGTARGETSESSIONATTRS: read-write
+      PGCONNECT_TIMEOUT: "3"
+      # 恢复要建库、改库名，应用用户没有这个权限
+      PGUSER: postgres
+      PGPASSWORD: ${PG_SUPERUSER_PASSWORD:?PG_SUPERUSER_PASSWORD is required}
+    depends_on: !reset {}
+
   # 演示收件箱：三个 server 都把邀请邮件投到这里（SMTP 端口发布到节点 1 地址）
   mailpit:
     extends:

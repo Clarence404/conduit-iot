@@ -99,6 +99,10 @@ Redis 中的值不是正整数（写错）时 transport 记 ERROR 并保持当�
 
 跨版本升级（升级顺序、要不要丢弃旧会话、能否回滚）见 [`UPGRADING.md`](UPGRADING.md)，升级前先看。
 
+## 自动备份
+
+在应用主机上随部署启用，数据库每小时、历史数据每天；EMQX 主机没有需要备份的数据。正式环境必须把 `BACKUP_DIR` 指到另一块盘；查看、恢复见 [`../backup/README.md`](../backup/README.md)。
+
 ## OTA 固件升级配置
 
 - **`CONDUIT_OTA_DOWNLOAD_BASE_URL`** 是写进升级通知的下载地址前缀，必须是**设备能访问到的 web 入口**（如 `http://<主机>:8090`），下载地址为它 + `/api/v1/ota/download/<升级 id>`。拆分部署中 web 入口在**应用主机**，不是 EMQX 主机：设备要能访问应用主机的 web 端口。**部署包不兜底**：未设置时发起升级返回 503 `OTA_NOT_CONFIGURED`，批量升级在创建与预览时同样返回 503（不建任务）；若任务创建后去掉了该配置，之后开始的设备记 FAILED(`OTA_NOT_CONFIGURED`)。演示模拟器在容器内经 `http://conduit-web` 下载，但发起升级同样需要设置此值。

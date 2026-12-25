@@ -34,7 +34,7 @@
   </defs>
   <rect class="bg" width="1080" height="880"/>
   <text class="title" x="540" y="30" text-anchor="middle">Conduit · 分布式部署（三节点，Docker Compose）</text>
-  <text class="status" x="540" y="52" text-anchor="middle">状态：已实现、未演练（静态校验通过；三机部署、故障演练与吞吐对比尚未执行）</text>
+  <text class="status" x="540" y="52" text-anchor="middle">状态：已实现，2026-12-25 故障演练通过；吞吐对比尚未执行</text>
   <line class="flow" x1="40" y1="148" x2="64" y2="148"/>
   <text class="label" x="70" y="152">业务流量</text>
   <line class="repl" x1="40" y1="166" x2="64" y2="166"/>
@@ -148,7 +148,7 @@
   <text class="name" x="190" y="688" text-anchor="middle">InfluxDB 3 Core（单点）</text>
   <text class="warn" x="190" y="708" text-anchor="middle">仅节点 1 · 不做高可用 · 失效时总线积压</text>
   <rect class="box" x="60" y="740" width="260" height="52" rx="10"/>
-  <text class="name" x="190" y="762" text-anchor="middle">Mailpit · 模拟器 · 观测栈</text>
+  <text class="name" x="190" y="762" text-anchor="middle">自动备份 · 观测栈 · 演示服务</text>
   <text class="sub" x="190" y="782" text-anchor="middle">仅节点 1 · 不在业务链路上</text>
   <line class="repl" x1="320" y1="322" x2="410" y2="322"/>
   <text class="repl-label" x="365" y="314" text-anchor="middle">集群</text>

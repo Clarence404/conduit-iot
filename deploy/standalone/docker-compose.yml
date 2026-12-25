@@ -70,6 +70,42 @@ services:
       file: ../dev/docker-compose.yml
       service: redis-exporter
 
+  # 自动备份：数据库每小时、历史数据每天，不停服务。手动：docker exec conduit-backup backup now；恢复见 ../backup/README.md
+  backup:
+    container_name: conduit-backup
+    # 沿用数据库镜像：pg_dump 版本与服务端一致，也不必多下载一个镜像
+    image: postgres:16.8
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["install -m 755 /opt/backup/backup.sh /usr/local/bin/backup && exec backup loop"]
+    environment:
+      TZ: ${BACKUP_TZ:-Asia/Shanghai}
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-conduit}
+      PGUSER: ${POSTGRES_USER:-conduit}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      # 恢复出来的库归应用用户所有（分布式部署中备份用的是超级用户，两者不同）
+      BACKUP_DB_OWNER: ${POSTGRES_USER:-conduit}
+      BACKUP_DB_INTERVAL_SECONDS: ${BACKUP_DB_INTERVAL_SECONDS:-3600}
+      BACKUP_DB_KEEP: ${BACKUP_DB_KEEP:-48}
+      BACKUP_DB_KEEP_DAYS: ${BACKUP_DB_KEEP_DAYS:-14}
+      BACKUP_HISTORY_HOUR: ${BACKUP_HISTORY_HOUR:-2}
+      BACKUP_HISTORY_KEEP: ${BACKUP_HISTORY_KEEP:-7}
+    volumes:
+      - ../backup:/opt/backup:ro
+      - influx3-data:/influx:ro
+      - ${BACKUP_DIR:-../backups}:/backup
+    mem_limit: 512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "backup", "health"]
+      interval: 60s
+      timeout: 10s
+      start_period: 15m
+      retries: 3
+    restart: unless-stopped
+
   # Demo mailbox: invitation emails are delivered here; replace SMTP config for production.
   mailpit:
     # 固定容器名：只有一个实例的服务不带 -1 后缀，可多实例的（transport）按序号命名；排查命令在各部署包通用

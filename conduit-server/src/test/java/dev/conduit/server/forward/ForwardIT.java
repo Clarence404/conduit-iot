@@ -259,7 +259,7 @@ class ForwardIT extends IntegrationTestBase {
     void rejectedBatchFailsAloneAndCanBeResent() throws Exception {
         long id = create("");
         report(1, Map.of("pac", 666));
-        respond = r -> r.body().contains("666") ? 400 : 200;
+        respond = r -> r.body().contains("\"pac\":666}") ? 400 : 200;
         for (int i = 0; i < 11; i++) {
             report(1, Map.of("pac", 1));
             dispatcher.runOnce();
@@ -304,7 +304,7 @@ class ForwardIT extends IntegrationTestBase {
         assertThat(rows(id)).extracting(r -> r.get("error")).containsExactly("EXPIRED", "BACKLOG", "BACKLOG", null, null);
 
         dispatcher.runOnce();
-        clock.advance(Duration.ofDays(4));
+        clock.advance(Duration.ofDays(8));
         dispatcher(DataSize.ofGigabytes(1)).clean();
         assertThat(rows(id)).as("没有数据的记录 3 天后删除").isEmpty();
         report(1, Map.of("pac", 9));

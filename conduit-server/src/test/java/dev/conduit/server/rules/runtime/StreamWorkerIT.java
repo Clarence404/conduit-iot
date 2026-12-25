@@ -275,6 +275,8 @@ class StreamWorkerIT extends IntegrationTestBase {
         // 至少一次投递产生的重复条目（同设备同 ts），不产生新计数与副作用
         ids.add(add(key, devices.get(0).productKey(), devices.get(0).deviceKey(), tsBase, null));
         ids.add(add(key, devices.get(1).productKey(), devices.get(1).deviceKey(), tsBase + 1000, null));
+        // 恰好满 32 条存档一次；之后的 30 条不足以再触发，一定停在存档之后
+        awaitResume(ref, ids.getLast());
         for (int i = 0; i < 30; i++) {
             ids.add(add(key, devices.get(i % 3)));
         }

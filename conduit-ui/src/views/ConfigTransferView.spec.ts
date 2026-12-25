@@ -1,4 +1,4 @@
-/** 配置导入导出页（V0.7-C）：导出参数、选文件自动预览、有问题的排最前、改选项重新预览、带摘要导入、预览过期自动重来、坏文件、英文、菜单与路由权限。 */
+/** 配置迁移页（V0.7-C）：导出参数、选文件自动预览、有问题的排最前、改选项重新预览、带摘要导入、预览过期自动重来、坏文件、英文、菜单与路由权限。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'

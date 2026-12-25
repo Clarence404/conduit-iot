@@ -31,7 +31,7 @@ declare module 'vue-router' {
      * assetRead 需要资产查看权限（asset.read，V0.6-A 资产工作台）；dashboardRead 需要仪表盘查看权限（dashboard.read）；
      * reportRead 需要报表查看权限（report.read，V0.6-C 报表计划）；apiKeys 为 API 密钥页（V0.7-A），所有租户用户可进，代入身份不能进；
      * pushManage 需要租户级 push.manage（V0.7-B 数据推送），代入的平台管理员可进；
-     * configTransfer 需要租户级 config.transfer（V0.7-C 配置导入导出），代入的平台管理员可进
+     * configTransfer 需要租户级 config.transfer（V0.7-C 配置迁移），代入的平台管理员可进
      */
     requires?: 'manageUsers' | 'batchRead' | 'alarmRead' | 'assetRead' | 'dashboardRead' | 'reportRead' | 'apiKeys' | 'pushManage' | 'configTransfer'
   }
@@ -81,19 +81,19 @@ export const ROUTE_META = {
     title: 'route.products',
     menu: '/products',
     scope: 'tenant',
-    breadcrumb: [{ label: 'breadcrumb.deviceAccess' }, { label: 'breadcrumb.products' }],
+    breadcrumb: [{ label: 'breadcrumb.deviceManagement' }, { label: 'breadcrumb.products' }],
   },
   'product-detail': {
     title: 'route.productDetail',
     menu: '/products',
     scope: 'tenant',
-    breadcrumb: [{ label: 'breadcrumb.deviceAccess' }, { label: 'breadcrumb.products', to: { name: 'products' } }],
+    breadcrumb: [{ label: 'breadcrumb.deviceManagement' }, { label: 'breadcrumb.products', to: { name: 'products' } }],
   },
   devices: {
     title: 'route.devices',
     menu: '/devices',
     scope: 'tenant',
-    breadcrumb: [{ label: 'breadcrumb.deviceAccess' }, { label: 'breadcrumb.devices' }],
+    breadcrumb: [{ label: 'breadcrumb.deviceManagement' }, { label: 'breadcrumb.devices' }],
   },
   assets: {
     title: 'route.assets',
@@ -112,28 +112,28 @@ export const ROUTE_META = {
     title: 'route.deviceDetail',
     menu: '/devices',
     scope: 'tenant',
-    breadcrumb: [{ label: 'breadcrumb.deviceAccess' }, { label: 'breadcrumb.devices', to: { name: 'devices' } }],
+    breadcrumb: [{ label: 'breadcrumb.deviceManagement' }, { label: 'breadcrumb.devices', to: { name: 'devices' } }],
   },
   'batch-jobs': {
     title: 'route.batchJobs',
     menu: '/batch-jobs',
     scope: 'tenant',
     requires: 'batchRead',
-    breadcrumb: [{ label: 'breadcrumb.deviceControl' }, { label: 'breadcrumb.batchJobs' }],
+    breadcrumb: [{ label: 'breadcrumb.deviceManagement' }, { label: 'breadcrumb.batchJobs' }],
   },
   'batch-job-create': {
     title: 'route.batchJobCreate',
     menu: '/batch-jobs',
     scope: 'tenant',
     requires: 'batchRead',
-    breadcrumb: [{ label: 'breadcrumb.deviceControl' }, { label: 'breadcrumb.batchJobs', to: { name: 'batch-jobs' } }, { label: 'breadcrumb.create' }],
+    breadcrumb: [{ label: 'breadcrumb.deviceManagement' }, { label: 'breadcrumb.batchJobs', to: { name: 'batch-jobs' } }, { label: 'breadcrumb.create' }],
   },
   'batch-job-detail': {
     title: 'route.batchJobDetail',
     menu: '/batch-jobs',
     scope: 'tenant',
     requires: 'batchRead',
-    breadcrumb: [{ label: 'breadcrumb.deviceControl' }, { label: 'breadcrumb.batchJobs', to: { name: 'batch-jobs' } }],
+    breadcrumb: [{ label: 'breadcrumb.deviceManagement' }, { label: 'breadcrumb.batchJobs', to: { name: 'batch-jobs' } }],
   },
   alarms: {
     title: 'route.alarms',
@@ -178,7 +178,7 @@ export const ROUTE_META = {
     title: 'route.platformApiKeys',
     menu: '/platform-api-keys',
     scope: 'platform',
-    breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.platformApiKeys' }],
+    breadcrumb: [{ label: 'breadcrumb.integration' }, { label: 'breadcrumb.platformApiKeys' }],
   },
   users: {
     title: 'route.users',
@@ -192,7 +192,7 @@ export const ROUTE_META = {
     menu: '/push',
     scope: 'tenant',
     requires: 'pushManage',
-    breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.push' }],
+    breadcrumb: [{ label: 'breadcrumb.integration' }, { label: 'breadcrumb.push' }],
   },
   'config-transfer': {
     title: 'route.configTransfer',
@@ -206,12 +206,12 @@ export const ROUTE_META = {
     menu: '/api-keys',
     scope: 'tenant',
     requires: 'apiKeys',
-    breadcrumb: [{ label: 'breadcrumb.overview' }, { label: 'breadcrumb.apiKeys' }],
+    breadcrumb: [{ label: 'breadcrumb.integration' }, { label: 'breadcrumb.apiKeys' }],
   },
   access: {
     title: 'route.access',
     menu: '/access',
-    breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.access' }],
+    breadcrumb: [{ label: 'breadcrumb.integration' }, { label: 'breadcrumb.access' }],
   },
   'not-found': { title: 'route.notFound', breadcrumb: [{ label: 'breadcrumb.notFound' }] },
 } satisfies Record<string, RouteMeta>

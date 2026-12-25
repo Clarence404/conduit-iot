@@ -220,9 +220,9 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 - **回滚**（只能在旧单流尚未删除时）：停三台 transport → 等全部上行流的入库积压为 0（`check.py` 第 7 项显示「入库已排空：是」；有「lag 未知」的流不算排空，按提示比较 last-delivered-id 与 last-generated-id）→ 回滚三台 server → 回滚 transport → 在 Redis 主库删除 `conduit:bus:layout*`（布局与切换 / 封口记录）。之后再次升级前必须清空 V21 的规则运行时表（`rule_runtime_member`、`rule_stream_lease`、`rule_stream_checkpoint`、`rule_slot_state`、`rule_runtime_probe_effect`）与残留的新流，否则运行时会从过期存档续读、可能报一次 `gap`。完整说明见 `deploy/standalone/UPGRADING.md`「升级到按设备分区」与 spec 第 9 节。
 - 观测：redis-exporter 改为按模式检查 `conduit:stream:up:*`（另单独检查旧单流与死信流），Grafana「Redis 总线」面板按全部流求和并可按流展开。
 
-**配置导入导出（V0.7-C，2026-12-25）**
+**配置迁移（V0.7-C，2026-12-25）**
 - 只改 server、web 与 HAProxy（导入路径的等待时间放宽到 300 秒），没有数据库迁移。逐台升级 server，再逐台升级 web，最后逐台重建 HAProxy。
-- 回滚见 `deploy/standalone/UPGRADING.md`「升级到配置导入导出」。
+- 回滚见 `deploy/standalone/UPGRADING.md`「升级到配置迁移」。
 
 **数据转发（V0.7-B 第二批，2026-12-25）**
 - 只改 server 与 web（Flyway V36 三张表）。逐台升级 server，三台都健康后再逐台升级 web，命令同下；新增可选变量 `CONDUIT_FORWARD_MAX_BACKLOG`（三台写成一样）。三台 server 都升级完再新建转发。

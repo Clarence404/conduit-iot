@@ -96,7 +96,7 @@ describe('accessRedirect', () => {
     }
     expect(t(ROUTE_META.access.title)).toBe('接入中心')
     expect(ROUTE_META.access.menu).toBe('/access')
-    expect(ROUTE_META.access.breadcrumb.map((b) => t(b.label))).toEqual(['系统管理', '接入中心'])
+    expect(ROUTE_META.access.breadcrumb.map((b) => t(b.label))).toEqual(['开放集成', '接入中心'])
     expect('api-docs' in ROUTE_META).toBe(false)
   })
 
@@ -104,6 +104,6 @@ describe('accessRedirect', () => {
     expect(t(ROUTE_META.tenants.title)).toBe('租户管理')
     expect(t(ROUTE_META.tenants.breadcrumb.at(-1)!.label)).toBe('租户管理')
     expect(t(ROUTE_META['api-keys'].title)).toBe('API 密钥')
-    expect(ROUTE_META['api-keys'].breadcrumb.map((b) => t(b.label))).toEqual(['概览', 'API 密钥'])
+    expect(ROUTE_META['api-keys'].breadcrumb.map((b) => t(b.label))).toEqual(['开放集成', 'API 密钥'])
   })
 })

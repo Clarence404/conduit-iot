@@ -91,7 +91,7 @@
 | `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批、按布局分流写入总线，每 2 秒刷新布局并登记已切换；拆分网关批量报文 `up/sub/*`（每台子设备一条、整组写入后 PUBACK 与回执 `down/sub/ack`，坏报文进死信 `INVALID_GATEWAY_BATCH`）；消费下行流、经已连接的身份发布设备指令（条目带 `fullTopic` 时照它发布）、影子文档、加密的新密钥（`down/credential`）与升级通知（`down/ota`），识别轮换确认 `up/credential` 与固件版本 / 升级进度 `up/ota`；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
 | `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；网关与子设备（节点类型、绑定接口与导入、流水线与规则运行时的绑定校验、在线来源 `via`、网关掉线级联、指令与影子经网关路由）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口）；规则与告警（规则接口与规则缓存、三个告警处理器、效果键恰好一次写库、告警查询与确认、清理任务、邮件发件箱发送与合并、收件人计算、用户告警邮箱）；资产工作台与仪表盘（组织树、设备与告警的范围筛选、批量调整归属、多设备最新值、范围设备统计、仪表盘增删改查与布局校验，范围判断经 `ScopeAccess`）；告警处理（指派与候选人、评论、手工关闭与重新打开、指派邮件，`AlarmWorkflowService`）与 CSV 导出（设备、告警、单设备历史，`export` 包）；报表计划（计划增删改查与启停、立即运行、定时入队、按负责人权限生成三类 CSV 报表、附件邮件发送与重试、运行文件下载，`report` 包）；开放 API（密钥创建 / 吊销 / 列表与调用记录接口、密钥认证过滤器 `ApiKeyAuthFilter` 与开放清单 `OpenApiCatalog`、Redis 每秒限流、调用审计异步写入与保留清理、按清单过滤的 OpenAPI 文档，`apikey` 包）；平台密钥（`PlatformApiCatalog` 登记表、`PlatformApiKeyAuthenticator`、管理接口与平台接口文档，同在 `apikey` 包）；事件推送（管理接口、出站地址检查、签名、发送器与上下线处理器，`webhook` 包）；数据转发（随规则运行时存档取数、待发批次、HTTP / Kafka / MQTT 发送器与管理接口，`forward` 包）；错误目录与本地化（`web` 包：`ApiException` 码 + 目录键 + 参数、`ErrorMessages` 按 `Accept-Language` 从 `i18n/messages_*.properties` 生成 `detail`、`GlobalExceptionHandler`、过滤器层共用的 `ProblemWriter`、`ConduitLocaleResolver`、逐行说明 `LocalizedMessage`，国际化 A） |
 | `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）、设备影子（按版本应用）、在线轮换密钥（解密、确认、新密钥重连、失败回退）与 OTA 升级（连上即上报版本、HTTP 下载校验、报进度、重连上报新版本）；间歇在线设备演示离线补发；演示网关（login、每 60 秒批量代报名下电表、处理经网关的指令与影子、间歇离线演示级联）；一台变压器温控器周期越限演示阈值告警 |
-| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则引擎」（布局、扩容、流与实例、设备自检）；「告警中心」「规则管理」、产品「规则」与设备「告警」标签、个人告警邮箱；产品节点类型、网关详情「子设备」标签、设备「接入方式」列与筛选；「资产」工作台、共享树形选择 `OrgTreeSelect`、设备「站点 / 资产」列与筛选，「仪表盘」列表 / 查看 / 编辑器 / 大屏（8 种组件，取数合并在 `useDashboardData`）；告警中心「指派给我」与批量指派 / 关闭、告警详情处理区与评论、菜单待处理徽标，设备列表 / 告警中心「导出 CSV」与历史「导出」弹框；「报表」列表 / 编辑对话框 / 详情（运行记录、下载、立即运行）；「系统管理 → API 密钥」（我的密钥 / 全部密钥、创建对话框与只显示一次的完整密钥、吊销、调用记录抽屉、下载 OpenAPI 文档、「接入说明」「在线文档」入口）；「系统管理 → 平台密钥」（只有平台管理员本人）；「系统管理 → 接入中心」（全部身份：快速开始、设备接入与系统接入两份文档的 markdown-it 渲染、接口文档标签以 swagger-ui 按需加载渲染开放清单文档并在线试调）；「系统管理 → 数据推送」（标签「事件推送」「数据转发」：列表、测试、推送 / 转发记录与重发）；中英文界面（vue-i18n 11.5.3，词条 `src/locales/zh-CN.ts` / `en.ts`，`src/i18n` 的 `setLocale`；顶栏与登录页语言菜单 `LanguageMenu`、个人设置语言选择，统一确认框 `confirmAction`，国际化 A） |
+| `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则引擎」（布局、扩容、流与实例、设备自检）；「告警中心」「规则管理」、产品「规则」与设备「告警」标签、个人告警邮箱；产品节点类型、网关详情「子设备」标签、设备「接入方式」列与筛选；「资产」工作台、共享树形选择 `OrgTreeSelect`、设备「站点 / 资产」列与筛选，「仪表盘」列表 / 查看 / 编辑器 / 大屏（8 种组件，取数合并在 `useDashboardData`）；告警中心「指派给我」与批量指派 / 关闭、告警详情处理区与评论、菜单待处理徽标，设备列表 / 告警中心「导出 CSV」与历史「导出」弹框；「报表」列表 / 编辑对话框 / 详情（运行记录、下载、立即运行）；「开放集成 → API 密钥」（我的密钥 / 全部密钥、创建对话框与只显示一次的完整密钥、吊销、调用记录抽屉、下载 OpenAPI 文档、「接入说明」「在线文档」入口）；「开放集成 → 平台密钥」（只有平台管理员本人）；「开放集成 → 接入中心」（全部身份：快速开始、设备接入与系统接入两份文档的 markdown-it 渲染、接口文档标签以 swagger-ui 按需加载渲染开放清单文档并在线试调）；「开放集成 → 数据推送」（标签「事件推送」「数据转发」：列表、测试、推送 / 转发记录与重发）；中英文界面（vue-i18n 11.5.3，词条 `src/locales/zh-CN.ts` / `en.ts`，`src/i18n` 的 `setLocale`；顶栏与登录页语言菜单 `LanguageMenu`、个人设置语言选择，统一确认框 `confirmAction`，国际化 A） |
 | `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，2 个 server、3 个 transport，18 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、网关批量上报、规则流换主、S 翻倍、告警跨换主恰好一次、从旧单流升级）不丢数据、指令不重复执行、规则计数守恒、告警不重不漏 |
 | `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`distributed/` 三节点分布式部署、`demo/` 演示初始化脚本、`package.sh` 打包 |
 
@@ -751,7 +751,7 @@
 - 每个任务 / 创建 / 暂停 / 继续 / 取消 / 到期 / 补回各记一行 INFO，不记载荷与期望值。
 
 *界面*
-- 菜单「设备控制 → 批量任务」（`/batch-jobs`、`/batch-jobs/new`、`/batch-jobs/:id`，`requires: 'batchRead'`）；设备列表与产品详情有「新建批量任务」入口，只带产品，范围在向导里选。
+- 菜单「设备管理 → 批量任务」（`/batch-jobs`、`/batch-jobs/new`、`/batch-jobs/:id`，`requires: 'batchRead'`）；设备列表与产品详情有「新建批量任务」入口，只带产品，范围在向导里选。
 - 向导三步：选设备（范围为「全部 / 项目 / 站点 / 资产」单选 + 下拉，实时预览台数）→ 设内容（可写属性与值，或服务与参数；取值控件 `ParamField`）→ 执行方式。灰度台数不小于设备数视为不灰度。详情每 3 秒轮询至终态；灰度 / 阈值暂停显示说明与「继续」；只读身份隐藏写操作。
 - `ParamField` 与 A1 `CommandPanel` / A2 `ShadowPanel` 的内联取值控件是两份，改一处须同步另一处（后续可抽成共用组件）。
 
@@ -1136,7 +1136,9 @@
 **前端框架**
 
 *侧栏*
-- 分组侧栏按身份给出菜单；可折叠，宽度 < 820px 自动折叠；有浅色、深色两种风格。
+- 分组侧栏按身份给出菜单；可收成图标，宽度 < 820px 自动收起；有浅色、深色两种风格。
+- 分组为概览、组织管理、设备管理、告警、开放集成（数据推送、API 密钥 / 平台密钥、接入中心）、系统管理；新页面先放进已有分组，不轻易加组。分组可点标题折叠（缺省全部展开），记在 `conduit.ui` 的 `foldedGroups`（按分组 key，改 key 会丢掉用户的选择）；当前页面所在的分组折叠时标题高亮，「告警」折叠时待处理徽标移到标题上。
+- 菜单放不下时用 `el-scrollbar` 滚动，滚动条悬停才显示。
 
 *顶栏*
 - 包含面包屑、外观设置、语言菜单（中文 / English，见「国际化」）、租户名、用户菜单。
@@ -1200,8 +1202,8 @@
 - 权限网关拒绝的 problem：异常自带的码透传，否则 403 `FORBIDDEN`、404 `NOT_FOUND`（`PermissionGateFilter.problemCode`）；Spring Security 未认证 401 `UNAUTHENTICATED`「未认证或登录已过期」、拒绝 403 `FORBIDDEN`「无权限」。对 JWT 用户是新增字段，中文 `detail` 不变。国际化 A 起业务层错误也一律带码、`detail` 随 `Accept-Language`（见「国际化」）。前端 `apiKeyErrorMessage` 有码时直接显示后端 `detail`（`INVALID_REQUEST` 带已知字段 `path` 且 `detail` 未含字段名时加字段名前缀），无响应体时按状态码取词条兜底。
 
 *界面*
-- 「系统管理 → API 密钥」（`/api-keys`，`requires: 'apiKeys'`：所有租户用户，平台管理员与代入身份不显示也不能进入），标签「我的密钥」/「全部密钥」（租户级 `apikey.manage`，与 query `tab` 双向同步，前进 / 后退切换标签，无权时去掉残留的 `?tab=all`）；创建对话框（访问级别说明、限流上限取 `maxRateLimit`、有效期含不过期）、结果视图只显示一次完整密钥并在关闭前确认、吊销确认、调用记录抽屉（分页 20）、「下载 OpenAPI 文档」（axios Blob，`conduit-openapi.json`）与「接入说明」（curl 示例）。错误经 `apiKeyErrorMessage`：有码时显示后端 `detail`（`INVALID_REQUEST` 带已知字段 `path` 且 `detail` 未含字段名时加字段名前缀），无码时按状态码取词条兜底，不展示无码响应的 `detail`。页头另有「接入说明」（接入中心「系统接入」标签）与「在线文档」（「接口文档」标签），原 curl 示例按钮改名「调用示例」。
-- 「系统管理 → 接入中心」（`/access`，2026-12-23 补充，`2026-12-23-conduit-v0.7a-access-center-design.md`；两份说明随界面语言，见「国际化 B」）：不设 `scope` / `requires`，平台管理员、租户用户、代入身份都显示（总在「系统管理」末尾，图标 `Guide`）；四个标签与 query `tab` 双向同步（`quick` 缺省不写入、`device`、`api`、`docs`，非法值回落快速开始）。快速开始为设备接入五步与系统接入三步，跳到页面的按钮按 `accessRedirect` 与 `canRead` 显示。设备接入 / 系统接入以 Vite `?raw` 在构建时导入 `docs/device-integration.md` / `docs/open-api.md`（界面与仓库是同一份文档，两份文档面向外部读者措辞，不写仓库路径、类名、部署变量与内部组件名），`markdown-it` 15.2.1 渲染（`html: false`、`linkify: false`、`typographer: false`）；链接按 `utils/docLinks.rewriteDocLink` 改写：两份文档互链（含锚点）跳标签并滚动、`images/reliable-uplink.svg` 用打包资源、http(s) 新窗口 `noopener noreferrer`、其余相对链接（spec、测试报告、`authorization.md` 等）为纯文本；h2 / h3 锚点与 GitHub 规则一致（同名追加 -1、-2，且不与已有 id 撞车，`createSlugger`），页内滚动（2026-12-24 所有者确认）：页头与标签栏固定，只有当前标签的内容区（`components/access/ScrollArea.vue`）滚动，下滚 150px 后出现「回到顶部」；宽屏（≥ 1200px）右侧目录列始终可见、列 h2 并高亮当前章节，窄屏隐藏；跳转锚点带 nonce，先等 query 切换完成、文档所在标签可见后才滚动，同一锚点再次跳转会再滚动。`vite.config.ts` 在缺省之外只放开 `docs/` 的读取；web 镜像源码构建同时复制这两份文档与示意图。旧地址 `/api-docs` 重定向到 `/access?tab=docs`。接入中心为独立懒加载 chunk（含 markdown-it 与两份文档），swagger-ui 另在自己的 chunk。
+- 「开放集成 → API 密钥」（`/api-keys`，`requires: 'apiKeys'`：所有租户用户，平台管理员与代入身份不显示也不能进入），标签「我的密钥」/「全部密钥」（租户级 `apikey.manage`，与 query `tab` 双向同步，前进 / 后退切换标签，无权时去掉残留的 `?tab=all`）；创建对话框（访问级别说明、限流上限取 `maxRateLimit`、有效期含不过期）、结果视图只显示一次完整密钥并在关闭前确认、吊销确认、调用记录抽屉（分页 20）、「下载 OpenAPI 文档」（axios Blob，`conduit-openapi.json`）与「接入说明」（curl 示例）。错误经 `apiKeyErrorMessage`：有码时显示后端 `detail`（`INVALID_REQUEST` 带已知字段 `path` 且 `detail` 未含字段名时加字段名前缀），无码时按状态码取词条兜底，不展示无码响应的 `detail`。页头另有「接入说明」（接入中心「系统接入」标签）与「在线文档」（「接口文档」标签），原 curl 示例按钮改名「调用示例」。
+- 「开放集成 → 接入中心」（`/access`，2026-12-23 补充，`2026-12-23-conduit-v0.7a-access-center-design.md`；两份说明随界面语言，见「国际化 B」）：不设 `scope` / `requires`，平台管理员、租户用户、代入身份都显示（总在「系统管理」末尾，图标 `Guide`）；四个标签与 query `tab` 双向同步（`quick` 缺省不写入、`device`、`api`、`docs`，非法值回落快速开始）。快速开始为设备接入五步与系统接入三步，跳到页面的按钮按 `accessRedirect` 与 `canRead` 显示。设备接入 / 系统接入以 Vite `?raw` 在构建时导入 `docs/device-integration.md` / `docs/open-api.md`（界面与仓库是同一份文档，两份文档面向外部读者措辞，不写仓库路径、类名、部署变量与内部组件名），`markdown-it` 15.2.1 渲染（`html: false`、`linkify: false`、`typographer: false`）；链接按 `utils/docLinks.rewriteDocLink` 改写：两份文档互链（含锚点）跳标签并滚动、`images/reliable-uplink.svg` 用打包资源、http(s) 新窗口 `noopener noreferrer`、其余相对链接（spec、测试报告、`authorization.md` 等）为纯文本；h2 / h3 锚点与 GitHub 规则一致（同名追加 -1、-2，且不与已有 id 撞车，`createSlugger`），页内滚动（2026-12-24 所有者确认）：页头与标签栏固定，只有当前标签的内容区（`components/access/ScrollArea.vue`）滚动，下滚 150px 后出现「回到顶部」；宽屏（≥ 1200px）右侧目录列始终可见、列 h2 并高亮当前章节，窄屏隐藏；跳转锚点带 nonce，先等 query 切换完成、文档所在标签可见后才滚动，同一锚点再次跳转会再滚动。`vite.config.ts` 在缺省之外只放开 `docs/` 的读取；web 镜像源码构建同时复制这两份文档与示意图。旧地址 `/api-docs` 重定向到 `/access?tab=docs`。接入中心为独立懒加载 chunk（含 markdown-it 与两份文档），swagger-ui 另在自己的 chunk。
 - 接入中心「接口文档」标签（`components/access/ApiDocsPanel.vue`，原 2026-12-23 内置接口文档页 `2026-12-23-conduit-v0.7a-api-docs-page-design.md` 并入）：经 axios 取 `/api/v1/openapi.json`，动态加载 `swagger-ui-dist` 5.36.0（ES 打包产物与样式，独立 chunk，不进主包）以 `spec` 渲染（不传 `url`，`deepLinking` / `tryItOutEnabled` / `persistAuthorization` / `showMutatedRequest` 关闭、全部折叠；后者使试调后的 curl 片段不含注入的登录令牌）；`requestInterceptor`（`utils/swaggerAuth.withLoginToken`）在请求没有 `Authorization` 时补当前登录令牌、不覆盖 Authorize 里填的 `cdk_…` 密钥，没有 `Accept-Language` 时补当前界面语言（国际化 A），令牌只在内存、卸载时清空渲染节点；试调经 fetch 不经 axios，401 不自动续期（说明文字提示刷新页面）。文档加载失败按 `apiKeyErrorMessage`、组件加载失败「接口文档组件加载失败，请刷新页面重试」，均可重试；渲染区固定白底（swagger-ui 只有浅色样式，CSS 变量规则的唯一例外），隐藏 Servers 下拉。纯前端，后端不变。
 - 平台管理员菜单「租户」同期更名为「租户管理」。
 
@@ -1246,10 +1248,10 @@
 - 实测 2.5 万台真实画像全部转发（2026-12-25）：入库守恒、p99 44 ms（关转发 42 ms），server CPU 0.85 核（关 0.57），全部一次送达、无重复，延迟中位 3.9 秒。
 - 已知限制：设备很多时积压撑不满 72 小时；不支持自签证书、双向 TLS、Kafka OAuth / Kerberos；设备改名后最长约 6 分钟仍带旧名。RabbitMQ 等有客户需要再加（只需实现 `ForwardSender`），不做直写客户数据库（所有者定）。
 
-#### 配置导入导出
+#### 配置迁移
 
-**配置导入导出**（V0.7-C，`2026-12-25-conduit-v0.7c-config-transfer-design.md`；包 `dev.conduit.server.transfer`；接口说明 `docs/open-api.md` 第 13 节）
-- 「系统管理 → 配置导入导出」（`/config-transfer`），接口 `GET /api/v1/config-export`、`POST /api/v1/config-import/preview`、`POST /api/v1/config-import`；权限点 `config.transfer`（租户级，项目管理员不开放，所有者定），另须有所选内容各自的权限。API 密钥可用、但不能带角色（防扩权），只读密钥可导出与预览。
+**配置迁移**（V0.7-C，2026-12-25 由「配置导入导出」改名，界面与文档一律用新名、接口路径不变；`2026-12-25-conduit-v0.7c-config-transfer-design.md`；包 `dev.conduit.server.transfer`；接口说明 `docs/open-api.md` 第 13 节）
+- 「系统管理 → 配置迁移」（`/config-transfer`），接口 `GET /api/v1/config-export`、`POST /api/v1/config-import/preview`、`POST /api/v1/config-import`；权限点 `config.transfer`（租户级，项目管理员不开放，所有者定），另须有所选内容各自的权限。API 密钥可用、但不能带角色（防扩权），只读密钥可导出与预览。
 - 一个 JSON 文件（`conduit-config`，版本 1）：组织、自定义角色、产品（含物模型与服务）、告警规则、仪表盘、报表计划；对象之间只用编码、产品 Key、名称引用，**不含设备、用户、密钥、邮箱与收件人**。新增可配置的业务对象时考虑是否加进来；改结构要加大版本并能读旧版本。
 - **预览与导入是同一段代码**：一个租户事务里真做一遍，每项一个保存点，预览最后撤销；导入须带预览的摘要，不同则 409 `CONFIG_PREVIEW_STALE`。逐项调用业务服务，不直接写表。保存点退回后要清 MyBatis 一级缓存；事务内物模型经 `ThingModelCache.withLookup` 直读，提交后再清缓存。
 - 只新建和更新、从不删除。对应方式：编码；产品先 Key 后名称；规则按产品 + 名称；仪表盘与报表按名称。产品 Key 全平台唯一，被占用时生成新的并替换规则、仪表盘、报表里的引用。
@@ -1537,6 +1539,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-25 V0.7-B 第二批 数据转发：设备数据持续送到租户的 HTTP / Kafka / MQTT。所有者决定失败处理与事件推送一致（最长 72 小时）、每个转发 1 GB 空间上限、保留逐批记录且失败可重发、三种方式一起做（MQTT 提前，RabbitMQ 随后，不直写客户数据库）；取数放在规则运行时、与存档同一事务，不放入库流水线（数据库故障会拖住入库），不另开消费组（多解码一次，总线也撑不了 72 小时），不从时序库补查（漏掉晚到数据）；`callAsSystemQuietly` 使用者增至十一处，新增依赖 `kafka-clients`，Flyway V36，server 与 web 一起升级（`2026-12-25-conduit-v0.7b-data-forwarding-design.md`、`docs/test-reports/2026-12-25-v0.7b-data-forwarding.md`）。
 - 2026-12-25 分布式故障演练：三节点各正常停止与断电，修正后带 `id` 的数据最终零丢失。查出并修正 EMQX 心跳、共享订阅分发、InfluxDB 断电自愈三项；推翻「EMQX 社区许可技术上不阻止组网」（`docs/test-reports/2026-12-25-distributed-drill.md`）。
 - 2026-12-25 V0.7-C 配置导入导出：一个 JSON 文件，先预览再导入。所有者决定带上自定义角色与报表计划、项目管理员不开放；预览采用「真做一遍再撤销」，不另写一套判断，保证预览通过就能导入；有问题的项不挡其余项；不做平台内租户直接复制（跨环境仍要文件）；不加表、拓扑不变（`2026-12-25-conduit-v0.7c-config-transfer-design.md`、`docs/test-reports/2026-12-25-v0.7c-config-transfer.md`）。
+- 2026-12-25 侧栏菜单：分组可折叠并记住，「数据推送、API 密钥、平台密钥、接入中心」从系统管理拆成「开放集成」，「设备接入」与「设备控制」合并为「设备管理」；「配置导入导出」改名「配置迁移」。比较过「系统管理收成一项、页内二级导航」，因常用的「用户」要多点一次而不采用。
 - 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。
 - 2026-12-23 所有者决定：国际化作为 V0.7-A 之后紧接着的独立子项目——vue-i18n（zh-CN + en）覆盖全部界面文案、后端错误信息按 `code` 翻译、建立全系统错误码目录与统一错误处理；V0.7-A 本身不引入 i18n 基础设施（`roadmap-saas.md` V0.7）。
 

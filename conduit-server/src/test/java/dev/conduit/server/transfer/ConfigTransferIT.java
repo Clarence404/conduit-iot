@@ -26,7 +26,7 @@ import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 配置导入导出（V0.7-C）：enforce 授权模式下，经接口搭好一个来源租户，导出后导入空租户。 */
+/** 配置迁移（V0.7-C）：enforce 授权模式下，经接口搭好一个来源租户，导出后导入空租户。 */
 @SpringBootTest(properties = "conduit.authorization.mode=enforce")
 class ConfigTransferIT extends IntegrationTestBase {
 

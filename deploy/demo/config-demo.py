@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""配置导入导出演示（V0.7-C，幂等）：把一个租户的配置导出成文件，导入一个空的演示租户，再导一次确认全部「不变」。
+"""配置迁移演示（V0.7-C，幂等）：把一个租户的配置导出成文件，导入一个空的演示租户，再导一次确认全部「不变」。
 
 用法：
     CONDUIT_DEMO_PASSWORD=... python3 deploy/demo/config-demo.py --base-url http://<web 地址>:8090 --username <平台管理员> \
@@ -37,7 +37,7 @@ def show(title, result):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='配置导入导出演示')
+    parser = argparse.ArgumentParser(description='配置迁移演示')
     parser.add_argument('--base-url', required=True)
     parser.add_argument('--username', required=True, help='平台管理员')
     parser.add_argument('--source', required=True, help='来源租户编码')

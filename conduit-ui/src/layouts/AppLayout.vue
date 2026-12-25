@@ -3,6 +3,8 @@
  * 登录后的整体布局：外壳恰好一屏高（100vh），侧栏固定在左侧、「收起菜单」钉在其底部，顶栏固定，只有右侧内容区（el-main）滚动。
  * 左侧侧栏：Logo、按身份给出的分组菜单（带图标，见 layouts/menu.ts），按路由 meta.menu 高亮；
  * 可折叠（偏好保存，窗口宽度 < 820px 时强制折叠），浅色/深色两种风格（偏好）。
+ * 菜单分组可点标题折叠，状态记在外观偏好里；当前页面所在的分组折叠时标题高亮，「告警」分组折叠时徽标移到标题上。
+ * 侧栏收成图标时不显示分组标题、所有菜单项都可见（组间以细线分隔）。菜单放不下时在 el-scrollbar 中滚动，滚动条悬停才显示。
  * 顶栏：左侧全局面包屑（路由 meta + 详情页对象名称），右侧外观设置、语言菜单（LanguageMenu）、租户名称、用户头像下拉（显示名称、角色、租户、个人设置、退出登录）。
  * 菜单、面包屑与顶栏文字都在 computed / 模板中按当前语言取词条，切换语言立即生效。
  * 顶栏下方：平台管理员代入租户时的提示条。页面渲染在 router-view；需要先改密码时弹出不可关闭的强制改密码对话框。
@@ -13,7 +15,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowDown, Brush, Expand, Fold } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, Brush, Expand, Fold } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { useCurrentPage } from '@/composables/useBreadcrumb'
@@ -27,7 +29,7 @@ import ImpersonationBar from '@/components/ImpersonationBar.vue'
 import ForcePasswordDialog from '@/components/ForcePasswordDialog.vue'
 import PersonalSettingsDialog from '@/components/PersonalSettingsDialog.vue'
 import LanguageMenu from '@/components/LanguageMenu.vue'
-import { menuGroupsFor } from './menu'
+import { menuGroupsFor, type MenuGroup } from './menu'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -45,6 +47,10 @@ const collapsed = computed(() => narrow.value || ui.sidebarCollapsed)
 const activeMenu = computed(() => route.meta.menu ?? '')
 /** 当前身份可见的菜单分组 */
 const menuGroups = computed(() => menuGroupsFor(permissionsOf(auth.user), canReadBatch(auth.user), canReadAlarm(auth.user), canRead(auth.user, 'asset.read'), canRead(auth.user, 'dashboard.read'), canRead(auth.user, 'report.read'), hasPermission(auth.user, 'push.manage', true), hasPermission(auth.user, 'config.transfer', true)))
+/** 分组的菜单项是否收起；侧栏收成图标时没有标题可点，一律显示 */
+const isFolded = (group: MenuGroup) => !collapsed.value && ui.foldedGroups.includes(group.key)
+/** 折叠的分组里是否有当前页面 */
+const hidesActive = (group: MenuGroup) => isFolded(group) && group.items.some((i) => i.path === activeMenu.value)
 /** 我的待处理告警数：只在有 alarm.read 时请求；身份（用户、租户、代入）变化时立即重取 */
 const { count: mineCount } = useMyAlarmCount(
   computed(() => canReadAlarm(auth.user)),
@@ -110,25 +116,48 @@ function onCommand(command: string) {
         <ConduitLogo :size="28" :tone="ui.sidebarStyle === 'dark' ? 'dark-bg' : 'auto'" />
         <span v-if="!collapsed" class="brand-name">Conduit</span>
       </div>
-      <el-menu :default-active="activeMenu" :collapse="collapsed" :collapse-transition="false" router class="menu">
-        <el-menu-item-group v-for="group in menuGroups" :key="group.title" :title="group.title">
-          <el-menu-item v-for="item in group.items" :key="item.path" :index="item.path">
-            <el-icon><component :is="item.icon" /></el-icon>
+      <el-scrollbar class="menu-scroll">
+        <el-menu :default-active="activeMenu" :collapse="collapsed" :collapse-transition="false" router class="menu">
+          <el-menu-item-group v-for="group in menuGroups" :key="group.key">
             <template #title>
-              <span>{{ item.label }}</span>
-              <el-badge
-                v-if="item.path === '/alarms' && mineCount > 0"
-                class="mine-badge"
-                :value="mineCount"
-                :max="99"
-                :title="t('layout.mineBadge')"
-                data-test="mine-badge"
-                @click.stop.prevent="openMine"
-              />
+              <button
+                type="button"
+                :class="['group-title', { 'is-active': hidesActive(group) }]"
+                :aria-expanded="!isFolded(group)"
+                :data-test="`menu-group-${group.key}`"
+                @click="ui.toggleGroup(group.key)"
+              >
+                <span>{{ group.title }}</span>
+                <el-badge
+                  v-if="group.key === 'alarm' && isFolded(group) && mineCount > 0"
+                  class="mine-badge"
+                  :value="mineCount"
+                  :max="99"
+                  :title="t('layout.mineBadge')"
+                  data-test="mine-badge"
+                  @click.stop="openMine"
+                />
+                <el-icon class="group-arrow"><ArrowRight v-if="isFolded(group)" /><ArrowDown v-else /></el-icon>
+              </button>
             </template>
-          </el-menu-item>
-        </el-menu-item-group>
-      </el-menu>
+            <el-menu-item v-for="item in isFolded(group) ? [] : group.items" :key="item.path" :index="item.path">
+              <el-icon><component :is="item.icon" /></el-icon>
+              <template #title>
+                <span>{{ item.label }}</span>
+                <el-badge
+                  v-if="item.path === '/alarms' && mineCount > 0"
+                  class="mine-badge"
+                  :value="mineCount"
+                  :max="99"
+                  :title="t('layout.mineBadge')"
+                  data-test="mine-badge"
+                  @click.stop.prevent="openMine"
+                />
+              </template>
+            </el-menu-item>
+          </el-menu-item-group>
+        </el-menu>
+      </el-scrollbar>
       <div
         v-if="!narrow"
         class="collapse-toggle"
@@ -229,28 +258,56 @@ function onCommand(command: string) {
   font-size: 18px;
   font-weight: 600;
 }
-.menu {
+.menu-scroll {
   flex: 1;
   min-height: 0;
+  --el-scrollbar-bg-color: var(--cd-sidebar-muted);
+  --el-scrollbar-hover-bg-color: var(--cd-sidebar-muted);
+}
+.menu {
   border-right: none;
-  overflow-y: auto;
   --el-menu-bg-color: var(--cd-sidebar-bg);
   --el-menu-text-color: var(--cd-sidebar-text);
   --el-menu-hover-bg-color: var(--cd-sidebar-hover);
   --el-menu-active-color: var(--cd-sidebar-active-text);
-  --el-menu-item-height: 44px;
+  --el-menu-item-height: 40px;
 }
 .menu :deep(.el-menu-item.is-active) {
   background: var(--cd-sidebar-active-bg);
   color: var(--cd-sidebar-active-text);
 }
 .menu :deep(.el-menu-item-group__title) {
-  padding-top: var(--cd-space-3);
-  color: var(--cd-sidebar-muted);
-  font-size: 12px;
+  padding: 0;
 }
 .menu.el-menu--collapse :deep(.el-menu-item-group__title) {
   display: none;
+}
+.menu.el-menu--collapse :deep(.el-menu-item-group + .el-menu-item-group) {
+  border-top: 1px solid var(--cd-sidebar-hover);
+}
+.group-title {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  /* 左缩进由 el-menu-item-group 的内联样式给出，与菜单项图标对齐 */
+  padding: var(--cd-space-2) var(--cd-space-4) var(--cd-space-2) 0;
+  border: 0;
+  background: none;
+  color: var(--cd-sidebar-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.group-title:hover,
+.group-title:focus-visible {
+  color: var(--cd-sidebar-text);
+}
+.group-title.is-active {
+  color: var(--el-color-primary);
+}
+.group-arrow {
+  margin-left: auto;
 }
 .mine-badge {
   margin-left: var(--cd-space-2);

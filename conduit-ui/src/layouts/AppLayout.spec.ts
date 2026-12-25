@@ -51,9 +51,9 @@ describe('AppLayout', () => {
   it('gives a tenant admin devices and users, and highlights 设备 on a device detail page', async () => {
     const { wrapper } = await mountAt('/devices/dk1')
 
-    expect(wrapper.text()).toContain('设备接入')
+    expect(wrapper.text()).toContain('设备管理')
     expect(wrapper.text()).toContain('系统管理')
-    expect(menuLabels(wrapper)).toEqual(['首页', '仪表盘', '报表', '资产', '组织', '产品', '设备', '批量任务', '告警中心', '规则管理', '用户', '数据推送', '配置导入导出', 'API 密钥', '接入中心'])
+    expect(menuLabels(wrapper)).toEqual(['首页', '仪表盘', '报表', '资产', '组织', '产品', '设备', '批量任务', '告警中心', '规则管理', '数据推送', 'API 密钥', '接入中心', '用户', '配置迁移'])
     expect(wrapper.find('.el-menu-item.is-active').text()).toBe('设备')
     wrapper.unmount()
   })
@@ -69,17 +69,60 @@ describe('AppLayout', () => {
     const { wrapper } = await mountAt('/devices', { role: 'TENANT_VIEWER' })
 
     expect(menuLabels(wrapper)).toEqual(['首页', '仪表盘', '报表', '资产', '组织', '产品', '设备', '批量任务', '告警中心', '规则管理', 'API 密钥', '接入中心'])
-    expect(wrapper.text()).toContain('系统管理')
+    expect(wrapper.text()).toContain('开放集成')
+    expect(wrapper.text()).not.toContain('系统管理')
     wrapper.unmount()
   })
 
   it('gives the platform admin the overview, the tenant list, the data replay and the rules runtime pages', async () => {
     const { wrapper } = await mountAt('/tenants', PLATFORM)
 
-    expect(menuLabels(wrapper)).toEqual(['首页', '租户管理', '数据重放', '规则引擎', '平台密钥', '接入中心'])
+    expect(menuLabels(wrapper)).toEqual(['首页', '平台密钥', '接入中心', '租户管理', '数据重放', '规则引擎'])
     expect(wrapper.find('.el-menu-item.is-active').text()).toBe('租户管理')
-    expect(wrapper.text()).not.toContain('设备接入')
+    expect(wrapper.text()).not.toContain('设备管理')
     expect(wrapper.find('.tenant').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('folds a group from its title, remembers it and shows every item again when the sidebar is collapsed to icons', async () => {
+    const { wrapper } = await mountAt('/devices')
+    const title = () => wrapper.find('[data-test="menu-group-device"]')
+
+    expect(title().attributes('aria-expanded')).toBe('true')
+    expect(title().classes()).not.toContain('is-active')
+    await title().trigger('click')
+
+    expect(menuLabels(wrapper)).not.toContain('产品')
+    expect(menuLabels(wrapper)).toContain('告警中心')
+    expect(title().attributes('aria-expanded')).toBe('false')
+    // 当前页面在折叠的分组里：标题高亮，知道自己在哪
+    expect(title().classes()).toContain('is-active')
+    expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY)!).foldedGroups).toEqual(['device'])
+    wrapper.unmount()
+
+    const again = await mountAt('/home')
+    expect(menuLabels(again.wrapper)).not.toContain('产品')
+    expect(again.wrapper.find('[data-test="menu-group-device"]').classes()).not.toContain('is-active')
+    useUiStore().toggleSidebar()
+    await settle()
+    expect(again.wrapper.findAll('.el-menu-item')).toHaveLength(15)
+    useUiStore().toggleSidebar()
+    await settle()
+    await again.wrapper.find('[data-test="menu-group-device"]').trigger('click')
+    expect(menuLabels(again.wrapper)).toContain('产品')
+    again.wrapper.unmount()
+  })
+
+  it('moves the pending alarm badge to the 告警 title while that group is folded', async () => {
+    vi.mocked(myAlarmCount).mockResolvedValue(3)
+    const { wrapper, router } = await mountAt('/home')
+    await wrapper.find('[data-test="menu-group-alarm"]').trigger('click')
+
+    expect(wrapper.findAll('[data-test="mine-badge"]')).toHaveLength(1)
+    await wrapper.find('[data-test="menu-group-alarm"] [data-test="mine-badge"]').trigger('click')
+    await settle()
+    expect(router.currentRoute.value.query.assignee).toBe('me')
+    expect(useUiStore().foldedGroups).toEqual(['alarm'])
     wrapper.unmount()
   })
 
@@ -128,7 +171,7 @@ describe('AppLayout', () => {
     const { wrapper } = await mountAt('/devices/dk1')
 
     const crumbs = wrapper.findAll('.breadcrumb .el-breadcrumb__inner').map((c) => c.text())
-    expect(crumbs).toEqual(['设备接入', '设备'])
+    expect(crumbs).toEqual(['设备管理', '设备'])
     expect(wrapper.find('.tenant').text()).toBe('默认租户')
     expect(wrapper.find('.el-avatar').text()).toBe('A')
     wrapper.unmount()
@@ -275,7 +318,7 @@ describe('AppLayout', () => {
     const source = readFileSync(resolve(__dirname, 'AppLayout.vue'), 'utf-8')
     expect(source).toMatch(/\.layout\s*\{[^}]*height:\s*100vh;[^}]*height:\s*100dvh;[^}]*overflow:\s*hidden/)
     expect(source).toMatch(/\.content\s*\{[^}]*overflow:\s*auto/)
-    expect(source).toMatch(/\.menu\s*\{[^}]*min-height:\s*0/)
+    expect(source).toMatch(/\.menu-scroll\s*\{[^}]*min-height:\s*0/)
   })
 
   it('shows my pending alarm count beside 告警中心 and opens the assigned-to-me list', async () => {

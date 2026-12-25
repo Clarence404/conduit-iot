@@ -1,5 +1,5 @@
 /**
- * 外观偏好（Pinia）：主题（浅色/深色/跟随系统）、侧栏风格（浅色/深色）、侧栏折叠、设备最新值视图（卡片/表格）、界面语言。
+ * 外观偏好（Pinia）：主题（浅色/深色/跟随系统）、侧栏风格（浅色/深色）、侧栏折叠、折叠的菜单分组、设备最新值视图（卡片/表格）、界面语言。
  * 界面语言由 i18n 的 setLocale 写入（同时更新本 store 的 locale），本 store 不提供修改语言的动作。
  * 存在 localStorage 键 conduit.ui；读写失败（隐私模式、被禁用、配额满）时使用默认值，不报错。
  * 注意：conduit-ui/index.html 里有一段首屏前内联脚本，用同样的规则解析 theme 以避免深色用户白屏闪烁；
@@ -18,6 +18,8 @@ export interface UiPrefs {
   theme: ThemePref
   sidebarStyle: SidebarStyle
   sidebarCollapsed: boolean
+  /** 折叠起来的菜单分组 key（layouts/menu.ts 的 MenuGroup.key） */
+  foldedGroups: string[]
   latestView: LatestView
   locale: UiLocale
 }
@@ -25,11 +27,12 @@ export interface UiPrefs {
 /** 外观偏好在 localStorage 中的键（index.html 的首屏前脚本也写死了这个键） */
 export const UI_STORAGE_KEY = 'conduit.ui'
 
-/** 默认偏好：跟随系统、深色侧栏、侧栏展开、卡片视图、中文 */
+/** 默认偏好：跟随系统、深色侧栏、侧栏展开、菜单分组全部展开、卡片视图、中文 */
 export const DEFAULT_PREFS: Readonly<UiPrefs> = Object.freeze({
   theme: 'system',
   sidebarStyle: 'dark',
   sidebarCollapsed: false,
+  foldedGroups: [],
   latestView: 'cards',
   locale: 'zh-CN',
 })
@@ -64,6 +67,7 @@ export function parsePrefs(raw: string | null): UiPrefs {
     theme: pick(data.theme, THEMES, DEFAULT_PREFS.theme),
     sidebarStyle: pick(data.sidebarStyle, SIDEBAR_STYLES, DEFAULT_PREFS.sidebarStyle),
     sidebarCollapsed: typeof data.sidebarCollapsed === 'boolean' ? data.sidebarCollapsed : DEFAULT_PREFS.sidebarCollapsed,
+    foldedGroups: Array.isArray(data.foldedGroups) ? data.foldedGroups.filter((k): k is string => typeof k === 'string') : [],
     latestView: pick(data.latestView, LATEST_VIEWS, DEFAULT_PREFS.latestView),
     locale: pick(data.locale, LOCALES, DEFAULT_PREFS.locale),
   }
@@ -74,7 +78,7 @@ export function loadPrefs(): UiPrefs {
   try {
     return parsePrefs(window.localStorage.getItem(UI_STORAGE_KEY))
   } catch {
-    return { ...DEFAULT_PREFS }
+    return parsePrefs(null)
   }
 }
 
@@ -113,6 +117,11 @@ export const useUiStore = defineStore('ui', {
     toggleSidebar() {
       this.setSidebarCollapsed(!this.sidebarCollapsed)
     },
+    /** 折叠或展开一个菜单分组并保存 */
+    toggleGroup(key: string) {
+      this.foldedGroups = this.foldedGroups.includes(key) ? this.foldedGroups.filter((k) => k !== key) : [...this.foldedGroups, key]
+      this.persist()
+    },
     /** 设置设备最新值视图（卡片/表格）并保存 */
     setLatestView(view: LatestView) {
       this.latestView = view
@@ -124,6 +133,7 @@ export const useUiStore = defineStore('ui', {
         theme: this.theme,
         sidebarStyle: this.sidebarStyle,
         sidebarCollapsed: this.sidebarCollapsed,
+        foldedGroups: this.foldedGroups,
         latestView: this.latestView,
         locale: this.locale,
       })

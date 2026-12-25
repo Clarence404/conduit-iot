@@ -97,3 +97,4 @@
 | 12-24 | V0.7-A 补充：平台密钥 | [设计](specs/2026-12-24-conduit-v0.7a-platform-api-keys-design.md) | [计划](plans/2026-12-24-conduit-v0.7a-platform-api-keys.md) | 已实施（2026-12-24），演示与界面验收通过 | [platform-api-keys](../test-reports/2026-12-24-platform-api-keys.md) |
 | 12-24 | 国际化 B：告警说明、邮件、导出、报表与文档 | [设计](specs/2026-12-24-conduit-i18n-b-content-design.md) | [计划](plans/2026-12-24-conduit-i18n-b-content.md) | 已实施 | [报告](../test-reports/2026-12-24-i18n-b.md) |
 | 12-24 | V0.7-B 第一批：事件推送（Webhook） | [设计](specs/2026-12-24-conduit-v0.7b-webhooks-design.md) | [计划](plans/2026-12-24-conduit-v0.7b-webhooks.md) | 已实施，12-25 合并 | [报告](../test-reports/2026-12-24-v0.7b-webhooks.md) |
+| 12-25 | V0.7-B 第二批：设备数据转发（HTTP 与 Kafka） | [设计](specs/2026-12-25-conduit-v0.7b-data-forwarding-design.md) | — | 设计待审阅 | — |

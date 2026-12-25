@@ -448,7 +448,11 @@ public class ForwardService {
                 throw ApiException.badRequest("WEBHOOK_URL_UNRESOLVED").with("path", "servers");
             }
         }
-        return String.join(",", all);
+        String joined = String.join(",", all);
+        if (joined.length() > 1024) {
+            throw ApiException.badRequest("INVALID_REQUEST", "forwardServers", max).with("path", "servers");
+        }
+        return joined;
     }
 
     private static String topic(Type type, String raw) {

@@ -32,6 +32,9 @@ public interface ForwardDispatchMapper {
     record Usage(long id, long pending, long total) {
     }
 
+    /** 每批除正文外的行与索引开销（字节，估计值）：批次小而多时它比正文还大，不计入会使空间上限失真。 */
+    int ROW_OVERHEAD = 600;
+
     /** 全部启用的转发及其筛选条件（租户启用），供规则运行时取数。 */
     @InterceptorIgnore(tenantLine = "true")
     @Select("""
@@ -103,6 +106,49 @@ public interface ForwardDispatchMapper {
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     List<ForwardBatch> claimProbe(@Param("id") long id, @Param("now") OffsetDateTime now,
                                   @Param("lease") OffsetDateTime lease, @Param("idleBefore") OffsetDateTime idleBefore);
+
+    /** 小批较多的转发：正在积压、可以合并。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("""
+            select forward_id from data_forward_batch
+             where status = 'PENDING' and body is not null group by forward_id having count(*) >= #{min}
+            """)
+    @Options(useCache = false)
+    List<Long> crowded(@Param("min") int min);
+
+    /** 锁定一段从没发送过的小批，供合并；发送过的不动（编号对应的内容不能变），正被认领的跳过。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("""
+            select id, body, bytes, records, first_ts, last_ts from data_forward_batch
+             where forward_id = #{id} and status = 'PENDING' and body is not null and id > #{after}
+               and last_attempt_at is null and records <= #{maxRecords}
+             order by id limit #{limit} for update skip locked
+            """)
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    List<ForwardBatch> lockSmall(@Param("id") long id, @Param("after") long after, @Param("maxRecords") int maxRecords,
+                                 @Param("limit") int limit);
+
+    /** 把合并后的内容写进其中最早的一批（到期时刻保持最早的）。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Update("""
+            update data_forward_batch set body = #{body}, bytes = #{bytes}, records = #{records}, first_ts = #{firstTs},
+                   last_ts = #{lastTs} where id = #{id}
+            """)
+    int merged(@Param("id") long id, @Param("body") byte[] body, @Param("bytes") int bytes, @Param("records") int records,
+               @Param("firstTs") OffsetDateTime firstTs, @Param("lastTs") OffsetDateTime lastTs);
+
+    /** 删除已并入别的批次的行。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Delete("<script>delete from data_forward_batch where id in <foreach collection='ids' item='x' open='(' separator=',' close=')'>#{x}</foreach></script>")
+    int deleteMerged(@Param("ids") List<Long> ids);
+
+    /** 正文丢失或损坏、发不出去的批次记失败。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Update("""
+            update data_forward_batch set status = 'FAILED', body = null, error = 'BODY_LOST', finished_at = #{now}
+             where id = #{id} and status = 'PENDING' and next_attempt_at = #{token}
+            """)
+    int lost(@Param("id") long id, @Param("token") OffsetDateTime token, @Param("now") OffsetDateTime now);
 
     /** 转发当前的配置（目标与凭据密文等）；已删除或已停用返回 null。 */
     @InterceptorIgnore(tenantLine = "true")
@@ -227,9 +273,10 @@ public interface ForwardDispatchMapper {
     /** 占用空间超过上限的转发。 */
     @InterceptorIgnore(tenantLine = "true")
     @Select("""
-            select forward_id as id, coalesce(sum(bytes) filter (where status = 'PENDING'), 0) as pending, sum(bytes) as total
+            select forward_id as id, coalesce(sum(bytes + 600) filter (where status = 'PENDING'), 0) as pending,
+                   sum(bytes + 600) as total
               from data_forward_batch where status in ('PENDING', 'FAILED') and body is not null
-             group by forward_id having sum(bytes) > #{cap}
+             group by forward_id having sum(bytes + 600) > #{cap}
             """)
     @Options(useCache = false)
     List<Usage> overCap(@Param("cap") long cap);
@@ -238,7 +285,8 @@ public interface ForwardDispatchMapper {
     @InterceptorIgnore(tenantLine = "true")
     @Update("""
             update data_forward_batch set body = null
-             where id in (select id from (select id, sum(bytes) over (order by id desc) as used from data_forward_batch
+             where status = 'FAILED'
+               and id in (select id from (select id, sum(bytes + 600) over (order by id desc) as used from data_forward_batch
                                            where forward_id = #{id} and status = 'FAILED' and body is not null) r
                            where r.used > #{keep})
             """)
@@ -249,19 +297,19 @@ public interface ForwardDispatchMapper {
     @Update("""
             update data_forward_batch set status = 'FAILED', body = null, error = 'BACKLOG', finished_at = #{now}
              where status = 'PENDING' and (last_attempt_at is null or last_attempt_at <= #{idleBefore})
-               and id in (select id from (select id, sum(bytes) over (order by id desc) as used from data_forward_batch
-                                           where forward_id = #{id} and status = 'PENDING') r
+               and id in (select id from (select id, sum(bytes + 600) over (order by id desc) as used from data_forward_batch
+                                           where forward_id = #{id} and status = 'PENDING' and body is not null) r
                            where r.used > #{keep})
             """)
     int dropBacklog(@Param("id") long id, @Param("keep") long keep, @Param("now") OffsetDateTime now,
                     @Param("idleBefore") OffsetDateTime idleBefore);
 
-    /** 删除过期的记录：送达的早于 {@code sentBefore}，其余早于 {@code otherBefore}；每次最多 limit 条。 */
+    /** 删除过期的记录：没有数据的（送达、放弃、已清理）早于 {@code sentBefore}，数据还在的早于 {@code otherBefore}；每次最多 limit 条。 */
     @InterceptorIgnore(tenantLine = "true")
     @Delete("""
             delete from data_forward_batch where id in (
                    select id from data_forward_batch
-                    where finished_at < #{sentBefore} and (status = 'SENT' or finished_at < #{otherBefore}) limit #{limit})
+                    where finished_at < #{sentBefore} and (body is null or finished_at < #{otherBefore}) limit #{limit})
             """)
     int purge(@Param("sentBefore") OffsetDateTime sentBefore, @Param("otherBefore") OffsetDateTime otherBefore,
               @Param("limit") int limit);

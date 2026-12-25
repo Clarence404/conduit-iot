@@ -299,4 +299,4 @@ Kafka and MQTT carry one message per record. The Kafka message key is `deviceKey
 - **Data may arrive out of order**: use `ts` to tell which is newer.
 - Retry intervals and the time limit are the same as in section 11.4: at most 72 hours, and waiting data is sent once you recover. HTTP must return a `2xx` within 10 seconds.
 - Waiting data has a size limit set by whoever deployed the platform; beyond it the oldest data is dropped, so with many devices less than 72 hours can be caught up.
-- Under "Batches", failed batches can be resent while their data is available; for data that has been removed, use the historical data endpoints, which cover the last 30 days.
+- Under "Batches", failed batches are kept for 30 days and can be resent while their data is available; for data that has been removed, use the historical data endpoints, which cover the last 30 days.

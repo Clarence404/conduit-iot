@@ -39,6 +39,8 @@ class MqttForwardSenderTest {
     private final AtomicInteger connections = new AtomicInteger();
     private volatile int returnCode;
     private volatile boolean dropOnPublish;
+    private volatile int connackDelayMs;
+    private final AtomicInteger closed = new AtomicInteger();
     private ServerSocket server;
 
     @BeforeEach
@@ -87,6 +89,7 @@ class MqttForwardSenderTest {
                 switch (type >> 4) {
                     case 1 -> {
                         connects.add(new String(body, StandardCharsets.ISO_8859_1));
+                        Thread.sleep(connackDelayMs);
                         out.write(new byte[]{0x20, 2, 0, (byte) returnCode});
                     }
                     case 3 -> {
@@ -105,8 +108,10 @@ class MqttForwardSenderTest {
                 }
                 out.flush();
             }
-        } catch (IOException e) {
+        } catch (IOException | InterruptedException e) {
             // 客户端断开
+        } finally {
+            closed.incrementAndGet();
         }
     }
 
@@ -142,6 +147,24 @@ class MqttForwardSenderTest {
         assertThat(sender.send(forward("internal.test"), new Credentials(null, null, null, null), BATCH).error())
                 .isEqualTo(WebhookHttpClient.BLOCKED_ADDRESS);
         assertThat(connections).hasValue(before);
+    }
+
+    /** 应答来得太晚、发送方已放弃：连接建立后立即断开，不会没人管地一直保持。 */
+    @Test
+    void lateHandshakeDoesNotLeakConnection() throws Exception {
+        connackDelayMs = 2500;
+        Credentials c = new Credentials(null, null, null, null);
+        Thread sending = Thread.ofPlatform().start(() -> sender.send(forward("broker.test"), c, BATCH));
+        Thread.sleep(500);
+        sending.interrupt();
+        sending.join(2000);
+        long until = System.nanoTime() + 8_000_000_000L;
+        while (closed.get() == 0 && System.nanoTime() < until) {
+            Thread.sleep(50);
+        }
+        assertThat(connects).hasSize(1);
+        assertThat(closed).hasValue(1);
+        assertThat(published).isEmpty();
     }
 
     /** 没等到确认就断开算失败；下次重新连接。 */

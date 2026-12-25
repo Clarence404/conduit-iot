@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -35,7 +36,11 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class MqttForwardSender implements ForwardSender {
 
-    private static final Duration CONNECT = Duration.ofSeconds(8);
+    /** 建立连接的三段上限：TCP、TLS、等对方应答；合计小于 {@link #READY}，否则放弃之后连接还会建立起来。 */
+    private static final int TCP_SECONDS = 3;
+    private static final int TLS_SECONDS = 4;
+    private static final int CONNACK_SECONDS = 4;
+    private static final Duration READY = Duration.ofSeconds(12);
     /** 一批从开始到全部确认的上限；须明显小于认领租约。 */
     private static final Duration DEADLINE = Duration.ofSeconds(20);
 
@@ -52,7 +57,7 @@ public class MqttForwardSender implements ForwardSender {
 
     private final WebhookHttpClient network;
     private final ObjectMapper json;
-    private final Connections<Client> clients = new Connections<>(c -> c.mqtt().disconnect());
+    private final Connections<Client> clients = new Connections<>(MqttForwardSender::release);
 
     public MqttForwardSender(WebhookHttpClient network, ObjectMapper json) {
         this.network = network;
@@ -83,8 +88,17 @@ public class MqttForwardSender implements ForwardSender {
         }
     }
 
+    /** 断开；还在连接中的等它连上再断：连接中途调用 disconnect 不起作用，连接会在没人管的情况下一直保持。 */
+    private static void release(Client c) {
+        c.ready().whenComplete((ack, e) -> {
+            if (e == null) {
+                c.mqtt().disconnect();
+            }
+        });
+    }
+
     private void deliver(Client client, String topic, Batch b, long until) throws Exception {
-        client.ready().get(CONNECT.toMillis(), TimeUnit.MILLISECONDS);
+        client.ready().get(READY.toMillis(), TimeUnit.MILLISECONDS);
         List<CompletableFuture<?>> sent = new ArrayList<>(b.records().size());
         for (String record : b.records()) {
             sent.add(client.mqtt().publishWith().topic(topic(topic, json.readTree(record))).qos(MqttQos.AT_LEAST_ONCE)
@@ -106,7 +120,9 @@ public class MqttForwardSender implements ForwardSender {
         String literal = host.startsWith("[") ? host.substring(1, host.length() - 1) : host;
         InetSocketAddress address;
         try {
-            InetAddress ip = network.resolvePermitted(literal, !f.getTls())[0];
+            // 有多个地址时每次随机取一个，一个不通时重试能换到别的
+            InetAddress[] ips = network.resolvePermitted(literal, !f.getTls());
+            InetAddress ip = ips[ThreadLocalRandom.current().nextInt(ips.length)];
             // 带上原主机名：TLS 按它校验证书；IP 已确定，客户端不会再解析
             address = new InetSocketAddress(InetAddress.getByAddress(literal, ip.getAddress()),
                     Integer.parseInt(f.getServers().substring(colon + 1)));
@@ -116,10 +132,10 @@ public class MqttForwardSender implements ForwardSender {
         // 每条连接一个随机编号：几台 server 同时连接时不会互相踢下线
         Mqtt3ClientBuilder builder = MqttClient.builder().useMqttVersion3()
                 .identifier("fwd-" + f.getId() + "-" + UUID.randomUUID().toString().substring(0, 8)).serverAddress(address)
-                .transportConfig().mqttConnectTimeout(CONNECT.toMillis(), TimeUnit.MILLISECONDS)
-                .socketConnectTimeout(3, TimeUnit.SECONDS).applyTransportConfig();
+                .transportConfig().mqttConnectTimeout(CONNACK_SECONDS, TimeUnit.SECONDS)
+                .socketConnectTimeout(TCP_SECONDS, TimeUnit.SECONDS).applyTransportConfig();
         if (f.getTls()) {
-            builder = builder.sslConfig(MqttClientSslConfig.builder().build());
+            builder = builder.sslConfig(MqttClientSslConfig.builder().handshakeTimeout(TLS_SECONDS, TimeUnit.SECONDS).build());
         }
         if (f.getUsername() != null) {
             var auth = builder.simpleAuth().username(f.getUsername());

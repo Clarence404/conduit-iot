@@ -29,6 +29,7 @@ public class ForwardTap implements CheckpointTap {
     /** 一批最多的条数与（压缩前）字节数，也是一次 HTTP 请求的大小。 */
     static final int BATCH_RECORDS = 500;
     static final int BATCH_BYTES = 1024 * 1024;
+    static final int LARGE_RECORD = BATCH_BYTES / 2;
     /** 一条流攒到这么多就提前存档。 */
     static final long SESSION_LIMIT = 8L * 1024 * 1024;
     /** 本实例全部流合计攒到这么多时，凡攒有数据的流都提前存档：流数多、同时追赶积压时不致耗尽内存。 */
@@ -108,7 +109,9 @@ public class ForwardTap implements CheckpointTap {
                 long last = Long.MIN_VALUE;
                 int size = 0;
                 for (Item item : items) {
-                    if (!chunk.isEmpty() && (chunk.size() == BATCH_RECORDS || size + item.json().length > BATCH_BYTES)) {
+                    // 很大的一条单独成批：对方可能因为它拒绝整批
+                    if (!chunk.isEmpty() && (chunk.size() == BATCH_RECORDS || size + item.json().length > BATCH_BYTES
+                            || item.json().length > LARGE_RECORD || size > LARGE_RECORD && chunk.size() == 1)) {
                         rows.add(row(id, chunk, first, last));
                         chunk = new ArrayList<>();
                         first = Long.MAX_VALUE;

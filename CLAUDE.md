@@ -1240,8 +1240,8 @@
 - **取数随规则运行时的存档提交**：`CheckpointTap`（实现 `ForwardTap`）收下每条属性事件，攒下的批次与存档（含交接）同一事务写入，因此换主与重放不漏写、不重写。送达延迟约 5～10 秒。写入语句必须带 `for key share` 并在转发已删除、停用时一行不写，**不得因业务原因让存档失败**（会拖住同一条流上的告警）；读不到设备归属时抛出、从存档重放。每批最多 500 条、1 MB；单流攒满 8 MB 或本实例合计 64 MB 提前存档。
 - 正文为每行一条 JSON 的 gzip，发送时原文转出、不重新序列化。所选测点一个都没有的数据不发，缺测的测点不出现。遥测重放不触发转发；规则引擎关闭的部署没有数据转发。
 - 发送器 `ForwardDispatcher`：重试、异常与试探同事件推送，**不保证先后**；每个转发同时 4 批，每租户 4 个转发，每台 server 16 个。**用平台线程**：Kafka 客户端在监视器里等待，会钉住虚拟线程的载体线程、拖住入库。
-- 空间上限 `CONDUIT_FORWARD_MAX_BACKLOG`（每个转发，缺省 1 GB，待发与失败合计）：超出时先清最早的失败数据，再丢最早的积压。送达后清空数据、记录留 3 天；失败的留 30 天，数据还在的可重新发送；停用即清空积压。
-- Kafka：`GuardedKafkaProducer` 放在 `org.apache.kafka.clients.producer` 包，用内部接口替换域名解析，使对方告知的服务器地址在连接前也经 `resolvePermitted` 检查；**升级 kafka-clients 后必须通过 `KafkaForwardSenderTest`**。只由固定几项设置拼配置，不接受自由参数。MQTT 为 3.1.1、QoS 1、随机 clientId，主题可用 `{deviceKey}`、`{productKey}`。
+- 空间上限 `CONDUIT_FORWARD_MAX_BACKLOG`（每个转发，缺省 1 GB，待发与失败合计）：超出时先清最早的失败数据，再丢最早的积压；每批另计 600 字节的行与索引开销。送达后清空数据、记录留 3 天；失败的连同数据留 30 天、可重新发送，数据清理后记录再留 3 天；停用即清空积压。积压满 64 批时每分钟把从没发送过的小批合并（发送过的不动：同一编号的内容不能变），收尾与合并在单独线程上。
+- Kafka：`GuardedKafkaProducer` 放在 `org.apache.kafka.clients.producer` 包，用内部接口替换域名解析，使对方告知的服务器地址在连接前也经 `resolvePermitted` 检查；同时限制单个应答 8 MB（登录阶段由 `LimitedSaslChannelBuilder` 检查）与 SCRAM 迭代 100 万次：客户端按对方给的长度直接分配内存，地址误填成网站时 `HTTP` 会被当成 1.2 GB，整个 server 内存耗尽退出。生产者在后台线程关闭。**升级 kafka-clients 后必须通过 `KafkaForwardSenderTest`**。只由固定几项设置拼配置，不接受自由参数。MQTT 为 3.1.1、QoS 1、随机 clientId，主题可用 `{deviceKey}`、`{productKey}`。
 - 换目标或关闭 TLS 必须重填已保存的凭据。`conduit.forward.*`：`max-backlog` 1GB、`poll` 2s、`sent-retention` 3d、`failed-retention` 30d、`dispatcher-enabled` true。演示 `deploy/demo/forward-demo.py`。
 - 已知限制：设备很多时积压撑不满 72 小时；不支持自签证书、双向 TLS、Kafka OAuth / Kerberos；设备改名后最长约 6 分钟仍带旧名。RabbitMQ 等有客户需要再加（只需实现 `ForwardSender`），不做直写客户数据库（所有者定）。
 

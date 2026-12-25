@@ -2405,6 +2405,7 @@ const en: MessageSchema = {
       remove: 'Delete "{name}", its waiting data and all batch records. This cannot be undone.',
     },
     error: {
+      BODY_LOST: 'The data was lost and cannot be sent',
       BACKLOG: 'Waiting data exceeded the space limit; older data was dropped',
       DISABLED: 'The forward is disabled',
       SECRET_UNREADABLE: 'The saved credentials cannot be read; regenerate the signing secret or re-enter the password',
@@ -2414,7 +2415,7 @@ const en: MessageSchema = {
       chart: 'Records per hour, last 30 days',
       sent: 'Delivered',
       failed: 'Failed',
-      keep: 'Delivered batches are kept for 3 days and failed ones for 30 days; failed batches can be resent while their data is available.',
+      keep: 'Delivered batches are kept for 3 days. Failed ones are kept with their data for 30 days and can be resent; once the data is removed, the record stays for 3 more days.',
       time: 'Created at',
       span: 'Data time',
       records: 'Records',

@@ -6,6 +6,8 @@ import dev.conduit.server.forward.sender.ForwardSender.Batch;
 import dev.conduit.server.forward.sender.ForwardSender.Credentials;
 import dev.conduit.server.webhook.WebhookHttpClient;
 import dev.conduit.server.webhook.WebhookHttpClient.Result;
+import org.apache.kafka.clients.producer.LoginLimitsAccess;
+import org.apache.kafka.common.network.TransportLayer;
 import org.apache.kafka.common.protocol.Errors;
 import org.apache.kafka.common.security.JaasContext;
 import org.apache.kafka.common.config.types.Password;
@@ -13,12 +15,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.management.ManagementFactory;
 import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -93,6 +100,75 @@ class KafkaForwardSenderTest {
             assertThat(victim.connections).hasValue(0);
             assertThat(kafka.messages).isEmpty();
         }
+    }
+
+    /**
+     * 对方不是 Kafka（误填成网站）或恶意给出超大长度：很快失败，不按那个长度分配内存（{@code HTTP} 会被当成 1.2 GB，
+     * 生产环境内存耗尽即整个进程退出）。登录前与登录后的读取路径不同，两种都测。
+     */
+    @Test
+    void hugeResponseLengthIsRejected() throws Exception {
+        for (boolean login : new boolean[]{false, true}) {
+            try (ServerSocket web = new ServerSocket(0, 50, InetAddress.getByName("localhost"))) {
+                reply(web, in -> "HTTP/1.1 400 Bad Request\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                DataForward f = forward();
+                f.setVersion(login ? 3 : 2);
+                f.setServers("localhost:" + web.getLocalPort());
+                if (login) {
+                    f.setUsername("u");
+                    f.setMechanism("PLAIN");
+                }
+                com.sun.management.ThreadMXBean threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+                long before = threads.getTotalThreadAllocatedBytes();
+                Result r = sender.send(f, NONE, BATCH);
+                assertThat(r.ok()).isFalse();
+                assertThat(threads.getTotalThreadAllocatedBytes() - before).as("login=" + login).isLessThan(200L << 20);
+            }
+        }
+    }
+
+    /** SCRAM 的迭代次数由对方给：离谱的直接拒绝，不会占着一个核算上几十分钟。 */
+    @Test
+    void absurdScramIterationsAreRejected() throws Exception {
+        TransportLayer inner = mock(TransportLayer.class);
+        for (String count : List.of("4096", "600000", "2147483647", "99999999999")) {
+            byte[] text = ("r=abc,s=c2FsdA==,i=" + count).getBytes(StandardCharsets.UTF_8);
+            ByteBuffer frame = ByteBuffer.allocate(4 + text.length).putInt(text.length).put(text).flip();
+            when(inner.read(any(ByteBuffer.class))).thenAnswer(x -> {
+                ByteBuffer dst = x.getArgument(0);
+                int n = Math.min(dst.remaining(), frame.remaining());
+                for (int i = 0; i < n; i++) {
+                    dst.put(frame.get());
+                }
+                return n;
+            });
+            TransportLayer limited = LoginLimitsAccess.limit(inner, 1024);
+            limited.read(ByteBuffer.allocate(4));
+            ByteBuffer body = ByteBuffer.allocate(text.length);
+            if (count.length() <= 6) {
+                assertThat(limited.read(body)).isEqualTo(text.length);
+            } else {
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> limited.read(body))
+                        .isInstanceOf(org.apache.kafka.common.errors.SaslAuthenticationException.class);
+            }
+        }
+    }
+
+    /** 每来一个连接，读到数据后回一段固定内容。 */
+    private static void reply(ServerSocket server, java.util.function.Function<byte[], byte[]> answer) {
+        Thread.ofPlatform().daemon().start(() -> {
+            while (!server.isClosed()) {
+                try (java.net.Socket s = server.accept()) {
+                    byte[] in = new byte[1024];
+                    int n = s.getInputStream().read(in);
+                    s.getOutputStream().write(answer.apply(java.util.Arrays.copyOf(in, Math.max(n, 0))));
+                    s.getOutputStream().flush();
+                    Thread.sleep(200);
+                } catch (java.io.IOException | InterruptedException e) {
+                    // 下一个连接
+                }
+            }
+        });
     }
 
     /** 填的地址本身不允许时，当场失败。 */

@@ -85,7 +85,7 @@ export function forwardTarget(f: Pick<DataForward, 'type' | 'url' | 'servers'>):
 
 /** 失败类别的说明；转发中「积压」「停用」「凭据」的含义与事件推送不同 */
 export function forwardErrorText(error: string | null, httpStatus: number | null): string {
-  if (error === 'BACKLOG' || error === 'DISABLED' || error === 'SECRET_UNREADABLE') return t(`forward.error.${error}`)
+  if (error === 'BACKLOG' || error === 'DISABLED' || error === 'SECRET_UNREADABLE' || error === 'BODY_LOST') return t(`forward.error.${error}`)
   return pushErrorText(error, httpStatus)
 }
 

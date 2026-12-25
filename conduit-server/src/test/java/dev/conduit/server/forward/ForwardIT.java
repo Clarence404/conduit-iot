@@ -87,6 +87,8 @@ class ForwardIT extends IntegrationTestBase {
     DeviceScopeCache scopes;
     @Autowired
     ObjectMapper json;
+    @Autowired
+    org.springframework.transaction.support.TransactionTemplate tx;
 
     private final List<Received> received = new CopyOnWriteArrayList<>();
     private volatile Function<Received, Integer> respond = r -> 200;
@@ -128,7 +130,7 @@ class ForwardIT extends IntegrationTestBase {
 
     private ForwardDispatcher dispatcher(DataSize cap) {
         return new ForwardDispatcher(mapper, crypto, senders, new ForwardProperties(cap, Duration.ofSeconds(2), Duration.ofDays(3),
-                Duration.ofDays(30), false), clock, new SimpleMeterRegistry());
+                Duration.ofDays(30), false), tx, clock, new SimpleMeterRegistry());
     }
 
     private String url() {
@@ -294,18 +296,23 @@ class ForwardIT extends IntegrationTestBase {
         }
         long each = ((Number) rows(id).getLast().get("bytes")).longValue();
         clock.now = Instant.now().plusSeconds(5).truncatedTo(ChronoUnit.MILLIS);
-        dispatcher(DataSize.ofBytes(each * 4 + 1)).clean();
+        dispatcher(DataSize.ofBytes((each + ForwardDispatchMapper.ROW_OVERHEAD) * 4 + 1)).clean();
         assertThat(rows(id).getFirst().get("body")).as("先清失败的数据，记录还在").isNull();
         assertThat(rows(id)).filteredOn(r -> "PENDING".equals(r.get("status"))).hasSize(4);
         expect(HttpMethod.POST, "/" + id + "/batches/" + rows(id).getFirst().get("id") + "/resend", null, 409, "FORWARD_BATCH_STATE", null);
-        dispatcher(DataSize.ofBytes(each * 2 + 1)).clean();
+        dispatcher(DataSize.ofBytes((each + ForwardDispatchMapper.ROW_OVERHEAD) * 2 + 1)).clean();
         assertThat(rows(id)).extracting(r -> r.get("error")).containsExactly("EXPIRED", "BACKLOG", "BACKLOG", null, null);
 
         dispatcher.runOnce();
         clock.advance(Duration.ofDays(4));
         dispatcher(DataSize.ofGigabytes(1)).clean();
-        assertThat(rows(id)).as("送达的 3 天后删除，失败的留 30 天").extracting(r -> r.get("status")).containsOnly("FAILED").hasSize(3);
-        clock.advance(Duration.ofDays(31));
+        assertThat(rows(id)).as("没有数据的记录 3 天后删除").isEmpty();
+        report(1, Map.of("pac", 9));
+        jdbc.update("update data_forward_batch set status = 'FAILED', finished_at = now() where forward_id = ?", id);
+        clock.now = Instant.now().plus(Duration.ofDays(20));
+        dispatcher(DataSize.ofGigabytes(1)).clean();
+        assertThat(rows(id)).as("数据还在的失败记录留 30 天").hasSize(1);
+        clock.advance(Duration.ofDays(11));
         dispatcher(DataSize.ofGigabytes(1)).clean();
         assertThat(rows(id)).isEmpty();
         assertThat(jdbc.queryForObject("select count(*) from data_forward_stat where forward_id = ?", Integer.class, id)).isZero();
@@ -351,6 +358,44 @@ class ForwardIT extends IntegrationTestBase {
         }
         checkpoint.get(10, java.util.concurrent.TimeUnit.SECONDS);
         assertThat(rows(id)).isEmpty();
+    }
+
+    /** 积压中的小批合并：条数、时间段与数据不变，发送过的不动，之后照常送达。 */
+    @Test
+    void mergesSmallPendingBatches() throws Exception {
+        long id = create("");
+        report(1, Map.of("pac", -1));
+        respond = r -> 503;
+        dispatcher.runOnce();
+        for (int i = 0; i < 700; i++) {
+            report(1, Map.of("pac", i));
+        }
+        dispatcher.compact();
+        assertThat(rows(id)).extracting(r -> r.get("records")).as("发送过的一批单独保留").containsExactly(1, 500, 200);
+        assertThat(rows(id).get(1).get("uid")).isNotEqualTo(rows(id).get(2).get("uid"));
+        respond = r -> 200;
+        received.clear();
+        clock.advance(Duration.ofMinutes(1));
+        dispatcher.runOnce();
+        List<Integer> values = new java.util.ArrayList<>();
+        for (Received r : received) {
+            json.readTree(r.body()).path("records").forEach(x -> values.add(x.path("values").path("pac").asInt()));
+        }
+        assertThat(values).containsExactlyInAnyOrderElementsOf(java.util.stream.IntStream.range(-1, 700).boxed().toList());
+        assertThat(view(id).path("sent").asInt()).isEqualTo(701);
+        assertThat(view(id).path("pending").asInt()).isZero();
+    }
+
+    /** 正文丢失的批次记失败，不挡住后面的。 */
+    @Test
+    void unreadableBatchFailsAndOthersContinue() throws Exception {
+        long id = create("");
+        report(1, Map.of("pac", 1));
+        jdbc.update("update data_forward_batch set body = null where forward_id = ?", id);
+        report(1, Map.of("pac", 2));
+        dispatcher.runOnce();
+        assertThat(rows(id)).extracting(r -> r.get("status")).containsExactly("FAILED", "SENT");
+        assertThat(rows(id).getFirst()).containsEntry("error", "BODY_LOST");
     }
 
     /** 两个发送器同时跑，每批只发一次。 */

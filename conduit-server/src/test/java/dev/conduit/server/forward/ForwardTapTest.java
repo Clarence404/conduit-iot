@@ -115,6 +115,12 @@ class ForwardTapTest {
         session.accept(event(MessageType.PROPERTY, 1, Map.of("t", big)));
         rows = rows();
         assertThat(rows).extracting(r -> r[2]).containsExactly(1, 1);
+        session.clear();
+        session.accept(event(MessageType.PROPERTY, Long.MAX_VALUE, Map.of("t", big)));
+        session.accept(event(MessageType.PROPERTY, 1, Map.of("t", 1)));
+        session.accept(event(MessageType.PROPERTY, 2, Map.of("t", 2)));
+        rows = rows();
+        assertThat(rows).as("很大的一条单独成批").extracting(r -> r[2]).containsExactly(1, 2);
         assertThat(((java.sql.Timestamp) rows.getFirst()[4]).toInstant().toString()).startsWith("9999-");
     }
 

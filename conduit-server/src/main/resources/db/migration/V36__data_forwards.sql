@@ -15,7 +15,7 @@ create table data_forward (
     mechanism            varchar(16),
     username             varchar(256),
     -- 以下以 CONDUIT_JWT_SECRET 派生的密钥加密；旧签名密钥在 prev_secret_until 之前与新的一起签
-    password_enc         varchar(1024),
+    password_enc         varchar(2048),
     authorization_enc    varchar(4096),
     secret_enc           varchar(256),
     prev_secret_enc      varchar(256),
@@ -54,7 +54,8 @@ create table data_forward (
 create table data_forward_batch (
     id              bigserial    primary key,
     uid             uuid         not null default gen_random_uuid(),
-    tenant_id       bigint       not null references tenant (id) on delete cascade,
+    -- 不直接引用 tenant：批次随规则运行时的存档写入，不能等租户行锁（创建批量任务等会持有它）；归属由组合外键保证
+    tenant_id       bigint       not null,
     forward_id      bigint       not null,
     -- gzip 压缩，每行一条数据的 JSON；送达、放弃或腾出空间后清空
     body            bytea,
@@ -81,16 +82,20 @@ create table data_forward_batch (
 -- 正文已压缩，不再让数据库压一遍
 alter table data_forward_batch alter column body set storage external;
 create index idx_data_forward_batch_due on data_forward_batch (forward_id, next_attempt_at) where status = 'PENDING';
-create index idx_data_forward_batch_pending on data_forward_batch (forward_id, id) include (records, bytes, created_at)
+-- 列表上的条数汇总只读索引（租户条件由拦截器加上，因此带 tenant_id）
+create index idx_data_forward_batch_pending on data_forward_batch (tenant_id, forward_id, created_at) include (records)
     where status = 'PENDING';
-create index idx_data_forward_batch_failed on data_forward_batch (forward_id, created_at) include (records, bytes)
+create index idx_data_forward_batch_failed on data_forward_batch (tenant_id, forward_id, created_at) include (records)
     where status = 'FAILED';
+-- 认领、合并小批与每分钟核对占用空间
+create index idx_data_forward_batch_body on data_forward_batch (forward_id, id) include (status, bytes)
+    where status in ('PENDING', 'FAILED') and body is not null;
 create index idx_data_forward_batch_list on data_forward_batch (forward_id, id desc);
 create index idx_data_forward_batch_finished on data_forward_batch (finished_at) where finished_at is not null;
 
 -- 每小时送达条数；失败条数由批次记录算出，重新发送成功后自然减少
 create table data_forward_stat (
-    tenant_id  bigint      not null references tenant (id) on delete cascade,
+    tenant_id  bigint      not null,
     forward_id bigint      not null,
     hour       timestamptz not null,
     sent       bigint      not null default 0,

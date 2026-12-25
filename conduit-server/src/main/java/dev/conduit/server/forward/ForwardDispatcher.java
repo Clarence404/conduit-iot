@@ -17,7 +17,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -69,6 +71,10 @@ public class ForwardDispatcher implements SmartLifecycle {
     /** 长连接闲置多久后关闭。 */
     static final Duration IDLE = Duration.ofMinutes(2);
     private static final int PURGE_BATCH = 5000;
+    /** 一个转发积压到这么多批才合并；每次事务处理的行数与每轮最多的次数。 */
+    static final int COMPACT_MIN = 64;
+    private static final int COMPACT_ROWS = 500;
+    private static final int COMPACT_ROUNDS = 100;
     /** 一个转发连续占用的最长时间，之后让出名额、下一轮再来。 */
     private static final Duration SLICE = Duration.ofSeconds(20);
     private static final Duration[] BACKOFF = {Duration.ofSeconds(10), Duration.ofSeconds(30), Duration.ofMinutes(1),
@@ -80,6 +86,7 @@ public class ForwardDispatcher implements SmartLifecycle {
     private final WebhookCrypto crypto;
     private final Map<DataForward.Type, ForwardSender> senders = new EnumMap<>(DataForward.Type.class);
     private final ForwardProperties props;
+    private final TransactionTemplate tx;
     private final Clock clock;
     private final MeterRegistry meters;
     private final AtomicLong pending = new AtomicLong();
@@ -87,17 +94,17 @@ public class ForwardDispatcher implements SmartLifecycle {
 
     /** 本实例正在处理的转发 → 租户。 */
     private final Map<Long, Long> running = new ConcurrentHashMap<>();
-    private Instant lastClean;
     private Instant lastPurge;
     private ScheduledExecutorService timer;
     private volatile ExecutorService workers = Executors.newCachedThreadPool(daemon("forward-worker"));
 
     public ForwardDispatcher(ForwardDispatchMapper mapper, WebhookCrypto crypto, List<ForwardSender> senders,
-                             ForwardProperties props, Clock clock, MeterRegistry meters) {
+                             ForwardProperties props, TransactionTemplate tx, Clock clock, MeterRegistry meters) {
         this.mapper = mapper;
         this.crypto = crypto;
         senders.forEach(s -> this.senders.put(s.type(), s));
         this.props = props;
+        this.tx = tx;
         this.clock = clock;
         this.meters = meters;
         Gauge.builder("conduit.forward.pending", pending, AtomicLong::get).description("待转发的数据条数").register(meters);
@@ -120,7 +127,8 @@ public class ForwardDispatcher implements SmartLifecycle {
         if (workers.isShutdown()) {
             workers = Executors.newCachedThreadPool(daemon("forward-worker"));
         }
-        timer = Executors.newSingleThreadScheduledExecutor(daemon("forward-dispatcher"));
+        timer = Executors.newScheduledThreadPool(2, daemon("forward-dispatcher"));
+        timer.scheduleWithFixedDelay(this::cleanQuietly, CLEAN_INTERVAL.toMillis(), CLEAN_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
         timer.scheduleWithFixedDelay(this::runQuietly, props.poll().toMillis(), props.poll().toMillis(), TimeUnit.MILLISECONDS);
     }
 
@@ -153,12 +161,93 @@ public class ForwardDispatcher implements SmartLifecycle {
                 }
             }
             senders.values().forEach(s -> s.closeIdle(IDLE));
-            clean();
         } catch (RuntimeException e) {
             log.warn("Data forward round failed: {}", e.toString());
         } catch (Throwable t) {
             log.error("Data forward round failed unexpectedly, will retry next run", t);
         }
+    }
+
+    /** 收尾与合并在自己的线程上：积压大时要扫描很多行，不能挡住派发。 */
+    private void cleanQuietly() {
+        try {
+            clean();
+            compact();
+        } catch (RuntimeException e) {
+            log.warn("Data forward cleanup failed: {}", e.toString());
+        } catch (Throwable t) {
+            log.error("Data forward cleanup failed unexpectedly, will retry next run", t);
+        }
+    }
+
+    /**
+     * 合并积压中的小批：每条流每 5 秒各存一批，设备不多时一批只有几条，对方宕机几小时就会攒出几十万行。
+     * 合并后行数、空间与恢复时的请求数都大幅减少。只动从没发送过的。
+     */
+    void compact() {
+        for (long id : system(() -> mapper.crowded(COMPACT_MIN))) {
+            long after = 0;
+            int merged = 0;
+            for (int round = 0; round < COMPACT_ROUNDS; round++) {
+                long from = after;
+                long[] next = {-1, 0};
+                tx.executeWithoutResult(s -> {
+                    List<ForwardBatch> rows = system(() -> mapper.lockSmall(id, from, ForwardTap.BATCH_RECORDS / 2, COMPACT_ROWS));
+                    if (rows.size() == COMPACT_ROWS) {
+                        next[0] = rows.getLast().getId();
+                    }
+                    next[1] = merge(rows);
+                });
+                merged += (int) next[1];
+                if (next[0] < 0) {
+                    break;
+                }
+                after = next[0];
+            }
+            if (merged > 0) {
+                log.info("Data forward batches merged: forward={} removed={}", id, merged);
+            }
+        }
+    }
+
+    /** 依次并成不超过一批上限的组，返回减少的行数。 */
+    private int merge(List<ForwardBatch> rows) {
+        int removed = 0;
+        List<ForwardBatch> group = new ArrayList<>();
+        List<byte[]> records = new ArrayList<>();
+        int size = 0;
+        for (ForwardBatch b : rows) {
+            List<byte[]> own;
+            try {
+                own = ForwardBody.unpack(b.getBody()).stream().map(r -> r.getBytes(StandardCharsets.UTF_8)).toList();
+            } catch (RuntimeException e) {
+                continue; // 损坏的留给发送时记失败
+            }
+            int bytes = own.stream().mapToInt(r -> r.length).sum();
+            if (!group.isEmpty() && (records.size() + own.size() > ForwardTap.BATCH_RECORDS || size + bytes > ForwardTap.BATCH_BYTES)) {
+                removed += write(group, records);
+                group = new ArrayList<>();
+                records = new ArrayList<>();
+                size = 0;
+            }
+            group.add(b);
+            records.addAll(own);
+            size += bytes;
+        }
+        return removed + write(group, records);
+    }
+
+    private int write(List<ForwardBatch> group, List<byte[]> records) {
+        if (group.size() < 2) {
+            return 0;
+        }
+        byte[] body = ForwardBody.pack(records);
+        OffsetDateTime first = group.stream().map(ForwardBatch::getFirstTs).min(OffsetDateTime::compareTo).orElseThrow();
+        OffsetDateTime last = group.stream().map(ForwardBatch::getLastTs).max(OffsetDateTime::compareTo).orElseThrow();
+        List<Long> rest = group.stream().skip(1).map(ForwardBatch::getId).toList();
+        system(() -> mapper.merged(group.getFirst().getId(), body, body.length, records.size(), first, last));
+        system(() -> mapper.deleteMerged(rest));
+        return rest.size();
     }
 
     private List<Target> due() {
@@ -270,7 +359,15 @@ public class ForwardDispatcher implements SmartLifecycle {
 
     /** 发送一批并写结果。返回 false 表示转发转为异常。 */
     private boolean sendOne(DataForward f, Credentials credentials, String tenant, ForwardBatch b) {
-        Result r = post(f, credentials, new Batch(b.getUid().toString(), "telemetry", tenant, ForwardBody.unpack(b.getBody())));
+        List<String> records;
+        try {
+            records = ForwardBody.unpack(b.getBody());
+        } catch (RuntimeException e) {
+            log.error("Data forward batch unreadable, marked failed: forward={} batch={}", f.getId(), b.getId());
+            system(() -> mapper.lost(b.getId(), b.getNextAttemptAt(), now()));
+            return true;
+        }
+        Result r = post(f, credentials, new Batch(b.getUid().toString(), "telemetry", tenant, records));
         if (Thread.currentThread().isInterrupted()) {
             return false; // 正在停止：结果不可信，租约到期后重发
         }
@@ -315,10 +412,6 @@ public class ForwardDispatcher implements SmartLifecycle {
     /** 每分钟：到期、停用残留、超出空间上限的收尾，刷新指标；每小时删除过期记录。 */
     void clean() {
         Instant instant = clock.instant();
-        if (lastClean != null && instant.isBefore(lastClean.plus(CLEAN_INTERVAL))) {
-            return;
-        }
-        lastClean = instant;
         OffsetDateTime now = now();
         int expired = system(() -> mapper.expire(now));
         int disabled = system(() -> mapper.abandonDisabled(now));

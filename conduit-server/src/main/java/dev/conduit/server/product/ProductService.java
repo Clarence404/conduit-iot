@@ -57,8 +57,16 @@ public class ProductService {
      * 新建产品，productKey 由系统生成。codec 缺省为 standard-json；指定的解码器不存在抛 400。新产品没有设备，计数直接为 0。
      */
     public ProductView create(SaveProductRequest request) {
+        return create(keys.productKey(), request);
+    }
+
+    /**
+     * 以指定的 productKey 新建（V0.7-C 配置导入沿用来源的 Key，设备端不用改）。调用方须先确认全平台没有占用；
+     * 并发占用由唯一约束兜底，抛 DuplicateKeyException。
+     */
+    public ProductView create(String productKey, SaveProductRequest request) {
         Product p = new Product();
-        p.setProductKey(keys.productKey());
+        p.setProductKey(productKey);
         p.setName(request.name());
         p.setDescription(request.description());
         p.setCodec(requireCodec(request.codec() == null ? StandardJsonDecoder.NAME : request.codec()));

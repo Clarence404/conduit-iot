@@ -6,14 +6,15 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 开放接口清单（V0.7-A spec 第 6 节）：19 个前缀的精确与子路径匹配、清单外路径与项目成员排除、路径模板同样适用。 */
+/** 开放接口清单（V0.7-A spec 第 6 节）：21 个前缀的精确与子路径匹配、清单外路径与项目成员排除、路径模板同样适用。 */
 class OpenApiCatalogTest {
 
     @Test
     void prefixesInSpecOrder() {
         assertThat(OpenApiCatalog.PREFIXES).containsExactly("products", "codecs", "devices", "device-imports",
                 "device-stats", "device-exports", "telemetry", "alarms", "alarm-rules", "batch-jobs", "organization",
-                "customers", "projects", "sites", "assets", "dashboards", "report-schedules", "report-runs", "overview");
+                "customers", "projects", "sites", "assets", "dashboards", "report-schedules", "report-runs", "overview",
+                "config-export", "config-import");
     }
 
     @Test

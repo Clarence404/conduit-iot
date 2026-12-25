@@ -39,7 +39,7 @@ public class OpenApiConfig {
     private static final Pattern SCHEMA_REF = Pattern.compile("#/components/schemas/([^\"]+)\"");
 
     /** 分组（{@code @Tag}）在错误目录中的键 {@code openapi.tag.*}；代码里写中文名，输出时按语言替换。 */
-    private static final List<String> TAGS = List.of("product", "dashboard", "alarm", "alarmRule", "customer", "overview", "batchJob", "reportSchedule", "reportRun", "replay", "tenant", "site", "organization", "codec", "rulesRuntime", "device", "deviceImport", "deviceExport", "deviceStats", "asset", "telemetry", "project");
+    private static final List<String> TAGS = List.of("product", "dashboard", "alarm", "alarmRule", "customer", "overview", "batchJob", "reportSchedule", "reportRun", "replay", "tenant", "site", "organization", "codec", "rulesRuntime", "device", "deviceImport", "deviceExport", "deviceStats", "asset", "telemetry", "project", "configTransfer");
     /** 有说明的分组，键 {@code openapi.tagDescription.*}。 */
     private static final List<String> TAG_DESCRIPTIONS = List.of("replay", "tenant", "rulesRuntime");
 

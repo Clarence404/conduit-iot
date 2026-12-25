@@ -13,6 +13,8 @@ import java.util.*;
  * API 密钥（V0.7-A）：apikey.manage（查看与吊销本租户全部密钥）只随 ALL 给 TENANT_OWNER、TENANT_ADMIN，且网关要求租户级持有；
  * 为自己创建密钥不需要权限点（/api/v1/me/api-keys）。
  * 数据推送（V0.7-B）：push.manage（查看与管理全部推送）同样只给 TENANT_OWNER、TENANT_ADMIN 且要求租户级持有：配置推送等于把数据发到外部。
+ * 配置导入导出（V0.7-C）：config.transfer 只给 TENANT_OWNER、TENANT_ADMIN 且要求租户级持有；项目管理员不开放（2026-12-25 所有者
+ * 决定：导入会改动整个租户的产品与规则）。所选内容另须有各自的查看或管理权限。
  */
 public final class PermissionCatalog {
     public static final Set<String> ALL = Set.of("tenant.read", "tenant.manage", "member.read", "member.manage",
@@ -21,7 +23,7 @@ public final class PermissionCatalog {
             "device.read", "device.manage", "device.secret.rotate", "device.command", "telemetry.latest.read",
             "telemetry.history.read", "telemetry.replay", "audit.read", "audit.export", "batch.read", "batch.manage",
             "alarm.read", "alarm.ack", "rule.manage", "dashboard.read", "dashboard.manage", "report.read",
-            "report.manage", "apikey.manage", "push.manage");
+            "report.manage", "apikey.manage", "push.manage", "config.transfer");
     /** 不可变预置角色；scopes 是允许绑定的范围，不代表自动获得这些范围。 */
     public record Builtin(String name, String scopes, Set<String> permissions) { }
     public static final Map<String, Builtin> ROLES;

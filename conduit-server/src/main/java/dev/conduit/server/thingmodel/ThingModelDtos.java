@@ -39,7 +39,7 @@ public final class ThingModelDtos {
         }
 
         /** 导出格式：10 个可编辑字段（含可写标记）。 */
-        static PropertyRequest of(ProductProperty p) {
+        public static PropertyRequest of(ProductProperty p) {
             List<EnumItemRequest> items = p.getEnumItems() == null ? null
                     : p.getEnumItems().stream().map(i -> new EnumItemRequest(i.value(), i.label())).toList();
             return new PropertyRequest(p.getIdentifier(), p.getName(), p.getDataType().name(), p.getUnit(),
@@ -82,6 +82,16 @@ public final class ThingModelDtos {
         /** 复制一份并替换标识（修改服务时以路径参数为准）。 */
         ServiceRequest withIdentifier(String id) {
             return new ServiceRequest(id, name, description, inputParams, timeoutSeconds);
+        }
+
+        /** 导出格式：全部可编辑字段，可直接用来新增或修改。 */
+        public static ServiceRequest of(ServiceDefinition s) {
+            List<ServiceParamRequest> params = s.getInputParams() == null ? List.of() : s.getInputParams().stream()
+                    .map(p -> new ServiceParamRequest(p.identifier(), p.name(), p.dataType().name(), p.required(),
+                            p.min(), p.max(), p.decimals(), p.enumItems() == null ? null : p.enumItems().stream()
+                            .map(i -> new EnumItemRequest(i.value(), i.label())).toList(), p.unit())).toList();
+            return new ServiceRequest(s.getIdentifier(), s.getName(), s.getDescription(), params,
+                    s.getTimeoutSeconds());
         }
     }
 

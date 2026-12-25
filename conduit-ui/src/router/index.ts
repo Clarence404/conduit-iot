@@ -184,6 +184,12 @@ export const routes: RouteRecordRaw[] = [
         meta: ROUTE_META.push,
       },
       {
+        path: 'config-transfer',
+        name: 'config-transfer',
+        component: () => import('@/views/ConfigTransferView.vue'),
+        meta: ROUTE_META['config-transfer'],
+      },
+      {
         path: 'api-keys',
         name: 'api-keys',
         component: () => import('@/views/ApiKeysView.vue'),

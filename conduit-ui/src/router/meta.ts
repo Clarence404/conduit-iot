@@ -30,9 +30,10 @@ declare module 'vue-router' {
      * 额外要求：manageUsers 只有租户管理员（含代入的平台管理员）可以进入；batchRead 需要批量任务查看权限；alarmRead 需要告警查看权限（alarm.read）；
      * assetRead 需要资产查看权限（asset.read，V0.6-A 资产工作台）；dashboardRead 需要仪表盘查看权限（dashboard.read）；
      * reportRead 需要报表查看权限（report.read，V0.6-C 报表计划）；apiKeys 为 API 密钥页（V0.7-A），所有租户用户可进，代入身份不能进；
-     * pushManage 需要租户级 push.manage（V0.7-B 数据推送），代入的平台管理员可进
+     * pushManage 需要租户级 push.manage（V0.7-B 数据推送），代入的平台管理员可进；
+     * configTransfer 需要租户级 config.transfer（V0.7-C 配置导入导出），代入的平台管理员可进
      */
-    requires?: 'manageUsers' | 'batchRead' | 'alarmRead' | 'assetRead' | 'dashboardRead' | 'reportRead' | 'apiKeys' | 'pushManage'
+    requires?: 'manageUsers' | 'batchRead' | 'alarmRead' | 'assetRead' | 'dashboardRead' | 'reportRead' | 'apiKeys' | 'pushManage' | 'configTransfer'
   }
 }
 
@@ -192,6 +193,13 @@ export const ROUTE_META = {
     scope: 'tenant',
     requires: 'pushManage',
     breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.push' }],
+  },
+  'config-transfer': {
+    title: 'route.configTransfer',
+    menu: '/config-transfer',
+    scope: 'tenant',
+    requires: 'configTransfer',
+    breadcrumb: [{ label: 'breadcrumb.system' }, { label: 'breadcrumb.configTransfer' }],
   },
   'api-keys': {
     title: 'route.apiKeys',

@@ -42,6 +42,9 @@ export function accessRedirect(to: { meta: RouteMeta }, user: UserView | null): 
   if (to.meta.requires === 'pushManage' && !hasPermission(user, 'push.manage', true)) {
     return { name: 'home' }
   }
+  if (to.meta.requires === 'configTransfer' && !hasPermission(user, 'config.transfer', true)) {
+    return { name: 'home' }
+  }
   if (to.meta.requires === 'apiKeys' && p.isImpersonating) {
     return { name: 'home' }
   }

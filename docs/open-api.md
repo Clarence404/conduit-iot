@@ -63,6 +63,7 @@ curl -H "Authorization: Bearer cdk_<keyId>_<secret>" https://<平台地址>/api/
 | `customers`、`projects`、`sites`、`assets` | 客户、项目、站点、资产 |
 | `dashboards` | 仪表盘 |
 | `report-schedules`、`report-runs` | 报表计划、运行记录与文件下载 |
+| `config-export`、`config-import` | 配置导出、导入（第 13 节），不含角色 |
 | `overview` | 首页总览 |
 
 清单内另**排除**项目成员管理 `/api/v1/projects/{code}/members` 及其下。
@@ -83,7 +84,7 @@ curl -H "Authorization: Bearer cdk_<keyId>_<secret>" https://<平台地址>/api/
 - `READ_ONLY`（只读）：写请求一律 403 `API_KEY_READ_ONLY`，与授权模式无关。读 / 写的判定：
   - `GET`、`HEAD` 为读；但两个按写处理的 GET 例外：告警候选被指派人 `GET /api/v1/alarms/{id}/assignees`、报表收件人候选 `GET /api/v1/report-schedules/recipients`；
   - `POST /api/v1/telemetry/latest/batch`（多设备最新值）为读；
-  - 只读密钥另可调用 `POST /api/v1/batch-jobs/preview`（批量任务预览，只算匹配台数、不建任务）；
+  - 只读密钥另可调用 `POST /api/v1/batch-jobs/preview`（批量任务预览，只算匹配台数、不建任务）与 `POST /api/v1/config-import/preview`（配置导入预览，不留改动）；
   - **设备导入预览 `POST /api/v1/device-imports` 即使 `dryRun=true` 也按写处理**（判断要解析 multipart 表单），只读密钥不能预览导入；
   - 其他方法（`POST`、`PUT`、`PATCH`、`DELETE`，以及 `OPTIONS`）都按写处理。带只读密钥的 `OPTIONS` 请求会得到 403；浏览器的跨域预检请求不带 `Authorization` 头，不受影响。
 
@@ -300,3 +301,41 @@ Kafka 与 MQTT 每条数据一条消息。Kafka 的消息键为 `deviceKey`，�
 - 失败后的重试间隔与期限同第 11.4 节：最长 72 小时，恢复后自动补发。HTTP 须在 10 秒内返回 `2xx`。
 - 积压有大小上限（由部署人员设定），超出时丢弃最早的，因此设备很多时能补发的时长会短于 72 小时。
 - 「转发记录」中失败的批次保留 30 天，数据还在时可以重新发送；已清理的，请用历史数据接口补取，最近 30 天可查。
+
+## 13. 搬运配置
+
+把一个租户的产品、物模型、告警规则、仪表盘、报表计划与组织结构导出成一个 JSON 文件，再导入另一个租户或另一套环境，例如从测试环境搬到正式环境。界面在「系统管理 → 配置导入导出」。需要租户级权限 `config.transfer`，以及所选内容的查看权限（导出）或管理权限（导入）。
+
+文件不含设备、用户、密钥、告警邮箱与报表收件人。**密钥不能导出或导入自定义角色**，需要时请在界面操作。
+
+### 13.1 导出
+
+```bash
+curl -H "Authorization: Bearer $KEY" "$BASE/api/v1/config-export?sections=PRODUCTS,ALARM_RULES" -o config.json
+```
+
+- `sections` 可选 `ORGANIZATION`、`PRODUCTS`、`ALARM_RULES`、`DASHBOARDS`、`REPORT_SCHEDULES`，逗号分隔，缺省全部。
+- `products` 可选，逗号分隔的产品 Key：只带这些产品与它们的规则。
+
+### 13.2 预览与导入
+
+先预览，再把预览返回的 `digest` 带上导入：
+
+```bash
+jq -n --slurpfile f config.json '{file: $f[0], mode: "KEEP"}' > request.json
+DIGEST=$(curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d @request.json "$BASE/api/v1/config-import/preview" | jq -r .digest)
+jq --arg d "$DIGEST" '. + {digest: $d}' request.json > apply.json
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d @apply.json "$BASE/api/v1/config-import"
+```
+
+- `mode`：`KEEP` 保留现有的（缺省），`OVERWRITE` 用文件覆盖。两种都不删除任何东西。
+- `enableRules`：缺省 `false`，新建的告警规则一律停用；`true` 时按来源的启停状态。
+- 每一项的 `action` 为 `CREATE`、`UPDATE`、`UNCHANGED`、`SKIP`（保留现有）或 `PROBLEM`（不导入，原因见 `problems`）。**有问题的项不影响其余项**，自动化脚本请检查 `counts.PROBLEM`。
+- `notes` 是需要留意的事。产品 Key 在平台上已被占用时会生成新的，设备端要跟着改；导入另一套环境一般可以沿用。
+
+| 状态 | `code` | 含义 |
+|---|---|---|
+| 409 | `CONFIG_PREVIEW_STALE` | 预览之后配置有变化，请重新预览 |
+| 400 | `CONFIG_FILE_INVALID` | 不是平台导出的文件、没有内容，或超过 3,000 项 |
+| 400 | `CONFIG_VERSION_UNSUPPORTED` | 文件由更新版本的平台导出，请先升级 |
+| 403 | `CONFIG_SECTION_FORBIDDEN` | 缺少所选内容的权限 |

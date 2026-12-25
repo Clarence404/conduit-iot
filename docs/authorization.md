@@ -111,6 +111,14 @@ V0.7-A 新增权限点 `apikey.manage`（查看与吊销本租户全部密钥）
 
 V0.7-B 新增权限点 `push.manage`（查看与管理本租户的数据推送，含事件推送 `/api/v1/webhooks` 与数据转发 `/api/v1/data-forwards`），只给 TENANT_OWNER、TENANT_ADMIN，且必须**租户级**持有（加入 `tenantOnly`，缺权限 403）：配置推送等于把数据发到外部。读写同码，只读成员与运维人员看不到；shadow 下只给租户管理员。进入租户的平台管理员可用。不在 API 密钥的开放清单里。
 
+## 配置导入导出
+
+V0.7-C 新增权限点 `config.transfer`（`/api/v1/config-export`、`/api/v1/config-import`），只给 TENANT_OWNER、TENANT_ADMIN，且必须**租户级**持有（加入 `tenantOnly`，缺权限 403）；shadow 下只给租户管理员。进入租户的平台管理员可用。项目管理员不开放（2026-12-25 所有者决定）：导入会改动整个租户的产品与规则。
+
+- 自定义角色拿到 `config.transfer` 后，还要有所选内容的查看权限（导出）或管理权限（导入），缺的话 403 `CONFIG_SECTION_FORBIDDEN` 并列出权限码；导入时各业务服务仍逐项检查。
+- 自定义角色可以随文件导入，沿用角色管理的规则：需要 `role.manage`，且不能授出自己没有的权限。**API 密钥不能带角色**（403 `API_KEY_PATH_NOT_ALLOWED`），否则泄露的密钥可以借导入扩权。
+- 只读授权模式可以导出，不能预览和导入。
+
 ## 兼容迁移
 
 Flyway V8 只扩展表，不删除旧 `app_user.role` 或 JWT role。`authz_managed=false` 的用户继续按数据库当前旧角色获得兼容权限：最早创建且启用的未接管管理员为兼容 OWNER，其他管理员为 TENANT_ADMIN，旧 viewer 为租户级 VIEWER。新建账号同样适用，直到显式保存资源权限。

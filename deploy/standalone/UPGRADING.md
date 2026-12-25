@@ -3,6 +3,15 @@
 部署方式见 [`README.md`](README.md)。常规升级：删除旧的 `artifacts/`，把新包解压到同一目录（`.env` 不在包内，会保留），`docker compose up -d --build`。
 **跨越下列任一版本时，按对应小节的顺序与额外步骤执行**；按时间倒序排列，从旧版本连跳多个版本时由旧到新逐节检查。
 
+## 升级到数据推送（V0.7-B 第一批，2026-12-24）
+
+只改 server 与 web，一起升级（`docker compose up -d --build`）；transport 与 EMQX 不变。Flyway V35 新增 `webhook`、`webhook_delivery` 两张表与告警时间线上的一个触发器，没有演示数据。新增可选变量 `CONDUIT_PUSH_ALLOWED_NETWORKS`，见 README。
+
+- 平台管理员的「规则运行时」页改名为「规则引擎」，地址与接口不变。
+- server 须能访问外网（或放行的内网地址）才能推送；不走系统代理。
+
+**回滚**：回滚 server 与 web。两张表与触发器留在库中：旧版写告警时仍会为已有推送产生待发记录，但没有人发送，**回滚前请先停用或删除全部推送**；忘了停用时执行 `update webhook set enabled = false;`。自定义角色里勾选过 `push.manage` 的，旧版编辑该角色会 400，须先取消勾选。
+
 ## 升级到国际化 B：告警说明、邮件、报表与接入文档（2026-12-24）
 
 只改 server 与 web，一起升级（`docker compose up -d --build`）；transport 与 EMQX 不变，不新增部署变量。Flyway V34 把 `alarm.recover_reason` 加宽到 256 个字符、给 `report_run` 加可空列 `locale`，没有演示数据。
@@ -169,7 +178,7 @@ docker compose up -d --build
 2. 仍在运行的旧 transport 继续写旧单流，入库照常。新 transport 每 2 秒读一次布局，读到后改写新流并登记到 `conduit:bus:layout:switched:1`。新旧 transport 可以混跑（只是写不同的流）。
 3. 全部存活的 transport 都已切换且距切换满 `conduit.bus.seal-grace`（30 秒）后，旧单流封口；入库读完并确认、再过 `conduit.bus.prev-retention`（24 小时，供遥测重放）后自动删除。
 
-验证：平台管理员打开「系统管理 → 规则运行时」，布局为 epoch 1、16 条流，切换状态由「进行中」变为「已封口」，16 条流都有持有实例、积压接近 0；任选一台模拟设备查「设备自检」，计数随刷新增长。
+验证：平台管理员打开「系统管理 → 规则引擎」，布局为 epoch 1、16 条流，切换状态由「进行中」变为「已封口」，16 条流都有持有实例、积压接近 0；任选一台模拟设备查「设备自检」，计数随刷新增长。
 
 - 若先升级了 transport：没有布局时它继续写旧单流（每分钟一条 WARN），不丢数据；升级 server 后按上面第 2 步切换。
 - 新 transport 每轮先读布局再做身份分配：第一次读布局成功（读到布局，或确认还没有布局）之前不抢 MQTT 身份，此时的写入失败、不回 PUBACK（每分钟一条 WARN），EMQX 会话里的积压留到读到布局之后再接手；读不到布局（如 Redis 不可用）时该实例不接管任何身份。

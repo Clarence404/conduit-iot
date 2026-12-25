@@ -178,6 +178,12 @@ export const routes: RouteRecordRaw[] = [
         meta: ROUTE_META.users,
       },
       {
+        path: 'push',
+        name: 'push',
+        component: () => import('@/views/PushView.vue'),
+        meta: ROUTE_META.push,
+      },
+      {
         path: 'api-keys',
         name: 'api-keys',
         component: () => import('@/views/ApiKeysView.vue'),

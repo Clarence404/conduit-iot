@@ -54,7 +54,9 @@ public class PermissionGateFilter extends OncePerRequestFilter {
                     || (path.equals("/api/v1/projects") && "POST".equals(request.getMethod()))
                     || (!read && (path.startsWith("/api/v1/products") || path.startsWith("/api/v1/customers")))
                     // API 密钥管理（V0.7-A）：读写都要求租户级持有 apikey.manage
-                    || path.startsWith("/api/v1/api-keys");
+                    || path.startsWith("/api/v1/api-keys")
+                    // 数据推送（V0.7-B）：读写都要求租户级持有 push.manage
+                    || path.startsWith("/api/v1/webhooks");
             if(tenantOnly) allowed=allowed && scope.tenantPermission(permission);
             if(authorization.enforcing()) {
                 if(!allowed) {
@@ -170,6 +172,8 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.equals("/api/v1/report-runs") || path.startsWith("/api/v1/report-runs/")) return read ? "report.read" : "report.manage";
         // API 密钥管理（V0.7-A）：列表、吊销、调用记录读写同码 apikey.manage（加入 tenantOnly，要求租户级持有）
         if(path.equals("/api/v1/api-keys") || path.startsWith("/api/v1/api-keys/")) return "apikey.manage";
+        // 数据推送（V0.7-B）：读写同码（加入 tenantOnly）；推送配置含目标地址，不给只读身份看
+        if(path.equals("/api/v1/webhooks") || path.startsWith("/api/v1/webhooks/")) return "push.manage";
         if(path.equals("/api/v1/overview")) return "device.read";
         if(path.equals("/api/v1/codecs")) return "product.read";
         return "__unregistered__";

@@ -41,4 +41,14 @@ class PermissionCatalogTest {
         assertThat(has("OPERATOR", "apikey.manage")).isFalse();
         assertThat(has("VIEWER", "apikey.manage")).isFalse();
     }
+
+    @Test
+    void pushManageOnlyForTenantAdmins() {
+        assertThat(PermissionCatalog.ALL).contains("push.manage");
+        assertThat(has("TENANT_OWNER", "push.manage")).isTrue();
+        assertThat(has("TENANT_ADMIN", "push.manage")).isTrue();
+        assertThat(has("PROJECT_ADMIN", "push.manage")).isFalse();
+        assertThat(has("OPERATOR", "push.manage")).isFalse();
+        assertThat(has("VIEWER", "push.manage")).isFalse();
+    }
 }

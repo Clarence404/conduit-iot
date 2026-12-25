@@ -3,6 +3,7 @@ package dev.conduit.server.organization;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import dev.conduit.server.dashboard.DashboardMapper;
 import dev.conduit.server.report.ReportScheduleMapper;
+import dev.conduit.server.webhook.WebhookMapper;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.organization.OrganizationDtos.AssetView;
@@ -43,13 +44,14 @@ public class OrganizationService {
     private final DeviceMapper devices;
     private final DashboardMapper dashboards;
     private final ReportScheduleMapper reports;
+    private final WebhookMapper webhooks;
     private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired
     private dev.conduit.server.authorization.AuthorizationMapper authorizations;
 
     public OrganizationService(CustomerMapper customers, ProjectMapper projects, SiteMapper sites,
                                AssetMapper assets, DeviceMapper devices, DashboardMapper dashboards,
-                               ReportScheduleMapper reports, Clock clock) {
+                               ReportScheduleMapper reports, WebhookMapper webhooks, Clock clock) {
         this.customers = customers;
         this.projects = projects;
         this.sites = sites;
@@ -57,6 +59,7 @@ public class OrganizationService {
         this.devices = devices;
         this.dashboards = dashboards;
         this.reports = reports;
+        this.webhooks = webhooks;
         this.clock = clock;
     }
 
@@ -214,14 +217,14 @@ public class OrganizationService {
         }
     }
 
-    /** 以该项目为范围的仪表盘数 + 报表计划数（当前租户）。 */
+    /** 以该项目为范围的仪表盘数 + 报表计划数 + 数据推送数（当前租户）。 */
     private long projectReferences(long projectId) {
-        return dashboards.countByProject(projectId) + reports.countByProject(projectId);
+        return dashboards.countByProject(projectId) + reports.countByProject(projectId) + webhooks.countByProject(projectId);
     }
 
-    /** 以该站点为范围的仪表盘数 + 报表计划数（当前租户）。 */
+    /** 以该站点为范围的仪表盘数 + 报表计划数 + 数据推送数（当前租户）。 */
     private long siteReferences(long siteId) {
-        return dashboards.countBySite(siteId) + reports.countBySite(siteId);
+        return dashboards.countBySite(siteId) + reports.countBySite(siteId) + webhooks.countBySite(siteId);
     }
 
     /** 引用数大于 0 时 409 {@code SCOPE_IN_USE}。 */
@@ -231,7 +234,7 @@ public class OrganizationService {
         }
     }
 
-    /** 409 {@code SCOPE_IN_USE}：「有 N 个仪表盘或报表计划以此为范围，请先修改或删除」（兜底路径上 N 至少记为 1）。 */
+    /** 409 {@code SCOPE_IN_USE}：「有 N 个仪表盘、报表计划或数据推送以此为范围，请先修改或删除」（兜底路径上 N 至少记为 1）。 */
     private static ApiException scopeInUse(long references) {
         return ApiException.conflict("SCOPE_IN_USE", null, Math.max(references, 1));
     }

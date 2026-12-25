@@ -207,7 +207,7 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 - 下载经 VIP 所在节点的 HAProxy 转发；大量设备同时下载大固件的带宽未测。
 
 **按设备分区与规则运行时（V0.5-A）**
-- 上行总线按设备分成 S 条流 `conduit:stream:up:e{epoch}:{i}`（起步 16，可在「系统管理 → 规则运行时」翻倍扩容）；三台 server 都运行规则运行时，按 PostgreSQL 中的流租约分摊各流，某台失效后约 30 秒内由其他 server 接手。Redis `maxmemory` 无需调整：全部流的 `MAXLEN` 合计仍为 100 万条。
+- 上行总线按设备分成 S 条流 `conduit:stream:up:e{epoch}:{i}`（起步 16，可在「系统管理 → 规则引擎」翻倍扩容）；三台 server 都运行规则运行时，按 PostgreSQL 中的流租约分摊各流，某台失效后约 30 秒内由其他 server 接手。Redis `maxmemory` 无需调整：全部流的 `MAXLEN` 合计仍为 100 万条。
 - **升级顺序：先三台 server，再三台 transport**（与 V0.4 各版本相反）。逐台执行 `docker compose up -d --build --no-deps conduit-server`，三台都健康后再逐台 `docker compose up -d --build --no-deps conduit-transport`，最后 `docker compose [--profile node1] up -d --build`。新 server 执行 Flyway V21，因旧单流存在而把布局初始化为 `epoch=1, S=16, prevEpoch=0`，入库同时读旧单流与新流；旧 transport 继续写旧单流，新 transport 每 2 秒读布局、改写新流，新旧可以混跑。全部存活 transport 都切换且满 30 秒后旧单流封口，入库确认完毕再过 24 小时自动删除（`check.py` 第 7 项可看封口状态）。
 - 先升级了 transport 也不丢数据：没有布局时它继续写旧单流（每分钟一条 WARN）。
 - 新 transport 每轮先读布局再做身份分配：第一次读布局成功（读到布局，或确认还没有布局）之前不抢 MQTT 身份，此时的写入失败、不回 PUBACK（每分钟一条 WARN），EMQX 会话里的积压留到读到布局之后再接手；读不到布局（如 Redis 不可用）时该实例不接管任何身份。
@@ -215,6 +215,11 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 - `.env` 的 `CONDUIT_RULES_RUNTIME_ENABLED`（缺省 `true`）可关闭某台 server 的规则运行时（不领流，入库与接口照常）。
 - **回滚**（只能在旧单流尚未删除时）：停三台 transport → 等全部上行流的入库积压为 0（`check.py` 第 7 项显示「入库已排空：是」；有「lag 未知」的流不算排空，按提示比较 last-delivered-id 与 last-generated-id）→ 回滚三台 server → 回滚 transport → 在 Redis 主库删除 `conduit:bus:layout*`（布局与切换 / 封口记录）。之后再次升级前必须清空 V21 的规则运行时表（`rule_runtime_member`、`rule_stream_lease`、`rule_stream_checkpoint`、`rule_slot_state`、`rule_runtime_probe_effect`）与残留的新流，否则运行时会从过期存档续读、可能报一次 `gap`。完整说明见 `deploy/standalone/UPGRADING.md`「升级到按设备分区」与 spec 第 9 节。
 - 观测：redis-exporter 改为按模式检查 `conduit:stream:up:*`（另单独检查旧单流与死信流），Grafana「Redis 总线」面板按全部流求和并可按流展开。
+
+**数据推送（V0.7-B 第一批，2026-12-24）**
+- 只改 server 与 web（Flyway V35：两张表与告警时间线触发器）。逐台升级 server，三台都健康后再逐台升级 web，命令同下；新增可选变量 `CONDUIT_PUSH_ALLOWED_NETWORKS`（三台写成一样），HAProxy 不改。
+- 三台 server 共同发送，同一条由一台认领；请求从当时认领的那台主机发出，对方按来源 IP 放行时须写三台的出口地址。
+- 回滚前先停用全部推送，见 `deploy/standalone/UPGRADING.md`「升级到数据推送」。
 
 **国际化 B：告警说明、邮件、报表与接入文档（2026-12-24）**
 - 只改 server 与 web（Flyway V34 加宽一列、加一个可空列）。逐台升级 server，三台都健康后再逐台升级 web，命令同下；不新增部署变量，HAProxy 不改。

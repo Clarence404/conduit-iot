@@ -30,7 +30,7 @@ curl -H "Authorization: Bearer $CONDUIT_PLATFORM_KEY" https://<平台地址>/api
 | `GET /api/v1/platform/tenants` | 租户列表 | ✓ | ✓ |
 | `POST /api/v1/platform/tenants` | 新建租户与首个管理员 | | ✓ |
 | `PUT /api/v1/platform/tenants/{code}` | 修改租户名称 | | ✓ |
-| `GET /api/v1/platform/rules-runtime` | 规则运行时状态 | ✓ | ✓ |
+| `GET /api/v1/platform/rules-runtime` | 规则引擎状态 | ✓ | ✓ |
 | `POST /api/v1/platform/bus/layout` | 总线扩容（只能翻倍，**不能缩回**） | | ✓ |
 | `GET /api/v1/platform/telemetry/replay` | 最近一次重放任务 | ✓ | ✓ |
 | `POST /api/v1/platform/telemetry/replay` | 发起数据重放 | | ✓ |

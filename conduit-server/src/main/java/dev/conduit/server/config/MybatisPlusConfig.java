@@ -1,6 +1,7 @@
 package dev.conduit.server.config;
 
 import com.baomidou.mybatisplus.annotation.DbType;
+import com.baomidou.mybatisplus.autoconfigure.ConfigurationCustomizer;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.handler.TenantLineHandler;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
@@ -14,6 +15,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * MyBatis-Plus 配置：为 PostgreSQL 访问自动追加租户条件（多租户隔离）并启用分页。
@@ -50,5 +52,11 @@ public class MybatisPlusConfig {
         interceptor.addInnerInterceptor(new DataPermissionInterceptor(new ScopeDataPermissionHandler()));
         interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
         return interceptor;
+    }
+
+    /** 全局注册 UUID 与 uuid 列的互转（推送记录的编号，V0.7-B）。 */
+    @Bean
+    ConfigurationCustomizer uuidTypeHandlerCustomizer() {
+        return configuration -> configuration.getTypeHandlerRegistry().register(UUID.class, new UuidTypeHandler());
     }
 }

@@ -179,7 +179,7 @@ describe('RulesRuntimeView', () => {
     vi.mocked(rulesRuntimeApi.counter).mockRejectedValueOnce(httpError(503, 'RUNTIME_DISABLED'))
     await vm.lookup()
     await settle()
-    expect(wrapper.find('[data-test="counter-disabled"]').text()).toContain('未运行规则运行时')
+    expect(wrapper.find('[data-test="counter-disabled"]').text()).toContain('未运行规则引擎')
   })
 
   it('polls every 5 seconds while visible, pauses when hidden and stops on unmount', async () => {
@@ -206,7 +206,7 @@ describe('RulesRuntimeView', () => {
   it('renders in English', async () => {
     setLocale('en', { persist: false })
     const { wrapper } = await mountView()
-    expect(wrapper.find('h2').text()).toBe('Rules Runtime')
+    expect(wrapper.find('h2').text()).toBe('Rules Engine')
     expect(wrapper.text()).toContain('Bus layout')
     expect(wrapper.text()).toContain('No switch')
     expect(wrapper.find('[data-test="stream-table"]').text()).toContain('2.0 s (2.0%)')

@@ -169,3 +169,91 @@ When managing keys (`/api/v1/me/api-keys` and `/api/v1/api-keys`, with a JWT onl
 - Rate limiting comes after authentication and cannot stop a flood of requests with keys (including invalid or revoked ones) from hitting the database authentication query; if you need protection, the platform admin should limit the rate per source at the entry point (reverse proxy / load balancer).
 - Operation summaries in the OpenAPI document are incomplete, and strictly read request bodies appear as empty structures (the same applies to the online documentation); the online documentation has a light style only, so its area stays white in the dark theme.
 - Integration accounts appear in user lists such as assignee candidates and report recipient candidates (an integration account is simply a user).
+
+## 11. Receive event pushes
+
+Instead of polling, you can let the platform push: when an alarm or a device status change occurs, the platform sends an HTTP `POST` to your address. A tenant admin configures this under "System → Data Push"; it cannot be managed with an API key.
+
+### 11.1 Configure
+
+1. Prepare an address that accepts `POST`. A public address must use `https` with a valid certificate; an internal address may use `http`, but must first be allowed by whoever deployed the platform.
+2. Create a push: choose the events (alarm opened and recovered, alarm handling, device online and offline), the alarm severities and the scope; fill in `Authorization` if your address requires authentication.
+3. After you save, the **signing secret** (`whsec_…`) is shown once. Save it immediately and use it to verify messages.
+4. Click "Test": the platform sends a `test` event right away and shows the result.
+
+### 11.2 Message
+
+```http
+POST /hook HTTP/1.1
+Content-Type: application/json; charset=UTF-8
+X-Conduit-Event: alarm.opened
+X-Conduit-Delivery: 5b0c3c1e-6a5e-4f0e-9d57-0a3f1f6f2b11
+X-Conduit-Timestamp: 1798106065
+X-Conduit-Signature: v1=5f2c…
+```
+
+```json
+{
+  "id": "5b0c3c1e-6a5e-4f0e-9d57-0a3f1f6f2b11",
+  "event": "alarm.opened",
+  "occurredAt": "2026-12-24T09:41:05.120Z",
+  "tenant": "acme",
+  "device": {"key": "tr-01", "name": "T1", "productKey": "p1", "siteCode": "default", "projectCode": "default"},
+  "alarm": {
+    "id": 1006, "ruleId": 1, "ruleName": "R1", "ruleType": "THRESHOLD", "severity": "CRITICAL", "state": "ACTIVE",
+    "openedAt": "2026-12-24T09:41:05.120Z", "recoveredAt": null, "closedAt": null,
+    "value": "94.3", "message": "94.3 > 90", "operator": null, "note": null
+  }
+}
+```
+
+| `event` | Meaning |
+|---|---|
+| `alarm.opened`, `alarm.recovered` | An alarm opened or recovered. Automatic recovery, for example because the rule was disabled or the device was retired, is pushed as well |
+| `alarm.acknowledged`, `alarm.closed`, `alarm.reopened` | An alarm was acknowledged, closed or reopened; `operator` is who did it and `note` is the remark |
+| `device.online`, `device.offline` | A device came online or went offline; there is no `alarm` |
+| `test` | A test, with only the first four fields |
+
+- `state` is the state at the moment the message was generated: `ACTIVE`, `UNACKED` (recovered, not yet acknowledged) or `CLOSED`. Use `event` to tell what happened.
+- `message` is a description for people, in the interface language of whoever created the push, and may change; programs should use the other fields.
+- All times are in UTC. Fields may be added later, so ignore fields you do not recognize.
+
+### 11.3 Verify the signature
+
+The signature is the hexadecimal form of `HMAC-SHA256(signing secret, timestamp + "." + raw request body)`. Verify before parsing, and reject requests whose timestamp differs from the current time by more than 5 minutes. The header may contain several comma-separated signatures; one match is enough.
+
+```python
+import hashlib, hmac, time
+
+def verify(secret: str, headers, body: bytes) -> bool:
+    timestamp = headers["X-Conduit-Timestamp"]
+    if abs(time.time() - int(timestamp)) > 300:
+        return False
+    expected = "v1=" + hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(expected, s.strip()) for s in headers["X-Conduit-Signature"].split(","))
+```
+
+```java
+static boolean verify(String secret, String timestamp, String signatures, byte[] body) throws Exception {
+    if (Math.abs(System.currentTimeMillis() / 1000 - Long.parseLong(timestamp)) > 300) {
+        return false;
+    }
+    Mac mac = Mac.getInstance("HmacSHA256");
+    mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+    mac.update((timestamp + ".").getBytes(StandardCharsets.UTF_8));
+    byte[] expected = ("v1=" + HexFormat.of().formatHex(mac.doFinal(body))).getBytes(StandardCharsets.UTF_8);
+    return Arrays.stream(signatures.split(","))
+            .anyMatch(s -> MessageDigest.isEqual(expected, s.strip().getBytes(StandardCharsets.UTF_8)));
+}
+```
+
+For 24 hours after the secret is regenerated, every message carries both the old and the new signature; switch to the new secret within that time.
+
+### 11.4 Responses, retries and deduplication
+
+- Return a `2xx` within 10 seconds to accept a message, and do time-consuming work afterwards. Any other status code (including redirects), a timeout or a connection failure counts as a failure.
+- After a failure, the platform retries after 10 seconds, 30 seconds, 1 minute, 5 minutes, 15 minutes and 30 minutes, then every hour until 72 hours after the event. If the address works and only one particular message keeps being rejected, that message is marked as failed after 10 attempts.
+- **The same message may arrive more than once.** Retries and resends keep the same `id` and body, so deduplicate by `id`.
+- Events of the same alarm (or the same device) arrive in order; the order between different alarms is not guaranteed. A message resent manually arrives after later events, so use `occurredAt` to tell which is newer.
+- After 10 consecutive failures the push is shown as "Abnormal": the platform only tries one message every 1 to 30 minutes, and sends everything that is waiting once your address recovers.
+- "Deliveries" shows the result of every push and keeps it for 30 days; failed ones can be resent. At most 10,000 messages wait per push; beyond that the oldest are dropped.

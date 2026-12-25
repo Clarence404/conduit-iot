@@ -19,7 +19,7 @@ import { useUiStore } from '@/stores/ui'
 import { useCurrentPage } from '@/composables/useBreadcrumb'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useMyAlarmCount } from '@/composables/useMyAlarmCount'
-import { canRead, canReadAlarm, canReadBatch, displayNameOf, permissionsOf, roleLabel } from '@/utils/permissions'
+import { canRead, canReadAlarm, canReadBatch, displayNameOf, permissionsOf, roleLabel, hasPermission } from '@/utils/permissions'
 import { accessRedirect } from '@/router/access'
 import ConduitLogo from '@/components/ConduitLogo.vue'
 import AppearancePanel from '@/components/AppearancePanel.vue'
@@ -44,7 +44,7 @@ const collapsed = computed(() => narrow.value || ui.sidebarCollapsed)
 /** 高亮的菜单：列表页与详情页通过 meta.menu 归到同一项 */
 const activeMenu = computed(() => route.meta.menu ?? '')
 /** 当前身份可见的菜单分组 */
-const menuGroups = computed(() => menuGroupsFor(permissionsOf(auth.user), canReadBatch(auth.user), canReadAlarm(auth.user), canRead(auth.user, 'asset.read'), canRead(auth.user, 'dashboard.read'), canRead(auth.user, 'report.read')))
+const menuGroups = computed(() => menuGroupsFor(permissionsOf(auth.user), canReadBatch(auth.user), canReadAlarm(auth.user), canRead(auth.user, 'asset.read'), canRead(auth.user, 'dashboard.read'), canRead(auth.user, 'report.read'), hasPermission(auth.user, 'push.manage', true)))
 /** 我的待处理告警数：只在有 alarm.read 时请求；身份（用户、租户、代入）变化时立即重取 */
 const { count: mineCount } = useMyAlarmCount(
   computed(() => canReadAlarm(auth.user)),

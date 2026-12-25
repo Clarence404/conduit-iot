@@ -251,7 +251,7 @@ class DashboardApiIT extends IntegrationTestBase {
         mvc.perform(delete("/api/v1/projects/{code}", lonely).header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"))
-                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘或报表计划以此为范围，请先修改或删除"));
+                .andExpect(jsonPath("$.detail").value("有 1 个仪表盘、报表计划或数据推送以此为范围，请先修改或删除"));
         mvc.perform(delete("/api/v1/sites/{code}", site).header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SCOPE_IN_USE"));

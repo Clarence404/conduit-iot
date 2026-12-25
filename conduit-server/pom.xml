@@ -14,6 +14,11 @@
   <name>Conduit IoT :: Server</name>
 
   <dependencies>
+    <!-- 事件推送（V0.7-B）：可替换域名解析，在连接时检查出站地址；JDK 客户端做不到。版本随 Spring Boot -->
+    <dependency>
+      <groupId>org.apache.httpcomponents.client5</groupId>
+      <artifactId>httpclient5</artifactId>
+    </dependency>
     <dependency>
       <groupId>dev.conduit</groupId>
       <artifactId>conduit-common</artifactId>

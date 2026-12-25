@@ -108,11 +108,13 @@ Redis 中的值不是正整数（写错）时 transport 记 ERROR 并保持当�
 
 - 租户用户在「系统管理 → API 密钥」创建密钥，外部系统以 `Authorization: Bearer cdk_…` 调用业务接口，接入说明见 [`docs/open-api.md`](../../docs/open-api.md)（离线包不含 `docs/` 时见仓库）。
 - **`CONDUIT_API_TENANT_RATE_LIMIT`**（缺省 200）：同一租户全部 API 密钥合计的每秒请求数上限；单把密钥可设的上限取它与 1000 的较小值。
+- **`CONDUIT_PUSH_ALLOWED_NETWORKS`**（缺省为空）：数据推送允许的内网网段（CIDR，逗号分隔）。缺省只能推到公网 `https` 地址；客户系统在内网时写它的地址，如 `10.2.0.8/32`。不要放行容器网段或本平台主机：租户管理员能借推送访问这些地址上的端口。写错格式时 server 启动失败。
+- **更换 `CONDUIT_JWT_SECRET`** 后，已有数据推送的签名密钥与 `Authorization` 无法解密，推送会显示「异常」，须逐个重新生成密钥并重填。
 - **安全提示：公网暴露时必须在入口配置 TLS（HTTPS）**。API 密钥经请求头明文传输，平台不做请求签名；部署包的 web 入口是 HTTP，由使用者在前面加 TLS 终结。调用记录中的来源 IP 是 web 入口 nginx 的地址（不解析转发头）。
 
 ## 规则运行时配置（V0.5-A）
 
-- **`CONDUIT_RULES_RUNTIME_ENABLED`**（缺省 `true`）：server 内的规则运行时开关。设为 `false` 时该实例不领上行流、不做规则处理，入库与接口照常；所有实例都关闭时，扩容 S 不检查运行时积压。查看与扩容在平台管理员的「系统管理 → 规则运行时」。
+- **`CONDUIT_RULES_RUNTIME_ENABLED`**（缺省 `true`）：server 内的规则运行时开关。设为 `false` 时该实例不领上行流、不做规则处理，入库与接口照常；所有实例都关闭时，扩容 S 不检查运行时积压。查看与扩容在平台管理员的「系统管理 → 规则引擎」。
 
 ## 可选：Linux 宿主机网络对照
 

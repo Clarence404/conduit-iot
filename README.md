@@ -50,7 +50,7 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 **按设备分区与规则运行时（V0.5-A）**：上行总线按设备分区。设备按 `murmur3(deviceKey) mod 1024` 落到固定的 1024 个槽之一（永不改变），槽再按 `槽 mod S` 落到 S 条上行流 `conduit:stream:up:e{epoch}:{i}`（S 起步 16，取 2 的幂）。布局存在 Redis `conduit:bus:layout`（`epoch`、`streams`，切换中另有上一布局）。transport 同一批按流分组、在一个 pipeline 中写入，每 2 秒刷新一次布局；入库流水线读当前与上一 epoch 的全部流，处理逻辑与 ack 语义不变；全部流的 `MAXLEN` 合计仍为 100 万条。规则运行时在每个 server 进程内（`CONDUIT_RULES_RUNTIME_ENABLED`，缺省开启）：
 - 按 PostgreSQL 中的流租约（带栅栏号，时间取数据库 `now()`）把流分给存活的 server，每条流只由一个实例不经消费组顺序读取；
 - 按槽保存「设备 × 处理器 × 实例」的状态，每 5 秒或 5 万条带租约栅栏存档到 PostgreSQL；换主后从存档恢复并重放，副作用以确定性键去重；
-- 平台管理员在「系统管理 → 规则运行时」把 S 翻倍（`POST /api/v1/platform/bus/layout`）。新布局立即生效；全部存活 transport 切换且满 30 秒后旧流封口，旧流读完后逐槽交接给新流，入库确认完毕并再保留 24 小时后删除。切换期间规则延迟约 30～60 秒，入库不受影响。
+- 平台管理员在「系统管理 → 规则引擎」把 S 翻倍（`POST /api/v1/platform/bus/layout`）。新布局立即生效；全部存活 transport 切换且满 30 秒后旧流封口，旧流读完后逐槽交接给新流，入库确认完毕并再保留 24 小时后删除。切换期间规则延迟约 30～60 秒，入库不受影响。
 - 内置自检处理器按设备去重计数（可在平台页按 deviceKey 查询），用于验收与演示；告警处理器见下文「规则与告警」。
 
 升级时**先升级 server，再升级 transport**（与 V0.4 各版本相反），新旧 transport 可以混跑。步骤与回滚见各部署包的 `UPGRADING.md`，设计见 [spec](docs/superpowers/specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md)。
@@ -71,6 +71,8 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 **开放 API（V0.7-A）**：不改拓扑，外部系统经 web 入口（公网须配 TLS）以 `Authorization: Bearer cdk_<keyId>_<secret>` 调用 server 的 REST 接口。server 的 `ApiKeyAuthFilter` 排在 `JwtAuthFilter` 之前，每次请求按 keyId 回源 PostgreSQL 校验（只存 secret 的 SHA-256），认证为密钥所属用户后照常经过改密码闸门、权限网关与 SQL 范围过滤：密钥的权限 = 用户当前权限 ∩ 访问级别（只读 / 同用户权限）∩ 开放清单（`OpenApiCatalog`，身份、权限、密钥、平台接口不开放）。限流按密钥与按租户各一个自然秒计数（Redis，多实例共享，超出 429）；每次调用异步批量写调用审计（PostgreSQL `api_call_log`，保留 30 天）。OpenAPI 文档 `GET /api/v1/openapi.json` 由 springdoc 生成、按同一份清单过滤。新权限点 `apikey.manage`（本租户全部密钥）；PostgreSQL 多两张表（Flyway V31）。server 与 web 一起升级，见两个部署包的 `UPGRADING.md`；演示见 [`deploy/demo/README.md`](deploy/demo/README.md)「开放 API 演示」，设计见 [spec](docs/superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md)。
 
 **平台密钥（V0.7-A 补充）**：不改拓扑。平台管理员创建 `cdp_<keyId>_<secret>` 密钥（最长 90 天），供运维脚本调用平台接口。同一个 `ApiKeyAuthFilter` 按前缀分派：范围按 `PlatformApiCatalog` 逐个「方法 + 路径」登记（总览、租户列表 / 新建 / 改名、规则运行时、总线扩容、数据重放），停用 / 启用 / 删除 / 进入租户、重置管理员密码、租户用户名单都不开放；身份为创建人、不绑定租户，两类密钥互不通用。存 `platform_api_key` / `platform_api_call_log`（Flyway V33），文档 `GET /api/v1/openapi.json/platform` 只给平台管理员与平台密钥。说明见 [`docs/platform-api.md`](docs/platform-api.md)，设计见 [spec](docs/superpowers/specs/2026-12-24-conduit-v0.7a-platform-api-keys-design.md)。
+
+**数据推送（V0.7-B 第一批：事件推送）**：租户管理员在「系统管理 → 数据推送」配置外部地址，告警变化与设备上下线发生时 server 主动 `POST` 带签名的 JSON。告警时间线每插入一行，数据库触发器在同一事务里为匹配的推送各写一条待发记录（告警回滚就没有记录，提交了就一定会发）；设备上下线由规则运行时里的处理器写入，不占用入库流水线。每台 server 的发送器以 `skip locked` 认领，每个推送用自己的任务并发发送，慢的地址只占住自己；失败重试到事件后 72 小时，连续失败 10 次后只间隔试探，恢复后补发积压；同一条告警的事件按先后送达，至少一次、按 `id` 去重。出站地址在建立连接时检查解析出的 IP（防 DNS 重绑定），默认只允许公网 `https`，内网须由 `CONDUIT_PUSH_ALLOWED_NETWORKS` 放行，本机与链路本地地址永远禁止。接收方说明见 [`docs/open-api.md`](docs/open-api.md) 第 11 节，设计见 [spec](docs/superpowers/specs/2026-12-24-conduit-v0.7b-webhooks-design.md)。
 
 ### transport 身份池多活、共享订阅与内存持久会话
 

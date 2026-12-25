@@ -11,7 +11,7 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface ProductMapper extends BaseMapper<Product> {
 
-    /** 在事务中锁定产品行，串行化同一产品的属性新增与导入（保证 200 个上限）。id 已经过租户校验。 */
-    @Select("select id from product where id = #{id} for update")
+    /** 在事务中锁定产品行，串行化同一产品的属性新增与导入（保证 200 个上限）；锁的强度同 {@code TenantMapper.lockById}。id 已经过租户校验。 */
+    @Select("select id from product where id = #{id} for no key update")
     Long lockById(@Param("id") long id);
 }

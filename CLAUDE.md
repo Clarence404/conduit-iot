@@ -1253,6 +1253,7 @@
 - **预览与导入是同一段代码**：一个租户事务里真做一遍，每项一个保存点，预览最后撤销；导入须带预览的摘要，不同则 409 `CONFIG_PREVIEW_STALE`。逐项调用业务服务，不直接写表。保存点退回后要清 MyBatis 一级缓存；事务内物模型经 `ThingModelCache.withLookup` 直读，提交后再清缓存。
 - 只新建和更新、从不删除。对应方式：编码；产品先 Key 后名称；规则按产品 + 名称；仪表盘与报表按名称。产品 Key 全平台唯一，被占用时生成新的并替换规则、仪表盘、报表里的引用。
 - 新规则缺省停用、新报表一律停用；覆盖时保留目标里的启停状态、告警邮箱与收件人。
+- 每台 server 同时最多 2 个预览或导入（429 `CONFIG_IMPORT_BUSY`，每个都占一个数据库连接到做完）。**租户与产品行锁（`TenantMapper` / `ProductMapper.lockById` 等）一律用 `for no key update`**：导入会持有十几秒，用 `for update` 会挡住该租户带外键的插入（告警等），进而让规则流续租超时、整台 server 丢流。
 - 上限 10 MB、3,000 项；nginx 与 HAProxy 对导入路径放宽到 300 秒。没有 Flyway 迁移；演示 `deploy/demo/config-demo.py`。
 
 #### 国际化

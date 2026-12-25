@@ -43,7 +43,12 @@ const productsApply = computed(() => sections.value.includes('PRODUCTS') || sect
 
 onMounted(async () => {
   try {
-    products.value = (await productApi.list(1, 100)).items
+    // 每页最多 100 个，取全
+    for (let n = 1; ; n++) {
+      const r = await productApi.list(n, 100)
+      products.value.push(...r.items)
+      if (!r.items.length || products.value.length >= r.total) break
+    }
   } catch {
     // 只影响按产品筛选：取不到时仍可导出全部
   }
@@ -70,8 +75,11 @@ const applying = ref(false)
 const filter = ref<ConfigAction | ''>('')
 const page = ref(1)
 const size = ref(10)
-/** 只认最后一次预览的结果 */
-let sequence = 0
+/** 选文件的次序：读得慢的旧文件不能盖掉后选的 */
+let picked = 0
+/** 预览每次占用服务端一个名额，同时只发一个；进行中又有变化时记下，做完再来一次，旧结果丢弃 */
+let previewing = false
+let again = false
 
 const effective = computed(() => (result.value ? result.value.counts.CREATE + result.value.counts.UPDATE : 0))
 /** 有问题的排最前，其余按处理结果分组，组内保持文件里的先后 */
@@ -89,7 +97,7 @@ async function pick(event: Event): Promise<void> {
   // 清空后再选同一个文件也会触发 change
   input.value = ''
   if (!file) return
-  sequence++
+  const current = ++picked
   fileName.value = file.name
   content.value = null
   result.value = null
@@ -100,38 +108,52 @@ async function pick(event: Event): Promise<void> {
     fileError.value = 'tooLarge'
     return
   }
+  let parsed: unknown
   try {
-    content.value = JSON.parse(await file.text())
+    parsed = JSON.parse(await file.text())
   } catch {
-    fileError.value = 'notJson'
+    if (current === picked) fileError.value = 'notJson'
     return
   }
+  if (current !== picked) return
+  content.value = parsed
   await preview()
 }
 
 async function preview(): Promise<void> {
   if (content.value === null) return
-  const current = ++sequence
   loading.value = true
-  serverError.value = ''
-  try {
-    const r = await configTransferApi.preview({ file: content.value, mode: mode.value, enableRules: enableRules.value })
-    if (current === sequence) {
-      result.value = r
-      filter.value = ''
-    }
-  } catch (e) {
-    if (current === sequence) {
-      result.value = null
-      serverError.value = problemMessage(e)
-    }
-  } finally {
-    if (current === sequence) loading.value = false
+  if (previewing) {
+    again = true
+    return
   }
+  previewing = true
+  serverError.value = ''
+  let next: ImportResult | null = null
+  let failure = ''
+  try {
+    next = await configTransferApi.preview({ file: content.value, mode: mode.value, enableRules: enableRules.value })
+  } catch (e) {
+    failure = problemMessage(e)
+  }
+  previewing = false
+  if (again) {
+    again = false
+    // 期间换了文件而新文件还没读完时，由读完后的预览接手
+    if (content.value !== null) return preview()
+    loading.value = false
+    return
+  }
+  loading.value = false
+  if (content.value === null) return
+  result.value = next
+  serverError.value = failure
+  filter.value = ''
 }
 
 // 说明文字由服务端按语言给出，切换语言也要重新取；已导入的结果不再预览，否则会显示成「不变」
 watch([mode, enableRules, currentLocale], ([m, e], [oldMode, oldEnable]) => {
+  if (applying.value) return
   if (!result.value?.applied || m !== oldMode || e !== oldEnable) void preview()
 })
 

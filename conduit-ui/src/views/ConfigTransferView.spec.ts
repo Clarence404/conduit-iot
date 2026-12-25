@@ -89,19 +89,53 @@ describe('ConfigTransferView', () => {
     expect(wrapper.find('[data-test="config-apply"]').exists()).toBe(false)
   })
 
-  it('previews again when options change and ignores the older answer', async () => {
+  it('runs one preview at a time and drops the outdated answer', async () => {
     const wrapper = await open()
     let finishFirst: (r: ImportResult) => void = () => undefined
     vi.mocked(configTransferApi.preview).mockImplementationOnce(() => new Promise((r) => (finishFirst = r)))
     await choose(wrapper)
     vi.mocked(configTransferApi.preview).mockResolvedValue(result([item({ name: '新结果', action: 'UPDATE' })]))
     await wrapper.find('[data-test="config-mode"] input[value="OVERWRITE"]').setValue(true)
+    await wrapper.find('[data-test="config-enable-rules"] input').setValue(true)
     await settle()
+    expect(configTransferApi.preview).toHaveBeenCalledTimes(1)
     finishFirst(result([item({ name: '旧结果' })]))
     await settle()
-    expect(vi.mocked(configTransferApi.preview).mock.lastCall?.[0].mode).toBe('OVERWRITE')
+    expect(configTransferApi.preview).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(configTransferApi.preview).mock.lastCall?.[0]).toMatchObject({ mode: 'OVERWRITE', enableRules: true })
     expect(wrapper.text()).toContain('新结果')
     expect(wrapper.text()).not.toContain('旧结果')
+  })
+
+  it('keeps the file chosen last even when an earlier one is read later', async () => {
+    const wrapper = await open()
+    const input = wrapper.find('[data-test="config-file"]')
+    let finishSlow: (text: string) => void = () => undefined
+    const pick = async (text: () => Promise<string>) => {
+      Object.defineProperty(input.element, 'files', { value: [{ name: 'a.json', size: 1, text }], configurable: true })
+      await input.trigger('change')
+      await settle()
+    }
+    await pick(() => new Promise((r) => (finishSlow = r)))
+    await pick(() => Promise.resolve('{"n":2}'))
+    finishSlow('{"n":1}')
+    await settle()
+    expect(vi.mocked(configTransferApi.preview).mock.calls.map((c) => c[0].file)).toEqual([{ n: 2 }])
+  })
+
+  it('does not preview while importing when the language changes', async () => {
+    const wrapper = await open()
+    await choose(wrapper)
+    let finish: (r: ImportResult) => void = () => undefined
+    vi.mocked(configTransferApi.apply).mockImplementation(() => new Promise((r) => (finish = r)))
+    await wrapper.find('[data-test="config-apply"]').trigger('click')
+    await settle()
+    setLocale('en', { persist: false })
+    await settle()
+    finish(result(ITEMS, { applied: true }))
+    await settle()
+    expect(configTransferApi.preview).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('Import finished')
   })
 
   it('previews again when the preview is stale', async () => {

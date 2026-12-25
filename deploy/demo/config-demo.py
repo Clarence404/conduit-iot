@@ -21,6 +21,7 @@ import sys
 _spec = importlib.util.spec_from_file_location('webhook_demo', pathlib.Path(__file__).with_name('webhook-demo.py'))
 demo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(demo)
+demo.TIMEOUT = 300
 
 NAMES = {'CREATE': '新建', 'UPDATE': '更新', 'UNCHANGED': '不变', 'SKIP': '保留现有', 'PROBLEM': '有问题'}
 

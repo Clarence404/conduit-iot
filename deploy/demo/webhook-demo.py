@@ -86,6 +86,10 @@ def serve(receiver, port):
     return server
 
 
+# 单次接口调用的超时秒数；导入大文件的演示会调大
+TIMEOUT = 20
+
+
 def call(base, method, path, token=None, body=None):
     """调用 /api/v1 下的接口，返回（状态码，JSON 或 None）；网络错误直接退出。"""
     headers = {'Accept': 'application/json', 'Content-Type': 'application/json'}
@@ -94,7 +98,7 @@ def call(base, method, path, token=None, body=None):
     data = None if body is None else json.dumps(body).encode('utf-8')
     try:
         try:
-            with urlopen(Request(base + '/api/v1' + path, data=data, headers=headers, method=method), timeout=20) as resp:
+            with urlopen(Request(base + '/api/v1' + path, data=data, headers=headers, method=method), timeout=TIMEOUT) as resp:
                 raw, status = resp.read(), resp.status
         except HTTPError as error:
             raw, status = error.read(), error.code

@@ -332,10 +332,13 @@ curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"
 - `enableRules`：缺省 `false`，新建的告警规则一律停用；`true` 时按来源的启停状态。
 - 每一项的 `action` 为 `CREATE`、`UPDATE`、`UNCHANGED`、`SKIP`（保留现有）或 `PROBLEM`（不导入，原因见 `problems`）。**有问题的项不影响其余项**，自动化脚本请检查 `counts.PROBLEM`。
 - `notes` 是需要留意的事。产品 Key 在平台上已被占用时会生成新的，设备端要跟着改；导入另一套环境一般可以沿用。
+- 仪表盘引用的设备不存在时照常导入，建好同一 Key 的设备后组件恢复；**遥测报表里的设备必须先存在**，否则这份报表是 `PROBLEM`。
 
 | 状态 | `code` | 含义 |
 |---|---|---|
 | 409 | `CONFIG_PREVIEW_STALE` | 预览之后配置有变化，请重新预览 |
 | 400 | `CONFIG_FILE_INVALID` | 不是平台导出的文件、没有内容，或超过 3,000 项 |
 | 400 | `CONFIG_VERSION_UNSUPPORTED` | 文件由更新版本的平台导出，请先升级 |
+| 409 | `CONFIG_CONCURRENT_CHANGE` | 配置正在被别人修改，没有导入，请重试 |
+| 429 | `CONFIG_IMPORT_BUSY` | 正在处理其他的预览或导入，请稍后重试 |
 | 403 | `CONFIG_SECTION_FORBIDDEN` | 缺少所选内容的权限 |

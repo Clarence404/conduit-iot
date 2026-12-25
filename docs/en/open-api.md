@@ -332,10 +332,13 @@ curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"
 - `enableRules`: `false` by default, so new alarm rules are always disabled; with `true` they follow the state at the source.
 - The `action` of each item is `CREATE`, `UPDATE`, `UNCHANGED`, `SKIP` (existing item kept) or `PROBLEM` (not imported, see `problems`). **Items with problems do not block the others**, so scripts should check `counts.PROBLEM`.
 - `notes` lists things to watch. If a product key is already in use on the platform, a new one is generated and devices must be updated; when importing into another environment the key can usually be kept.
+- A dashboard that refers to missing devices is still imported, and its widgets recover once devices with the same keys exist. **Devices in a telemetry report must exist first**; otherwise that report is a `PROBLEM`.
 
 | Status | `code` | Meaning |
 |---|---|---|
 | 409 | `CONFIG_PREVIEW_STALE` | The configuration has changed since the preview; preview again |
 | 400 | `CONFIG_FILE_INVALID` | Not a file exported by the platform, empty, or more than 3,000 items |
 | 400 | `CONFIG_VERSION_UNSUPPORTED` | The file was exported by a newer platform; upgrade first |
+| 409 | `CONFIG_CONCURRENT_CHANGE` | Someone else is changing the configuration and nothing was imported; try again |
+| 429 | `CONFIG_IMPORT_BUSY` | Other previews or imports are in progress; try again later |
 | 403 | `CONFIG_SECTION_FORBIDDEN` | Missing permissions for the selected content |

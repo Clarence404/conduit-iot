@@ -20,6 +20,9 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -222,6 +225,145 @@ class ConfigTransferIT extends IntegrationTestBase {
         String apply = body(file, "KEEP").put("digest", preview.path("digest").asText()).toString();
         expect(call(readOnly, "POST", "/config-import", apply), 403, "API_KEY_READ_ONLY");
         assertThat(ok(full, "POST", "/config-import", apply).path("applied").asBoolean()).isTrue();
+    }
+
+    /** 浏览器会把 50.0 写成 50：按日累计规则与仪表盘里的数值经整数化后再导仍是「不变」（审查 3）。 */
+    @Test
+    void numbersSurviveTheBrowser() throws Exception {
+        ok(sourceAdmin, "POST", "/alarm-rules", """
+                {"name":"日发电量超限","type":"DAILY","severity":"MINOR","productKey":"%s",
+                "params":{"property":"temp","method":"SUM","direction":"ABOVE","limit":50}}""".formatted(productKey));
+        ObjectNode file = (ObjectNode) json.readTree(export(sourceAdmin, "").toString().replaceAll("(\\d)\\.0([,}\\]])", "$1$2"));
+        assertThat(file.toString()).containsPattern("\"limit\":50[,}]");
+        apply(targetAdmin, file, "KEEP", preview(targetAdmin, file, "KEEP"));
+        assertThat(actions(preview(targetAdmin, file, "OVERWRITE")).values()).containsOnly("UNCHANGED");
+    }
+
+    /** 覆盖可以清空：项目去掉客户、资产去掉类型并对调上下级（审查 4）。 */
+    @Test
+    void overwriteClearsFields() throws Exception {
+        ObjectNode file = export(sourceAdmin, "sections=ORGANIZATION");
+        apply(targetAdmin, file, "KEEP", preview(targetAdmin, file, "KEEP"));
+        file.path("projects").forEach(p -> ((ObjectNode) p).remove("customerCode"));
+        file.path("assets").forEach(a -> {
+            ObjectNode o = (ObjectNode) a;
+            o.remove("type");
+            if (o.path("code").asText().equals("z-room")) {
+                o.put("parentCode", "a-cabinet");
+            } else {
+                o.remove("parentCode");
+            }
+        });
+        JsonNode preview = preview(targetAdmin, file, "OVERWRITE");
+        assertThat(preview.path("counts").path("PROBLEM").asInt()).as(preview.toString()).isZero();
+        assertThat(preview.path("counts").path("UPDATE").asInt()).isEqualTo(3);
+        apply(targetAdmin, file, "OVERWRITE", preview);
+        assertThat(normalized(export(targetAdmin, "sections=ORGANIZATION"))).isEqualTo(normalized(file));
+        assertThat(actions(preview(targetAdmin, file, "OVERWRITE")).values()).containsOnly("UNCHANGED");
+    }
+
+    /** 坏组件只影响它自己；没导入成功的产品连带仪表盘；目标里没有产品时有说明；产品重复不连累规则（审查 5、6、11、12）。 */
+    @Test
+    void referencesAndDuplicates() throws Exception {
+        ObjectNode file = export(sourceAdmin, "");
+        ObjectNode bad = file.path("dashboards").path(0).deepCopy();
+        bad.put("name", "坏的");
+        ((ObjectNode) bad.path("layout").path("widgets").path(1).path("config")).put("deviceKey", "a\u0000b");
+        ((ArrayNode) file.path("dashboards")).add(bad);
+        ((ArrayNode) file.path("products")).add(file.path("products").path(0).deepCopy());
+        ((ObjectNode) file.path("alarmRules").path(0)).put("name", "  温度过高 ");
+        JsonNode preview = preview(targetAdmin, file, "KEEP");
+        assertThat(item(preview, "DASHBOARD", "坏的").path("action").asText()).isEqualTo("PROBLEM");
+        assertThat(item(preview, "DASHBOARD", "运行总览").path("action").asText()).isEqualTo("CREATE");
+        assertThat(item(preview, "ALARM_RULE", "温度过高").path("action").asText()).as(preview.toString()).isEqualTo("CREATE");
+        assertThat(preview.toString()).contains("CONFIG_DUPLICATE");
+        apply(targetAdmin, file, "KEEP", preview);
+        assertThat(item(preview(targetAdmin, file, "KEEP"), "ALARM_RULE", "温度过高").path("action").asText()).isEqualTo("UNCHANGED");
+
+        long empty = createTenant("cfe-");
+        String emptyAdmin = admin(empty);
+        ObjectNode only = export(sourceAdmin, "sections=DASHBOARDS");
+        ((ObjectNode) only.path("dashboards").path(0)).remove("projectCode");
+        assertThat(item(preview(emptyAdmin, only, "KEEP"), "DASHBOARD", "运行总览").path("notes").toString()).contains("引用的产品在这里不存在");
+        ObjectNode broken = export(sourceAdmin, "");
+        ((ObjectNode) broken.path("products").path(0).path("properties").path(0)).put("dataType", "NUMBER");
+        assertThat(item(preview(emptyAdmin, broken, "KEEP"), "DASHBOARD", "运行总览").path("code").asText()).isEqualTo("CONFIG_DEPENDENCY_FAILED");
+    }
+
+    /** 目标报表里有已停用的收件人也能覆盖，并说明负责人会变（审查 8、9）。 */
+    @Test
+    void overwritesReportWithDisabledRecipient() throws Exception {
+        ObjectNode file = export(sourceAdmin, "");
+        apply(targetAdmin, file, "KEEP", preview(targetAdmin, file, "KEEP"));
+        String gone = createUser(target, Roles.TENANT_VIEWER, false);
+        String stays = createUser(target, Roles.TENANT_VIEWER, false);
+        for (String u : new String[] {gone, stays}) {
+            jdbc.update("insert into report_schedule_recipient (tenant_id, schedule_id, user_id) select ?, id, ? from report_schedule where tenant_id = ?",
+                    target, userId(u), target);
+        }
+        jdbc.update("update app_user set status = 'DISABLED' where username = ?", gone);
+        ((ObjectNode) file.path("reportSchedules").path(0)).put("sendTime", "10:00");
+        JsonNode preview = preview(targetAdmin, file, "OVERWRITE");
+        JsonNode item = item(preview, "REPORT_SCHEDULE", "每日告警");
+        assertThat(item.path("action").asText()).as(item.toString()).isEqualTo("UPDATE");
+        assertThat(item.path("notes").toString()).contains("负责人将改为", "去掉了 1 个已停用的收件人");
+        apply(targetAdmin, file, "OVERWRITE", preview);
+        assertThat(jdbc.queryForList("select user_id from report_schedule_recipient where tenant_id = ?", Long.class, target))
+                .containsExactly(userId(stays));
+    }
+
+    /** 每一类的空对象、超长与怪异取值都成为「有问题」或 400，不会 500。 */
+    @Test
+    void malformedItemsNeverFailTheWholeRequest() throws Exception {
+        String[] lists = {"customers", "projects", "sites", "assets", "roles", "products", "alarmRules", "dashboards", "reportSchedules"};
+        ObjectNode file = json.createObjectNode().put("format", "conduit-config").put("version", 1);
+        for (String l : lists) {
+            ArrayNode a = file.putArray(l);
+            a.addObject();
+            ObjectNode o = a.addObject().put("name", "x\u0000".repeat(300));
+            if (l.equals("alarmRules") || l.equals("reportSchedules")) {
+                o.put("type", l.equals("alarmRules") ? "THRESHOLD" : "TELEMETRY").putObject("params").put("property", 5).put("limit", Double.MAX_VALUE).putArray("deviceKeys").addNull();
+            }
+            if (l.equals("dashboards")) {
+                o.putObject("layout").putArray("widgets").addNull().add(1).addObject().put("config", "x");
+            }
+            if (l.equals("products")) {
+                o.put("name", "怪产品").put("productKey", "中文 key").putArray("services").addObject();
+                a.addObject().put("name", "怪产品二").putArray("properties").addObject().put("identifier", "a").putArray("enumItems").addObject();
+            }
+        }
+        JsonNode preview = preview(targetAdmin, file, "OVERWRITE");
+        assertThat(actions(preview).values()).as(preview.toString()).containsOnly("PROBLEM");
+        for (String l : lists) {
+            ObjectNode nulls = json.createObjectNode().put("format", "conduit-config").put("version", 1);
+            nulls.putArray(l).addNull();
+            assertThat(call(targetAdmin, "POST", "/config-import/preview", body(nulls, "KEEP").toString()).getStatus()).as(l).isEqualTo(400);
+        }
+        String many = "{\"file\":{\"format\":\"conduit-config\",\"version\":1,\"dashboards\":[{\"layout\":[" + "[],".repeat(300_000) + "[]]}]}}";
+        expect(call(targetAdmin, "POST", "/config-import/preview", many), 400, "CONFIG_FILE_INVALID");
+    }
+
+    /** 预览进行中，同一租户带外键的写入（告警等）不能被挡住；同时处理的数量有上限（审查 1、2）。 */
+    @Test
+    void previewDoesNotBlockTheTenant() throws Exception {
+        ObjectNode file = export(sourceAdmin, "sections=ORGANIZATION");
+        ArrayNode assets = (ArrayNode) file.path("assets");
+        for (int i = 0; i < 1500; i++) {
+            assets.addObject().put("code", "blk-" + i).put("name", "资产" + i).put("siteCode", "s-1").put("status", "ACTIVE");
+        }
+        String request = body(file, "KEEP").toString();
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<Integer> first = pool.submit(() -> call(targetAdmin, "POST", "/config-import/preview", request).getStatus());
+            Future<Integer> second = pool.submit(() -> call(sourceAdmin, "POST", "/config-import/preview", request).getStatus());
+            Thread.sleep(1500);
+            assertThat(first.isDone() || second.isDone()).as("两个预览应仍在进行，否则本用例没有意义").isFalse();
+            long started = System.nanoTime();
+            jdbc.update("insert into alarm_effect_key (tenant_id, effect_key) values (?, ?)", target, unique("k"));
+            assertThat((System.nanoTime() - started) / 1_000_000).as("带租户外键的插入").isLessThan(500);
+            expect(call(targetAdmin, "POST", "/config-import/preview", request), 429, "CONFIG_IMPORT_BUSY");
+            assertThat(first.get()).isEqualTo(200);
+            assertThat(second.get()).isEqualTo(200);
+        }
     }
 
     /** 大文件：2,000 个资产在网关等待时间内完成。 */

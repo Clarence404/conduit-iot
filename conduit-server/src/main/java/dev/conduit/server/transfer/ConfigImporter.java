@@ -10,6 +10,8 @@ import dev.conduit.server.alarm.AlarmRuleDtos.SaveRuleRequest;
 import dev.conduit.server.alarm.AlarmRuleEntity;
 import dev.conduit.server.alarm.AlarmRuleMapper;
 import dev.conduit.server.alarm.AlarmRuleService;
+import dev.conduit.server.auth.AppUser;
+import dev.conduit.server.auth.AppUserMapper;
 import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.authorization.AuthorizationService;
 import dev.conduit.server.authorization.AuthorizationService.RoleInput;
@@ -69,18 +71,19 @@ import jakarta.validation.Validator;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.DateTimeException;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -126,6 +129,7 @@ class ConfigImporter {
     private final ReportScheduleService reports;
     private final ReportScheduleMapper reportMapper;
     private final DeviceMapper devices;
+    private final AppUserMapper users;
     private final TenantMapper tenants;
     private final Validator validator;
     private final ObjectMapper json;
@@ -138,7 +142,7 @@ class ConfigImporter {
                    ThingModelService thingModels, ThingModelCache thingModelCache, ServiceDefinitionService services,
                    AlarmRuleService rules, AlarmRuleMapper ruleMapper, DashboardService dashboards,
                    DashboardMapper dashboardMapper, ReportScheduleService reports, ReportScheduleMapper reportMapper,
-                   DeviceMapper devices, TenantMapper tenants, Validator validator, ObjectMapper json,
+                   DeviceMapper devices, AppUserMapper users, TenantMapper tenants, Validator validator, ObjectMapper json,
                    SqlSessionTemplate session, PlatformTransactionManager transactions) {
         this.exporter = exporter;
         this.organization = organization;
@@ -156,6 +160,7 @@ class ConfigImporter {
         this.reports = reports;
         this.reportMapper = reportMapper;
         this.devices = devices;
+        this.users = users;
         this.tenants = tenants;
         this.validator = validator;
         this.json = json;
@@ -196,6 +201,9 @@ class ConfigImporter {
                         }
                         return r;
                     }));
+        } catch (ConcurrencyFailureException e) {
+            // 与界面上的修改互相等待被数据库中止：整体已撤销，重试即可
+            throw ApiException.conflict("CONFIG_CONCURRENT_CHANGE");
         } finally {
             // 导入期间其他请求可能又缓存了旧的物模型，结束后再清一次
             run.touchedProducts.forEach(thingModelCache::evict);
@@ -219,6 +227,50 @@ class ConfigImporter {
 
     private static <T> List<T> list(List<T> items) {
         return items == null ? List.of() : items;
+    }
+
+    private static String strip(String s) {
+        return s == null ? null : s.strip();
+    }
+
+    /**
+     * JSON 的规范文本：字段排序、去掉 null、数字按值写（50 与 50.0 相同——浏览器会把 50.0 写成 50，
+     * 枚举值从库里读出是长整数）。
+     */
+    static String canonical(JsonNode node) {
+        StringBuilder out = new StringBuilder();
+        canonical(node, out);
+        return out.toString();
+    }
+
+    private static void canonical(JsonNode node, StringBuilder out) {
+        if (node.isObject()) {
+            out.append('{');
+            List<String> names = new ArrayList<>();
+            node.fieldNames().forEachRemaining(names::add);
+            names.stream().filter(n -> !node.get(n).isNull()).sorted().forEach(n -> {
+                out.append(TextNode.valueOf(n)).append(':');
+                canonical(node.get(n), out);
+                out.append(',');
+            });
+            out.append('}');
+        } else if (node.isArray()) {
+            out.append('[');
+            node.forEach(n -> {
+                canonical(n, out);
+                out.append(',');
+            });
+            out.append(']');
+        } else if (node.isDouble() && !Double.isFinite(node.doubleValue())) {
+            // 1e999 读进来是无穷大，没有十进制写法；留给业务校验去拒绝
+            out.append(node.asText());
+        } else if (node.isNumber()) {
+            BigDecimal value = node.decimalValue();
+            // 不用 toPlainString：1e999999 会展开成一百万个字符
+            out.append(value.signum() == 0 ? "0" : value.stripTrailingZeros().toString());
+        } else {
+            out.append(node);
+        }
     }
 
     private static String blankToNull(String s) {
@@ -340,7 +392,14 @@ class ConfigImporter {
                     .collect(Collectors.groupingBy(ProductItem::name));
             Set<String> claimed = list(file.products()).stream().map(ProductItem::productKey)
                     .filter(k -> k != null && byKey.containsKey(k)).collect(Collectors.toCollection(HashSet::new));
+            Set<String> inFile = new HashSet<>();
             for (ProductItem p : list(file.products())) {
+                if (p.productKey() != null && !inFile.add(p.productKey())) {
+                    // 第一份照常导入，只有重复的这一份有问题，不影响引用它的规则
+                    problem("PRODUCT", p.productKey(), p.name(),
+                            ApiException.conflict("CONFIG_DUPLICATE", null, p.productKey()));
+                    continue;
+                }
                 ProductItem current = p.productKey() == null ? null : byKey.get(p.productKey());
                 if (current == null) {
                     List<ProductItem> same = byName.getOrDefault(p.name() == null ? "" : p.name(), List.of()).stream()
@@ -399,7 +458,7 @@ class ConfigImporter {
                 thingModels.importModel(key, new ThingModelDocument(p.properties()), ImportMode.MERGE);
             }
             for (ServiceRequest s : list(p.services())) {
-                if (existingServices.contains(s.identifier())) {
+                if (s.identifier() != null && existingServices.contains(s.identifier())) {
                     services.update(key, s.identifier(), s);
                 } else {
                     services.create(key, s);
@@ -412,11 +471,13 @@ class ConfigImporter {
                     .collect(Collectors.groupingBy(r -> r.productKey() + '\n' + r.name()));
             for (RuleItem raw : list(file.alarmRules())) {
                 String key = targetKey(raw.productKey());
-                RuleItem r = new RuleItem(raw.name(), key, raw.type(), raw.severity(), raw.projectCode(),
+                // 存库前会去掉首尾空格，这里先去掉才认得出是同一条
+                String name = strip(raw.name());
+                RuleItem r = new RuleItem(name, key, raw.type(), raw.severity(), raw.projectCode(),
                         raw.siteCode(), raw.params(), blankToNull(raw.description()), null);
-                List<RuleItem> same = current.getOrDefault(key + '\n' + raw.name(), List.of());
+                List<RuleItem> same = current.getOrDefault(key + '\n' + name, List.of());
                 if (same.size() > 1) {
-                    problem("ALARM_RULE", null, raw.name(), ApiException.conflict("CONFIG_AMBIGUOUS", null, raw.name()));
+                    problem("ALARM_RULE", null, name, ApiException.conflict("CONFIG_AMBIGUOUS", null, name));
                     continue;
                 }
                 RuleItem old = same.isEmpty() ? null : new RuleItem(same.getFirst().name(), key,
@@ -424,14 +485,19 @@ class ConfigImporter {
                         same.getFirst().siteCode(), same.getFirst().params(), same.getFirst().description(), null);
                 boolean enabled = enableRules && Boolean.TRUE.equals(raw.enabled());
                 // 产品 Key 参与去重键：不同产品下可以有同名规则
-                item("ALARM_RULE", null, raw.name(), key, old, r.equals(old), () -> requireProduct(raw.productKey()),
-                        () -> rules.create(actor, request(r, null, enabled)), () -> {
+                List<LocalizedMessage> notes = new ArrayList<>();
+                item("ALARM_RULE", null, name, key, old, same(old, r), () -> requireProduct(raw.productKey()), () -> {
+                    rules.create(actor, request(r, null, enabled));
+                    if (!enabled) {
+                        notes.add(LocalizedMessage.of("message.config.ruleDisabled"));
+                    }
+                }, () -> {
                             AlarmRuleEntity e = ruleMapper.selectOne(new LambdaQueryWrapper<AlarmRuleEntity>()
                                     .eq(AlarmRuleEntity::getProductId, products.require(key).getId())
                                     .eq(AlarmRuleEntity::getName, r.name()));
                             // 启停状态与另填邮箱保留目标里的
                             rules.update(actor, e.getId(), request(r, e.getExtraEmails(), null));
-                        }, enabled ? List.of() : List.of(LocalizedMessage.of("message.config.ruleDisabled")));
+                        }, notes);
             }
         }
 
@@ -444,42 +510,55 @@ class ConfigImporter {
             Map<String, DashboardItem> current = index(now.dashboards(), DashboardItem::name);
             for (DashboardItem raw : list(file.dashboards())) {
                 JsonNode layout = withTargetKeys(raw.layout());
-                DashboardItem d = new DashboardItem(raw.name(), blankToNull(raw.description()), raw.projectCode(),
-                        raw.siteCode(), layout);
+                DashboardItem d = new DashboardItem(strip(raw.name()), blankToNull(raw.description()),
+                        raw.projectCode(), raw.siteCode(), layout);
                 ScopeRequest scope = scope(d.projectCode(), d.siteCode());
-                int missing = widgetsWithMissingDevices(layout);
-                item("DASHBOARD", null, d.name(), null, current.get(d.name()), d.equals(current.get(d.name())),
-                        () -> { }, () -> dashboards.create(actor,
-                                new CreateDashboardRequest(d.name(), d.description(), scope, layout)), () -> {
+                List<LocalizedMessage> notes = new ArrayList<>();
+                item("DASHBOARD", null, d.name(), null, current.get(d.name()), same(current.get(d.name()), d),
+                        () -> requireProducts(raw.layout()), () -> {
+                            dashboards.create(actor,
+                                    new CreateDashboardRequest(d.name(), d.description(), scope, layout));
+                            missingReferences(layout, notes);
+                        }, () -> {
                             Dashboard e = dashboardMapper.selectOne(new LambdaQueryWrapper<Dashboard>()
                                     .eq(Dashboard::getName, d.name()));
                             dashboards.update(actor, e.getId(), new UpdateDashboardRequest(d.name(), d.description(),
                                     scope, layout, e.getVersion()));
-                        }, missing == 0 ? List.of()
-                                : List.of(LocalizedMessage.of("message.config.devicesMissing", missing)));
+                            missingReferences(layout, notes);
+                        }, notes);
             }
         }
 
         private void reports(ConfigFile now) {
             Map<String, ReportItem> current = index(now.reportSchedules(), ReportItem::name);
             for (ReportItem raw : list(file.reportSchedules())) {
-                ReportItem r = new ReportItem(raw.name(), blankToNull(raw.description()), raw.type(),
+                ReportItem r = new ReportItem(strip(raw.name()), blankToNull(raw.description()), raw.type(),
                         raw.projectCode(), raw.siteCode(), withTargetKeys(raw.params()), raw.frequency(),
                         raw.weekday(), raw.sendTime(), raw.timezone());
                 ScopeRequest scope = scope(r.projectCode(), r.siteCode());
-                item("REPORT_SCHEDULE", null, r.name(), null, current.get(r.name()), r.equals(current.get(r.name())),
-                        () -> { }, () -> reports.create(actor, new CreateReportRequest(r.name(), r.description(),
-                                r.type(), r.params(), scope, r.frequency(), r.weekday(), r.sendTime(), r.timezone(),
-                                List.of(), List.of(), false)), () -> {
+                List<LocalizedMessage> notes = new ArrayList<>();
+                item("REPORT_SCHEDULE", null, r.name(), null, current.get(r.name()), same(current.get(r.name()), r),
+                        () -> requireProducts(raw.params()), () -> {
+                            reports.create(actor, new CreateReportRequest(r.name(), r.description(), r.type(),
+                                    r.params(), scope, r.frequency(), r.weekday(), r.sendTime(), r.timezone(),
+                                    List.of(), List.of(), false));
+                            notes.add(LocalizedMessage.of("message.config.reportDisabled"));
+                        }, () -> {
                             long id = reportMapper.selectOne(new LambdaQueryWrapper<ReportSchedule>()
                                     .eq(ReportSchedule::getName, r.name())).getId();
                             ScheduleView old = reports.get(id);
-                            // 收件人与启停状态保留目标里的
+                            // 收件人与启停状态保留目标里的；已停用的用户本来就收不到，报表服务也不接受，去掉并说明
+                            List<String> recipients = activeUsers(old.recipients().stream().map(UserRef::username)
+                                    .toList());
                             reports.update(actor, id, new UpdateReportRequest(r.name(), r.description(), r.type(),
                                     r.params(), scope, r.frequency(), r.weekday(), r.sendTime(), r.timezone(),
-                                    old.recipients().stream().map(UserRef::username).toList(), old.extraEmails(),
-                                    null, old.version()));
-                        }, List.of(LocalizedMessage.of("message.config.reportDisabled")));
+                                    recipients, old.extraEmails(), null, old.version()));
+                            notes.add(LocalizedMessage.of("message.config.reportOwner", actor.username()));
+                            if (recipients.size() < old.recipients().size()) {
+                                notes.add(LocalizedMessage.of("message.config.recipientsRemoved",
+                                        old.recipients().size() - recipients.size()));
+                            }
+                        }, notes);
             }
         }
 
@@ -513,33 +592,57 @@ class ConfigImporter {
             node.forEach(this::replaceKeys);
         }
 
-        /** 引用了目标租户里不存在的设备的组件数。 */
-        private int widgetsWithMissingDevices(JsonNode layout) {
-            JsonNode widgets = layout == null ? null : layout.path("widgets");
-            if (widgets == null || !widgets.isArray()) {
-                return 0;
+        /** 布局或参数里引用的产品有没导入成功的，这一项也不导入。 */
+        private void requireProducts(JsonNode node) {
+            if (node != null) {
+                node.findValuesAsText("productKey").forEach(this::requireProduct);
             }
-            List<Set<String>> refs = new ArrayList<>();
-            for (JsonNode w : widgets) {
-                Set<String> keys = new HashSet<>();
-                w.findValues("deviceKey").forEach(k -> keys.add(k.asText()));
+        }
+
+        /** 布局已通过校验并写入之后调用：说明有几个组件引用了目标里不存在的设备或产品。 */
+        private void missingReferences(JsonNode layout, List<LocalizedMessage> notes) {
+            if (layout == null) {
+                return;
+            }
+            int missingDevices = 0;
+            int missingProducts = 0;
+            for (JsonNode w : layout.path("widgets")) {
+                Set<String> keys = new HashSet<>(w.findValuesAsText("deviceKey"));
                 w.findValues("deviceKeys").forEach(a -> a.forEach(k -> keys.add(k.asText())));
-                refs.add(keys);
+                if (!keys.isEmpty() && devices.selectCount(new LambdaQueryWrapper<Device>()
+                        .in(Device::getDeviceKey, keys)) < keys.size()) {
+                    missingDevices++;
+                }
+                Set<String> products = new HashSet<>(w.findValuesAsText("productKey"));
+                if (!products.isEmpty() && productMapper.selectCount(new LambdaQueryWrapper<Product>()
+                        .in(Product::getProductKey, products)) < products.size()) {
+                    missingProducts++;
+                }
             }
-            Set<String> all = refs.stream().flatMap(Collection::stream).collect(Collectors.toSet());
-            if (all.isEmpty()) {
-                return 0;
+            if (missingDevices > 0) {
+                notes.add(LocalizedMessage.of("message.config.devicesMissing", missingDevices));
             }
-            Set<String> found = devices.selectList(new LambdaQueryWrapper<Device>().select(Device::getDeviceKey)
-                    .in(Device::getDeviceKey, all)).stream().map(Device::getDeviceKey).collect(Collectors.toSet());
-            return (int) refs.stream().filter(k -> !found.containsAll(k)).count();
+            if (missingProducts > 0) {
+                notes.add(LocalizedMessage.of("message.config.productsMissing", missingProducts));
+            }
+        }
+
+        private List<String> activeUsers(List<String> usernames) {
+            if (usernames.isEmpty()) {
+                return List.of();
+            }
+            Set<String> active = users.selectList(new LambdaQueryWrapper<AppUser>()
+                    .eq(AppUser::getTenantId, TenantContext.require()).eq(AppUser::getStatus, AppUser.ACTIVE)
+                    .in(AppUser::getUsername, usernames)).stream().map(AppUser::getUsername)
+                    .collect(Collectors.toSet());
+            return usernames.stream().filter(active::contains).toList();
         }
 
         // ---------------------------------------------------------------- 逐项执行
 
-        private <T> void item(String type, String key, String name, T current, T wanted, Runnable check,
-                              Runnable create, Runnable update) {
-            item(type, key, name, null, current, wanted.equals(current), check, create, update, List.of());
+        private void item(String type, String key, String name, Object current, Object wanted, Runnable check,
+                          Runnable create, Runnable update) {
+            item(type, key, name, null, current, same(current, wanted), check, create, update, List.of());
         }
 
         private Action item(String type, String key, String name, Object current, boolean same, Runnable check,
@@ -554,7 +657,7 @@ class ConfigImporter {
          * @param current 目标里对应的一项，没有为 null
          * @param same    内容是否已经一样
          * @param check   写入前的检查，抛异常即「有问题」
-         * @param notes   只在新建或更新时显示
+         * @param notes   需要留意的事，可在写入过程中填；只在新建或更新时带出
          */
         private Action item(String type, String key, String name, String group, Object current, boolean same,
                             Runnable check, Runnable create, Runnable update, List<LocalizedMessage> notes) {
@@ -580,9 +683,8 @@ class ConfigImporter {
             if (action == Action.UPDATE) {
                 trace.append(text(current));
             }
-            // 「导入后停用」只对新建成立：覆盖时保留目标里的状态
-            boolean showNotes = action == Action.CREATE || action == Action.UPDATE && type.equals("DASHBOARD");
-            return add(new Item(type, key, name, action, null, List.of(), showNotes ? notes : List.of()));
+            return add(new Item(type, key, name, action, null, List.of(),
+                    action == Action.CREATE || action == Action.UPDATE ? List.copyOf(notes) : List.of()));
         }
 
         private Action problem(String type, String key, String name, RuntimeException e) {
@@ -645,9 +747,14 @@ class ConfigImporter {
             }
         }
 
-        /** 按 JSON 文本比较：枚举值从文件读出是整数、从库里读出是长整数，直接比较对象会当成不同。 */
         private Set<String> texts(List<?> values) {
-            return list(values).stream().map(this::text).collect(Collectors.toSet());
+            return list(values).stream().map(v -> canonical(json.valueToTree(v))).collect(Collectors.toSet());
+        }
+
+        /** 内容是否一样：比较规范化后的文本。 */
+        private boolean same(Object current, Object wanted) {
+            return current != null
+                    && canonical(json.valueToTree(current)).equals(canonical(json.valueToTree(wanted)));
         }
 
         private String text(Object value) {

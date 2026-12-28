@@ -75,6 +75,7 @@
 | 2026-11-16 | [transport 内部监听器验收](2026-11-16-transport-internal-listener.md) |
 | 2026-11-19 | [transport 身份池多活验收](2026-11-19-transport-multi-active.md) |
 | 2026-12-02 | [G1、Redis 连接池与身份数 K 对照](2026-12-02-perf-gc-redis-pool-k.md) |
+| 2026-12-28 | [历史数据小时汇总：速度、2.5 万台压测与发现的问题](2026-12-28-history-rollup.md) |
 | 2026-12-28 | [近 30 天历史曲线很慢：原因与第一步改进](2026-12-28-history-query-speed.md) |
 
 ## 可靠性、故障排查与技术验证

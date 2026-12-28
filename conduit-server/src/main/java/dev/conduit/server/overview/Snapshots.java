@@ -19,7 +19,7 @@ import java.util.function.Supplier;
 /**
  * 首页统计的共用快照。逐台读在线状态的开销与设备数成正比，几万台时一次要几秒，不能每次打开页面都读一遍。
  *
- * <p>同一份数据第一次使用时读取，同时到来的请求等同一次结果；之后只要 10 分钟内有人用过，就每 30 秒在后台重读，
+ * <p>同一份数据第一次使用时读取，同时到来的请求等同一次结果；之后只要 30 分钟内有人用过，就每 30 秒在后台重读，
  * 页面直接拿现成的。因此首页上的数字最多晚约一分钟。没人看时不读。
  * 快照不分使用者，<b>按可见范围过滤由调用方做</b>。各 server 实例各有一份。
  */
@@ -29,7 +29,9 @@ public class Snapshots implements DisposableBean {
     static final long REFRESH_MILLIS = 30_000;
     /** 后台重读连续失败时，超过这么久的旧数据不再给出，改为当场读取。 */
     static final long MAX_AGE_MILLIS = 90_000;
-    static final long IDLE_MILLIS = 600_000;
+    static final long IDLE_MILLIS = 1_800_000;
+    /** 读取超过这么久就记日志，提示首次打开会慢。 */
+    private static final long SLOW_MILLIS = 1_000;
     private static final Logger log = LoggerFactory.getLogger(Snapshots.class);
 
     private final Clock clock;
@@ -40,13 +42,15 @@ public class Snapshots implements DisposableBean {
     private final ExecutorService loaders = Executors.newFixedThreadPool(4, r -> daemon(r, "home-load"));
 
     private static final class Entry {
+        final Object key;
         final Supplier<?> loader;
         volatile Object value;
         volatile long loadedAt = Long.MIN_VALUE;
         volatile long usedAt;
         CompletableFuture<Object> loading;
 
-        Entry(Supplier<?> loader) {
+        Entry(Object key, Supplier<?> loader) {
+            this.key = key;
             this.loader = loader;
         }
     }
@@ -63,7 +67,7 @@ public class Snapshots implements DisposableBean {
      */
     @SuppressWarnings("unchecked")
     public <T> T get(Object key, Supplier<T> loader) {
-        Entry e = entries.computeIfAbsent(key, k -> new Entry(loader));
+        Entry e = entries.computeIfAbsent(key, k -> new Entry(k, loader));
         long now = clock.millis();
         e.usedAt = now;
         if (e.loadedAt != Long.MIN_VALUE && now - e.loadedAt <= MAX_AGE_MILLIS) {
@@ -76,6 +80,16 @@ public class Snapshots implements DisposableBean {
                 throw cause;
             }
             throw ex;
+        }
+    }
+
+    /** 提前读取，不等结果；已有可用的或正在读时什么也不做。失败不通知调用方，真正取用时会再读。 */
+    public void warm(Object key, Supplier<?> loader) {
+        Entry e = entries.computeIfAbsent(key, k -> new Entry(k, loader));
+        long now = clock.millis();
+        e.usedAt = now;
+        if (e.loadedAt == Long.MIN_VALUE || now - e.loadedAt > MAX_AGE_MILLIS) {
+            load(e);
         }
     }
 
@@ -97,6 +111,10 @@ public class Snapshots implements DisposableBean {
     private Object read(Entry e) {
         long at = clock.millis();
         Object value = e.loader.get();
+        long elapsed = clock.millis() - at;
+        if (elapsed >= SLOW_MILLIS) {
+            log.info("Home snapshot is slow to load: key={} elapsedMs={}", e.key, elapsed);
+        }
         e.value = value;
         e.loadedAt = at;
         return value;

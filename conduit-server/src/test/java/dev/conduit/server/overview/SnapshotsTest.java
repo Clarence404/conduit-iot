@@ -73,6 +73,27 @@ class SnapshotsTest {
     }
 
     @Test
+    void warmUpLoadsOnceAndTheRequestUsesIt() {
+        snapshots.warm("k", loads::incrementAndGet);
+        assertThat(get()).isEqualTo(1);
+        // 已有可用的，不再读
+        snapshots.warm("k", loads::incrementAndGet);
+        assertThat(get()).isEqualTo(1);
+
+        // 预读失败不抛给调用方，取用时重新读
+        AtomicInteger calls = new AtomicInteger();
+        java.util.function.Supplier<String> flaky = () -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new IllegalStateException("down");
+            }
+            return "ok";
+        };
+        snapshots.warm("flaky", flaky);
+        org.awaitility.Awaitility.await().untilAsserted(() -> assertThat(calls).hasValue(1));
+        org.awaitility.Awaitility.await().ignoreExceptions().until(() -> snapshots.get("flaky", flaky).equals("ok"));
+    }
+
+    @Test
     void failuresReachTheCallerAndAreRetried() {
         AtomicInteger calls = new AtomicInteger();
         assertThatThrownBy(() -> snapshots.get("bad", () -> {

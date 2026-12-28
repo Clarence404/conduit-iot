@@ -1,6 +1,7 @@
 package dev.conduit.server.presence;
 
 import dev.conduit.common.redis.LuaScripts;
+import dev.conduit.common.redis.RedisHashes;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.connection.ReturnType;
@@ -198,18 +199,14 @@ public class PresenceStore {
         if (deviceKeys.isEmpty()) {
             return Map.of();
         }
-        List<Object> results = redis.executePipelined((RedisCallback<Object>) connection -> {
-            for (String dk : deviceKeys) {
-                connection.hashCommands().hGetAll(key(dk).getBytes(StandardCharsets.UTF_8));
-            }
-            return null;
-        });
+        List<String[]> rows = RedisHashes.read(redis, deviceKeys.stream().map(PresenceStore::key).toList(),
+                "online", "since", "clientIp", "via");
         Map<String, Presence> presence = new LinkedHashMap<>();
         for (int i = 0; i < deviceKeys.size(); i++) {
-            @SuppressWarnings("unchecked")
-            Presence p = toPresence((Map<Object, Object>) results.get(i));
-            if (p != null) {
-                presence.put(deviceKeys.get(i), p);
+            String[] r = rows.get(i);
+            if (r[0] != null && r[1] != null) {
+                presence.put(deviceKeys.get(i), new Presence(Boolean.parseBoolean(r[0]), Long.parseLong(r[1]),
+                        r[2] == null ? "" : r[2], r[3] == null ? VIA_DIRECT : r[3]));
             }
         }
         return presence;

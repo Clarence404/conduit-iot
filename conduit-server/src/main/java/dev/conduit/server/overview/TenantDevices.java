@@ -17,6 +17,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /** 一个租户全部设备的精简信息、在线状态与最后上报时间，取自共用快照（{@link Snapshots}），再按调用者的可见范围过滤。 */
 @Component
@@ -50,10 +51,23 @@ public class TenantDevices {
         }
     }
 
+    /** 提前在后台读取一个租户的设备与状态。 */
+    void warm(long tenant) {
+        snapshots.warm(key(tenant), loader(tenant));
+    }
+
+    private static String key(long tenant) {
+        return "devices:" + tenant;
+    }
+
+    private Supplier<View> loader(long tenant) {
+        return () -> TenantContext.callAs(tenant, this::load);
+    }
+
     /** 当前租户中调用者可见的设备。 */
     public View visible() {
         long tenant = TenantContext.require();
-        View all = snapshots.get("devices:" + tenant, () -> TenantContext.callAs(tenant, this::load));
+        View all = snapshots.get(key(tenant), loader(tenant));
         AuthorizationContext.State auth = AuthorizationContext.current();
         if (auth == null || auth.scope().tenantPermission("device.read")) {
             return all;

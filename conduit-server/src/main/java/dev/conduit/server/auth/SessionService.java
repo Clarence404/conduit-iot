@@ -5,6 +5,7 @@ import dev.conduit.server.auth.AuthDtos.UserView;
 import dev.conduit.server.tenant.Tenant;
 import dev.conduit.server.tenant.TenantMapper;
 import dev.conduit.server.web.ApiException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
@@ -30,15 +31,17 @@ public class SessionService {
     private final JwtProperties props;
     private final UserSessionRegistry registry;
     private final java.time.Clock clock;
+    private final ApplicationEventPublisher events;
 
     public SessionService(AppUserMapper users, TenantMapper tenants, JwtService jwt, JwtProperties props,
-                          UserSessionRegistry registry, java.time.Clock clock) {
+                          UserSessionRegistry registry, java.time.Clock clock, ApplicationEventPublisher events) {
         this.users = users;
         this.tenants = tenants;
         this.jwt = jwt;
         this.props = props;
         this.registry = registry;
         this.clock = clock;
+        this.events = events;
     }
 
     /**
@@ -106,6 +109,7 @@ public class SessionService {
 
     private ResponseEntity<TokenResponse> response(AuthPrincipal principal, String refresh) {
         String access = jwt.issue(principal, JwtService.TokenType.ACCESS);
+        events.publishEvent(new SessionIssued(principal));
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, refreshCookie(refresh, props.refreshTtl()).toString())
                 .body(new TokenResponse(access, props.accessTtl().toSeconds(), userView(principal)));

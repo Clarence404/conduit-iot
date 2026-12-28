@@ -13,7 +13,8 @@ DB_EVERY=${BACKUP_DB_INTERVAL_SECONDS:-3600}
 DB_KEEP=${BACKUP_DB_KEEP:-48}
 DB_KEEP_DAYS=${BACKUP_DB_KEEP_DAYS:-14}
 HISTORY_HOUR=${BACKUP_HISTORY_HOUR:-2}
-HISTORY_KEEP=${BACKUP_HISTORY_KEEP:-7}
+HISTORY_KEEP=${BACKUP_HISTORY_KEEP:-7}   # 天数，每天一份
+HISTORY_RECENT=3                         # 另外总是保留的最近几份
 RETRY=${BACKUP_RETRY_SECONDS:-600}
 STAMP='[0-9]{8}-[0-9]{6}'
 
@@ -104,19 +105,26 @@ backup_history() {
   BYTES=$total
 }
 
-prune_db() {
+# 列出该删的时间戳：最近 $3 天每天留最后一份，另外总是保留最近 $4 份。按天算，一天里手动备份多次也不会挤掉前几天的。
+# 参数：目录 后缀 天数 份数
+expired() {
   local n=0 ts day days=0 last=
   while read -r ts; do
     n=$((n + 1)); day=${ts%%-*}
-    if [ "$day" != "$last" ]; then last=$day; days=$((days + 1)); ((days <= DB_KEEP_DAYS)) && continue; fi
-    ((n <= DB_KEEP)) && continue
-    rm -f -- "$ROOT/db/$ts.dump" "$ROOT/db/$ts.info"
-  done < <(stamps db .dump)
+    if [ "$day" != "$last" ]; then last=$day; days=$((days + 1)); ((days <= $3)) && continue; fi
+    ((n <= $4)) && continue
+    echo "$ts"
+  done < <(stamps "$1" "$2")
+}
+
+prune_db() {
+  local ts
+  while read -r ts; do rm -f -- "$ROOT/db/$ts.dump" "$ROOT/db/$ts.info"; done < <(expired db .dump "$DB_KEEP_DAYS" "$DB_KEEP")
 }
 
 prune_history() {
   local ts
-  while read -r ts; do rm -rf -- "${ROOT:?}/history/$ts"; done < <(stamps history '' | tail -n +$((HISTORY_KEEP + 1)))
+  while read -r ts; do rm -rf -- "${ROOT:?}/history/$ts"; done < <(expired history '' "$HISTORY_KEEP" "$HISTORY_RECENT")
 }
 
 # 备份一种。返回 0 成功；新备份成功后才删旧的
@@ -156,7 +164,7 @@ list() {
   local ts
   echo "数据库（保留最近 $DB_KEEP 份，另加 $DB_KEEP_DAYS 天每天一份）："
   while read -r ts; do echo "  $ts  $(numfmt --to=iec "$(stat -c %s "$ROOT/db/$ts.dump")")  $(cat "$ROOT/db/$ts.info" 2>/dev/null)"; done < <(stamps db .dump)
-  echo "历史数据（保留最近 $HISTORY_KEEP 份）："
+  echo "历史数据（保留最近 $HISTORY_KEEP 天每天一份，另加最近 $HISTORY_RECENT 份）："
   while read -r ts; do echo "  $ts  $(du -sh "$ROOT/history/$ts" | cut -f1)"; done < <(stamps history '')
   local k; for k in db history; do [ -s "$ROOT/status/$k.ok" ] && [ "$(val "$k.ok")" = 0 ] && echo "注意：$k 最近一次备份失败，见 docker logs"; done
   return 0

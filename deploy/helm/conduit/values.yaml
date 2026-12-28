@@ -120,7 +120,7 @@ backup:
   dbKeep: 48
   dbKeepDays: 14
   historyHour: 2
-  historyKeep: 7
+  historyKeep: 7                # 天数，每天一份；另外总是保留最近 3 份
   resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 512Mi } }
 
 # ── 运维告警：平台自己出问题时发邮件给运维人员，手册见 deploy/monitoring/README.md ──────────

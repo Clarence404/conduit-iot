@@ -45,7 +45,8 @@ b full --mount type=tmpfs,destination=/backup/db,tmpfs-size=65536 -- -c "$B now 
 ok '磁盘写满：没有像样的坏备份' "$(tail -1 "$W/out")" 0
 
 in_w 'cd influx/data/node0/dbs/a; for i in $(seq 4000); do echo $i > x$i; done'
-docker run -d --name "$ID-kill" --network "$ID" -e PGHOST="$ID-pg" -v "$HERE:/opt/backup:ro" -v "$W/influx:/influx:ro" -v "$W/kill:/backup" --entrypoint bash "$IMG" "$B" now history >/dev/null
+# 限制 CPU，保证杀掉时还没做完
+docker run -d --cpus .1 --name "$ID-kill" --network "$ID" -e PGHOST="$ID-pg" -v "$HERE:/opt/backup:ro" -v "$W/influx:/influx:ro" -v "$W/kill:/backup" --entrypoint bash "$IMG" "$B" now history >/dev/null
 until in_w 'ls -d kill/history/.tmp-*/node0/dbs >/dev/null 2>&1'; do :; done; docker kill "$ID-kill" >/dev/null 2>&1
 ok '中途被杀：没有正式备份' "$(in_w 'ls kill/history | wc -l')" 0
 b kill -- "$B" now history >/dev/null; ok '中途被杀后再备份成功并清掉残留' "$(in_w 'ls -A kill/history | wc -l')" 1
@@ -54,7 +55,12 @@ in_w 'mkdir -p p/db p/history; for d in $(seq 0 29); do for h in 03 23; do t=$(d
 b p -e BACKUP_DB_KEEP=5 -e BACKUP_DB_KEEP_DAYS=10 -e BACKUP_HISTORY_KEEP=3 -- "$B" now >/dev/null
 # 今天 1 份 + 之前 9 天每天最后一份 + 最近 5 份里另外的 2 份（03 点的）
 ok '数据库按「最近几份 + 每天一份」保留' "$(in_w 'ls p/db/*.dump | wc -l; ls p/db/*.dump | grep -c -- -030000')" $'12\n2'
-ok '历史数据只留最近几份' "$(in_w 'ls p/history | wc -l')" 3
+ok '历史数据每天一份，留够天数' "$(in_w 'ls p/history | wc -l')" 3
+# 2026-12-28 实况：一天里手动备份多次，把前几天的挤掉了
+in_w 'mkdir -p m/history; for d in 01 02 03 04 05 06 07 08 09; do mkdir m/history/202611$d-020000; done; for h in 09 10 11 12 13 14; do mkdir m/history/20261109-${h}0000; done'
+b m -- "$B" now history >/dev/null
+# 刚做的 1 份算 1 天，之前 6 天每天最后一份，最近 3 份里另外的 1 份（9 日 13 点）
+ok '一天里手动备份多次，不挤掉前几天的' "$(in_w 'ls m/history | grep ^202611 | tr "\n" " "')" '20261104-020000 20261105-020000 20261106-020000 20261107-020000 20261108-020000 20261109-130000 20261109-140000 '
 ok '不删别人的文件' "$(in_w 'ls p/db/other.txt')" p/db/other.txt
 ok '参数写错时拒绝启动' "$(b p -e BACKUP_DB_KEEP=0 -- "$B" now >/dev/null 2>&1; echo $?)" 2
 ok 'Prometheus 状态文件' "$(in_w 'grep -c "^conduit_backup_last_success_timestamp_seconds" p/status/conduit_backup.prom')" 2

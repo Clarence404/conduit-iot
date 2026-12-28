@@ -1418,7 +1418,7 @@
 - 关闭磁盘持久会话；`singleton` 发现策略，节点名固定为 `emqx@127.0.0.1`，因此控制台改过的密码会恢复为 `.env` 中的值。
 
 *自动备份*（V0.8-A，`2026-12-25-conduit-v0.8a-backup-restore-design.md`；`deploy/backup/`，手册在其 README）
-- 三种部署都有 `backup` 服务（`postgres:16.8` 镜像 + 只读挂载的脚本）：PostgreSQL 每小时 `pg_dump`（`data_forward_batch` 只备结构），InfluxDB 每天复制数据目录、没变的文件硬链接；Redis 与 `.env` 不备份。只有完整写完并检查过的才改成正式名字，新备份成功后才删旧的。
+- 三种部署都有 `backup` 服务（`postgres:16.8` 镜像 + 只读挂载的脚本）：PostgreSQL 每小时 `pg_dump`（`data_forward_batch` 只备结构），InfluxDB 每天复制数据目录、没变的文件硬链接；Redis 与 `.env` 不备份。只有完整写完并检查过的才改成正式名字，新备份成功后才删旧的。保留按天算、每天至少一份，不能只按份数：手动备份几次就会挤掉前几天的（2026-12-28 实测）。
 - **复制 InfluxDB 时 WAL 必须最先**，之后快照 → 数据 → 目录。官方文档的顺序（WAL 在后）会丢掉复制途中落盘并清掉的 WAL：苛刻参数下 5 轮丢了 4 轮，WAL 最先则 30 轮零丢失。升级 InfluxDB 后重跑 `docs/script/durability/influx_backup_check.py`。
 - 恢复 `restore.sh`：先恢复到新库 / 新目录，停应用后改名换上，原来的改名留着。Redis 还在就不清（只清 `conduit:auth:*`）：规则从备份时的位置重放，备份之后的告警会补出来；Redis 是新的则清掉规则的流存档、保留槽状态（`reset-runtime.sql`）。备份时在执行的批量任务一律改为暂停，防止对设备重复下发。
 - 新增「后台自动执行、会影响设备或外部系统」的任务表时，要考虑恢复后是否该暂停，并改 `reset-runtime.sql`。

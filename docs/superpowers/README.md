@@ -102,5 +102,5 @@
 | 12-25 | V0.8-A：自动备份与恢复 | [设计](specs/2026-12-25-conduit-v0.8a-backup-restore-design.md) | — | 已实施 | [报告](../test-reports/2026-12-25-v0.8a-backup-restore.md) |
 | 12-25 | V0.8-C：Kubernetes 部署 | [设计](specs/2026-12-25-conduit-v0.8c-kubernetes-design.md) | — | 已实施 | [报告](../test-reports/2026-12-25-v0.8c-kubernetes.md) |
 | 12-28 | V0.8-B：监控告警 | [设计](specs/2026-12-28-conduit-v0.8b-monitoring-alerts-design.md) | — | 已实施 | [报告](../test-reports/2026-12-28-v0.8b-monitoring-alerts.md) |
-| 12-28 | 历史数据小时汇总（长时间范围查询提速） | [设计](specs/2026-12-28-conduit-history-rollup-design.md) | — | 待评审 | [第一步](../test-reports/2026-12-28-history-query-speed.md) |
+| 12-28 | 历史数据小时汇总（长时间范围查询提速） | [设计](specs/2026-12-28-conduit-history-rollup-design.md) | — | 已实施 | [第一步](../test-reports/2026-12-28-history-query-speed.md) · [小时汇总](../test-reports/2026-12-28-history-rollup.md) |
 | 12-28 | 首页改版 | [设计](specs/2026-12-28-conduit-home-overview-design.md) | — | 实施中 | — |

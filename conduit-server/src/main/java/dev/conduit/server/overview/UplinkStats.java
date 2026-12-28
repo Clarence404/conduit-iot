@@ -32,7 +32,7 @@ public class UplinkStats {
 
     static final String PREFIX = "conduit:stats:uplink:";
     static final String SINCE = PREFIX + "since";
-    static final long HOUR = 3_600_000L;
+    public static final long HOUR = 3_600_000L;
     private static final Duration KEEP = Duration.ofDays(3);
     private static final long WARN_INTERVAL = 600_000;
     private static final Logger log = LoggerFactory.getLogger(UplinkStats.class);

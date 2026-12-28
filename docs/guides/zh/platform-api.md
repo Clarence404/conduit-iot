@@ -27,6 +27,7 @@ curl -H "Authorization: Bearer $CONDUIT_PLATFORM_KEY" https://<平台地址>/api
 | 接口 | 用途 | 只读 | 完整 |
 |---|---|---|---|
 | `GET /api/v1/platform/overview` | 平台总览 | ✓ | ✓ |
+| `GET /api/v1/platform/overview/status` | 平台首页：系统状态、需要关注的租户、租户概况、上报量；最多约一分钟前的数据 | ✓ | ✓ |
 | `GET /api/v1/platform/tenants` | 租户列表 | ✓ | ✓ |
 | `POST /api/v1/platform/tenants` | 新建租户与首个管理员 | | ✓ |
 | `PUT /api/v1/platform/tenants/{code}` | 修改租户名称 | | ✓ |

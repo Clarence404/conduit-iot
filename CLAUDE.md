@@ -990,7 +990,13 @@
 
 **首页总览** `GET /api/v1/overview`
 - 返回：产品数、属性数、设备数（启用 / 禁用 / 在线）、最近上报的 5 台设备、各产品设备数，以及最近 1 小时按 `reason` 分组的死信（最多 1 万条）。
-- 计数由 `DeviceStats` 统一计算。Redis 不可用时相关字段为 null，前端显示「—」。
+- Redis 不可用时相关字段为 null，前端显示「—」。
+
+**首页**（2026-12-28 改版，`2026-12-28-conduit-home-overview-design.md`；包 `dev.conduit.server.overview`）
+- 租户首页另取 `/overview/status`（告警、需要关注的设备、站点）与 `/overview/activity`（近 24 小时上报、近 7 天告警）；平台首页取 `/platform/overview/status`。没有权限的块返回 null，由界面隐藏。
+- **设备与在线状态取自共用快照 `Snapshots` / `TenantDevices`**：首次读取，之后有人看才每 30 秒后台重读，数字最多晚约一分钟。快照是整个租户的，取用时必须按可见范围过滤。新增首页统计一律走它，不得每次请求逐台读 Redis。
+- 上报条数 `conduit:stats:uplink:{tenantId}:{小时}`（保留 3 天）由流水线在确认后按批累加，是近似数，不能用于计费；`…:since` 之前的小时为 null，不是 0。计数失败不影响入库。
+- 首页的「天」固定按北京时间。界面不出现「死信」「TPS」，用「异常数据」「入库速度」。
 
 **平台吞吐**：`/api/v1/platform/overview` 的 `throughput` 字段。
 - `ThroughputSampler` 自带守护线程，每 5 秒采样一次，算 60 秒窗口速率；不启用全局 `@EnableScheduling`。
@@ -1585,6 +1591,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-25 V0.8 顺序：A 自动备份与恢复 → C Kubernetes → B 监控告警（C 用 k3s 实施，部署包写标准 Helm，控制台用 Headlamp）。V0.8-A：所有者接受最多丢 1 小时配置、1 天历史；整库导出而不做连续归档（多一套工具，库很小）；备份容器而不是宿主机定时任务（`2026-12-25-conduit-v0.8a-backup-restore-design.md`、`docs/test-reports/2026-12-25-v0.8a-backup-restore.md`）。
 - 2026-12-25 V0.8-C Kubernetes 部署：Helm 部署包，应用多副本、数据服务单份（所有者同意；多副本要另引入每种一套的管理程序，两台机器也凑不够多数）；用 k3s 不用 kubeadm（省内存，部署包通用）；控制台 Headlamp 单独安装（`2026-12-25-conduit-v0.8c-kubernetes-design.md`、`docs/test-reports/2026-12-25-v0.8c-kubernetes.md`）。
 - 2026-12-28 V0.8-B 监控告警：Prometheus 判断、Alertmanager 发邮件，四种部署缺省开启。不用 Grafana 自带告警（规则不能自动测试、看板要常开），不由 server 自己检查（它停了就没有通知）；演示先发到演示收件箱（所有者同意）（`2026-12-28-conduit-v0.8b-monitoring-alerts-design.md`、`docs/test-reports/2026-12-28-v0.8b-monitoring-alerts.md`）。
+- 2026-12-28 首页与平台首页改版：只给总数看不出问题，改为先说哪里不正常、先处理什么。上报条数在入库时计数，不从时序库数（会读一整天全部设备的文件）；5 万台时逐台读状态要 3 秒，改用共用快照；不改 `/overview` 与 `/platform/overview`，外部系统可能在用（`2026-12-28-conduit-home-overview-design.md`、`docs/test-reports/2026-12-28-home-overview.md`）。
 - 2026-12-28 历史数据小时汇总：7 天、30 天曲线提速。汇总与标记放时序库（不放 PostgreSQL：恢复备份要一起回去，且量大会撑大整库备份），补传登记放 Redis；不换收费版时序库、不靠加大缓存（`2026-12-28-conduit-history-rollup-design.md`、`docs/test-reports/2026-12-28-history-rollup.md`）。
 - 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。
 - 2026-12-23 所有者决定：国际化作为 V0.7-A 之后紧接着的独立子项目——vue-i18n（zh-CN + en）覆盖全部界面文案、后端错误信息按 `code` 翻译、建立全系统错误码目录与统一错误处理；V0.7-A 本身不引入 i18n 基础设施（`roadmap-saas.md` V0.7）。

@@ -103,4 +103,4 @@
 | 12-25 | V0.8-C：Kubernetes 部署 | [设计](specs/2026-12-25-conduit-v0.8c-kubernetes-design.md) | — | 已实施 | [报告](../test-reports/2026-12-25-v0.8c-kubernetes.md) |
 | 12-28 | V0.8-B：监控告警 | [设计](specs/2026-12-28-conduit-v0.8b-monitoring-alerts-design.md) | — | 已实施 | [报告](../test-reports/2026-12-28-v0.8b-monitoring-alerts.md) |
 | 12-28 | 历史数据小时汇总（长时间范围查询提速） | [设计](specs/2026-12-28-conduit-history-rollup-design.md) | — | 已实施 | [第一步](../test-reports/2026-12-28-history-query-speed.md) · [小时汇总](../test-reports/2026-12-28-history-rollup.md) |
-| 12-28 | 首页改版 | [设计](specs/2026-12-28-conduit-home-overview-design.md) | — | 实施中 | — |
+| 12-28 | 首页改版 | [设计](specs/2026-12-28-conduit-home-overview-design.md) | — | 已实施 | [home-overview](../test-reports/2026-12-28-home-overview.md) |

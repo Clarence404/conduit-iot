@@ -24,9 +24,11 @@ import { t, useLocaleRef } from '@/i18n'
 import {
   bucketLabel,
   DEFAULT_QUICK_RANGE,
+  LONG_RANGE_REFRESH_MS,
   QUICK_RANGES,
   quickRange,
   rangeError,
+  refreshIntervalMs,
   zoomTo,
   type QuickRangeKey,
   type TimeRange,
@@ -37,7 +39,6 @@ import HistoryExportDialog from '@/components/device/HistoryExportDialog.vue'
 
 const props = defineProps<{ deviceKey: string; productKey: string; initialProps?: string[]; canExport?: boolean }>()
 
-const REFRESH_MS = 30_000
 const group = `history-${props.deviceKey}`
 
 const candidates = ref<PropertyCandidate[]>([])
@@ -58,7 +59,9 @@ const failure = ref('')
 const chartEls = new Map<string, HTMLElement>()
 const charts = new Map<string, ECharts>()
 const seq = createRequestSeq()
-const poller = createVisiblePoller(() => load(currentRange()), REFRESH_MS)
+/** 当前快捷范围的自动重查间隔 */
+const refreshMs = () => refreshIntervalMs(QUICK_RANGES.find((r) => r.key === rangeKey.value)?.ms ?? 0)
+const poller = createVisiblePoller(() => load(currentRange()), refreshMs)
 const { isDark } = useTheme()
 const locale = useLocaleRef()
 
@@ -77,7 +80,10 @@ const refreshHint = computed(() => {
   if (zoom.value) {
     return t('history.zoomed')
   }
-  return rangeKey.value === 'custom' ? t('history.customNoRefresh') : t('history.autoRefresh')
+  if (rangeKey.value === 'custom') {
+    return t('history.customNoRefresh')
+  }
+  return t(refreshMs() >= LONG_RANGE_REFRESH_MS ? 'history.autoRefreshLong' : 'history.autoRefresh')
 })
 
 /** 当前要查询的范围：缩放范围优先，其次自定义范围，否则为以当前时间为终点的快捷范围 */

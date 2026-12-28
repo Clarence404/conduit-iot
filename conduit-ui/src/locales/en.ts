@@ -684,6 +684,7 @@ const en: MessageSchema = {
     zoomed: 'Zoomed in; auto refresh paused',
     customNoRefresh: 'Custom ranges do not refresh automatically',
     autoRefresh: 'Refreshes every 30 seconds',
+    autoRefreshLong: 'Refreshes every 5 minutes',
     rangeSeparator: 'to',
     startTime: 'Start time',
     endTime: 'End time',

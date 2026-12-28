@@ -64,9 +64,9 @@ export interface VisiblePoller {
  * 与 usePolling 不同，它不随组件挂载自动开始，由调用方按需 start/stop。
  * 注意：停止或暂停只是不再安排新一轮，不会取消已在执行的这一轮，调用方须用请求序号丢弃过期结果。
  * @param task 每次执行的任务（失败不影响后续轮询）
- * @param intervalMs 上一次执行结束到下一次开始的间隔
+ * @param intervalMs 上一次执行结束到下一次开始的间隔；传函数时每次启动或恢复重新取值
  */
-export function createVisiblePoller(task: () => unknown, intervalMs: number): VisiblePoller {
+export function createVisiblePoller(task: () => unknown, intervalMs: number | (() => number)): VisiblePoller {
   let active = false
   let stopTimer: (() => void) | null = null
 
@@ -76,7 +76,7 @@ export function createVisiblePoller(task: () => unknown, intervalMs: number): Vi
   }
   const run = () => {
     halt()
-    stopTimer = startPolling(task, intervalMs)
+    stopTimer = startPolling(task, typeof intervalMs === 'function' ? intervalMs() : intervalMs)
   }
   const onVisibility = () => {
     if (!active) {

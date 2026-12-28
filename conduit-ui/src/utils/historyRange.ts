@@ -38,6 +38,17 @@ export const MIN_SPAN_MS = 60_000
 /** 接口允许的最大跨度 30 天 */
 export const MAX_SPAN_MS = 30 * DAY
 
+/** 超过一天的范围多久自动重查一次 */
+export const LONG_RANGE_REFRESH_MS = 5 * 60_000
+
+/**
+ * 自动重查的间隔：一天以内 30 秒，更长的 5 分钟。长范围每个点代表十几分钟到一小时，30 秒内看不出变化，
+ * 而一次查询要读几天到几十天的数据，查得太勤会让时序库一直满载。
+ */
+export function refreshIntervalMs(spanMs: number): number {
+  return spanMs <= DAY ? 30_000 : LONG_RANGE_REFRESH_MS
+}
+
 /** 以 now 为终点的快捷范围 */
 export function quickRange(key: QuickRangeKey, now: number): TimeRange {
   const item = QUICK_RANGES.find((r) => r.key === key) ?? QUICK_RANGES[0]

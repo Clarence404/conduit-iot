@@ -158,6 +158,21 @@ describe('HistoryPanel', () => {
     wrapper.unmount()
   })
 
+  /** 长范围一次要读几十天的数据，30 秒一次会让时序库一直满载 */
+  it('refreshes ranges longer than a day every 5 minutes only', async () => {
+    const wrapper = await mountPanel()
+    await wrapper.findAll('input[type="radio"]').at(-1)!.setValue(true)
+    await vi.advanceTimersByTimeAsync(0)
+    const before = vi.mocked(historyApi.query).mock.calls.length
+    expect(wrapper.text()).toContain('每 5 分钟自动刷新')
+
+    await vi.advanceTimersByTimeAsync(4 * 60_000)
+    expect(historyApi.query).toHaveBeenCalledTimes(before)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(historyApi.query).toHaveBeenCalledTimes(before + 1)
+    wrapper.unmount()
+  })
+
   it('re-queries the selected range on zoom and pauses auto refresh', async () => {
     const wrapper = await mountPanel()
 

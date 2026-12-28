@@ -684,6 +684,7 @@ const zhCN = {
     zoomed: '已缩放，自动刷新已暂停',
     customNoRefresh: '自定义范围不自动刷新',
     autoRefresh: '每 30 秒自动刷新',
+    autoRefreshLong: '每 5 分钟自动刷新',
     rangeSeparator: '至',
     startTime: '开始时间',
     endTime: '结束时间',

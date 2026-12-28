@@ -145,6 +145,23 @@ describe('LineWidget', () => {
     const [, , from, to] = vi.mocked(historyApi.query).mock.calls[3]
     expect(to - from).toBe(3_600_000)
   })
+  it('refetches ranges longer than a day only every 5 minutes on refresh rounds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T)
+    const w = await mountLine([{ deviceKey: 'dk1', property: 'pac' }], { range: { preset: '30d' } })
+    expect(historyApi.query).toHaveBeenCalledTimes(1)
+
+    vi.setSystemTime(T + 4 * 60_000)
+    await w.setProps({ round: { n: 1, manual: false } })
+    await flushPromises()
+    expect(historyApi.query).toHaveBeenCalledTimes(1)
+
+    vi.setSystemTime(T + 5 * 60_000)
+    await w.setProps({ round: { n: 2, manual: false } })
+    await flushPromises()
+    expect(historyApi.query).toHaveBeenCalledTimes(2)
+  })
+
   it('does not start another history query while one is in flight, and refetches once for a range change made meanwhile', async () => {
     const pending: ((v: HistoryView) => void)[] = []
     vi.mocked(historyApi.query).mockImplementation(

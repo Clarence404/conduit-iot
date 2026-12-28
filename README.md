@@ -78,6 +78,8 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 **自动备份与恢复（V0.8-A）**：每种部署多一个备份容器，不改业务进程。PostgreSQL 每小时整库导出，InfluxDB 每天复制数据文件（没变的共用硬链接）；一条命令恢复，原来的数据改名留着。用法见 [`deploy/backup/README.md`](deploy/backup/README.md)。
 
+**运维告警（V0.8-B）**：平台自己出问题时（机器失联、服务停了、数据积压、规则没在处理、备份失败、磁盘快满等 18 种）发邮件给运维人员，恢复后再发一封。Prometheus 判断规则，Alertmanager 合并、去重和发信，四种部署都缺省启动；收件人在 `.env` 的 `OPS_ALERT_EMAILS` 填。手册见 [`deploy/monitoring/README.md`](deploy/monitoring/README.md)。
+
 **配置迁移（V0.7-C）**：不改拓扑、不加表。租户管理员在「系统管理 → 配置迁移」把组织结构、产品与物模型、告警规则、仪表盘、报表计划与自定义角色导出成一个 JSON 文件，再导入另一个租户或另一套环境。预览与导入是同一段代码：在一个事务里真做一遍，预览最后撤销；单项失败只退回这一项。只新建和更新、从不删除；不含设备、用户、密钥与邮箱，新规则缺省停用。
 
 ### transport 身份池多活、共享订阅与内存持久会话
@@ -240,13 +242,13 @@ EMQX 已关闭磁盘持久会话、改用内存持久会话（见「transport �
 
 已有部署升级注意：演示产品的默认名称已从「Demo Meter」改为「三相电表（演示）」，升级前请先在界面上把旧产品改名为「三相电表（演示）」，否则模拟器会新建一个产品、旧产品及其设备会遗留下来；改名后模拟器会复用该产品，并把其下设备原地改成新名称。
 
-### 性能观测（可选）
+### 性能看板（可选）
 
-两个部署包都带一套 Prometheus + Grafana 观测栈，放在 compose profile `metrics` 下，**默认不启动**：
+指标收集（Prometheus、node-exporter、redis-exporter）随[运维告警](deploy/monitoring/README.md)缺省启动；看板 Grafana 放在 compose profile `metrics` 下，**默认不启动**：
 
 ```bash
 docker compose --profile metrics up -d      # 启用
-docker compose --profile metrics stop prometheus grafana node-exporter redis-exporter   # 停用（含 cadvisor 时再加 cadvisor）
+docker compose --profile metrics stop grafana   # 停用（含 cadvisor 时再加 cadvisor）
 ```
 
 > 每容器的 CPU 与内存曲线由 cadvisor 提供，它单独放在 `metrics-cadvisor` profile 下：
@@ -254,9 +256,9 @@ docker compose --profile metrics stop prometheus grafana node-exporter redis-exp
 > 而同一 profile 内任一镜像拉不下来会让整组都起不来。能访问时用
 > `docker compose --profile metrics --profile metrics-cadvisor up -d` 一并启动。
 
-在 `.env` 中先设置 `GRAFANA_ADMIN_PASSWORD`（留空时 Grafana 容器会拒绝启动；变量见 `.env.example` 的「性能观测栈」一组）。访问 `http://<host>:3000`（`GRAFANA_PORT`），预置面板「Conduit 性能瓶颈观测」按数据流逐跳排布：总览（入库 TPS、接入 QPS、丢弃、延迟、积压、VM 与 Redis CPU 等）→ 各跳速率对比 → EMQX → transport（按连接）→ Redis 总线 → 流水线（每批各阶段耗时）→ InfluxDB → 资源 → JVM（默认折叠），每个面板附「看什么、什么算坏」的说明；InfluxDB 的指标经其 `/metrics` 抓取（该端点以 `--disable-authz ...,metrics` 免鉴权，不把管理员 token 分发给 Prometheus），其中工作线程忙碌时间之和即 InfluxDB 自身占用的核数；Prometheus 没有登录页，默认只绑本机 `127.0.0.1:9090`（`PROMETHEUS_BIND_ADDR`），看面板走 Grafana。`metrics` profile 的四个容器（Prometheus、Grafana、node-exporter、redis-exporter）合计内存上限约 896m（512m+256m+64m+64m）；cadvisor（192m）另需 `metrics-cadvisor` profile 与一个镜像；Prometheus 数据保留 7 天且限 2 GB。
+在 `.env` 中先设置 `GRAFANA_ADMIN_PASSWORD`（留空时 Grafana 容器会拒绝启动；变量见 `.env.example` 的「看板」一组）。访问 `http://<host>:3000`（`GRAFANA_PORT`），预置面板「Conduit 性能瓶颈观测」按数据流逐跳排布：总览（入库 TPS、接入 QPS、丢弃、延迟、积压、VM 与 Redis CPU 等）→ 各跳速率对比 → EMQX → transport（按连接）→ Redis 总线 → 流水线（每批各阶段耗时）→ InfluxDB → 资源 → JVM（默认折叠），每个面板附「看什么、什么算坏」的说明；InfluxDB 的指标经其 `/metrics` 抓取（该端点以 `--disable-authz ...,metrics` 免鉴权，不把管理员 token 分发给 Prometheus），其中工作线程忙碌时间之和即 InfluxDB 自身占用的核数；Prometheus 没有登录页，默认只绑本机 `127.0.0.1:9090`（`PROMETHEUS_BIND_ADDR`），看面板走 Grafana。五个容器（Prometheus、Alertmanager、node-exporter、redis-exporter，加看板 Grafana）合计内存上限约 960m（512m+64m+64m+64m+256m）；cadvisor（192m）另需 `metrics-cadvisor` profile 与一个镜像；Prometheus 数据保留 7 天且限 2 GB。
 
-conduit-server 的指标经专用端点 `/internal/metrics` 抓取：它与 EMQX 鉴权回调同样放在 `/internal/**` 下，由控制器自行校验 `CONDUIT_INTERNAL_TOKEN`（请求头 `X-Conduit-Internal-Token`）；`/actuator/**` 的权限不变（`/actuator/prometheus` 仍仅平台管理员可访问）。开发环境包里应用跑在 IDE 中，应用目标显示 DOWN 属正常。宿主机无外网时需预先导入 `metrics` profile 的 4 个镜像（启用 cadvisor 时再加 1 个）。
+conduit-server 的指标经专用端点 `/internal/metrics` 抓取：它与 EMQX 鉴权回调同样放在 `/internal/**` 下，由控制器自行校验 `CONDUIT_INTERNAL_TOKEN`（请求头 `X-Conduit-Internal-Token`）；`/actuator/**` 的权限不变（`/actuator/prometheus` 仍仅平台管理员可访问）。开发环境包里应用跑在 IDE 中，应用目标显示 DOWN 属正常。宿主机无外网时需预先导入 Prometheus、Alertmanager、node-exporter、redis-exporter 的镜像，用看板再加 Grafana（启用 cadvisor 时再加 1 个）。
 
 ### 模拟器：演示产品与各租户的产品
 

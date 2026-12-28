@@ -10,4 +10,5 @@ sync() { # 源 目标
 [ "${1:-}" = --check ] && CHECK=1
 for f in base.hocon.tpl api-key.bootstrap.tpl acl.conf; do sync "../dev/emqx/$f" "$F/emqx/$f"; done
 for f in backup.sh reset-runtime.sql; do sync "../backup/$f" "$F/backup/$f"; done
+for f in alerts.yml mail.tmpl alertmanager.sh; do sync "../monitoring/$f" "$F/monitoring/$f"; done
 exit $rc

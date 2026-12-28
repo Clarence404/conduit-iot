@@ -3,7 +3,8 @@
 #
 # 每台运行：etcd、PostgreSQL + Patroni、Redis + 哨兵、EMQX（三节点静态集群）、HAProxy、keepalived（VIP），
 #           以及 conduit-server、conduit-transport、conduit-web 各一个。
-# 只在节点 1（--profile node1）：InfluxDB、Mailpit、演示模拟器、观测栈（Prometheus 抓三个节点）。
+# 只在节点 1（--profile node1）：InfluxDB、Mailpit、演示模拟器、看板 Grafana。
+# 指标与运维告警（Prometheus、Alertmanager）在节点 1 与节点 2（--profile monitor）各一套。
 #
 # 网络：基础组件用 host 网络，按 .env 中的节点地址互联（集群协议要求对端看到真实地址）；
 #       应用三件用默认桥接网络，经节点地址访问基础组件，端口发布到本机节点地址。
@@ -13,7 +14,7 @@
 #       被 extends 的文件用本目录 .env 插值并执行其必填检查，所以 .env 要包含那两个文件的必填变量。
 # 命名：项目名 conduit-dist，容器名一律 conduit-dist-*，数据卷 conduit-dist_*：可与独立部署 / 拆分部署包同机并存（端口须错开）。
 #
-# 用法：cp .env.example .env 并按本机修改；节点 1：docker compose --profile node1 up -d --build；节点 2、3：docker compose up -d --build
+# 用法：cp .env.example .env 并按本机修改；节点 1：docker compose --profile node1 up -d --build；节点 2：docker compose --profile monitor up -d --build；节点 3：docker compose up -d --build
 # 需要 Docker Compose ≥ 2.24.4（!override / !reset）。
 name: conduit-dist
 
@@ -410,13 +411,13 @@ services:
       conduit-server:
         condition: service_healthy
 
-  # 观测栈：Prometheus 抓三个节点的 server / transport / EMQX / Redis，以及节点 1 的宿主机与 InfluxDB
+  # 指标与运维告警：节点 1（profile node1）和节点 2（profile monitor）各一套，坏掉一台时另一台照常发邮件
   prometheus:
     extends:
       <<: *dev
       service: prometheus
     container_name: conduit-dist-prometheus
-    profiles: !override ["node1"]
+    profiles: !override ["node1", "monitor"]
     entrypoint: ["/bin/sh", "/conduit/render.sh", "/conduit/prometheus.yml.tpl", "/tmp/prometheus.yml", "--"]
     command:
       - /bin/prometheus
@@ -432,13 +433,40 @@ services:
       TRANSPORT_NODE_PORT: ${TRANSPORT_NODE_PORT:-28081}
       EMQX_NODE_DASHBOARD_PORT: ${EMQX_NODE_DASHBOARD_PORT:-28083}
       REDIS_PORT: ${REDIS_PORT:-16379}
+      PATRONI_PORT: ${PATRONI_PORT:-18008}
+      INFLUX_PORT: ${INFLUX_PORT:-28181}
+      NODE_EXPORTER_PORT: ${NODE_EXPORTER_PORT:-29100}
+      ALERTMANAGER_PORT: ${ALERTMANAGER_PORT:-29093}
     volumes: !override
       - prometheus-data:/prometheus
       - ./render.sh:/conduit/render.sh:ro
       - ./prometheus/prometheus.yml.tpl:/conduit/prometheus.yml.tpl:ro
+      - ../monitoring/alerts.yml:/conduit/rules/alerts.yml:ro
+      - ../monitoring/expected-compose.yml:/conduit/rules/expected.yml:ro
     # Prometheus 没有登录页：默认只绑本机回环，看面板走 Grafana
     ports: !override
       - "${PROMETHEUS_BIND_ADDR:-127.0.0.1}:${PROMETHEUS_PORT:-29090}:9090"
+
+  alertmanager:
+    extends:
+      <<: *standalone
+      service: alertmanager
+    container_name: conduit-dist-alertmanager
+    profiles: ["node1", "monitor"]
+    command: !override
+      - --storage.path=/alertmanager
+      - --cluster.listen-address=0.0.0.0:9094
+      - --cluster.advertise-address=${NODE_ADDR}:${ALERTMANAGER_CLUSTER_PORT:-29094}
+      - --cluster.peer=${NODE1_ADDR}:${ALERTMANAGER_CLUSTER_PORT:-29094}
+      - --cluster.peer=${NODE2_ADDR}:${ALERTMANAGER_CLUSTER_PORT:-29094}
+    environment:
+      SMTP_HOST: ${SMTP_HOST:-${NODE1_ADDR}}
+      SMTP_PORT: ${SMTP_PORT:-${MAILPIT_SMTP_PORT:-21025}}
+      PLATFORM_URL: ${CONDUIT_PUBLIC_URL:-http://${VIP}:${DIST_WEB_PORT:-8090}}
+    ports:
+      - "${NODE_ADDR}:${ALERTMANAGER_PORT:-29093}:9093"
+      - "${NODE_ADDR}:${ALERTMANAGER_CLUSTER_PORT:-29094}:9094/tcp"
+      - "${NODE_ADDR}:${ALERTMANAGER_CLUSTER_PORT:-29094}:9094/udp"
 
   grafana:
     extends:
@@ -449,12 +477,14 @@ services:
     ports: !override
       - "${NODE1_ADDR:?NODE1_ADDR is required}:${GRAFANA_PORT:-23000}:3000"
 
+  # 三台都运行：机器是否在线、磁盘、内存；节点 1 还带上备份结果
   node-exporter:
     extends:
-      <<: *dev
+      <<: *standalone
       service: node-exporter
     container_name: conduit-dist-node-exporter
-    profiles: !override ["node1"]
+    ports:
+      - "${NODE_ADDR}:${NODE_EXPORTER_PORT:-29100}:9100"
 
   # 一个 exporter 以多目标方式（/scrape?target=）抓三台 Redis，目标在 Prometheus 配置中
   redis-exporter:
@@ -462,7 +492,7 @@ services:
       <<: *dev
       service: redis-exporter
     container_name: conduit-dist-redis-exporter
-    profiles: !override ["node1"]
+    profiles: !override ["node1", "monitor"]
     command: !override
       - --redis.addr=redis://${NODE1_ADDR:?NODE1_ADDR is required}:${REDIS_PORT:-16379}
       - --check-streams=conduit:stream:up:*
@@ -479,5 +509,6 @@ volumes:
   influx3-data:
   conduit-logs:
   mailpit-data:
+  alertmanager-data:
   prometheus-data:
   grafana-data:

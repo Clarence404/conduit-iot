@@ -212,6 +212,8 @@ services:
         -e "s|__EMQX_API_SECRET__|$$(esc "$${CONDUIT_EMQX_API_SECRET}")|"
         -e "s|__CONDUIT_INTERNAL_TOKEN__|$$(esc "$${CONDUIT_INTERNAL_TOKEN}")|"
         -e "s|__EMQX_METRICS_TARGET__|$$(esc "$${EMQX_METRICS_TARGET}")|"
+        -e "s|__EXTRA_NODE_TARGETS__|$$(esc "$${EXTRA_NODE_TARGETS}")|"
+        -e "s|__NODE_NAME__|$$(esc "$${NODE_NAME}")|"
         /conduit/prometheus.yml.tpl > /tmp/prometheus.yml
         && exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus
         --storage.tsdb.retention.time=$${PROMETHEUS_RETENTION} --storage.tsdb.retention.size=$${PROMETHEUS_RETENTION_SIZE}
@@ -222,6 +224,9 @@ services:
       CONDUIT_INTERNAL_TOKEN: ${CONDUIT_INTERNAL_TOKEN:-}
       # EMQX 指标地址（host:port）。拆分部署时 EMQX 在另一台主机，见 deploy/split
       EMQX_METRICS_TARGET: ${EMQX_METRICS_TARGET:-emqx:18083}
+      # 另外要看的机器（带引号的 "地址:9100"，逗号分隔），以及本机在告警里显示的名字
+      EXTRA_NODE_TARGETS: ""
+      NODE_NAME: ${OPS_NODE_NAME:-app-host}
       # 保留期与磁盘上限取先到者：压测机磁盘只有 16 GB
       PROMETHEUS_RETENTION: ${PROMETHEUS_RETENTION:-7d}
       PROMETHEUS_RETENTION_SIZE: ${PROMETHEUS_RETENTION_SIZE:-2GB}

@@ -43,32 +43,68 @@ services:
       - "${BIND_ADDR:-127.0.0.1}:${MQTT_PORT:-1883}:1883"
       - "${BIND_ADDR:-127.0.0.1}:${EMQX_DASHBOARD_PORT:-18083}:18083"
 
-  # 性能观测栈（profile: metrics，默认不启动；定义见 dev 文件，extends 会带入 profiles 与 mem_limit）
-  # 启用：docker compose --profile metrics up -d
+  # 指标与运维告警：缺省启动，规则见 ../monitoring。看板 Grafana 与 cadvisor 不缺省启动：docker compose --profile metrics up -d
   prometheus:
     extends:
       file: ../dev/docker-compose.yml
       service: prometheus
+    profiles: !reset []
+    volumes:
+      - ../monitoring/alerts.yml:/conduit/rules/alerts.yml:ro
+      - ../monitoring/expected-compose.yml:/conduit/rules/expected.yml:ro
+
+  node-exporter:
+    extends:
+      file: ../dev/docker-compose.yml
+      service: node-exporter
+    profiles: !reset []
+    command: !override
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+      # 备份结果由备份脚本写成文件，从这里读
+      - --collector.textfile.directory=/backup-status
+    volumes:
+      - ${BACKUP_DIR:-../backups}/status:/backup-status:ro
+
+  redis-exporter:
+    extends:
+      file: ../dev/docker-compose.yml
+      service: redis-exporter
+    profiles: !reset []
+
+  # 运维告警：Prometheus 按 ../monitoring/alerts.yml 判断，这里合并、去重、发邮件。手册见 ../monitoring/README.md
+  alertmanager:
+    container_name: conduit-alertmanager
+    image: prom/alertmanager:v0.35.1
+    entrypoint: ["/bin/sh", "/conduit/monitoring/alertmanager.sh"]
+    command: ["--storage.path=/alertmanager", "--cluster.listen-address="]
+    environment:
+      OPS_ALERT_EMAILS: ${OPS_ALERT_EMAILS:-}
+      OPS_ALERT_LANG: ${OPS_ALERT_LANG:-zh}
+      OPS_HEARTBEAT_URL: ${OPS_HEARTBEAT_URL:-}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-demo@conduit.local}
+      SMTP_TLS: ${SMTP_TLS:-none}
+      PLATFORM_URL: ${CONDUIT_PUBLIC_URL:-}
+      TZ: ${OPS_ALERT_TZ:-Asia/Shanghai}
+    volumes:
+      - ../monitoring:/conduit/monitoring:ro
+      - alertmanager-data:/alertmanager
+    mem_limit: 64m
+    restart: unless-stopped
 
   grafana:
     extends:
       file: ../dev/docker-compose.yml
       service: grafana
 
-  node-exporter:
-    extends:
-      file: ../dev/docker-compose.yml
-      service: node-exporter
-
   cadvisor:
     extends:
       file: ../dev/docker-compose.yml
       service: cadvisor
-
-  redis-exporter:
-    extends:
-      file: ../dev/docker-compose.yml
-      service: redis-exporter
 
   # 自动备份：数据库每小时、历史数据每天，不停服务。手动：docker exec conduit-backup backup now；恢复见 ../backup/README.md
   backup:
@@ -150,6 +186,8 @@ services:
       SPRING_MAIL_USERNAME: ${SMTP_USERNAME:-}
       SPRING_MAIL_PASSWORD: ${SMTP_PASSWORD:-}
       CONDUIT_NOTIFICATION_EMAIL_FROM: ${SMTP_FROM:-demo@conduit.local}
+      # 发信加密：none / starttls（587 端口）/ ssl（465 端口）
+      CONDUIT_NOTIFICATION_EMAIL_TLS: ${SMTP_TLS:-none}
       CONDUIT_NOTIFICATION_PUBLIC_URL: ${CONDUIT_PUBLIC_URL:-http://localhost:8090}
       # OTA 固件下载地址前缀（设备经 web 入口下载）：不兜底，未设置时不能发起升级（503 OTA_NOT_CONFIGURED）
       CONDUIT_OTA_DOWNLOAD_BASE_URL: ${CONDUIT_OTA_DOWNLOAD_BASE_URL:-}
@@ -327,5 +365,6 @@ volumes:
   emqx-data:
   conduit-logs:
   mailpit-data:
+  alertmanager-data:
   prometheus-data:
   grafana-data:

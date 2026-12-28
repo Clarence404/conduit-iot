@@ -7,7 +7,7 @@
 
 ## 1. 组件与拓扑
 
-每台主机运行同一组服务；节点 1 额外运行 InfluxDB、Mailpit、模拟器与观测栈（`--profile node1`）。
+每台主机运行同一组服务；节点 1 额外运行 InfluxDB、Mailpit、模拟器与看板（`--profile node1`）；指标与[运维告警](../monitoring/README.md)在节点 1、2 各运行一套（节点 2 加 `--profile monitor`），坏掉一台时另一台照常发邮件。
 
 | 组件 | 每台 | 高可用方式 | 失效一台时 |
 |---|---|---|---|
@@ -50,13 +50,15 @@
 | **5369** | EMQX 集群：节点间 RPC | 三台节点 |
 | `EMQX_NODE_DASHBOARD_PORT` 28083 | EMQX 控制台 / REST API（transport 会话监控、Prometheus） | 三台节点；管理员浏览器按需 |
 | `SERVER_NODE_PORT` 28091、`WEB_NODE_PORT` 28090 | 各节点 server、web（HAProxy 后端） | 三台节点 |
-| `TRANSPORT_NODE_PORT` 28081 | transport 的 actuator 指标（匿名） | 节点 1（Prometheus）与节点本机 |
+| `TRANSPORT_NODE_PORT` 28081 | transport 的 actuator 指标（匿名） | 节点 1、2（Prometheus）与节点本机 |
 | `PG_PORT` 15432 | PostgreSQL（server 的 JDBC、Patroni 复制） | 三台节点 |
 | `PATRONI_PORT` 18008 | Patroni REST API（健康检查、切换） | 三台节点 |
 | `ETCD_CLIENT_PORT` 12379、`ETCD_PEER_PORT` 12380 | etcd 客户端与成员互联 | 三台节点 |
 | `REDIS_PORT` 16379、`SENTINEL_PORT` 26379 | Redis 与哨兵 | 三台节点 |
 | **IP 协议 112（VRRP）** | keepalived 单播通告 | 三台节点之间 |
 | 节点 1：`INFLUX_PORT` 28181、`MAILPIT_SMTP_PORT` 21025 | InfluxDB、演示邮件 SMTP | 三台节点 |
+| `NODE_EXPORTER_PORT` 29100 | 机器指标（匿名） | 节点 1、2（Prometheus） |
+| 节点 1、2：`ALERTMANAGER_PORT` 29093（TCP）、`ALERTMANAGER_CLUSTER_PORT` 29094（TCP 与 UDP） | 运维告警发送与互相去重 | 节点 1、2 |
 | 节点 1：`MAILPIT_PORT` 28025、`GRAFANA_PORT` 23000 | Mailpit 与 Grafana 控制台 | 使用者 |
 
 `HAPROXY_STATS_PORT` 28404 与 `PROMETHEUS_PORT` 29090 只绑本机回环，不需要放行。
@@ -93,9 +95,11 @@ cp .env.example .env
 启动：
 
 ```bash
-# 节点 1（含 InfluxDB、Mailpit、模拟器、观测栈）
+# 节点 1（含 InfluxDB、Mailpit、模拟器、看板与运维告警）
 docker compose --profile node1 up -d --build
-# 等节点 1 的 etcd、PostgreSQL 主库、Redis 主库起来后，再在节点 2、3：
+# 等节点 1 的 etcd、PostgreSQL 主库、Redis 主库起来后，再在节点 2（含第二套运维告警）：
+docker compose --profile monitor up -d --build
+# 节点 3：
 docker compose up -d --build
 ```
 

@@ -30,7 +30,7 @@ stamps() { ls -1 "$ROOT/$1" 2>/dev/null | grep -E "^$STAMP$2\$" | sed "s/$2\$//"
 # 记录结果：状态文件供健康检查与 list 使用，conduit_backup.prom 供 Prometheus 读取。参数：种类 结果(1 成功 0 失败) 用时 字节
 record() {
   local kind=$1 ok=$2 secs=$3 bytes=$4 s=$ROOT/status
-  mkdir -p "$s"; date +%s > "$s/$kind.attempt"; echo "$ok" > "$s/$kind.ok"
+  mkdir -p "$s"; chmod 755 "$s"; date +%s > "$s/$kind.attempt"; echo "$ok" > "$s/$kind.ok"
   if ((ok)); then date +%s > "$s/$kind.success"; echo "$secs" > "$s/$kind.seconds"; echo "$bytes" > "$s/$kind.bytes"; fi
   {
     local m k

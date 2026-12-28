@@ -31,7 +31,7 @@ spec:
     matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "conduit.labels" $c | nindent 8 }}
+      labels: {{- include "conduit.selector" $c | nindent 8 }}
     spec:
       {{- include "conduit.appPod" $c | replace "enableServiceLinks: false" "enableServiceLinks: true" | nindent 6 }}
       containers:

@@ -3,6 +3,19 @@
 部署方式见 [`README.md`](README.md)。常规升级：删除旧的 `artifacts/`，把新包解压到同一目录（`.env` 不在包内，会保留），`docker compose up -d --build`。
 **跨越下列任一版本时，按对应小节的顺序与额外步骤执行**；按时间倒序排列，从旧版本连跳多个版本时由旧到新逐节检查。
 
+## 升级到运维告警（V0.8-B，2026-12-28）
+
+指标收集改为缺省启动，新增 `conduit-alertmanager`；没有数据库迁移。server 只多了发信加密的设置，transport、web 与 EMQX 不变。
+
+1. **无外网的主机先导入镜像**：`prom/prometheus:v3.5.0`、`prom/alertmanager:v0.35.1`、`prom/node-exporter:v1.9.1`、`oliver006/redis_exporter:v1.74.0`，否则 `docker compose up` 会失败。
+2. `.env` 增加 `OPS_ALERT_EMAILS`（收件人）与 `SMTP_TLS`（正式邮箱通常是 `starttls`），见 [`../monitoring/README.md`](../monitoring/README.md)。
+3. 更新 server 后启动全部服务，再执行 `docker compose restart backup`：备份脚本更新后要重启才生效，不重启时会收到「看不到任何数据库备份」。
+4. 按手册发一封测试邮件，确认能收到。
+
+以前手动用 `--profile metrics` 启动的，指标数据沿用；`metrics` 现在只管看板。
+
+**回滚**：`docker compose rm -sf alertmanager prometheus node-exporter redis-exporter`，再换回旧文件。
+
 ## 升级到自动备份（V0.8-A，2026-12-25）
 
 新增 `conduit-backup` 容器，不改 server、web、transport 与 EMQX，没有数据库迁移。`docker compose up -d backup` 即开始备份，**先在 `.env` 设置 `BACKUP_DIR`**（另一块盘的绝对路径），说明见 [`deploy/backup/README.md`](../backup/README.md)。首次会把历史数据完整复制一份，先确认空间够。

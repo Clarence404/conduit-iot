@@ -658,7 +658,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[1m])))",
+          "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{job=\"node\",mode=\"idle\"}[1m])))",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -3770,7 +3770,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "(1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[1m]))) * count(count(node_cpu_seconds_total) by (cpu))",
+              "expr": "(1 - avg(rate(node_cpu_seconds_total{job=\"node\",mode=\"idle\"}[1m]))) * count(count(node_cpu_seconds_total{job=\"node\"}) by (cpu))",
               "legendFormat": "已用",
               "refId": "A",
               "range": true
@@ -3780,7 +3780,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "count(count(node_cpu_seconds_total) by (cpu))",
+              "expr": "count(count(node_cpu_seconds_total{job=\"node\"}) by (cpu))",
               "legendFormat": "总核数",
               "refId": "B",
               "range": true
@@ -3909,7 +3909,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "clamp_min((1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[1m]))) * count(count(node_cpu_seconds_total) by (cpu)) - (sum(process_cpu_usage{job=~\"conduit-server|conduit-transport\"} * on(job, instance) system_cpu_count) or vector(0)) - (sum(rate(redis_cpu_sys_seconds_total[1m]) + rate(redis_cpu_user_seconds_total[1m])) or vector(0)) - (sum(rate(tokio_worker_total_busy_duration_seconds_total{job=\"influxdb\"}[1m])) or vector(0)), 0)",
+              "expr": "clamp_min((1 - avg(rate(node_cpu_seconds_total{job=\"node\",mode=\"idle\"}[1m]))) * count(count(node_cpu_seconds_total{job=\"node\"}) by (cpu)) - (sum(process_cpu_usage{job=~\"conduit-server|conduit-transport\"} * on(job, instance) system_cpu_count) or vector(0)) - (sum(rate(redis_cpu_sys_seconds_total[1m]) + rate(redis_cpu_user_seconds_total[1m])) or vector(0)) - (sum(rate(tokio_worker_total_busy_duration_seconds_total{job=\"influxdb\"}[1m])) or vector(0)), 0)",
               "legendFormat": "其余（主要是 EMQX）",
               "refId": "D",
               "range": true
@@ -3982,7 +3982,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes",
+              "expr": "node_memory_MemTotal_bytes{job=\"node\"} - node_memory_MemAvailable_bytes{job=\"node\"}",
               "legendFormat": "已用",
               "refId": "A",
               "range": true
@@ -3992,7 +3992,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "node_memory_MemTotal_bytes",
+              "expr": "node_memory_MemTotal_bytes{job=\"node\"}",
               "legendFormat": "总量",
               "refId": "B",
               "range": true
@@ -4002,7 +4002,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes",
+              "expr": "node_memory_SwapTotal_bytes{job=\"node\"} - node_memory_SwapFree_bytes{job=\"node\"}",
               "legendFormat": "swap 已用",
               "refId": "C",
               "range": true
@@ -4158,7 +4158,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "node_load1",
+              "expr": "node_load1{job=\"node\"}",
               "legendFormat": "load1",
               "refId": "A",
               "range": true
@@ -4168,7 +4168,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "node_load5",
+              "expr": "node_load5{job=\"node\"}",
               "legendFormat": "load5",
               "refId": "B",
               "range": true
@@ -4178,7 +4178,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "count(count(node_cpu_seconds_total) by (cpu))",
+              "expr": "count(count(node_cpu_seconds_total{job=\"node\"}) by (cpu))",
               "legendFormat": "核数",
               "refId": "C",
               "range": true
@@ -4251,7 +4251,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum(rate(node_disk_written_bytes_total[1m]))",
+              "expr": "sum(rate(node_disk_written_bytes_total{job=\"node\"}[1m]))",
               "legendFormat": "写入",
               "refId": "A",
               "range": true
@@ -4261,7 +4261,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum(rate(node_disk_read_bytes_total[1m]))",
+              "expr": "sum(rate(node_disk_read_bytes_total{job=\"node\"}[1m]))",
               "legendFormat": "读取",
               "refId": "B",
               "range": true
@@ -4334,7 +4334,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "node_filesystem_avail_bytes{mountpoint=\"/\"}",
+              "expr": "node_filesystem_avail_bytes{job=\"node\",mountpoint=\"/\"}",
               "legendFormat": "可用",
               "refId": "A",
               "range": true
@@ -4407,7 +4407,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "max(rate(node_disk_io_time_seconds_total[1m]))",
+              "expr": "max(rate(node_disk_io_time_seconds_total{job=\"node\"}[1m]))",
               "legendFormat": "忙碌占比",
               "refId": "A",
               "range": true

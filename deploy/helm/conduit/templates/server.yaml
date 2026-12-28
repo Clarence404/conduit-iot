@@ -23,7 +23,7 @@ spec:
     matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "conduit.labels" $c | nindent 8 }}
+      labels: {{- include "conduit.selector" $c | nindent 8 }}
     spec:
       {{- include "conduit.appPod" $c | nindent 6 }}
       terminationGracePeriodSeconds: 60
@@ -72,6 +72,7 @@ spec:
             - { name: SPRING_MAIL_PORT, value: "1025" }
             {{- end }}
             - { name: CONDUIT_NOTIFICATION_EMAIL_FROM, value: {{ .Values.smtp.from | quote }} }
+            - { name: CONDUIT_NOTIFICATION_EMAIL_TLS, value: {{ .Values.smtp.tls | quote }} }
             - { name: CONDUIT_LOG_DIR, value: /var/log/conduit }
             {{- with .Values.server.extraEnv }}{{ toYaml . | nindent 12 }}{{ end }}
           # 首次启动要执行数据库迁移，最多等 5 分钟

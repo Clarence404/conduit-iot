@@ -56,7 +56,7 @@ mkenv() { # 节点号 → $TMP/nodeN.env
 }
 dc() { # 节点号 compose 参数...
   local n="$1"; shift
-  local prof=(); [ "$n" = 1 ] && prof=(--profile node1)
+  local prof=(); [ "$n" = 1 ] && prof=(--profile node1); [ "$n" = 2 ] && prof=(--profile monitor)
   docker compose -f "$COMPOSE" --env-file "$TMP/node$n.env" "${prof[@]}" "$@"
 }
 
@@ -93,9 +93,12 @@ for s in host_net:
 for s in ["conduit-server", "conduit-transport", "conduit-web"]:
     check(s in svcs and svcs[s].get("network_mode") != "host", f"{s} 走桥接网络")
 check("conduit-transport-2" not in svcs, "每台只有一个 transport")
-node1_only = ["influxdb", "mailpit", "simulator", "prometheus", "grafana", "node-exporter", "redis-exporter"]
+node1_only = ["influxdb", "mailpit", "simulator", "grafana"]
 for s in node1_only:
     check((s in svcs) == (n == 1), f"{s} 只在节点 1（profile node1）")
+for s in ["prometheus", "alertmanager", "redis-exporter"]:
+    check((s in svcs) == (n in (1, 2)), f"{s} 在节点 1、2")
+check("node-exporter" in svcs, "node-exporter 三台都有")
 
 e = env("emqx")
 check(e.get("EMQX_NODE__NAME") == f"emqx@{addr}", "EMQX 节点名 emqx@NODE_ADDR")

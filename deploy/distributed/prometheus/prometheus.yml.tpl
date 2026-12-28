@@ -6,6 +6,13 @@ global:
   scrape_interval: 15s
   scrape_timeout: 10s
 
+# 告警：节点 1、2 各运行一套 Prometheus 与 Alertmanager，每套都发给两个 Alertmanager，由它们互相去重
+rule_files: ["/conduit/rules/*.yml"]
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["__NODE1_ADDR__:__ALERTMANAGER_PORT__", "__NODE2_ADDR__:__ALERTMANAGER_PORT__"]
+
 scrape_configs:
   # conduit-server：抓专用端点 /internal/metrics（校验与 EMQX 鉴权回调相同的内部令牌）
   - job_name: conduit-server
@@ -44,7 +51,21 @@ scrape_configs:
   # 只观测节点 1 的宿主机资源（node-exporter 只在节点 1 运行）
   - job_name: node
     static_configs:
-      - targets: ["node-exporter:9100"]
+      - targets: ["__NODE1_ADDR__:__NODE_EXPORTER_PORT__"]
+        labels: { instance: node1 }
+
+  # 与上面分开：看板的整机面板只看节点 1
+  - job_name: node-extra
+    static_configs:
+      - targets: ["__NODE2_ADDR__:__NODE_EXPORTER_PORT__"]
+        labels: { instance: node2 }
+      - targets: ["__NODE3_ADDR__:__NODE_EXPORTER_PORT__"]
+        labels: { instance: node3 }
+
+  # 数据库：Patroni 自带的指标
+  - job_name: postgres
+    static_configs:
+      - targets: ["__NODE1_ADDR__:__PATRONI_PORT__", "__NODE2_ADDR__:__PATRONI_PORT__", "__NODE3_ADDR__:__PATRONI_PORT__"]
 
   # Redis：一个 redis_exporter 以多目标方式抓三台（/scrape?target=...），主库切换后仍能看到新主库上的流积压
   - job_name: redis
@@ -62,4 +83,4 @@ scrape_configs:
   # InfluxDB 只在节点 1，与 Prometheus 同一 compose 网络
   - job_name: influxdb
     static_configs:
-      - targets: ["influxdb:8181"]
+      - targets: ["__NODE1_ADDR__:__INFLUX_PORT__"]

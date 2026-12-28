@@ -23,12 +23,12 @@ services:
       # 单个 MQTT 报文上限（EMQX 默认 1MB，最大 256MB）
       EMQX_MQTT__MAX_PACKET_SIZE: ${EMQX_MAX_PACKET_SIZE:-1MB}
 
-  # 本机 CPU / 内存（profile metrics，默认不启动）。开放 9100 端口供应用主机上的 Prometheus 按需抓取；
-  # 默认未接入看板：看板的整机面板不按主机区分，混入后会把两台机器的 CPU 合并计算
+  # 本机 CPU、内存、磁盘与是否在线，由应用主机上的 Prometheus 抓取并告警。9100 端口只应对应用主机开放
   node-exporter:
     extends:
       file: ../../dev/docker-compose.yml
       service: node-exporter
+    profiles: !reset []
     ports:
       - "${BIND_ADDR:-0.0.0.0}:${NODE_EXPORTER_PORT:-9100}:9100"
 

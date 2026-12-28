@@ -1,0 +1,208 @@
+{{- if .Values.monitoring.enabled }}
+{{- $c := list . "monitoring" }}
+{{- $n := list . "node-exporter" }}
+{{- $m := .Values.monitoring }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+data: {{- (.Files.Glob "files/monitoring/*").AsConfig | nindent 2 }}
+  # 应有份数取自部署参数；用外部数据服务时不判断它
+  expected.yml: |
+    groups:
+      - name: conduit-expected
+        interval: 15s
+        rules:
+          {{- $e := dict "conduit-server" .Values.server.replicas "conduit-transport" .Values.transport.replicas "redis" 1 }}
+          {{- if .Values.emqx.enabled }}{{ $_ := set $e "emqx" 1 }}{{ end }}
+          {{- if .Values.influxdb.enabled }}{{ $_ := set $e "influxdb" 1 }}{{ end }}
+          {{- if and .Values.backup.enabled .Values.postgresql.enabled .Values.influxdb.enabled }}{{ $_ := set $e "backup" 1 }}{{ end }}
+          {{- range $job, $count := $e }}
+          - { record: conduit:expected, expr: vector({{ $count }}), labels: { job: {{ $job }} } }
+          {{- end }}
+  prometheus.yml: |
+    global: { scrape_interval: 15s, scrape_timeout: 10s }
+    rule_files: [/conduit/monitoring/alerts.yml, /conduit/monitoring/expected.yml]
+    alerting: { alertmanagers: [{ static_configs: [{ targets: ["127.0.0.1:9093"] }] }] }
+    scrape_configs:
+      - job_name: redis
+        static_configs: [{ targets: ["127.0.0.1:9121"] }]
+      {{- $jobs := list
+            (dict "job" "conduit-server" "component" "server" "port" "8080" "path" "/internal/metrics")
+            (dict "job" "conduit-transport" "component" "transport" "port" "8081" "path" "/actuator/prometheus")
+            (dict "job" "emqx" "component" "emqx" "port" "18083" "path" "/api/v5/prometheus/stats")
+            (dict "job" "influxdb" "component" "influxdb" "port" "8181" "path" "/metrics")
+            (dict "job" "backup" "component" "backup" "port" "9101" "path" "/metrics")
+            (dict "job" "node" "component" "node-exporter" "port" "9100" "path" "/metrics") }}
+      {{- range $jobs }}
+      - job_name: {{ .job }}
+        metrics_path: {{ .path }}
+        {{- if eq .job "conduit-server" }}
+        http_headers: { X-Conduit-Internal-Token: { files: [/conduit/secrets/internal-token] } }
+        {{- else if eq .job "emqx" }}
+        basic_auth: { username_file: /conduit/secrets/emqx-api-key, password_file: /conduit/secrets/emqx-api-secret }
+        {{- end }}
+        kubernetes_sd_configs: [{ role: pod, namespaces: { names: [{{ $.Release.Namespace }}] } }]
+        relabel_configs:
+          - { source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_instance, __meta_kubernetes_pod_label_app_kubernetes_io_component], regex: "{{ $.Release.Name }};{{ .component }}", action: keep }
+          - { source_labels: [__meta_kubernetes_pod_phase], regex: Running, action: keep }
+          # 一个 Pod 有多个端口或容器时会出现多次，统一成同一个地址后自动去重
+          - { source_labels: [__meta_kubernetes_pod_ip], target_label: __address__, replacement: "$1:{{ .port }}" }
+          {{- if eq .job "node" }}
+          # 机器失联后，它上面的采集程序仍在名单里，只是抓不到，因此能发现
+          - { source_labels: [__meta_kubernetes_pod_node_name], target_label: instance }
+          {{- else }}
+          - { source_labels: [__meta_kubernetes_pod_name], target_label: instance }
+          {{- end }}
+      {{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+---
+# 只读：本命名空间的 Pod 名单
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+rules: [{ apiGroups: [""], resources: [pods], verbs: [get, list, watch] }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ include "conduit.name" $c }} }
+subjects: [{ kind: ServiceAccount, name: {{ include "conduit.name" $c }}, namespace: {{ .Release.Namespace }} }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "conduit.selector" $c | nindent 8 }}
+      annotations: { checksum/config: {{ list (.Files.Glob "files/monitoring/*").AsConfig .Values | toJson | sha256sum }} }
+    spec:
+      enableServiceLinks: false
+      serviceAccountName: {{ include "conduit.name" $c }}
+      automountServiceAccountToken: true
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      tolerations:
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: {{ .Values.failoverSeconds }} }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: {{ .Values.failoverSeconds }} }
+      # 尽量不和数据服务同机：那台坏了影响最大，要有人能报出来
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: {{- include "conduit.selector" (list . "postgresql") | nindent 20 }}
+      securityContext: { fsGroup: 65534 }
+      containers:
+        - name: prometheus
+          image: {{ $m.images.prometheus }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --config.file=/conduit/monitoring/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time={{ $m.retention }}
+            - --storage.tsdb.retention.size={{ $m.retentionSize }}
+          ports: [{ name: prometheus, containerPort: 9090 }]
+          readinessProbe: { httpGet: { path: /-/ready, port: prometheus } }
+          livenessProbe: { httpGet: { path: /-/healthy, port: prometheus }, periodSeconds: 30, failureThreshold: 5 }
+          resources: {{- toYaml $m.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /conduit/monitoring }
+            - { name: secrets, mountPath: /conduit/secrets }
+            - { name: data, mountPath: /prometheus, subPath: prometheus }
+        - name: alertmanager
+          image: {{ $m.images.alertmanager }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/sh", "/conduit/monitoring/alertmanager.sh"]
+          args: ["--storage.path=/alertmanager", "--cluster.listen-address="]
+          env:
+            - { name: OPS_ALERT_EMAILS, value: {{ $m.emails | default (.Values.demo.enabled | ternary "ops@demo.conduit.local" "") | quote }} }
+            - { name: OPS_ALERT_LANG, value: {{ $m.language | quote }} }
+            - { name: OPS_HEARTBEAT_URL, value: {{ $m.heartbeatUrl | quote }} }
+            {{- if .Values.smtp.host }}
+            - { name: SMTP_HOST, value: {{ .Values.smtp.host | quote }} }
+            - { name: SMTP_PORT, value: {{ .Values.smtp.port | quote }} }
+            - { name: SMTP_USERNAME, value: {{ .Values.smtp.username | quote }} }
+            {{- include "conduit.secretEnv" (list . "SMTP_PASSWORD" "smtp-password" true) | nindent 12 }}
+            - { name: SMTP_TLS, value: {{ .Values.smtp.tls | quote }} }
+            {{- else if .Values.demo.enabled }}
+            - { name: SMTP_HOST, value: {{ include "conduit.name" (list . "mailpit") | quote }} }
+            - { name: SMTP_PORT, value: "1025" }
+            {{- end }}
+            - { name: SMTP_FROM, value: {{ .Values.smtp.from | quote }} }
+            - { name: PLATFORM_URL, value: {{ .Values.server.publicUrl | quote }} }
+            - { name: TZ, value: {{ .Values.timezone | quote }} }
+          ports: [{ name: alertmanager, containerPort: 9093 }]
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 64Mi } }
+          volumeMounts:
+            - { name: config, mountPath: /conduit/monitoring }
+            - { name: data, mountPath: /alertmanager, subPath: alertmanager }
+        - name: redis-exporter
+          image: {{ $m.images.redisExporter }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --redis.addr=redis://{{ include "conduit.redisHost" . }}:{{ include "conduit.redisPort" . }}
+            - --check-streams=conduit:stream:up:*
+            - --check-single-streams=conduit:stream:up,conduit:stream:dead
+          env:
+            {{- include "conduit.secretEnv" (list . "REDIS_PASSWORD" "redis-password" true) | nindent 12 }}
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+      volumes:
+        - { name: config, configMap: { name: {{ include "conduit.name" $c }} } }
+        - name: secrets
+          secret:
+            secretName: {{ include "conduit.secret" . }}
+            defaultMode: 0440
+            items: [{ key: internal-token, path: internal-token }, { key: emqx-api-key, path: emqx-api-key }, { key: emqx-api-secret, path: emqx-api-secret }]
+        - { name: data, emptyDir: {} }
+---
+# 每台机器一个：是否在线、磁盘、内存。走集群内部网络，不占机器端口，也不用另开防火墙
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "conduit.name" $n }}
+  labels: {{- include "conduit.labels" $n | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "conduit.selector" $n | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "conduit.selector" $n | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      tolerations: [{ operator: Exists }]
+      containers:
+        - name: node-exporter
+          image: {{ $m.images.nodeExporter }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --path.rootfs=/host
+            - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|run|var/lib/(kubelet|containerd|docker|rancher))($|/)
+          resources: { requests: { cpu: 10m, memory: 24Mi }, limits: { memory: 64Mi } }
+          volumeMounts: [{ name: root, mountPath: /host, readOnly: true, mountPropagation: HostToContainer }]
+      volumes: [{ name: root, hostPath: { path: / } }]
+{{- end }}

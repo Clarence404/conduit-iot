@@ -148,8 +148,8 @@
   <text class="name" x="190" y="688" text-anchor="middle">InfluxDB 3 Core（单点）</text>
   <text class="warn" x="190" y="708" text-anchor="middle">仅节点 1 · 不做高可用 · 失效时总线积压</text>
   <rect class="box" x="60" y="740" width="260" height="52" rx="10"/>
-  <text class="name" x="190" y="762" text-anchor="middle">自动备份 · 观测栈 · 演示服务</text>
-  <text class="sub" x="190" y="782" text-anchor="middle">仅节点 1 · 不在业务链路上</text>
+  <text class="name" x="190" y="762" text-anchor="middle">自动备份 · 看板 · 演示服务</text>
+  <text class="sub" x="190" y="782" text-anchor="middle">仅节点 1（运维告警在节点 1、2）</text>
   <line class="repl" x1="320" y1="322" x2="410" y2="322"/>
   <text class="repl-label" x="365" y="314" text-anchor="middle">集群</text>
   <line class="repl" x1="670" y1="322" x2="760" y2="322"/>

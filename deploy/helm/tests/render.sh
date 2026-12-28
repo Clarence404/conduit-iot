@@ -11,6 +11,8 @@ fails() { local what=$1 want=$2; shift 2; if $HELM template conduit conduit "$@"
 r default; r demo --set demo.enabled=true
 r external --set postgresql.enabled=false,postgresql.external.host=pg.example --set redis.enabled=false,redis.external.host=r.example \
   --set influxdb.enabled=false,influxdb.external.url=https://i.example --set emqx.enabled=false,emqx.external.host=m.example,emqx.external.apiUrl=http://m.example:18083
+r nomon --set monitoring.enabled=false
+r newtag --set image.tag=another
 r single --set server.replicas=1,transport.replicas=1,web.replicas=1
 r ingress --set web.service.type=ClusterIP,web.ingress.enabled=true,web.ingress.host=c.example,web.ingress.tlsSecret=tls
 $HELM template prod conduit --set existingSecret=s > "$T/renamed.yaml" && ok "渲染：换发布名" || bad "渲染：换发布名"
@@ -27,7 +29,7 @@ load = lambda n: [d for d in yaml.safe_load_all(open(f'{T}/{n}.yaml', encoding='
 def pods(ds): return {d['metadata']['name']: d for d in ds if d['kind'] in ('Deployment', 'StatefulSet')}
 def env(d, c=0): return {e['name']: e for e in d['spec']['template']['spec']['containers'][c].get('env', [])}
 d = load('default'); p = pods(d)
-check(set(p) == {'conduit-' + x for x in ('server transport web backup postgresql redis influxdb emqx'.split())}, '缺省有 8 个服务，不含演示')
+check(set(p) == {'conduit-' + x for x in ('server transport web backup monitoring postgresql redis influxdb emqx'.split())}, '缺省有 9 个服务，不含演示')
 check(all(p[f'conduit-{x}']['spec']['replicas'] == 2 for x in ('server', 'transport', 'web')), '应用缺省 2 份')
 check(all(p[f'conduit-{x}']['spec']['replicas'] == 1 for x in ('postgresql', 'redis', 'influxdb', 'emqx')), '数据服务 1 份')
 for n in ('default', 'demo', 'external'):
@@ -38,7 +40,7 @@ for n in ('default', 'demo', 'external'):
             for e in c.get('env', []):
                 if re.search('PASSWORD|SECRET|TOKEN|API_KEY$', e['name']) and 'value' in e: check(False, f'{n} {name} 的 {e["name"]} 写成了明文')
         check(s.get('enableServiceLinks') is (name.endswith('-web')), f'{n} {name} 服务发现变量只给 web')
-        check(s.get('automountServiceAccountToken') is False, f'{n} {name} 不挂集群令牌')
+        check(s.get('automountServiceAccountToken') is name.endswith('-monitoring'), f'{n} {name} 集群令牌只给监控')
 check(all(p[f'conduit-{x}']['spec']['template']['spec']['topologySpreadConstraints'][0].get('matchLabelKeys') == ['pod-template-hash'] for x in ('server', 'transport', 'web')), '分散到不同机器时只和同一版本的比')
 e = {k: v.get('value') for k, v in env(p['conduit-emqx']).items()}
 for k, v in {'EMQX_DURABLE_SESSIONS__ENABLE': 'false', 'EMQX_MQTT__MAX_INFLIGHT': '512', 'EMQX_MQTT__MAX_MQUEUE_LEN': '50000', 'EMQX_FORCE_SHUTDOWN__MAX_MAILBOX_SIZE': '10000',
@@ -53,9 +55,21 @@ check(env(p['conduit-web'])['CONDUIT_API_UPSTREAM']['value'] == 'http://$(CONDUI
 rn = pods(load('renamed')); check(env(rn['prod-conduit-web'])['CONDUIT_API_UPSTREAM']['value'] == 'http://$(PROD_CONDUIT_SERVER_SERVICE_HOST):8080', '换发布名后仍指向自己的 server')
 b = p['conduit-backup']['spec']['template']['spec']; claim = [v['persistentVolumeClaim']['claimName'] for v in b['volumes'] if v['name'] == 'influx'][0]
 check(claim == 'data-conduit-influxdb-0', '备份读的是时序库的数据卷')
-x = load('external'); check(set(pods(x)) == {'conduit-server', 'conduit-transport', 'conduit-web'}, '全用外部数据服务时只剩应用')
+x = load('external'); check(set(pods(x)) == {'conduit-server', 'conduit-transport', 'conduit-web', 'conduit-monitoring'}, '全用外部数据服务时只剩应用与监控')
+cm = lambda n: next(y for y in load(n) if y['kind'] == 'ConfigMap' and y['metadata']['name'].endswith('-monitoring'))['data']
+exp = lambda n: {r['labels']['job']: r['expr'] for r in yaml.safe_load(cm(n)['expected.yml'])['groups'][0]['rules']}
+check(exp('default') == {'conduit-server': 'vector(2)', 'conduit-transport': 'vector(2)', 'redis': 'vector(1)', 'emqx': 'vector(1)', 'influxdb': 'vector(1)', 'backup': 'vector(1)'}, '应有份数取自部署参数')
+check(set(exp('external')) == {'conduit-server', 'conduit-transport', 'redis'}, '外部数据服务不判断份数')
+check(bool(yaml.safe_load(cm('default')['prometheus.yml'])['scrape_configs']), '抓取配置是合法的 YAML')
+roles = [r for y in load('default') if y['kind'] == 'Role' for r in y['rules']]
+check(all(set(r['verbs']) <= {'get', 'list', 'watch'} and set(r['resources']) == {'pods'} for r in roles) and not [y for y in load('default') if y['kind'].startswith('ClusterRole')], '权限只读，只限本命名空间的 Pod 名单')
+check(not [y for y in load('default') if y['kind'] == 'DaemonSet' and y['spec']['template']['spec'].get('hostNetwork')], '采集程序不占机器端口')
+check(not [y for y in load('nomon') if 'monitoring' in y['metadata']['name'] or y['kind'] in ('ClusterRole', 'DaemonSet')], '关掉监控后不留任何东西')
 check(env(pods(x)['conduit-server'])['INFLUX_URL']['value'] == 'https://i.example', '外部时序库地址')
 check('i.example 443' in pods(x)['conduit-server']['spec']['template']['spec']['initContainers'][0]['args'], '外部地址没写端口时按协议取')
+same = lambda k: pods(load('default'))[k]['spec']['template'] == pods(load('newtag'))[k]['spec']['template']
+check(all(same(f'conduit-{x}') for x in ('postgresql', 'redis', 'influxdb', 'emqx', 'backup')), '只换应用版本时，数据服务不重启')
+check(not any(same(f'conduit-{x}') for x in ('server', 'transport', 'web')), '换版本时应用会更新')
 check(not [y for y in load('single') if y['kind'] == 'PodDisruptionBudget'], '单份时不设驱逐保护（否则机器无法维护）')
 sys.exit(failed)
 P

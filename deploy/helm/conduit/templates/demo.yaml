@@ -25,7 +25,7 @@ spec:
     matchLabels: {{- include "conduit.selector" $m | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "conduit.labels" $m | nindent 8 }}
+      labels: {{- include "conduit.selector" $m | nindent 8 }}
     spec:
       {{- include "conduit.appPod" $m | nindent 6 }}
       containers:
@@ -48,7 +48,7 @@ spec:
     matchLabels: {{- include "conduit.selector" $s | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "conduit.labels" $s | nindent 8 }}
+      labels: {{- include "conduit.selector" $s | nindent 8 }}
     spec:
       {{- include "conduit.appPod" $s | nindent 6 }}
       initContainers:

@@ -1,0 +1,263 @@
+# 运维告警规则，四种部署共用。含义与处理步骤见 README.md（每条规则对应同名小节）。
+# 应有份数 conduit:expected 由各部署给出：Compose 见 expected-compose.yml，Kubernetes 由部署包按参数生成。
+# 说明分三句：出了什么事（title）、有什么影响（impact）、先查什么（check），中英文各一份，由邮件模板按 OPS_ALERT_LANG 选。
+# 改了规则后执行 tests/run.sh。
+groups:
+  - name: conduit-health
+    interval: 15s
+    rules:
+      # 每种服务现在正常的份数；Redis 看它自己是否应答，不看采集程序；PostgreSQL 只有分布式部署有指标（Patroni）
+      - record: conduit:healthy
+        expr: |
+          count by (job) (up{job=~"conduit-server|conduit-transport|emqx|influxdb"} == 1)
+          or count by (job) (redis_up{job="redis"} == 1)
+          or count by (job) (patroni_postgres_running{job="postgres"} == 1)
+
+      - alert: HostDown
+        expr: up{job=~"node.*"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          title_zh: '机器失联：{{ $labels.instance }}'
+          title_en: 'Machine unreachable: {{ $labels.instance }}'
+          impact_zh: '这台机器上的服务可能都停了。'
+          impact_en: 'Every service on this machine may be down.'
+          check_zh: '机器是否开机、网络是否通；都正常时看 node-exporter 是否在运行。'
+          check_en: 'Check power and network first; if both are fine, check that node-exporter is running.'
+
+      - alert: ServiceDown
+        expr: (conduit:healthy or on (job) conduit:expected{job=~"conduit-server|conduit-transport|emqx|influxdb|redis|postgres"} * 0) == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          title_zh: '服务不可用：{{ $labels.job }}'
+          title_en: 'Service down: {{ $labels.job }}'
+          impact_zh: '{{ if eq $labels.job "conduit-server" }}网页、接口、入库和告警判断都停了，设备数据先排队{{ else if eq $labels.job "influxdb" }}历史数据暂停写入和查询，数据先排队，恢复后补写{{ else if eq $labels.job "conduit-transport" }}设备上报进不了平台，数据先在 EMQX 排队，排满后会丢{{ else if eq $labels.job "emqx" }}设备全部断开，不能上报和接收指令{{ else }}平台基本不可用，设备上报也会受影响{{ end }}。'
+          impact_en: '{{ if eq $labels.job "conduit-server" }}Web, API, ingestion and alarm evaluation are stopped; device data is queued{{ else if eq $labels.job "influxdb" }}History cannot be written or queried; data is queued and written after recovery{{ else if eq $labels.job "conduit-transport" }}Device data cannot enter the platform; it queues in EMQX and is lost once the queues are full{{ else if eq $labels.job "emqx" }}All devices are disconnected and can neither report nor receive commands{{ else }}The platform is largely unusable, including device reporting{{ end }}.'
+          check_zh: '看容器或 Pod 是否在运行，再看它的最后几十行日志。'
+          check_en: 'Check that the container or pod is running, then read its latest log lines.'
+
+      - alert: DatabaseUnavailable
+        expr: |
+          max(hikaricp_connections{job="conduit-server"}) == 0
+          or max(increase(hikaricp_connections_timeout_total{job="conduit-server"}[2m])) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          title_zh: '数据库连不上'
+          title_en: 'Database unavailable'
+          impact_zh: '登录、页面和接口会失败，告警判断暂停，设备数据先排队。'
+          impact_en: 'Sign-in, pages and the API fail, alarm evaluation pauses, and device data is queued.'
+          check_zh: 'PostgreSQL 是否在运行、磁盘是否满、连接数是否用完。'
+          check_en: 'Check that PostgreSQL is running, that its disk is not full, and that connections are not exhausted.'
+
+      - alert: ReplicaMissing
+        expr: |
+          (conduit:healthy > 0) < on (job) conduit:expected
+          or max by (job) (emqx_cluster_nodes_stopped{job="emqx"}) > 0
+          or max by (job) (redis_connected_slaves{job="redis"}) < on (job) (conduit:expected{job="redis"} - 1)
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          title_zh: '少了一份：{{ $labels.job }}'
+          title_en: 'Fewer copies than expected: {{ $labels.job }}'
+          impact_zh: '服务还能用，但再坏一份就可能中断。'
+          impact_en: 'The service still works, but losing another copy may interrupt it.'
+          check_zh: '找出停掉的那一份，看它的日志；机器失联时先处理机器。'
+          check_en: 'Find the missing copy and read its log; if a machine is unreachable, deal with that first.'
+
+  - name: conduit-data
+    interval: 15s
+    rules:
+      - record: conduit:backlog
+        expr: max by (stream) (redis_stream_group_lag{group="conduit-server"})
+
+      - alert: IngestStalled
+        expr: |
+          sum(rate(emqx_messages_received{job="emqx"}[5m])) > 0.1
+          and (sum(rate(conduit_pipeline_processed_total[5m])) or vector(0)) == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          title_zh: '设备在上报，但没有数据入库'
+          title_en: 'Devices are reporting but nothing is being stored'
+          impact_zh: '最新值、历史和告警都停在之前的时刻。数据先排队，时间长了会丢。'
+          impact_en: 'Latest values, history and alarms are frozen. Data is queued and will be lost if this lasts.'
+          check_zh: '先看有没有同时收到别的服务不可用的告警，再看 conduit-transport 和 conduit-server 的日志。'
+          check_en: 'Look for other service alerts first, then read the conduit-transport and conduit-server logs.'
+
+      - alert: BacklogHigh
+        expr: sum(conduit:backlog) > 100000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          title_zh: '数据积压：{{ $value | printf "%.0f" }} 条未入库'
+          title_en: 'Backlog: {{ $value | printf "%.0f" }} messages not stored yet'
+          impact_zh: '页面看到的数据会晚一些，暂时不丢。'
+          impact_en: 'Data shows up late; nothing is lost so far.'
+          check_zh: '时序库写入是否变慢、机器 CPU 与内存是否用满；设备断网后集中补传时会短暂出现。'
+          check_en: 'Check time-series write speed and machine CPU and memory. A short spike is normal when many devices resend after an outage.'
+
+      # 每条流各自有保留上限（合计约 100 万条，按流平分），所以看最满的那一条，不看总数
+      - alert: BacklogNearLimit
+        expr: max(conduit:backlog) > 0.5 * 1000000 / count(conduit:backlog)
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          title_zh: '积压过半，快要丢数据'
+          title_en: 'Backlog over half of the limit, data loss is near'
+          impact_zh: '超过保留上限后，最早的未入库数据会被清掉，无法找回。'
+          impact_en: 'Once the limit is passed, the oldest unstored data is dropped and cannot be recovered.'
+          check_zh: '立刻恢复 conduit-server 和时序库；一时恢复不了时，先让部分设备停止上报。'
+          check_en: 'Restore conduit-server and the time-series database now; if that takes long, stop some devices from reporting.'
+
+      # 扩容期间新旧两批流并存，按批取较多的一批作为应有数
+      - alert: RulesNotProcessing
+        expr: |
+          sum(conduit_rules_runtime_streams_held)
+          < max(count by (epoch) (count by (epoch, stream) (label_replace(conduit_pipeline_lag, "epoch", "$1", "stream", "conduit:stream:up:e([1-9][0-9]*):.*"))))
+        for: 3m
+        labels: { severity: critical }
+        annotations:
+          title_zh: '部分设备的告警规则没有在判断'
+          title_en: 'Alarm rules are not evaluated for some devices'
+          impact_zh: '这些设备不会产生告警，上下线推送和数据转发也停了；入库不受影响。'
+          impact_en: 'These devices raise no alarms, and their presence webhooks and data forwarding are stopped. Storage is not affected.'
+          check_zh: '看「系统管理 → 规则引擎」里哪些流没有更新；重启 conduit-server 可以恢复，会补判还留着的数据。'
+          check_en: 'See which streams are stale under System > Rules Engine. Restarting conduit-server recovers them and evaluates the data still kept.'
+
+      - alert: RulesLagging
+        expr: max(conduit_rules_runtime_lag_ratio) > 0.5
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          title_zh: '告警规则处理严重落后'
+          title_en: 'Alarm rules are far behind'
+          impact_zh: '告警会晚很多；再落后下去，一部分数据不会参与告警判断。'
+          impact_en: 'Alarms come very late; if it continues, some data will never be evaluated.'
+          check_zh: '数据库写入是否变慢、conduit-server 的 CPU 是否用满。'
+          check_en: 'Check database write speed and conduit-server CPU.'
+
+      - alert: MessagesDropped
+        expr: sum(increase(conduit_transport_session_mqueue_dropped[5m])) > 0
+        labels: { severity: critical }
+        annotations:
+          title_zh: 'EMQX 排队已满，正在丢弃设备数据'
+          title_en: 'EMQX queues are full and device data is being dropped'
+          impact_zh: '不带消息编号的设备会丢数据；带编号的会自己重发。'
+          impact_en: 'Devices without message ids lose data; devices with ids resend.'
+          check_zh: 'conduit-transport 是否正常、Redis 写入是否变慢。'
+          check_en: 'Check conduit-transport and Redis write speed.'
+
+      - alert: DeadLettersHigh
+        expr: sum(increase(conduit_pipeline_dead_total[10m])) > 1000
+        labels: { severity: warning }
+        annotations:
+          title_zh: '无法处理的设备数据变多'
+          title_en: 'Many device messages cannot be processed'
+          impact_zh: '这些数据没有入库，其他设备不受影响。'
+          impact_en: 'These messages were not stored. Other devices are not affected.'
+          check_zh: '看首页「死信」按原因的分布，通常是某批设备的格式不对或已停用。'
+          check_en: 'See dead letters by reason on the home page; usually one batch of devices sends a bad format or is disabled.'
+
+      - alert: PushAbnormal
+        expr: |
+          max(label_replace(conduit_push_abnormal, "kind", "push", "", "")) by (kind) > 0
+          or max(label_replace(conduit_forward_abnormal, "kind", "forward", "", "")) by (kind) > 0
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          title_zh: '{{ if eq $labels.kind "push" }}事件推送{{ else }}数据转发{{ end }}有 {{ $value }} 个目标送不到'
+          title_en: '{{ $value }} {{ if eq $labels.kind "push" }}webhook{{ else }}data forwarding{{ end }} target(s) unreachable'
+          impact_zh: '对方收不到数据；平台会继续重试，恢复后补发，最长保留 72 小时。'
+          impact_en: 'The receiver gets nothing. The platform keeps retrying and catches up after recovery, for up to 72 hours.'
+          check_zh: '联系对应租户，请他们检查接收地址；详情在「数据推送」页。'
+          check_en: 'Ask the tenant to check the receiving address; see the Data Push page for details.'
+
+  - name: conduit-resources
+    interval: 30s
+    rules:
+      - alert: BackupFailed
+        expr: conduit_backup_last_run_ok == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          title_zh: '{{ if eq $labels.kind "db" }}数据库{{ else }}历史数据{{ end }}备份失败'
+          title_en: '{{ if eq $labels.kind "db" }}Database{{ else }}History{{ end }} backup failed'
+          impact_zh: '平台照常运行，之前的备份还在；这时坏盘会多丢一些数据。'
+          impact_en: 'The platform keeps running and earlier backups are kept, but a disk failure now would lose more data.'
+          check_zh: '看备份容器的日志，常见原因是备份盘满了或没挂上。'
+          check_en: 'Read the backup container log. Usually the backup disk is full or not mounted.'
+
+      - alert: BackupStale
+        expr: |
+          time() - conduit_backup_last_success_timestamp_seconds{kind="db"} > 3 * 3600
+          or time() - conduit_backup_last_success_timestamp_seconds{kind="history"} > 36 * 3600
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          title_zh: '{{ if eq $labels.kind "db" }}数据库{{ else }}历史数据{{ end }}已经 {{ $value | humanizeDuration }} 没有备份成功'
+          title_en: 'No successful {{ if eq $labels.kind "db" }}database{{ else }}history{{ end }} backup for {{ $value | humanizeDuration }}'
+          impact_zh: '现在坏盘，会丢掉这段时间的数据。'
+          impact_en: 'If a disk fails now, everything since then is lost.'
+          check_zh: '备份容器是否在运行，再看它的日志。'
+          check_en: 'Check that the backup container is running, then read its log.'
+
+      - alert: BackupMissing
+        expr: conduit:expected{job="backup"} unless on () conduit_backup_last_success_timestamp_seconds{kind="db"}
+        for: 3h
+        labels: { severity: critical }
+        annotations:
+          title_zh: '看不到任何数据库备份'
+          title_en: 'No database backup found'
+          impact_zh: '可能从来没有备份成功过，坏盘会丢掉全部数据。'
+          impact_en: 'Possibly no backup has ever succeeded; a disk failure would lose everything.'
+          check_zh: '备份容器是否在运行；手动执行一次备份看结果。'
+          check_en: 'Check that the backup container is running and run one backup by hand.'
+
+      - alert: DiskLow
+        expr: |
+          100 * node_filesystem_avail_bytes{fstype=~"ext[234]|xfs|btrfs|zfs|nfs.*"} / node_filesystem_size_bytes < 15
+          and node_filesystem_readonly == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          title_zh: '磁盘快满：{{ $labels.instance }} 的 {{ $labels.mountpoint }} 只剩 {{ $value | printf "%.0f" }} %'
+          title_en: 'Disk filling up: {{ $value | printf "%.0f" }}% left on {{ $labels.mountpoint }} of {{ $labels.instance }}'
+          impact_zh: '写满后数据库会停止工作。'
+          impact_en: 'The databases stop working once it is full.'
+          check_zh: '找出占空间的目录，常见的是旧镜像、日志和备份。'
+          check_en: 'Find what uses the space; usually old images, logs or backups.'
+
+      - alert: DiskCritical
+        expr: |
+          100 * node_filesystem_avail_bytes{fstype=~"ext[234]|xfs|btrfs|zfs|nfs.*"} / node_filesystem_size_bytes < 5
+          and node_filesystem_readonly == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          title_zh: '磁盘即将写满：{{ $labels.instance }} 的 {{ $labels.mountpoint }} 只剩 {{ $value | printf "%.1f" }} %'
+          title_en: 'Disk almost full: {{ $value | printf "%.1f" }}% left on {{ $labels.mountpoint }} of {{ $labels.instance }}'
+          impact_zh: '数据库随时可能停止工作。'
+          impact_en: 'The databases may stop at any time.'
+          check_zh: '马上清理或扩容。不要手动删除数据库目录里的文件。'
+          check_en: 'Free or add space now. Never delete files inside the database directories.'
+
+      - alert: MemoryLow
+        expr: 100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          title_zh: '内存快用完：{{ $labels.instance }} 只剩 {{ $value | printf "%.1f" }} %'
+          title_en: 'Memory almost used up: {{ $value | printf "%.1f" }}% left on {{ $labels.instance }}'
+          impact_zh: '系统可能强行结束某个服务。'
+          impact_en: 'The system may kill one of the services.'
+          check_zh: '看哪个容器占用最多，是否有别的程序也在这台机器上。'
+          check_en: 'See which container uses the most, and whether other programs run on this machine.'
+
+  - name: conduit-watchdog
+    rules:
+      # 一直触发，不发邮件；只用来定时访问 OPS_HEARTBEAT_URL，证明监控自己还活着
+      - alert: Watchdog
+        expr: vector(1)
+        labels: { severity: none }

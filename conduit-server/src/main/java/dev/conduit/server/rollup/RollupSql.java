@@ -79,11 +79,11 @@ final class RollupSql {
                 + " FROM property WHERE time >= $from AND time < $to" + where + any + " GROUP BY 1, 2, 3, 4", params);
     }
 
-    /** [from, to) 内有数据的设备，按 Key 排序。 */
+    /** [from, to) 内有数据的设备。 */
     static SqlQuery deviceKeys(long from, long to) {
         Map<String, Object> p = new LinkedHashMap<>();
         range(p, from, to);
-        return new SqlQuery("SELECT DISTINCT device_key FROM property WHERE time >= $from AND time < $to ORDER BY device_key", p);
+        return new SqlQuery("SELECT DISTINCT device_key FROM property WHERE time >= $from AND time < $to", p);
     }
 
     private static void range(Map<String, Object> p, long from, long to) {

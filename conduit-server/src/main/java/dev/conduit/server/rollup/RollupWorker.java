@@ -16,6 +16,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -55,7 +57,10 @@ class RollupWorker {
         late.clear(day);
         store.writeSchemaRow(day);
         List<List<Column>> chunks = columns();
-        List<String> bounds = bounds(from);
+        List<String> bounds = bounds(from, proceed);
+        if (bounds == null) {
+            return false;
+        }
         List<String> out = new ArrayList<>();
         long rows = 0;
         if (!bounds.isEmpty()) {
@@ -181,13 +186,43 @@ class RollupWorker {
         return chunks;
     }
 
-    /** 把当天有数据的设备按 Key 分段，返回每段的第一台；没有数据为空。 */
-    private List<String> bounds(long from) {
-        List<Map<String, Object>> devices = store.query(RollupSql.deviceKeys(from, from + RollupTime.DAY));
+    /** 把当天有数据的设备按 Key 分段，返回每段的第一台；没有数据为空，停下时为 null。 */
+    private List<String> bounds(long from, BooleanSupplier proceed) {
+        TreeSet<String> devices = new TreeSet<>();
+        if (!devices(from, from + RollupTime.DAY, devices, proceed)) {
+            return null;
+        }
         List<String> bounds = new ArrayList<>();
-        for (int i = 0; i < devices.size(); i += props.devicesPerQuery()) {
-            bounds.add((String) devices.get(i).get("device_key"));
+        int i = 0;
+        for (String device : devices) {
+            if (i++ % props.devicesPerQuery() == 0) {
+                bounds.add(device);
+            }
         }
         return bounds;
+    }
+
+    /** 收集一段时间内有数据的设备。逐小时查，失败再切到 10 分钟：一次查整天同样会超出时序库的查询内存。停下时为 false。 */
+    private boolean devices(long from, long to, Set<String> out, BooleanSupplier proceed) {
+        long part = to - from > RollupTime.HOUR ? RollupTime.HOUR : FILE_SPAN;
+        if (to - from <= RollupTime.HOUR) {
+            if (!proceed.getAsBoolean()) {
+                return false;
+            }
+            try {
+                store.query(RollupSql.deviceKeys(from, to)).forEach(r -> out.add((String) r.get("device_key")));
+                return true;
+            } catch (UncheckedIOException | InfluxHttpException e) {
+                if (to - from <= part) {
+                    throw e;
+                }
+            }
+        }
+        for (long at = from; at < to; at += part) {
+            if (!devices(at, Math.min(to, at + part), out, proceed)) {
+                return false;
+            }
+        }
+        return true;
     }
 }

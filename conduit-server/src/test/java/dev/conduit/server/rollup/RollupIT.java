@@ -286,7 +286,7 @@ class RollupIT extends IntegrationTestBase {
             @Override
             List<Map<String, Object>> query(SqlQuery q) {
                 long span = InfluxTime.epochMillis(q.params().get("to")) - InfluxTime.epochMillis(q.params().get("from"));
-                if (q.sql().contains("GROUP BY") && (span > 600_000 || q.sql().contains(" AS n1"))) {
+                if (q.sql().contains("FROM property ") && (span > 600_000 || q.sql().contains(" AS n1"))) {
                     failures.incrementAndGet();
                     throw new UncheckedIOException(new IOException("chunked transfer encoding, state: READING_LENGTH"));
                 }

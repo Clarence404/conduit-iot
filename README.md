@@ -76,6 +76,8 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 **数据转发（V0.7-B 第二批）**：同一页的「数据转发」把设备上报的数据持续送到租户自己的 HTTP 地址、Kafka 或 MQTT 服务器，可按产品、测点、项目 / 站点筛选。规则运行时处理每条上报时顺带挑出要转发的，与它每 5 秒一次的存档在同一事务里写成待发批次（`data_forward_batch`，压缩存储），因此换主、重启都不漏写也不重写，且不在入库链路上；送达延迟约 5～10 秒，关掉规则运行时的部署没有数据转发。发送器与事件推送分开线程与名额，重试规则相同（最长 72 小时），每个转发的积压另有空间上限 `CONDUIT_FORWARD_MAX_BACKLOG`（缺省 1 GB），超出时丢弃最早的。三种方式共用同一套出站地址检查，Kafka 服务器告知的其他地址在连接前同样检查。至少一次、不保证先后，接收方按 `deviceKey` + `ts` 去重。接收方说明见 [`docs/open-api.md`](docs/open-api.md) 第 12 节，设计见 [spec](docs/superpowers/specs/2026-12-25-conduit-v0.7b-data-forwarding-design.md)。
 
+**历史数据小时汇总**：每天零点半起，server 把前一天每台设备每小时的合计、最大、最小、最后值算好写回 InfluxDB，7 天、30 天的曲线和周报月报直接读它，不用逐个打开几千个小文件。补传的旧数据会让那台设备的那一天自动重算，算好之前照常查原始数据。
+
 **自动备份与恢复（V0.8-A）**：每种部署多一个备份容器，不改业务进程。PostgreSQL 每小时整库导出，InfluxDB 每天复制数据文件（没变的共用硬链接）；一条命令恢复，原来的数据改名留着。用法见 [`deploy/backup/README.md`](deploy/backup/README.md)。
 
 **运维告警（V0.8-B）**：平台自己出问题时（机器失联、服务停了、数据积压、规则没在处理、备份失败、磁盘快满等 18 种）发邮件给运维人员，恢复后再发一封。Prometheus 判断规则，Alertmanager 合并、去重和发信，四种部署都缺省启动；收件人在 `.env` 的 `OPS_ALERT_EMAILS` 填。手册见 [`deploy/monitoring/README.md`](deploy/monitoring/README.md)。

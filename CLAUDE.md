@@ -206,6 +206,14 @@
 - 先聚合并顺带数条数，超过 1000 点直接用，否则再取原始点；**不要改回先单独数一遍**：长范围的耗时都在逐个打开小文件，多查一遍就多一倍（2026-12-28 实测，`docs/test-reports/2026-12-28-history-query-speed.md`）。
 - 自动刷新：一天以内 30 秒，更长 5 分钟（`refreshIntervalMs`，历史页与仪表盘曲线共用）。
 
+*小时汇总*（2026-12-28，`2026-12-28-conduit-history-rollup-design.md`；包 `dev.conduit.server.rollup`）
+- 超过约 3.5 天的曲线、整小时的导出、周报月报读汇总表 `property_hourly`，其余（今天、没算的、有补传的、两头不满一小时的）现查，由 `HourlyHistory` 拼起来。两边用同一段聚合表达式（`RollupSql.cells`），改一处就要一起改，`RollupIT` 逐点对比。
+- **一天的 24 条记在当天开头的 24 秒里**，这样一天一个文件；真正的小时由 `RollupTime` 换算，直接看表时别被时刻误导。日界固定 UTC+8，不能改。
+- 不变式：先写时序库 → 再登记补传（`LateData`）→ 再确认消息；当天汇总全部写完才写标记 `property_hourly_day`。标记与汇总都在时序库，恢复备份时才能一起回去。
+- **新增写 `property` 表的代码必须经 `TelemetryIngestor.write`**，绕过它补传就不会登记，曲线会一直缺那些数据。
+- 桶档位没有 15 与 30 分钟（所有者同意 7 天曲线每小时一个点）。
+- 重建全部汇总：Redis 键 `conduit:rollup:rebuild-before` 写当前毫秒数。
+
 *安全与错误码*
 - SQL 参数化；列名只用 `InfluxSchema` 确认存在的标识符。
 - InfluxDB 不可达或返回 5xx → 503；其他查询错误 → 500，不暴露 SQL。
@@ -1575,6 +1583,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-25 V0.8 顺序：A 自动备份与恢复 → C Kubernetes → B 监控告警（C 用 k3s 实施，部署包写标准 Helm，控制台用 Headlamp）。V0.8-A：所有者接受最多丢 1 小时配置、1 天历史；整库导出而不做连续归档（多一套工具，库很小）；备份容器而不是宿主机定时任务（`2026-12-25-conduit-v0.8a-backup-restore-design.md`、`docs/test-reports/2026-12-25-v0.8a-backup-restore.md`）。
 - 2026-12-25 V0.8-C Kubernetes 部署：Helm 部署包，应用多副本、数据服务单份（所有者同意；多副本要另引入每种一套的管理程序，两台机器也凑不够多数）；用 k3s 不用 kubeadm（省内存，部署包通用）；控制台 Headlamp 单独安装（`2026-12-25-conduit-v0.8c-kubernetes-design.md`、`docs/test-reports/2026-12-25-v0.8c-kubernetes.md`）。
 - 2026-12-28 V0.8-B 监控告警：Prometheus 判断、Alertmanager 发邮件，四种部署缺省开启。不用 Grafana 自带告警（规则不能自动测试、看板要常开），不由 server 自己检查（它停了就没有通知）；演示先发到演示收件箱（所有者同意）（`2026-12-28-conduit-v0.8b-monitoring-alerts-design.md`、`docs/test-reports/2026-12-28-v0.8b-monitoring-alerts.md`）。
+- 2026-12-28 历史数据小时汇总：7 天、30 天曲线提速。汇总与标记放时序库（不放 PostgreSQL：恢复备份要一起回去，且量大会撑大整库备份），补传登记放 Redis；不换收费版时序库、不靠加大缓存（`2026-12-28-conduit-history-rollup-design.md`、`docs/test-reports/2026-12-28-history-rollup.md`）。
 - 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。
 - 2026-12-23 所有者决定：国际化作为 V0.7-A 之后紧接着的独立子项目——vue-i18n（zh-CN + en）覆盖全部界面文案、后端错误信息按 `code` 翻译、建立全系统错误码目录与统一错误处理；V0.7-A 本身不引入 i18n 基础设施（`roadmap-saas.md` V0.7）。
 

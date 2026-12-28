@@ -100,6 +100,8 @@ if [ -n "$DB_AT" ]; then
   redis --scan --pattern 'conduit:auth:*' | tr -d '\r' | while read -r k; do echo "UNLINK \"$k\""; done | redis > /dev/null
 fi
 if [ -n "$HIST_AT" ]; then
+  # 恢复出来的小时汇总可能比补传登记旧，一律作废，由 server 自动重算（算完之前曲线直接查原始数据）
+  redis set conduit:rollup:rebuild-before "$(date +%s%3N)" > /dev/null
   step "换上恢复的历史数据"
   dc stop influxdb
   vol "mv /influx/data /influx/$HOLD && mv /influx/data-new-$NOW /influx/data"

@@ -110,9 +110,12 @@ public class TelemetryGenerator implements ReportGenerator {
         for (Device d : found) {
             Map<Instant, Map<String, Object>> byBucket = Map.of();
             if (!columns.isEmpty()) {
-                List<Map<String, Object>> hourly = history.execute(HistoryQueryBuilder.aggregateFrom(
-                        new Scope(tenantId, params.productKey(), d.getDeviceKey(), start.toEpochMilli(),
-                                end.toEpochMilli()), columns, HOUR_SECONDS, start.toEpochMilli()));
+                Scope scope = new Scope(tenantId, params.productKey(), d.getDeviceKey(), start.toEpochMilli(),
+                        end.toEpochMilli());
+                // 周期起点是整点时可以用小时汇总；半小时时区的本地 0 点与整点对不上，仍按起点现查
+                List<Map<String, Object>> hourly = start.toEpochMilli() % (HOUR_SECONDS * 1000) == 0
+                        ? history.aggregate(scope, columns, HOUR_SECONDS)
+                        : history.execute(HistoryQueryBuilder.aggregateFrom(scope, columns, HOUR_SECONDS, start.toEpochMilli()));
                 byBucket = daily ? TelemetryBuckets.byStart(hourly)
                         : TelemetryBuckets.mergeToDays(hourly, columns, buckets, end);
             }

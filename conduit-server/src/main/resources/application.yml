@@ -82,6 +82,9 @@ conduit:
     # 单次写入请求的行协议字节上限，必须小于 InfluxDB 的 max_http_request_size（默认 10 MiB），
     # 超过会返回 413，而重发同样的载荷永远不会成功。默认 8 MiB 留余量
     max-request-bytes: 8388608
+  # 历史数据小时汇总：长时间范围的曲线读汇总，不用逐个打开时序库的小文件。关闭后全部查原始数据
+  rollup:
+    enabled: ${CONDUIT_ROLLUP_ENABLED:true}
   pipeline:
     enabled: true
     group: conduit-server

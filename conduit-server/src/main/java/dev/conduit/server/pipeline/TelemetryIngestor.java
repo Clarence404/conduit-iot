@@ -7,6 +7,7 @@ import dev.conduit.server.pipeline.codec.DecodeContext;
 import dev.conduit.server.pipeline.codec.DecodedPayload;
 import dev.conduit.server.pipeline.codec.DecoderRegistry;
 import dev.conduit.server.pipeline.codec.PayloadDecoder;
+import dev.conduit.server.rollup.LateData;
 import dev.conduit.server.telemetry.LatestValueStore;
 import dev.conduit.server.telemetry.TelemetryPoint;
 import dev.conduit.server.telemetry.TelemetryWriter;
@@ -16,6 +17,7 @@ import dev.conduit.server.thingmodel.ThingModelCache;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -47,6 +49,8 @@ public class TelemetryIngestor {
     private final TelemetryWriter writer;
     private final LatestValueStore latest;
     private final MeterRegistry meters;
+    /** 补传登记；测试直接构造时没有。 */
+    private LateData lateData;
 
     public TelemetryIngestor(DeviceIdentityLookup identities, ThingModelCache thingModels, DecoderRegistry decoders,
                              TelemetryWriter writer, LatestValueStore latest, MeterRegistry meters) {
@@ -56,6 +60,12 @@ public class TelemetryIngestor {
         this.writer = writer;
         this.latest = latest;
         this.meters = meters;
+    }
+
+    /** 注入补传登记（小时汇总用）。 */
+    @Autowired
+    void setLateData(LateData lateData) {
+        this.lateData = lateData;
     }
 
     /**
@@ -122,13 +132,18 @@ public class TelemetryIngestor {
     }
 
     /**
-     * 批量写入时序库。
+     * 批量写入时序库，并登记其中属于今天以前的数据，使那一天的小时汇总重算。登记必须在写入之后、调用方确认消息之前，
+     * 失败时抛可重试的异常：整批重写一遍没有影响，漏登记则曲线会一直缺这些数据。
      *
      * @return 写入结果；其中 rejected 的 index 指向入参列表中被 InfluxDB 拒绝的数据点（通常是字段类型冲突）
      * @throws dev.conduit.server.telemetry.TelemetryUnavailableException 下游不可用（可重试）
      */
     public WriteResult write(List<TelemetryPoint> points) {
-        return writer.write(points);
+        WriteResult result = writer.write(points);
+        if (lateData != null) {
+            lateData.written(points);
+        }
+        return result;
     }
 
     /** 更新该设备的最新值；Lua 脚本逐测点比较时间戳，重放的旧值不会覆盖更新的值。 */

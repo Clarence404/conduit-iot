@@ -68,6 +68,8 @@ CASES = [
     ('MessagesDropped', '以前丢过', {'conduit_transport_session_mqueue_dropped{client="a"}': '500+0x60'}, '3m', []),
     ('DeadLettersHigh', '10 分钟 4000 条', {'conduit_pipeline_dead_total{reason="X"}': '0+100x120'}, '11m', [{}]),
     ('DeadLettersHigh', '10 分钟 400 条', {'conduit_pipeline_dead_total{reason="X"}': '0+10x120'}, '11m', []),
+    ('RollupStale', '一直没算好', {'conduit_rollup_pending_days{instance="s"}': '2+0x3000'}, '12h5m', [{}]),
+    ('RollupStale', '刚结束的一天正在算', {'conduit_rollup_pending_days{instance="s"}': '0x2000 1x20 0x900'}, '10h', []),
     ('PushAbnormal', '推送异常半小时', {'conduit_push_abnormal{instance="s"}': '1+0x200', 'conduit_forward_abnormal{instance="s"}': '0+0x200'}, '32m', [dict(kind='push')]),
     ('PushAbnormal', '异常 20 分钟', {'conduit_forward_abnormal{instance="s"}': '1+0x200'}, '20m', []),
     ('BackupFailed', '历史备份失败', {'conduit_backup_last_run_ok{kind="history"}': '0+0x60', 'conduit_backup_last_run_ok{kind="db"}': '1+0x60'}, '3m', [dict(kind='history')]),
@@ -85,7 +87,7 @@ CASES = [
     ('MemoryLow', '剩 20 %', {'node_memory_MemAvailable_bytes{instance="a"}': '20+0x60', 'node_memory_MemTotal_bytes{instance="a"}': '100+0x60'}, '12m', []),
     ('Watchdog', '一直触发', {}, '1m', [{}]),
 ]
-SEV = {'ReplicaMissing': WARN, 'BacklogHigh': WARN, 'DeadLettersHigh': WARN, 'PushAbnormal': WARN, 'DiskLow': WARN, 'MemoryLow': WARN, 'Watchdog': 'none'}
+SEV = {'ReplicaMissing': WARN, 'BacklogHigh': WARN, 'DeadLettersHigh': WARN, 'PushAbnormal': WARN, 'RollupStale': WARN, 'DiskLow': WARN, 'MemoryLow': WARN, 'Watchdog': 'none'}
 
 tests = []
 for rule, name, series, at, want in CASES:

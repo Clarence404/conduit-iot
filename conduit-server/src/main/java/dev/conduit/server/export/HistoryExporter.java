@@ -126,8 +126,7 @@ public class HistoryExporter {
             Map<Long, Map<String, Object>> byBucket = new HashMap<>();
             if (!present.isEmpty()) {
                 List<AggColumn> columns = present.stream().map(r -> new AggColumn(r.identifier(), r.state())).toList();
-                for (Map<String, Object> row : history.execute(
-                        HistoryQueryBuilder.aggregate(scope, columns, bucket.getSeconds()))) {
+                for (Map<String, Object> row : history.aggregate(scope, columns, bucket.getSeconds())) {
                     byBucket.put(InfluxTime.epochMillis(row.get("t")), row);
                 }
             }

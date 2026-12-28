@@ -14,6 +14,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.mockito.stubbing.Answer;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.time.Clock;
@@ -35,6 +36,7 @@ import static dev.conduit.server.support.InfluxTestSupport.DATABASE;
 import static dev.conduit.server.support.InfluxTestSupport.awaitCount;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 
 /**
@@ -292,11 +294,14 @@ class ReportTelemetryIT extends IntegrationTestBase {
     }
 
     private void failHistory(ApiException e) {
-        doAnswer(inv -> {
+        Answer<Object> fail = inv -> {
             if (Long.valueOf(tenant).equals(TenantContext.get())) {
                 throw e;
             }
             return inv.callRealMethod();
-        }).when(history).execute(any());
+        };
+        // 周期起点为整点时走汇总，半小时时区走现查
+        doAnswer(fail).when(history).aggregate(any(), any(), anyLong());
+        doAnswer(fail).when(history).execute(any());
     }
 }

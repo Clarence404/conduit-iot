@@ -155,7 +155,7 @@
   <text class="sub" x="190" y="778" text-anchor="middle">API 密钥 · 调用审计 · 推送记录 · 转发批次</text>
   <rect class="box" x="390" y="676" width="300" height="112" rx="10"/>
   <text class="name" x="540" y="704" text-anchor="middle">InfluxDB 3</text>
-  <text class="sub" x="540" y="729" text-anchor="middle">遥测写入 · 历史查询与聚合</text>
+  <text class="sub" x="540" y="729" text-anchor="middle">遥测写入 · 历史查询 · 小时汇总</text>
   <text class="sub" x="540" y="754" text-anchor="middle">备份容器：PostgreSQL 每小时 · InfluxDB 每天</text>
   <text class="sub" x="540" y="772" text-anchor="middle">直接读存储，不经过 server（V0.8-A）</text>
   <rect class="box" x="740" y="676" width="300" height="112" rx="10"/>

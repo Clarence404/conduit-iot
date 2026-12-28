@@ -209,7 +209,7 @@ V0.4-D 明确**不做**（2026-12-14 定稿时决定，需要时另写 spec）�
 
 ### V0.8：云原生、高可用与安全合规
 
-> 2026-12-25 所有者决定的顺序：V0.8-A 自动备份与恢复（[设计](superpowers/specs/2026-12-25-conduit-v0.8a-backup-restore-design.md)、[报告](test-reports/2026-12-25-v0.8a-backup-restore.md)，已实施）→ V0.8-C Kubernetes 部署（k3s 实施，标准 Helm，控制台 Headlamp，[设计](superpowers/specs/2026-12-25-conduit-v0.8c-kubernetes-design.md)、[报告](test-reports/2026-12-25-v0.8c-kubernetes.md)，已实施）→ V0.8-B 监控告警（规则与邮件通知）。
+> 2026-12-25 所有者决定的顺序：V0.8-A 自动备份与恢复（[设计](superpowers/specs/2026-12-25-conduit-v0.8a-backup-restore-design.md)、[报告](test-reports/2026-12-25-v0.8a-backup-restore.md)，已实施）→ V0.8-C Kubernetes 部署（k3s 实施，标准 Helm，控制台 Headlamp，[设计](superpowers/specs/2026-12-25-conduit-v0.8c-kubernetes-design.md)、[报告](test-reports/2026-12-25-v0.8c-kubernetes.md)，已实施）→ V0.8-B 监控告警（规则与邮件通知，[设计](superpowers/specs/2026-12-28-conduit-v0.8b-monitoring-alerts-design.md)待评审）。
 
 - Kubernetes/Helm 部署、无状态服务水平扩展、滚动升级、优雅停机和自动伸缩。
 - 评估并落地可水平扩展的消息与时序存储方案（transport 已于 2026-11-19 改为多活）。

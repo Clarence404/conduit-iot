@@ -101,3 +101,4 @@
 | 12-25 | V0.7-C：配置导入导出 | [设计](specs/2026-12-25-conduit-v0.7c-config-transfer-design.md) | [计划](plans/2026-12-25-conduit-v0.7c-config-transfer.md) | 已实施，已合并 | [报告](../test-reports/2026-12-25-v0.7c-config-transfer.md) |
 | 12-25 | V0.8-A：自动备份与恢复 | [设计](specs/2026-12-25-conduit-v0.8a-backup-restore-design.md) | — | 已实施 | [报告](../test-reports/2026-12-25-v0.8a-backup-restore.md) |
 | 12-25 | V0.8-C：Kubernetes 部署 | [设计](specs/2026-12-25-conduit-v0.8c-kubernetes-design.md) | — | 已实施 | [报告](../test-reports/2026-12-25-v0.8c-kubernetes.md) |
+| 12-28 | V0.8-B：监控告警 | [设计](specs/2026-12-28-conduit-v0.8b-monitoring-alerts-design.md) | — | 待评审 | — |

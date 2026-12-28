@@ -10,19 +10,19 @@ Conduit IoT 以建设面向工业、能源、园区与设备运营场景的生�
 
 ## 架构
 
-遥测数据统一遵守 [缺测与零值约定](docs/telemetry-value-semantics.md)：null 表示该时刻未上报，0 表示实际上报零值。聚合历史空桶明确返回 null，曲线与趋势线在缺桶处断开；原始历史没有采样周期时不推测缺失时刻。
+遥测数据统一遵守 [缺测与零值约定](docs/reference/telemetry-value-semantics.md)：null 表示该时刻未上报，0 表示实际上报零值。聚合历史空桶明确返回 null，曲线与趋势线在缺桶处断开；原始历史没有采样周期时不推测缺失时刻。
 
 ![Conduit 当前架构：设备接入、同步鉴权、异步数据流水线与存储](docs/images/architecture.svg)
 
 图中展示当前已实现架构；后续 SaaS 能力见 [Roadmap](docs/roadmap-saas.md)。存储连线表示 server 进程的数据访问，具体入口职责见下文。
 
-租户内组织层级与设备归属如下；已实现 B1 组织模型与 B2 授权：五个预置角色、自定义角色、项目/站点范围授权、用户页资源权限与角色管理、组织页项目成员委派。详见[授权使用与发布说明](docs/authorization.md)。
+租户内组织层级与设备归属如下；已实现 B1 组织模型与 B2 授权：五个预置角色、自定义角色、项目/站点范围授权、用户页资源权限与角色管理、组织页项目成员委派。详见[授权使用与发布说明](docs/reference/authorization.md)。
 
 ![Conduit 租户内组织模型与设备归属](docs/images/organization-model.svg)
 
 ![Conduit 项目与站点授权链路](docs/images/authorization-flow.svg)
 
-授权演示提供 `rbac-demo` 账号与 A可写/B只读/C不可见的项目、站点、资产和设备，另有 `rbac-inspector` 展示自定义只读角色和项目成员委派；初始化脚本与查看步骤见[演示说明](docs/authorization.md#可复现演示)。新授权默认 shadow 观察，启用 enforce 后执行范围校验。B3 已提供邮件邀请与可吊销会话：用户页「邮件邀请」、右上角「个人设置 → 登录会话」，演示邮件在 Mailpit；演示准备见[身份治理说明](docs/identity-governance.md)。密码策略扩展、MFA 数据结构和完整审计仍在后续阶段。
+授权演示提供 `rbac-demo` 账号与 A可写/B只读/C不可见的项目、站点、资产和设备，另有 `rbac-inspector` 展示自定义只读角色和项目成员委派；初始化脚本与查看步骤见[演示说明](docs/reference/authorization.md#可复现演示)。新授权默认 shadow 观察，启用 enforce 后执行范围校验。B3 已提供邮件邀请与可吊销会话：用户页「邮件邀请」、右上角「个人设置 → 登录会话」，演示邮件在 Mailpit；演示准备见[身份治理说明](docs/reference/identity-governance.md)。密码策略扩展、MFA 数据结构和完整审计仍在后续阶段。
 
 Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 个客户、8 个业务项目、16 个业务站点、48 个资产；加上系统默认组织，全新库共 12 个项目、20 个站点。174 台原有演示设备自动分配到各站点的主设备组；已有人工归属保留。打开「组织」即可查看，其他电脑使用同一版本初始化也会得到这些数据。动态遥测、最新值和在线状态仍由模拟器产生。
 
@@ -155,6 +155,8 @@ conduit/
 │   ├── split/                       拆分部署包：EMQX 主机与应用主机
 │   ├── helm/                        Kubernetes 部署包（Helm）
 │   ├── distributed/                 三节点分布式部署包：VIP、EMQX 集群、Patroni、Redis 哨兵，check.py 状态脚本
+│   ├── backup/                      各部署共用的自动备份与恢复脚本
+│   ├── monitoring/                  各部署共用的运维告警规则与处理手册
 │   ├── demo/                        演示数据初始化脚本（经 API 创建账号、会话等）
 │   └── package.sh                   开发机打独立部署包 target/conduit-standalone-<短提交>.tar.gz
 ├── .dockerignore                    独立部署包镜像的构建上下文（仓库根目录）排除规则
@@ -177,7 +179,7 @@ conduit/
 
 ![Conduit 的 Kubernetes 部署：应用多副本分散在各机器，数据服务各一份](docs/images/kubernetes-deployment.svg)
 
-分布式部署：三台主机运行同一份编排，任一台失效时除 InfluxDB（只在节点 1，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用。应用侧为多实例补了三项：数据重放任务存 PostgreSQL、任意实例可提交查询取消，平台吞吐改为全集群口径，多个 server 同时首次启动不再因唯一约束失败；另有两个缺省不启用的选项：总线复制确认 `conduit.bus.replica-acks`（至少一个 Redis 从库确认后 transport 才回 PUBACK）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`。2026-12-25 已完成三机故障演练（[报告](docs/test-reports/2026-12-25-distributed-drill.md)），**1 节点对 3 节点的吞吐对比尚未执行**；EMQX 用开源的 5.8.9（5.9 起没有商业许可不能组集群），其他部署包仍为 5.10.5。步骤与通过标准见 `deploy/distributed/README.md`，设计见 [spec](docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md)，测试记录见 [测试报告](docs/test-reports/2026-12-03-distributed-deployment.md)。
+分布式部署：三台主机运行同一份编排，任一台失效时除 InfluxDB（只在节点 1，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用。应用侧为多实例补了三项：数据重放任务存 PostgreSQL、任意实例可提交查询取消，平台吞吐改为全集群口径，多个 server 同时首次启动不再因唯一约束失败；另有两个缺省不启用的选项：总线复制确认 `conduit.bus.replica-acks`（至少一个 Redis 从库确认后 transport 才回 PUBACK）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`。2026-12-25 已完成三机故障演练（[报告](docs/test-reports/2026-12-25-distributed-drill.md)），**1 节点对 3 节点的吞吐对比尚未执行**；EMQX 用开源的 5.8.9（5.9 起没有商业许可不能组集群），其他部署包仍为 5.10.5。步骤与通过标准见 `deploy/distributed/README.md`，版本升级见 `deploy/distributed/UPGRADING.md`，设计见 [spec](docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md)，测试记录见 [测试报告](docs/test-reports/2026-12-03-distributed-deployment.md)。
 
 ## 部署：开发环境包与独立部署包
 
@@ -207,14 +209,7 @@ docker compose up -d
 
 `CONDUIT_AUTH_URL` 必填，是 EMQX 鉴权回调的地址，即开发机上 IDE 中运行的 conduit-server（`<dev-host>` 为宿主机访问开发机的地址）；修改后执行 `docker compose up -d --force-recreate emqx`。EMQX 默认使用官方镜像 `emqx/emqx:5.10.5`，`emqx/base.hocon.tpl` 与 `emqx/acl.conf` 以只读方式挂载，启动时渲染回调地址与内部 token；EMQX 不依赖 conduit-server，server 未就绪时自行重试。详见 `deploy/dev/README.md`。
 
-从旧的开发基础设施迁移（旧的 `deploy/docker-compose.yml`，可能是在开发机上用 `DOCKER_HOST` 加 `docker compose -f deploy/docker-compose.yml` 启动的，也可能是 1Panel 从宿主机上的 `/opt/conduit` 启动的）：
-
-1. 不依赖任何文件，按项目名停止旧项目：`docker compose -p conduit down`（绝不加 `-v`）。
-2. 旧 `.env` 在开发机的 `deploy/.env` 或宿主机的 `/opt/conduit/.env`。复制为 `deploy/dev/.env`，下列值必须原样保留：`POSTGRES_PASSWORD`、`INFLUX_TOKEN`、`INFLUX_EXPLORER_SESSION_KEY`、`CONDUIT_INTERNAL_TOKEN`、`EMQX_DASHBOARD_PASSWORD`，以及各端口与 `CONDUIT_AUTH_URL`。PostgreSQL 与 InfluxDB 只在数据卷首次启动时应用口令与 token，所以换成新值会导致已有数据无法访问。
-3. 1Panel 用户：先删除旧编排（不要删除数据卷），再导入 `deploy/dev` 目录。
-4. 在 `deploy/dev` 执行 `docker compose up -d`，然后用 `docker volume ls` 检查没有出现新的 `conduit_*` 数据卷（有则说明项目名或卷名不对，立即 `down` 排查）。
-
-项目名与数据卷不变，数据沿用。旧的自定义镜像 `conduit-emqx` 不再使用。
+从旧的 `deploy/docker-compose.yml` 迁移，步骤见 [`deploy/dev/README.md`](deploy/dev/README.md#从旧的开发基础设施迁移)。
 
 EMQX 已关闭磁盘持久会话、改用内存持久会话（见「transport 身份池多活、共享订阅与内存持久会话」）；compose 环境变量仍设 `EMQX_CLUSTER__DISCOVERY_STRATEGY=singleton` 并固定节点名 `EMQX_NODE__NAME=emqx@127.0.0.1`。**升级必读：`.env` 新增必填变量 `CONDUIT_EMQX_API_KEY` / `CONDUIT_EMQX_API_SECRET`，缺失则 compose 无法启动。**已有部署升级注意：EMQX 以前按容器 IP 命名节点，改为固定节点名后，旧节点名下的运行时数据不再使用，例如在控制台里改过的密码会恢复为 `.env` 中的 `EMQX_DASHBOARD_PASSWORD`，首次重建后 EMQX 也以全新的数据目录启动。
 
@@ -528,7 +523,7 @@ InfluxDB 3 Core 的写入响应不代表数据已落盘（`object_store` 的本�
 
 ## 已知限制
 
-- EMQX 5.10.5 自身仍可能丢失已 PUBACK 的消息或会话；带 `id` 的可靠上报由设备本地待确认副本覆盖该边界，旧设备仍不具备这一保证。InfluxDB 曾因零字节 catalog 无法启动。Redis 部署已改为 AOF 每次刷盘，详见 [持久性验证](docs/durability-validation.md)。
+- EMQX 5.10.5 自身仍可能丢失已 PUBACK 的消息或会话；带 `id` 的可靠上报由设备本地待确认副本覆盖该边界，旧设备仍不具备这一保证。InfluxDB 曾因零字节 catalog 无法启动。Redis 部署已改为 AOF 每次刷盘，详见 [持久性验证](docs/test-reports/2026-10-19-durability-validation.md)。
 
 - 物模型缓存为进程内缓存：多实例部署时，修改物模型最多 60 秒后在其他实例生效。
 - 未启用 TLS；凭证均为演示用途。

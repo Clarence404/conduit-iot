@@ -2,7 +2,7 @@
 
 最初是 V0.2 待办（V0.1 评审遗留的次要事项），之后各版本延后的小事项也记在这里；大的后续方向写 [`roadmap-saas.md`](roadmap-saas.md)。
 
-2026-10-20 持久性验证更新：Redis 使用 `appendfsync always`；EMQX 5.10.5 强杀仍会丢已 PUBACK 的尾部消息，强制重启还观察到新建会话未恢复。V0.2-R2 已用设备侧可靠上报覆盖带 `id` 的设备，并增加强杀 broker 的 e2e；旧设备仍不具备该保证。另发现 InfluxDB 零字节 catalog 导致启动失败。详见 [实验与后续工作](durability-validation.md)。
+2026-10-20 持久性验证更新：Redis 使用 `appendfsync always`；EMQX 5.10.5 强杀仍会丢已 PUBACK 的尾部消息，强制重启还观察到新建会话未恢复。V0.2-R2 已用设备侧可靠上报覆盖带 `id` 的设备，并增加强杀 broker 的 e2e；旧设备仍不具备该保证。另发现 InfluxDB 零字节 catalog 导致启动失败。详见 [实验与后续工作](test-reports/2026-10-19-durability-validation.md)。
 
 ## 后端：模拟器
 
@@ -147,7 +147,7 @@
 
 ## V0.2-R 遗留（2026-10-16）
 
-- **【已解决，2026-10-19】transport 正常停止交接**：该问题于 EMQX 5.8.6/5.8.9 上发现，表现为持久会话补发错位，300 条约丢 4～7 条。升级到当前项目版本 5.10.5 后，专项实验 9 次结果全部正确，未再复现，因此关闭该遗留项。此结论不覆盖 Broker 进程强杀或客户机断电；5.10.5 在这些场景仍可能丢已 PUBACK 的尾部消息，见 [持久性验证](durability-validation.md)。
+- **【已解决，2026-10-19】transport 正常停止交接**：该问题于 EMQX 5.8.6/5.8.9 上发现，表现为持久会话补发错位，300 条约丢 4～7 条。升级到当前项目版本 5.10.5 后，专项实验 9 次结果全部正确，未再复现，因此关闭该遗留项。此结论不覆盖 Broker 进程强杀或客户机断电；5.10.5 在这些场景仍可能丢已 PUBACK 的尾部消息，见 [持久性验证](test-reports/2026-10-19-durability-validation.md)。
 
 - 独立部署包的 `conduit-transport-2` 从 YAML 锚点继承了 `build:`，`docker compose up --build` 为两个 transport 各构建一个内容相同的镜像（第二次命中 BuildKit 缓存，耗时很短）。可改为后者 `build: !reset null` 并共用前者的固定镜像名，需先确认 `up` 时不会在构建前去拉取该镜像。
 - 租户发现代码在 `finally` 里 `return`，可能吞掉 `Error`；下次改动该文件时一并修正。
@@ -288,7 +288,7 @@
 
 - **（高）清除 prevEpoch 与删除旧流之间崩溃会孤立旧流**：`BusLayoutService` 先清 `prevEpoch` / `prevStreams` 再 `DEL` 旧流，两步之间 server 崩溃时旧 epoch 的流（最多约 100 万条、约 1 GB Redis 内存）不再出现在任何布局里，没有人删也没有告警。
   - 方向：周期性扫描 `conduit:stream:up:e{n}:*`，删除 n 低于当前与上一 epoch 的流（先确认入库消费组无待确认），并记 INFO / 指标。
-- **（已修，2026-12-11，[V0.5-B 计划任务 1](docs/superpowers/plans/2026-12-11-conduit-v0.5b-rules-alarms.md)）槽状态与定时器的边界**：状态为 null 时定时器成为孤儿、`fireDue` 静默丢弃；`onTimer` 以 `fireAt <= now` 重新登记定时器会无限循环；`SlotStateCodec` 不校验 `byte[]` 长度，存档损坏时一次超大分配可 OOM 杀掉 server；定时器在落后于流尾时就触发。
+- **（已修，2026-12-11，[V0.5-B 计划任务 1](superpowers/plans/2026-12-11-conduit-v0.5b-rules-alarms.md)）槽状态与定时器的边界**：状态为 null 时定时器成为孤儿、`fireDue` 静默丢弃；`onTimer` 以 `fireAt <= now` 重新登记定时器会无限循环；`SlotStateCodec` 不校验 `byte[]` 长度，存档损坏时一次超大分配可 OOM 杀掉 server；定时器在落后于流尾时就触发。
   - 修法：到期时状态已不存在的定时器删除并计入 `timers.orphaned`；一次 `fireDue` 先取出到期定时器再回调，回调中新登记的留到下一次；解码前按剩余字节数校验长度 / 计数；`StreamWorker` 只在本批不满（追上流尾）时触发定时器。
 - **`RuleRuntimeProperties` 校验不足**：`lease` 小于 6 秒时，`toSeconds` 截断与固定 5 秒续期超时会让租约在续期返回前过期；`claim()` 没有语句超时，数据库卡住时分配线程无限等待。
   - 方向：启动时要求 `lease ≥ 6s`；认领与续期语句设 `statement_timeout`（或 JDBC 查询超时）。
@@ -296,7 +296,7 @@
   - 方向：监听器异常时释放该流租约并 WARN，交给下一轮重新认领。
 - **`RuleRuntimeMetrics` 仪表重复注册存在竞态**：同一条流被快速释放又认领时，注册与移除交错可能留下过期仪表或丢掉新仪表；只影响观测。
   - 方向：注册与移除放在同一把锁内，或按（流，租约号）区分仪表。
-- **（已修，2026-12-11，[V0.5-B 计划任务 1](docs/superpowers/plans/2026-12-11-conduit-v0.5b-rules-alarms.md)）规则运行时告警用应用时钟对比数据库 `updated_at`**：分布式部署时钟偏差会误报或漏报「存档超过 60 秒」。
+- **（已修，2026-12-11，[V0.5-B 计划任务 1](superpowers/plans/2026-12-11-conduit-v0.5b-rules-alarms.md)）规则运行时告警用应用时钟对比数据库 `updated_at`**：分布式部署时钟偏差会误报或漏报「存档超过 60 秒」。
   - 修法：存档年龄在 SQL 中以 `now() - updated_at` 计算。
 - **重放的 `cursors` 无法解析时静默从窗口起点重来**：数据损坏时重放会重复整段且没有提示。
   - 方向：解析失败记 WARN（任务 id 与原始值截断），再从起点开始。
@@ -309,7 +309,7 @@
 
 ## 2026-12-14 V0.5-B 规则与告警遗留
 
-实施中各任务评审延后的小项（裁定见 [spec](docs/superpowers/specs/2026-12-11-conduit-v0.5b-rules-alarms-design.md) 第 13、14 节）。
+实施中各任务评审延后的小项（裁定见 [spec](superpowers/specs/2026-12-11-conduit-v0.5b-rules-alarms-design.md) 第 13、14 节）。
 
 **规则运行时**
 - `SlotEngine.fireDue` 先取出全部到期定时器再回调：回调里跨实例键 `cancelTimers` / `schedule` 拦不住已取出的定时器。V0.5-B 处理器只动自己的键，暂无影响；新处理器跨键操作前需加保护或写进接口约定。
@@ -489,7 +489,7 @@
 - 语言保存失败后再次选择同一语言不会重试保存（需先切到另一语言）。
 
 **文案**
-- 英文文案（前端词条、后端错误目录）由开发方翻译，用词见 `docs/i18n-glossary.md`，待所有者审校。
+- 英文文案（前端词条、后端错误目录）由开发方翻译，用词见 `docs/reference/i18n-glossary.md`，待所有者审校。
 
 ## 2026-12-24 国际化 B 遗留
 

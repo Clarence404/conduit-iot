@@ -1,18 +1,27 @@
 # 部署包
 
-每个子目录是一个可以直接放到 Linux 上用 Docker Compose（v2）启动的包，各自的 README 写怎么部署、怎么升级。
+## 选一种部署方式
+
+除 `helm/` 外都用 Docker Compose（v2）启动，放到 Linux 上就能用。
 
 | 目录 | 机器 | 用途 | 说明 |
 |---|---|---|---|
 | [`dev/`](dev/) | 1 台 | 日常开发的基础服务（PostgreSQL、Redis、InfluxDB 3、Explorer、EMQX），应用在 IDE 中运行 | [README](dev/README.md) |
 | [`standalone/`](standalone/) | 1 台 | 独立部署：全部组件同机，演示与小规模私有部署；含镜像的 Dockerfile | [README](standalone/README.md) · [升级](standalone/UPGRADING.md) |
 | [`split/`](split/) | 2 台 | 拆分部署：EMQX 单独一台（`emqx/`），其余在应用主机（`app/`） | [README](split/README.md) · [升级](split/UPGRADING.md) |
-| [`distributed/`](distributed/) | 3 台 | 分布式部署：VIP、EMQX 集群、Patroni、Redis 哨兵（2026-12-25 故障演练通过） | [README](distributed/README.md) |
-| [`helm/`](helm/) | ≥ 1 台 | Kubernetes 部署（Helm）：应用多副本、滚动升级；数据服务各一份 | [README](helm/README.md) |
-| [`backup/`](backup/) | — | 三种部署共用的自动备份与恢复脚本，随部署自动启用 | [README](backup/README.md) |
-| [`monitoring/`](monitoring/) | — | 四种部署共用的运维告警：规则、邮件模板与处理手册，随部署自动启用 | [README](monitoring/README.md) |
-| [`demo/`](demo/) | — | 演示数据初始化脚本，经正式 API 造数据，可重复执行 | [README](demo/README.md) |
-| [`package.sh`](package.sh) | — | 在开发机从当前提交打出独立部署包 `target/conduit-standalone-<短提交>.tar.gz`（宿主机无外网时用） | 见脚本头注释 |
+| [`distributed/`](distributed/) | 3 台 | 分布式部署：VIP、EMQX 集群、Patroni、Redis 哨兵（2026-12-25 故障演练通过） | [README](distributed/README.md) · [升级](distributed/UPGRADING.md) |
+| [`helm/`](helm/) | ≥ 1 台 | Kubernetes 部署（Helm）：应用多副本、滚动升级；数据服务各一份 | [README](helm/README.md)（含升级） |
+
+## 各部署共用的部分
+
+不单独部署，由上面的包引用。
+
+| 目录 | 用途 | 说明 |
+|---|---|---|
+| [`backup/`](backup/) | 各部署共用的自动备份与恢复脚本，随部署自动启用 | [README](backup/README.md) |
+| [`monitoring/`](monitoring/) | 各部署共用的运维告警：规则、邮件模板与处理手册，随部署自动启用 | [README](monitoring/README.md) |
+| [`demo/`](demo/) | 演示数据初始化脚本，经正式 API 造数据，可重复执行 | [README](demo/README.md) |
+| [`package.sh`](package.sh) | 在开发机从当前提交打出独立部署包 `target/conduit-standalone-<短提交>.tar.gz`（宿主机无外网时用） | 见脚本头注释 |
 
 ## 约定
 

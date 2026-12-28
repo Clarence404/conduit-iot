@@ -16,7 +16,7 @@
 - 错误码一律保留原名；没有码的抛出点按语义新建 `<资源>_<原因>`（如 `SITE_NOT_FOUND`），通用「资源不存在」用 `NOT_FOUND`。状态默认码八个：`BAD_REQUEST`、`UNAUTHENTICATED`、`FORBIDDEN`、`NOT_FOUND`、`CONFLICT`、`TOO_MANY_REQUESTS`、`SERVICE_UNAVAILABLE`、`INTERNAL_ERROR`；`code` 永远写入 problem。
 - 目录键：`error.<CODE>`（单句）或 `error.<CODE>.<变体>`（同码多句，变体小驼峰英文，如 `error.INVALID_REQUEST.bodyEmpty`）；行 / 逐项说明 `message.<区域>.<变体>`；Bean Validation `validation.<名称>`。参数 `{0}`、`{1}`。
 - 参数只放原始值（数字、Key、编码、用户录入的名称、标识符）；需翻译的片段写进句子或拆变体；不引入可再翻译的参数对象。数字参数按 `String.valueOf` 输出（不加千分位），集合参数中文以「、」、英文以「, 」连接。
-- 中文目录文字与迁移前 `detail` **逐字相同**（含动态部分）；英文为对应翻译，用词以 `docs/i18n-glossary.md` 为准，不含中文。
+- 中文目录文字与迁移前 `detail` **逐字相同**（含动态部分）；英文为对应翻译，用词以 `docs/reference/i18n-glossary.md` 为准，不含中文。
 - 两个目录文件 UTF-8、键集合一致、无空值、同键占位符集合一致；`MessageSource` 始终按 MessageFormat 处理，文本中的单引号一律写成 `''`。
 - 缺键：`detail` 为码本身并记 WARN（每码每小时一次），不抛异常。异常 `getMessage()` 为「码 键 参数」，不含本地化文字。
 - `vue-i18n` 精确版本 `11.5.3`，`legacy: false`；Element Plus locale `zh-cn` / `en` 经 `el-config-provider`；日期 / 数字 / 相对时间用 `Intl` + 当前语言，不再写死 `'zh-CN'`。
@@ -198,7 +198,7 @@
 
 **Files:**
 - Modify: `conduit-ui/package.json`（`"vue-i18n": "11.5.3"`，`npm install` 更新锁文件）、`vite.config.ts`（`test.setupFiles: ['src/test/setup.ts']`）、`src/main.ts`（去掉 `app.use(ElementPlus, { locale: zhCn })` 的 locale、`app.use(i18n)`）、`src/App.vue`（`el-config-provider :locale`）、`src/stores/ui.ts`（`UiPrefs.locale: AppLocale`，缺省 `'zh-CN'`，非法值取缺省）、`src/api/http.ts` / `client.ts`（暴露设置默认头）、`src/api/errors.ts`（兜底文案走词条）、`src/utils/echarts.ts`（`chartLocale()`）、`HistoryPanel.vue` / `Sparkline.vue` / `dashboard/WidgetChart.vue`（`echarts.init(el, theme, { locale: chartLocale() })`，语言变化时与主题变化一样重建）
-- Create: `src/i18n/index.ts`、`src/i18n/languages.ts`、`src/locales/zh-CN.ts`、`src/locales/en.ts`、`src/test/setup.ts`、`src/i18n/index.spec.ts`、`src/i18n/locales.spec.ts`、`src/i18n/noHardcodedChinese.spec.ts`、`docs/i18n-glossary.md`
+- Create: `src/i18n/index.ts`、`src/i18n/languages.ts`、`src/locales/zh-CN.ts`、`src/locales/en.ts`、`src/test/setup.ts`、`src/i18n/index.spec.ts`、`src/i18n/locales.spec.ts`、`src/i18n/noHardcodedChinese.spec.ts`、`docs/reference/i18n-glossary.md`
 
 **Interfaces:**
 - Produces:
@@ -212,7 +212,7 @@
   - `noHardcodedChinese.spec.ts`：扫描 `src` 下 `.vue` / `.ts`，排除 `*.spec.ts`、`*TestData.ts`、`src/test/**`、`src/locales/zh-CN.ts`、`src/i18n/languages.ts`；去注释（`.ts` 与 `<script>` 块用 `typescript` 的 `createScanner` 跳过注释 token；模板去 `<!-- -->`；`<style>` 去 `/* */`）后不得含 `[\u4e00-\u9fff]`；另断言非清单文件不直接调用 `ElMessageBox.confirm`（Task 10 起生效，本任务清单含全部现有调用文件）。`PENDING`：本任务按实际扫描结果填入的待迁移文件集合；`pendingHasNoStaleEntries`（清单内文件必须仍含中文）。
   - `errors.spec.ts`（扩展）：无响应 → `t('errors.network')`，在 `en` 下为 "Unable to reach the server"；有 `code` 时返回 `detail` 原文。
 - [ ] **Step 2: 运行确认失败**：`npx vitest run src/i18n src/api/errors.spec.ts`。
-- [ ] **Step 3: 实现**：`setup.ts` 让全部现有组件测试在 `zh-CN` 下运行、断言不变；`docs/i18n-glossary.md` 写核心术语表（中文 → English，至少：产品 Product、物模型 Thing model、设备 Device、网关 Gateway、子设备 Sub-device、影子 Device shadow、期望值 Desired value、指令 Command、租户 Tenant、项目 Project、站点 Site、资产 Asset、告警 Alarm、规则 Rule、批量任务 Batch job、固件 Firmware、OTA 升级 OTA upgrade、轮换密钥 Rotate secret、退役 Retire、仪表盘 Dashboard、报表 Report、API 密钥 API key、死信 Dead letter、代入租户 Enter tenant、规则运行时 Rules runtime、数据重放 Data replay、接入中心 Access center），后续任务追加本模块术语。
+- [ ] **Step 3: 实现**：`setup.ts` 让全部现有组件测试在 `zh-CN` 下运行、断言不变；`docs/reference/i18n-glossary.md` 写核心术语表（中文 → English，至少：产品 Product、物模型 Thing model、设备 Device、网关 Gateway、子设备 Sub-device、影子 Device shadow、期望值 Desired value、指令 Command、租户 Tenant、项目 Project、站点 Site、资产 Asset、告警 Alarm、规则 Rule、批量任务 Batch job、固件 Firmware、OTA 升级 OTA upgrade、轮换密钥 Rotate secret、退役 Retire、仪表盘 Dashboard、报表 Report、API 密钥 API key、死信 Dead letter、代入租户 Enter tenant、规则运行时 Rules runtime、数据重放 Data replay、接入中心 Access center），后续任务追加本模块术语。
 - [ ] **Step 4: 运行通过**：`npx vitest run`（全部）、`npm run build`。
 - [ ] **Step 5: 提交** `feat(ui): 接入 vue-i18n，语言切换基础设施与中文守护测试`
 
@@ -312,7 +312,7 @@
 
 **Files:**
 - Create: `docs/test-reports/2026-12-23-i18n-a.md`
-- Modify: `CLAUDE.md`、`README.md`、`docs/roadmap-saas.md`、`docs/backlog.md`、`docs/i18n-glossary.md`、`docs/superpowers/README.md`（索引加本 spec / plan 行与状态）、spec 状态行、`deploy/standalone/UPGRADING.md`、`deploy/split/UPGRADING.md`（V32 只加列，server 与 web 一起升级，回滚列留在库中）、`docs/device-integration.md` 与 `docs/open-api.md`（错误响应一节：所有错误带 `code`、`detail` 随 `Accept-Language`，缺省中文）
+- Modify: `CLAUDE.md`、`README.md`、`docs/roadmap-saas.md`、`docs/backlog.md`、`docs/reference/i18n-glossary.md`、`docs/superpowers/README.md`（索引加本 spec / plan 行与状态）、spec 状态行、`deploy/standalone/UPGRADING.md`、`deploy/split/UPGRADING.md`（V32 只加列，server 与 web 一起升级，回滚列留在库中）、`docs/device-integration.md` 与 `docs/open-api.md`（错误响应一节：所有错误带 `code`、`detail` 随 `Accept-Language`，缺省中文）
 
 - [ ] **Step 1: 仓库文档**（只写已实现行为，键名 / 码 / 路径与代码逐条核对）：
   - `CLAUDE.md`：1.1 模块表 `conduit-server`（`web` 错误目录、`ProblemWriter`）、`conduit-ui`（vue-i18n、语言菜单）；1.2「界面与总览」后新增「国际化（国际化 A）」小节（语言与解析规则、目录键与变体 / 参数约定、默认码、缺键行为、过滤器层、Bean Validation、`LocalizedMessage`、前端词条组织与 `setLocale`、账号语言与 V32、守护测试、英文界面下仍为中文的部分、已知限制）；「会话与令牌」或「角色与账号规则」补 `app_user.locale`；2.2「界面」改为「文案走词条（中英文），新增文字须同时写两份词条」、「日志」不变；第 4 节追加一行 2026-12-23 国际化 A 决定（spec 第 11 节要点）。

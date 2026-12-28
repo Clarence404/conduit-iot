@@ -147,7 +147,7 @@ export DOCKER_HOST="tcp://<docker-host>:2375" TESTCONTAINERS_HOST_OVERRIDE="<doc
 | `src/layouts/menu.spec.ts` (modify) | Updated expectation | 5 |
 | `src/test/viewTestUtils.ts` (modify) | Same route in the in-memory router | 5 |
 
-**docs** (Task 6): `README.md`, `docs/durability-validation.md`, `CLAUDE.md` §1.2 and §4, `docs/test-reports/2026-10-20-telemetry-replay.md`.
+**docs** (Task 6): `README.md`, `docs/test-reports/2026-10-19-durability-validation.md`, `CLAUDE.md` §1.2 and §4, `docs/test-reports/2026-10-20-telemetry-replay.md`.
 
 **Task boundaries and why.** (1) The extraction, which is the only change to existing production code and therefore gets its own review gate; (2) the bus method, reviewable on its own because it is a contract change in a shared module; (3) the service, the only place with concurrency; (4) the HTTP surface and the two integration tests that prove the spec's acceptance criteria; (5) the page; (6) docs, full verification and acceptance. Tasks 2 and 3 could be merged, but the bus change lands in `conduit-common`, which `conduit-transport` and `conduit-e2e` also compile against, so it is worth its own gate.
 
@@ -2908,7 +2908,7 @@ The last task is the only one that touches `CLAUDE.md` (its maintenance rule req
 
 **Files:**
 - Modify: `README.md` (new 运维 section before 「## 已知限制」)
-- Modify: `docs/durability-validation.md` (InfluxDB section)
+- Modify: `docs/test-reports/2026-10-19-durability-validation.md` (InfluxDB section)
 - Modify: `CLAUDE.md` (§1.2 bullet, §4 decision line)
 - Modify: `docs/superpowers/specs/2026-10-20-conduit-telemetry-replay-design.md` (status line only)
 - Create: `docs/test-reports/2026-10-20-telemetry-replay.md`
@@ -2963,7 +2963,7 @@ InfluxDB 3 Core 的写入响应不代表数据已落盘（`object_store` 的本�
 接口为 `POST` / `GET` / `DELETE` `/api/v1/platform/telemetry/replay`，仅平台管理员可用，同一时刻只允许一个任务（已有任务运行中再次提交返回 409）。任务状态保存在 server 进程内存中，server 重启后状态丢失（重放本身也已中断）。
 ```
 
-- [ ] **Step 5: Record the investigation conclusion in `docs/durability-validation.md`**
+- [ ] **Step 5: Record the investigation conclusion in `docs/test-reports/2026-10-19-durability-validation.md`**
 
 Append these two sections at the end of the `## InfluxDB 恢复事件` section, immediately before the `## 复现入口` heading:
 

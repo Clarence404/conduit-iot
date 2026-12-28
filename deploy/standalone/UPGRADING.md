@@ -72,7 +72,7 @@
 
 ## 升级到平台密钥（V0.7-A 补充，2026-12-24）
 
-只改 server 与 web，transport 与 EMQX 不变；Flyway V33 只含表结构（`platform_api_key`、`platform_api_call_log`）。使用说明见 `docs/platform-api.md`。
+只改 server 与 web，transport 与 EMQX 不变；Flyway V33 只含表结构（`platform_api_key`、`platform_api_call_log`）。使用说明见 `docs/guides/zh/platform-api.md`。
 
 **server 与 web 一起升级**，换上新包后 `cd deploy/standalone && docker compose up -d --build` 即可。不新增部署变量。
 
@@ -84,7 +84,7 @@
 
 ## 升级到国际化 A：界面与报错（2026-12-23）
 
-只改 server 与 web，transport 与 EMQX 不变；Flyway V32 只给 `app_user` 加一列 `locale`（可空，取值 `zh-CN` / `en`），没有演示数据。设计见 `docs/superpowers/specs/2026-12-23-conduit-i18n-a-ui-errors-design.md`，错误响应说明见 `docs/open-api.md` 第 8 节。
+只改 server 与 web，transport 与 EMQX 不变；Flyway V32 只给 `app_user` 加一列 `locale`（可空，取值 `zh-CN` / `en`），没有演示数据。设计见 `docs/superpowers/specs/2026-12-23-conduit-i18n-a-ui-errors-design.md`，错误响应说明见 `docs/guides/zh/open-api.md` 第 8 节。
 
 **server 与 web 一起升级**（新界面调用 `PUT /api/v1/me {locale}`、按后端 `detail` 显示错误），`docker compose up -d --build` 即可。不新增部署变量，nginx 不改。
 
@@ -99,7 +99,7 @@
 
 ## 升级到开放 API（V0.7-A，2026-12-23）
 
-只改 server 与 web，transport 与 EMQX 不变；Flyway V31 只含表结构（`api_key`、`api_call_log`），没有演示种子（密钥明文不能入库，演示用 `deploy/demo/api-demo.py`）。设计见 `docs/superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md` 第 13 节，接入说明见 `docs/open-api.md`。
+只改 server 与 web，transport 与 EMQX 不变；Flyway V31 只含表结构（`api_key`、`api_call_log`），没有演示种子（密钥明文不能入库，演示用 `deploy/demo/api-demo.py`）。设计见 `docs/superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md` 第 13 节，接入说明见 `docs/guides/zh/open-api.md`。
 
 **server 与 web 一起升级**（新页面「开放集成 → API 密钥」依赖新接口），`docker compose up -d --build` 即可。
 

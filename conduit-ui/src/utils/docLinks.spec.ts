@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { createSlugger, headingSlug, rewriteDocLink } from './docLinks'
 
-const ASSETS = { 'images/reliable-uplink.svg': '/assets/reliable-uplink-abc.svg' }
+const ASSETS = { '../../images/reliable-uplink.svg': '/assets/reliable-uplink-abc.svg' }
 
 describe('rewriteDocLink', () => {
   it('maps the two integration docs to their tabs, keeping the decoded anchor', () => {
@@ -12,8 +12,8 @@ describe('rewriteDocLink', () => {
   })
 
   it('maps known images to the bundled asset and unknown images to text', () => {
-    expect(rewriteDocLink('images/reliable-uplink.svg', ASSETS)).toEqual({ kind: 'asset', url: '/assets/reliable-uplink-abc.svg' })
-    expect(rewriteDocLink('images/architecture.svg', ASSETS)).toEqual({ kind: 'text' })
+    expect(rewriteDocLink('../../images/reliable-uplink.svg', ASSETS)).toEqual({ kind: 'asset', url: '/assets/reliable-uplink-abc.svg' })
+    expect(rewriteDocLink('../../images/architecture.svg', ASSETS)).toEqual({ kind: 'text' })
   })
 
   it('opens http(s) links as external', () => {
@@ -23,11 +23,11 @@ describe('rewriteDocLink', () => {
 
   it('renders repository-internal links as text', () => {
     for (const href of [
-      'superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md',
-      'test-reports/2026-12-04-v0.4c-ota.md',
-      'authorization.md',
-      'roadmap-saas.md#v07',
-      '../CLAUDE.md',
+      '../../superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md',
+      '../../test-reports/2026-12-04-v0.4c-ota.md',
+      '../../reference/authorization.md',
+      '../../roadmap-saas.md#v07',
+      '../../../CLAUDE.md',
       'javascript:alert(1)',
       'mailto:a@b.c',
       '#local',

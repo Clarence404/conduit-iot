@@ -12,12 +12,12 @@ COPY deploy/standalone/artifacts/ui /out/html
 # 从源码编译：先装依赖再复制源码，源码变化时复用依赖层
 FROM node:22.14.0-alpine AS source
 ARG VITE_MQTT_PORT=1883
-# 目录结构与仓库一致（/src/conduit-ui、/src/docs）：接入中心在构建时导入 docs/ 下的两份接入文档与示意图
+# 目录结构与仓库一致（/src/conduit-ui、/src/docs）：接入中心在构建时导入 docs/guides/ 下的两份接入文档（中英文）与示意图
 WORKDIR /src/conduit-ui
 COPY conduit-ui/package.json conduit-ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund --loglevel=error
-COPY docs/device-integration.md docs/open-api.md /src/docs/
-COPY docs/en/device-integration.md docs/en/open-api.md /src/docs/en/
+COPY docs/guides/zh/device-integration.md docs/guides/zh/open-api.md /src/docs/guides/zh/
+COPY docs/guides/en/device-integration.md docs/guides/en/open-api.md /src/docs/guides/en/
 COPY docs/images/reliable-uplink.svg /src/docs/images/
 COPY conduit-ui/ ./
 ENV VITE_MQTT_PORT=${VITE_MQTT_PORT}

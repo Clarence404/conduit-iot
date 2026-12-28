@@ -142,7 +142,7 @@ services:
       EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD_PASSWORD:?EMQX_DASHBOARD_PASSWORD is required}
       # 内存持久会话（2026-10-28）：磁盘持久会话在积压下会静默楔死且只能丢弃会话恢复，已关闭。
       # transport 离线期间的消息进内存队列 mqueue，重连后补发；EMQX 重启则不保留——
-      # 端到端不丢由设备侧的消息 id + 业务回执负责，见 docs/device-integration.md。
+      # 端到端不丢由设备侧的消息 id + 业务回执负责，见 docs/guides/zh/device-integration.md。
       EMQX_DURABLE_SESSIONS__ENABLE: "false"
       # 全局（设备监听器）会话的 mqueue；transport 会话用下面 zone transport 的队列，
       # 须覆盖实例宕机后身份被接手前的窗口（租约 TTL 15s + 检查间隔 2s ≈ 17s）；

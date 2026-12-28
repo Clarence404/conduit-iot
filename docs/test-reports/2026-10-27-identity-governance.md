@@ -30,4 +30,4 @@
 ## 演示准备
 
 - 演示脚本 `deploy/demo/identity-demo.py` 只在 `default` 演示租户使用，通过 API 幂等准备 `identity-demo-viewer` 待接受邀请以及两条可查看会话；收件邮箱 `identity-demo-viewer@example.test` 只用于 Mailpit，不是实际业务邮件。脚本不改已有密码或令牌，也不打印邀请链接。
-- 演示入口：[Web](http://192.168.126.128:8090)「系统管理 → 用户 → 邮件邀请」、头像「个人设置 → 登录会话」、[Mailpit 收件箱](http://192.168.126.128:8025)；邀请资源名 `identity-demo-viewer`，收件人 `identity-demo-viewer@example.test`。用户可从邮件打开链接设置自己的密码。详见 `docs/identity-governance.md`。
+- 演示入口：[Web](http://192.168.126.128:8090)「系统管理 → 用户 → 邮件邀请」、头像「个人设置 → 登录会话」、[Mailpit 收件箱](http://192.168.126.128:8025)；邀请资源名 `identity-demo-viewer`，收件人 `identity-demo-viewer@example.test`。用户可从邮件打开链接设置自己的密码。详见 `docs/reference/identity-governance.md`。

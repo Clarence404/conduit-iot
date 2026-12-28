@@ -2,7 +2,7 @@
 
 - 日期：2026-12-24
 - 状态：已实施（2026-12-24），已部署测试机验收并合入 main；[测试报告](../../test-reports/2026-12-24-i18n-b.md)、[计划](../plans/2026-12-24-conduit-i18n-b-content.md)；2026-12-24 所有者定「全部按界面配置的语言走」，去掉单独的语言选项
-- 前置：[国际化 A](2026-12-23-conduit-i18n-a-ui-errors-design.md)、[平台密钥](2026-12-24-conduit-v0.7a-platform-api-keys-design.md)（main `61d731b`）；术语表 [`docs/i18n-glossary.md`](../../i18n-glossary.md)
+- 前置：[国际化 A](2026-12-23-conduit-i18n-a-ui-errors-design.md)、[平台密钥](2026-12-24-conduit-v0.7a-platform-api-keys-design.md)（main `61d731b`）；术语表 [`docs/reference/i18n-glossary.md`](../../reference/i18n-glossary.md)
 
 ## 1. 目的
 
@@ -67,7 +67,7 @@
 
 - 两份接口文档（租户、平台）的标题、介绍、分组名按请求语言。先做技术验证：springdoc 按语言分别缓存，且中文内容逐字节不变。
 - 逐个接口的说明现在中文也没有，不在本期，保留在 backlog。
-- 接入说明英文版：`docs/en/device-integration.md`、`docs/en/open-api.md`。接入中心按界面语言显示对应那份，并去掉「仅有中文」提示。
+- 接入说明英文版：`docs/guides/en/device-integration.md`、`docs/guides/en/open-api.md`。接入中心按界面语言显示对应那份，并去掉「仅有中文」提示。
 - 防止两份说明以后各改各的：测试比对两份的章节编号、章节数、代码块与表格数量，只改一份就失败。代码示例两份必须相同（注释除外）。
 - `platform-api.md` 不在界面里显示，本期不译。
 

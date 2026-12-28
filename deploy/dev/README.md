@@ -2,7 +2,7 @@
 
 PostgreSQL 16.8、Redis 7.4.2、InfluxDB 3.12.0-core、InfluxDB 3 Explorer 1.11.0、EMQX 5.10.5（内存持久会话）。应用在开发机的 IDE 中运行（见仓库 README「开发」）。
 
-Redis 使用 AOF 和 `appendfsync always`，并显式保持 `no-appendfsync-on-rewrite no`，写命令回复前执行刷盘。默认 Broker 镜像是 5.10.5；其持久化仍有异步缓冲，不能据此承诺 Broker 崩溃不丢已确认消息。故障验证与性能记录见 [`docs/durability-validation.md`](../../docs/durability-validation.md)。
+Redis 使用 AOF 和 `appendfsync always`，并显式保持 `no-appendfsync-on-rewrite no`，写命令回复前执行刷盘。默认 Broker 镜像是 5.10.5；其持久化仍有异步缓冲，不能据此承诺 Broker 崩溃不丢已确认消息。故障验证与性能记录见 [`docs/test-reports/2026-10-19-durability-validation.md`](../../docs/test-reports/2026-10-19-durability-validation.md)。
 
 ## 启动
 
@@ -26,5 +26,5 @@ docker compose ps       # 5 个服务均为 running，其中 4 个 healthy（Exp
 1. 不依赖任何文件，按项目名停止旧项目：`docker compose -p conduit down`（绝不加 `-v`）。
 2. 旧 `.env` 在开发机的 `deploy/.env` 或宿主机的 `/opt/conduit/.env`。复制为本目录的 `.env`（多余的变量会被忽略），下列值必须原样保留：`POSTGRES_PASSWORD`、`INFLUX_TOKEN`、`INFLUX_EXPLORER_SESSION_KEY`、`CONDUIT_INTERNAL_TOKEN`、`EMQX_DASHBOARD_PASSWORD`，以及各端口与 `CONDUIT_AUTH_URL`。PostgreSQL 与 InfluxDB 只在数据卷首次启动时应用口令与 token，所以换成新值会导致已有数据无法访问。确认 `CONDUIT_AUTH_URL` 指向开发机。
 3. 1Panel 用户：先删除旧编排（不要删除数据卷），再导入本目录。
-4. 在本目录执行 `docker compose up -d`，然后用 `docker volume ls` 检查没有出现新的 `conduit_*` 数据卷。
+4. 在本目录执行 `docker compose up -d`，然后用 `docker volume ls` 检查没有出现新的 `conduit_*` 数据卷；出现了说明项目名或卷名不对，立即 `docker compose down`（不加 `-v`）排查。
 5. 旧的自定义 EMQX **镜像** `conduit-emqx` 不再使用，可以删除（现在 EMQX 的**容器名**也叫 `conduit-emqx`，删镜像时别删错）。

@@ -2,7 +2,7 @@
 
 已交付五个预置角色、自定义角色、租户/项目/站点绑定、SQL 数据范围、用户页的「资源权限」与「角色管理」、组织页的项目「成员」委派。邀请、会话注册/吊销与持久化审计仍按 B3、B4 推进；`device.command` 已用于设备指令下发（V0.4-A1）；`batch.read` / `batch.manage` 用于批量任务（V0.4-A3）；`dashboard.read` / `dashboard.manage` 用于仪表盘（V0.6-A）；`report.read` / `report.manage` 用于报表计划（V0.6-C）；权限目录中预留的审计与租户重放权限不代表对应租户接口已开放。
 
-![项目与站点授权链路](images/authorization-flow.svg)
+![项目与站点授权链路](../images/authorization-flow.svg)
 
 ## 使用
 
@@ -24,11 +24,11 @@
 
 ## 设备指令
 
-V0.4-A1 起，`POST /api/v1/devices/{deviceKey}/commands` 需要 `device.command`，查询指令记录（`GET …/commands`、`GET …/commands/{id}`）需要 `device.read`；服务定义读需要 `product.read`、写需要 `product.manage`。内置角色中 TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN、OPERATOR 有 `device.command`，VIEWER 没有。enforce 下按设备的项目 / 站点范围执行，范围外设备或缺少权限一律 404（与重置密钥一致，不泄露设备是否存在）；shadow 下按旧路径矩阵放行，即租户管理员可对本租户全部设备下发，只读用户不能下发。界面按 `device.command` 显示「控制」标签的发送区，只读身份只看记录。协议与状态见[设备接入指南](device-integration.md#6-接收平台指令)。
+V0.4-A1 起，`POST /api/v1/devices/{deviceKey}/commands` 需要 `device.command`，查询指令记录（`GET …/commands`、`GET …/commands/{id}`）需要 `device.read`；服务定义读需要 `product.read`、写需要 `product.manage`。内置角色中 TENANT_OWNER、TENANT_ADMIN、PROJECT_ADMIN、OPERATOR 有 `device.command`，VIEWER 没有。enforce 下按设备的项目 / 站点范围执行，范围外设备或缺少权限一律 404（与重置密钥一致，不泄露设备是否存在）；shadow 下按旧路径矩阵放行，即租户管理员可对本租户全部设备下发，只读用户不能下发。界面按 `device.command` 显示「控制」标签的发送区，只读身份只看记录。协议与状态见[设备接入指南](../guides/zh/device-integration.md#6-接收平台指令)。
 
 ## 设备影子
 
-V0.4-A2 起，读影子 `GET /api/v1/devices/{deviceKey}/shadow` 需要 `device.read`，修改期望值 `PATCH …/shadow/desired` 与重新下发 `POST …/shadow/resync` 需要 `device.command`，不新增权限点；属性「可写」标记属于物模型，需要 `product.manage`。影子中的上报值、上报时间与同步状态另需读最新值的权限（与 `GET …/latest` 相同，enforce 下为设备所在范围的 `telemetry.latest.read`），没有时这些字段为 null、界面只显示期望值，避免借影子接口绕过最新值权限。enforce 下范围外设备或缺少权限一律 404；shadow 模式（授权灰度模式，与设备影子无关）下按旧路径矩阵，租户管理员可改、只读用户只能看。界面按 `device.command` 显示「影子」标签的编辑、设置与重新下发按钮。协议见[设备接入指南](device-integration.md#7-设备影子期望属性)。
+V0.4-A2 起，读影子 `GET /api/v1/devices/{deviceKey}/shadow` 需要 `device.read`，修改期望值 `PATCH …/shadow/desired` 与重新下发 `POST …/shadow/resync` 需要 `device.command`，不新增权限点；属性「可写」标记属于物模型，需要 `product.manage`。影子中的上报值、上报时间与同步状态另需读最新值的权限（与 `GET …/latest` 相同，enforce 下为设备所在范围的 `telemetry.latest.read`），没有时这些字段为 null、界面只显示期望值，避免借影子接口绕过最新值权限。enforce 下范围外设备或缺少权限一律 404；shadow 模式（授权灰度模式，与设备影子无关）下按旧路径矩阵，租户管理员可改、只读用户只能看。界面按 `device.command` 显示「影子」标签的编辑、设置与重新下发按钮。协议见[设备接入指南](../guides/zh/device-integration.md#7-设备影子期望属性)。
 
 
 ## 批量任务
@@ -99,7 +99,7 @@ V0.6-C 新增两个权限点 `report.read`（随只读集合给全部内置角�
 
 ## API 密钥
 
-V0.7-A 新增权限点 `apikey.manage`（查看与吊销本租户全部密钥），只随全部权限集合给 TENANT_OWNER、TENANT_ADMIN，其他内置角色没有；只写在代码的权限目录里，迁移不写授予行，自定义角色可勾选（详见 spec `2026-12-23-conduit-v0.7a-open-api-design.md` 第 9 节、接入说明 [`open-api.md`](open-api.md)）。
+V0.7-A 新增权限点 `apikey.manage`（查看与吊销本租户全部密钥），只随全部权限集合给 TENANT_OWNER、TENANT_ADMIN，其他内置角色没有；只写在代码的权限目录里，迁移不写授予行，自定义角色可勾选（详见 spec `2026-12-23-conduit-v0.7a-open-api-design.md` 第 9 节、接入说明 [`open-api.md`](../guides/zh/open-api.md)）。
 
 - **密钥的权限 = 所属用户当前权限 ∩ 访问级别 ∩ 开放清单。** 密钥认证（`ApiKeyAuthFilter`，在 `JwtAuthFilter` 之前）把请求认证为密钥所属用户（权限 `ROLE_<角色>`、绑定租户、无会话 id），之后的改密码闸门、shadow 下的路径矩阵、enforce 下的权限网关与 SQL 范围过滤全部照常执行；每次请求回源 PostgreSQL，停用、撤权、吊销下一请求即生效。被要求改密码的用户其密钥一律 403 `PASSWORD_CHANGE_REQUIRED`。
 - 开放清单外的路径 403 `API_KEY_PATH_NOT_ALLOWED`（身份、权限、密钥、平台接口都不开放，含 `/me`、`/api-keys`、`/users`、`/roles`、`/authorization`、项目成员管理）；只读密钥的写请求 403 `API_KEY_READ_ONLY`，读 / 写判定与权限网关同一规则（`PermissionGateFilter.isRead`），另允许只读密钥调用 `POST /api/v1/batch-jobs/preview`；两项都与授权模式无关。

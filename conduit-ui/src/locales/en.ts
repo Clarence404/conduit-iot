@@ -1,5 +1,5 @@
 /**
- * 英文词条：键路径与 zh-CN.ts 完全一致（类型 MessageSchema 约束），不得含中文；用词以 docs/i18n-glossary.md 为准。
+ * 英文词条：键路径与 zh-CN.ts 完全一致（类型 MessageSchema 约束），不得含中文；用词以 docs/reference/i18n-glossary.md 为准。
  */
 import type { MessageSchema } from './zh-CN'
 
@@ -2517,7 +2517,7 @@ const en: MessageSchema = {
     guideIntro: 'Send the key in a request header to call the open API, for example to list devices:',
     guideScope: 'Keys can only call the open API (products, devices, telemetry, alarms, batch jobs, organization, dashboards, reports and more); see the OpenAPI document for the full list.',
     guideLimit: 'Each key is limited to its requests per second and returns 429 beyond it; the X-RateLimit-Limit and X-RateLimit-Remaining headers show the quota.',
-    guideErrors: 'Errors are returned as problem+json; tell them apart by the code field. Details are in the repository document docs/open-api.md.',
+    guideErrors: 'Errors are returned as problem+json; tell them apart by the code field. Details are in the repository document docs/guides/zh/open-api.md.',
     mine: 'My keys',
     all: 'All keys',
     key: 'Key',

@@ -173,7 +173,7 @@ class OpenApiDocIT extends IntegrationTestBase {
         assertThat(doc.path("info").path("title").asText()).isEqualTo("Conduit IoT 开放 API");
         assertThat(doc.path("info").path("version").asText()).isNotBlank();
         assertThat(doc.path("info").path("description").asText())
-                .contains("Authorization: Bearer cdk_", "X-RateLimit-Limit", "problem+json", "code", "docs/open-api.md");
+                .contains("Authorization: Bearer cdk_", "X-RateLimit-Limit", "problem+json", "code", "docs/guides/zh/open-api.md");
         JsonNode scheme = doc.path("components").path("securitySchemes").path("apiKey");
         assertThat(scheme.path("type").asText()).isEqualTo("http");
         assertThat(scheme.path("scheme").asText()).isEqualTo("bearer");

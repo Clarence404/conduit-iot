@@ -15,7 +15,7 @@ Conduit 的核心价值是可靠设备接入、统一物模型、实时数据处
 
 当前 V0.2 已具备 MQTT 接入、设备鉴权、物模型、多租户基础、最新值与历史曲线、可靠上报、Transport 身份池多活（多实例同时工作）、演示资产和完整容器部署。
 
-2026-10-27 实施更新：B1 组织模型/界面已交付；B2 已补充五个预置角色、自定义角色、租户/项目/站点绑定、SQL 范围、用户资源权限配置与项目成员委派。B3 已实现服务端会话/吊销、授权版本和一次性邮件邀请（通知通道可替换）；租户密码策略与 MFA 数据预留已于 2026-10-27 决定不实施（理由与遗留缺口见 `CLAUDE.md` 第 4 节）；邀请携带完整范围角色同样已决定不实施；B4 持久化审计未完成。授权发布采用 shadow → enforce，故障保护为保留范围的 read-only，详见 [授权说明](authorization.md)与[身份治理说明](identity-governance.md)。新增功能必须配套可复现演示数据和测试报告。
+2026-10-27 实施更新：B1 组织模型/界面已交付；B2 已补充五个预置角色、自定义角色、租户/项目/站点绑定、SQL 范围、用户资源权限配置与项目成员委派。B3 已实现服务端会话/吊销、授权版本和一次性邮件邀请（通知通道可替换）；租户密码策略与 MFA 数据预留已于 2026-10-27 决定不实施（理由与遗留缺口见 `CLAUDE.md` 第 4 节）；邀请携带完整范围角色同样已决定不实施；B4 持久化审计未完成。授权发布采用 shadow → enforce，故障保护为保留范围的 read-only，详见 [授权说明](reference/authorization.md)与[身份治理说明](reference/identity-governance.md)。新增功能必须配套可复现演示数据和测试报告。
 
 距离生产级 SaaS 仍有六类关键差距：
 
@@ -84,7 +84,7 @@ Conduit 的核心价值是可靠设备接入、统一物模型、实时数据处
 
 **接入链路精简（2026-10-28 已实施一半）**：「评估是否去掉磁盘持久会话」已实施——EMQX 改用内存持久会话，见 [spec](superpowers/specs/2026-10-28-conduit-emqx-session-wedge-fix-design.md)。transport 选主已于 2026-11-19 由身份池多活取代。未决项：升级 EMQX 6.x 用持久共享订阅或 `$queue` 去掉身份池（许可与吞吐未澄清，见 4.1 节）；mqueue 满载时堆余量未实测，取得前不上调 `EMQX_MAX_MQUEUE_LEN`。
 
-**历史数据语义（2026-10-26）**：全局明确遥测 null/测点缺省表示该时刻没有上报、0表示有效零值；缺测不得补零，已知曲线缺口须断线。先明确聚合缺桶、波动带、最新值与导出的语义，原始历史缺口识别需定义采样周期/缺测阈值。规则及静态审查见 [遥测值约定](telemetry-value-semantics.md)。
+**历史数据语义（2026-10-26）**：全局明确遥测 null/测点缺省表示该时刻没有上报、0表示有效零值；缺测不得补零，已知曲线缺口须断线。先明确聚合缺桶、波动带、最新值与导出的语义，原始历史缺口识别需定义采样周期/缺测阈值。规则及静态审查见 [遥测值约定](reference/telemetry-value-semantics.md)。
 
 **历史查询修复（2026-10-26 用户要求暂停）**：VM 的 7 天历史查询触发 InfluxDB 文件扫描上限（432 个 Parquet 文件）。恢复后处理有界、可配置的 `--query-file-limit` 调整及容量验证，同时修正扫描超限错误分类和失败后旧曲线的时间范围标记；长范围分段查询纳入 V0.3-E，先定义超时、并发、扫描预算和聚合合并语义。详见 [实施计划](superpowers/plans/2026-10-26-conduit-history-query-limits.md)。尚未调整参数，不表示当前已恢复 7/30 天查询。
 
@@ -199,9 +199,9 @@ V0.4-D 明确**不做**（2026-12-14 定稿时决定，需要时另写 spec）�
 
 | 子项目 | 范围 |
 |---|---|
-| V0.7-A 开放 API | **已实施（2026-12-23，演示验收接口项通过、界面观感项待人工）**：挂在租户用户名下的 API 密钥（`cdk_…`，只读 / 同用户权限两档，权限 = 用户当前权限 ∩ 访问级别 ∩ 开放清单，吊销与停用下一请求即生效）、开放接口清单（身份、权限、密钥、平台接口不开放）、按密钥与按租户的每秒限流（Redis 固定窗口）、异步调用审计（保留 30 天）、按开放清单生成的 OpenAPI 文档、「API 密钥」页与接入说明 [`open-api.md`](open-api.md)，见 [spec](superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md) 与 [测试报告](test-reports/2026-12-23-v0.7a-open-api.md)；补充登录用户可见的「开放集成 → 接入中心」（快速开始、设备接入与系统接入文档在界面渲染、接口文档以前端 swagger-ui-dist 5.36.0 渲染并可在线试调，[接口文档 spec](superpowers/specs/2026-12-23-conduit-v0.7a-api-docs-page-design.md)、[接入中心 spec](superpowers/specs/2026-12-23-conduit-v0.7a-access-center-design.md)）；未登录访客访问留待后续；延后项（IP 白名单、可信转发头、文档摘要、按接口加权限流）见 `docs/backlog.md` |
-| 国际化 A 界面与报错（紧随 V0.7-A，2026-12-23 所有者决定） | **已实施（2026-12-23，演示验收接口项与界面项通过）**：vue-i18n 11.5.3（zh-CN + en）覆盖全部界面文案，顶栏与登录页语言菜单、个人设置可改，选择保存到账号（`app_user.locale`，Flyway V32）；全系统错误码目录：每个接口错误都带 `code`，`detail` 由后端按 `Accept-Language` 从目录生成（缺省中文，中文与原文字逐字相同），前端直接显示有码响应的 `detail`；Spring MVC 校验 / 解析错误统一 `INVALID_REQUEST`；前后端守护测试阻止写死中文与无码异常；英文术语表 [`i18n-glossary.md`](i18n-glossary.md)。见 [spec](superpowers/specs/2026-12-23-conduit-i18n-a-ui-errors-design.md) 与 [测试报告](test-reports/2026-12-23-i18n-a.md) |
-| 平台密钥（国际化 A 之后的下一项，2026-12-23 所有者决定） | **已实施（2026-12-24）**，见 [spec](superpowers/specs/2026-12-24-conduit-v0.7a-platform-api-keys-design.md)、[使用说明](platform-api.md) 与 [测试报告](test-reports/2026-12-24-platform-api-keys.md)；「完整」密钥不能停用、启用、删除租户，也不能读租户用户名单（2026-12-24 所有者决定）：只有平台管理员能创建；只能调用平台接口（租户管理、平台总览、规则运行时、总线扩容、数据重放、接口文档），不能进入租户（代入）；访问级别只读 / 完整两档；有效期最长 90 天、不支持永不过期；限流与调用审计同租户 API 密钥；界面在「系统管理」下单独一页 |
+| V0.7-A 开放 API | **已实施（2026-12-23，演示验收接口项通过、界面观感项待人工）**：挂在租户用户名下的 API 密钥（`cdk_…`，只读 / 同用户权限两档，权限 = 用户当前权限 ∩ 访问级别 ∩ 开放清单，吊销与停用下一请求即生效）、开放接口清单（身份、权限、密钥、平台接口不开放）、按密钥与按租户的每秒限流（Redis 固定窗口）、异步调用审计（保留 30 天）、按开放清单生成的 OpenAPI 文档、「API 密钥」页与接入说明 [`open-api.md`](guides/zh/open-api.md)，见 [spec](superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md) 与 [测试报告](test-reports/2026-12-23-v0.7a-open-api.md)；补充登录用户可见的「开放集成 → 接入中心」（快速开始、设备接入与系统接入文档在界面渲染、接口文档以前端 swagger-ui-dist 5.36.0 渲染并可在线试调，[接口文档 spec](superpowers/specs/2026-12-23-conduit-v0.7a-api-docs-page-design.md)、[接入中心 spec](superpowers/specs/2026-12-23-conduit-v0.7a-access-center-design.md)）；未登录访客访问留待后续；延后项（IP 白名单、可信转发头、文档摘要、按接口加权限流）见 `docs/backlog.md` |
+| 国际化 A 界面与报错（紧随 V0.7-A，2026-12-23 所有者决定） | **已实施（2026-12-23，演示验收接口项与界面项通过）**：vue-i18n 11.5.3（zh-CN + en）覆盖全部界面文案，顶栏与登录页语言菜单、个人设置可改，选择保存到账号（`app_user.locale`，Flyway V32）；全系统错误码目录：每个接口错误都带 `code`，`detail` 由后端按 `Accept-Language` 从目录生成（缺省中文，中文与原文字逐字相同），前端直接显示有码响应的 `detail`；Spring MVC 校验 / 解析错误统一 `INVALID_REQUEST`；前后端守护测试阻止写死中文与无码异常；英文术语表 [`i18n-glossary.md`](reference/i18n-glossary.md)。见 [spec](superpowers/specs/2026-12-23-conduit-i18n-a-ui-errors-design.md) 与 [测试报告](test-reports/2026-12-23-i18n-a.md) |
+| 平台密钥（国际化 A 之后的下一项，2026-12-23 所有者决定） | **已实施（2026-12-24）**，见 [spec](superpowers/specs/2026-12-24-conduit-v0.7a-platform-api-keys-design.md)、[使用说明](guides/zh/platform-api.md) 与 [测试报告](test-reports/2026-12-24-platform-api-keys.md)；「完整」密钥不能停用、启用、删除租户，也不能读租户用户名单（2026-12-24 所有者决定）：只有平台管理员能创建；只能调用平台接口（租户管理、平台总览、规则运行时、总线扩容、数据重放、接口文档），不能进入租户（代入）；访问级别只读 / 完整两档；有效期最长 90 天、不支持永不过期；限流与调用审计同租户 API 密钥；界面在「系统管理」下单独一页 |
 | 国际化 B | 已实施（2026-12-24），[设计](superpowers/specs/2026-12-24-conduit-i18n-b-content-design.md)、[报告](test-reports/2026-12-24-i18n-b.md)：告警说明、邮件、CSV 与报表按语言输出，`/error` 兜底带码，接口文档标题与分组、两份接入说明有英文。逐个接口的说明与 schema 描述未做（中文也缺，见 backlog） |
 | V0.7-B Webhook 与数据转发 | 分两批（2026-12-24 所有者决定）：第一批事件推送，[设计](superpowers/specs/2026-12-24-conduit-v0.7b-webhooks-design.md)、[报告](test-reports/2026-12-24-v0.7b-webhooks.md)，已实施（2026-12-24），2026-12-25 合并；第二批设备数据转发，[设计](superpowers/specs/2026-12-25-conduit-v0.7b-data-forwarding-design.md)、[报告](test-reports/2026-12-25-v0.7b-data-forwarding.md)，已实施并合并（2026-12-25）：HTTP、Kafka、MQTT 三种，RabbitMQ 等有客户需要再加，不直写客户数据库。不做跨全部租户的平台级推送；默认禁止推送到内网地址 |
 | V0.7-C 配置导入导出（界面名「配置迁移」） | 已实施并合并（2026-12-25），[报告](test-reports/2026-12-25-v0.7c-config-transfer.md)，[设计](superpowers/specs/2026-12-25-conduit-v0.7c-config-transfer-design.md)：租户配置、物模型、规则、仪表盘、资产的导入导出与环境迁移 |
@@ -259,7 +259,7 @@ V0.4-D 明确**不做**（2026-12-14 定稿时决定，需要时另写 spec）�
   - Modbus、OPC UA 等工业协议：走现场边缘网关，转成 MQTT 后上报；
   - CoAP、LwM2M、MQTT-SN：用 Broker 自带的协议网关。
   - 设备鉴权统一走 server 的设备身份校验。
-- **HTTPS 批量上报与边缘网关接入规范**：网关和采集器优先批量上报，优先级排在 transport 多活之后。MQTT 网关批量上报与接入规范已由 V0.4-D 实施（`docs/device-integration.md` 第 10 节），HTTPS 批量上报未做。
+- **HTTPS 批量上报与边缘网关接入规范**：网关和采集器优先批量上报，优先级排在 transport 多活之后。MQTT 网关批量上报与接入规范已由 V0.4-D 实施（`docs/guides/zh/device-integration.md` 第 10 节），HTTPS 批量上报未做。
 - **单元化部署**（V0.8 部署形态候选）：按租户拆成多套独立单元，控制故障影响范围与单元规模，与租户迁移一起设计。
 - **分库**（V0.8）：按租户分，优先用 Citus 这类现成方案（我们的组合外键已满足其同位置要求），不自研分库中间件。
 - **上云（AWS）**：默认自建 Broker，存储用托管服务（ElastiCache / MemoryDB、MSK、RDS、Timestream for InfluxDB）；AWS IoT Core 只作可选接入方式，因为它按消息计费，高频时很贵，且共享订阅积压只能每秒 20 条地取出。

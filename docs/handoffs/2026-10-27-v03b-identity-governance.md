@@ -11,7 +11,7 @@
 - 已实现的 B3 切片：V9 服务端会话与授权版本、JWT sid/av、刷新令牌轮换、登出/禁用/改权立即失效、个人会话列表/吊销及 UI；V10 一次性邀请、通知通道接口与 SMTP 实现、Mailpit 演示邮箱、邀请/接受 UI 和可复现脚本。账号邀请当前仅支持租户级内置管理员或只读角色。
 - 已验证：全量 Maven 693/693、前端 431/431 与 build；新增严格模式/SMTP 单测 2/2、平台租户回归 12/12。VM readiness UP、Flyway V10、Mailpit 收到 1 封邮件；脚本两次运行均保持 1 邀请/2 有效会话/1 邮件。详见正式报告。
 - 报告：`docs/test-reports/2026-10-27-identity-governance.md`。
-- 演示：`docs/identity-governance.md`、`deploy/demo/identity-demo.py`；Web `http://192.168.126.128:8090`，Mailpit `http://192.168.126.128:8025`。一次性演示邀请尚未消费，方便用户自己操作；真实浏览器会话吊销交互仍未验证。
+- 演示：`docs/reference/identity-governance.md`、`deploy/demo/identity-demo.py`；Web `http://192.168.126.128:8090`，Mailpit `http://192.168.126.128:8025`。一次性演示邀请尚未消费，方便用户自己操作；真实浏览器会话吊销交互仍未验证。
 
 ## 本切片的遗留（已转交各自归属文档，此处不再跟踪）
 

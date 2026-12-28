@@ -179,7 +179,7 @@ public class PermissionGateFilter extends OncePerRequestFilter {
         if(path.equals("/api/v1/data-forwards") || path.startsWith("/api/v1/data-forwards/")) return "push.manage";
         // 配置迁移（V0.7-C，加入 tenantOnly）：所选内容各自的权限在服务内另查
         if(path.equals("/api/v1/config-export") || path.equals("/api/v1/config-import") || path.equals("/api/v1/config-import/preview")) return "config.transfer";
-        if(path.equals("/api/v1/overview")) return "device.read";
+        if(path.equals("/api/v1/overview") || path.equals("/api/v1/overview/status") || path.equals("/api/v1/overview/activity")) return "device.read";
         if(path.equals("/api/v1/codecs")) return "product.read";
         return "__unregistered__";
     }

@@ -1,6 +1,7 @@
 package dev.conduit.server.alarm;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import dev.conduit.server.alarm.AlarmDtos.AckRequest;
 import dev.conduit.server.alarm.AlarmDtos.AckResult;
@@ -40,6 +41,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -270,6 +272,48 @@ public class AlarmService {
                     + auth.scope().tenant() + (predicate == null ? "" : " and (" + predicate + ")"));
         }
         return q;
+    }
+
+    /** 首页：活跃告警按级别的条数。 */
+    public Map<String, Long> activeBySeverity() {
+        return grouped("severity", q -> q.eq("status", "ACTIVE")).entrySet().stream()
+                .collect(Collectors.toMap(e -> (String) e.getKey(), Map.Entry::getValue));
+    }
+
+    /** 首页：活跃告警按设备 id 的条数。 */
+    public Map<Long, Long> activeByDevice() {
+        return byNumber(grouped("device_id", q -> q.eq("status", "ACTIVE")));
+    }
+
+    /** 首页：某时刻（毫秒）以来新增的告警，按设备 id 计数。 */
+    public Map<Long, Long> openedByDevice(long from) {
+        return byNumber(grouped("device_id", q -> q.ge("opened_at", time(from))));
+    }
+
+    /** 首页：某时刻（毫秒）以来新增的告警，按天（自 1970 年起的天数，加上给定的时区偏移秒数）计数。 */
+    public Map<Long, Long> openedByDay(long from, long offsetSeconds) {
+        return byNumber(grouped("floor((extract(epoch from opened_at) + " + offsetSeconds + ") / 86400)",
+                q -> q.ge("opened_at", time(from))));
+    }
+
+    private static Map<Long, Long> byNumber(Map<Object, Long> counts) {
+        return counts.entrySet().stream().collect(Collectors.toMap(e -> ((Number) e.getKey()).longValue(), Map.Entry::getValue));
+    }
+
+    /** 按一个表达式（只由本类给出，不含外部输入）分组计数，范围与告警列表相同。 */
+    private Map<Object, Long> grouped(String expression, Consumer<QueryWrapper<AlarmEntity>> filter) {
+        QueryWrapper<AlarmEntity> q = new QueryWrapper<AlarmEntity>().select(expression + " as k", "count(*) as n");
+        filter.accept(q);
+        AuthorizationContext.State auth = AuthorizationContext.current();
+        if (auth != null && !auth.scope().tenantPermission(READ)) {
+            // 谓词只含数据库读到的数字 id（见 AuthorizedScope.predicate），拼接安全
+            String predicate = auth.scope().predicate("device", "azd", READ);
+            q.inSql("device_id", "select azd.id from device azd where azd.tenant_id = "
+                    + auth.scope().tenant() + (predicate == null ? "" : " and (" + predicate + ")"));
+        }
+        q.groupBy(expression);
+        return BatchAccess.withPermission(READ, () -> alarms.selectMaps(q)).stream()
+                .collect(Collectors.toMap(m -> m.get("k"), m -> ((Number) m.get("n")).longValue()));
     }
 
     /**

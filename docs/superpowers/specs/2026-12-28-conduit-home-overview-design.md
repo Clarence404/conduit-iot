@@ -51,16 +51,18 @@
 
 ## 4. 接口
 
-`GET /api/v1/overview` 增加字段，原有字段不变：
+`GET /api/v1/overview` 不变。新增两个只读接口（权限 `device.read`），分开取数，一块失败不影响其他，也不影响已在用旧接口的外部系统。
 
-- `alarms`：`{critical, major, minor, mine, top[]}`，没有告警查看权为 null。
+`GET /api/v1/overview/status`，页面每 30 秒取一次：
+
+- `alarms`：`{critical, major, minor, mine, top[]}`，没有告警查看权为 null；`top` 为未关闭的告警，按级别、再按开启时刻倒序取 5 条。
 - `attention[]`：`{deviceKey, name, productName, reason, since, count}`，`reason` 为 `OFFLINE` / `NEVER_REPORTED` / `FREQUENT_ALARMS`；在线状态读不到时为 null。
-- `sites[]`：`{siteCode, name, deviceCount, onlineCount, activeAlarms}`。
+- `sites[]`：`{siteCode, name, deviceCount, onlineCount, activeAlarms}`，设备数只算启用的；没有站点查看权为 null。
 
-新增 `GET /api/v1/overview/activity`（权限 `device.read`）：
+`GET /api/v1/overview/activity`，每 5 分钟取一次：
 
-- `uplink`：`{hours: [{hour, count}], today, yesterdaySameTime}`，没有统计的小时 `count` 为 null；只能看部分站点的人整个为 null。
-- `alarms`：`[{day, count}]` 7 项，按北京时间切天；没有告警查看权为 null。
+- `uplink`：`{hours: [{at, count}], today, todayDone, yesterdaySameTime}`，没有统计的小时 `count` 为 null；只能看部分站点的人整个为 null。`todayDone` 与 `yesterdaySameTime` 只算已经过完的小时，用来比较。
+- `alarms`：`[{at, count}]` 7 项，按北京时间切天；没有告警查看权为 null。
 
 全部计数按调用者的可见范围在数据库里过滤，与告警中心、设备列表的条数一致。
 

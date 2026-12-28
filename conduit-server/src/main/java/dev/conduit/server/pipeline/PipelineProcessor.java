@@ -21,6 +21,7 @@ import dev.conduit.server.ota.OtaMessageParser;
 import dev.conduit.server.ota.OtaProgressHandler;
 import dev.conduit.server.pipeline.TelemetryIngestor.Prepared;
 import dev.conduit.server.pipeline.codec.DecoderRegistry;
+import dev.conduit.server.overview.UplinkStats;
 import dev.conduit.server.presence.PresenceHandler;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.shadow.ShadowMessage;
@@ -79,6 +80,8 @@ import java.util.stream.Collectors;
 public class PipelineProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(PipelineProcessor.class);
+
+    private UplinkStats uplinkStats;
 
     /** 阶段耗时的指标名；各阶段以 stage 标签区分。 */
     static final String STAGE_METRIC = "conduit.pipeline.stage";
@@ -165,6 +168,12 @@ public class PipelineProcessor {
         this(bus, props, ingestor, presenceHandler, presence, commands, shadows, credentials, otaProgress, otaInforms,
                 meters,
                 Backoff.unlimited(Duration.ofSeconds(1), Duration.ofSeconds(30)), System::currentTimeMillis, cascade);
+    }
+
+    /** 注入上报条数统计（首页用）；测试直接构造时没有。 */
+    @Autowired
+    void setUplinkStats(UplinkStats uplinkStats) {
+        this.uplinkStats = uplinkStats;
     }
 
     /** 可指定退避策略的构造器（供另外两个构造器委托）。 */
@@ -974,6 +983,9 @@ public class PipelineProcessor {
             return null;
         });
         markOnline(reportedAt);
+        if (uplinkStats != null) {
+            uplinkStats.record(updated.stream().map(i -> i.prepared().point()).toList());
+        }
         meters.counter("conduit.pipeline.processed", "type", "property").increment(acks.size());
     }
 

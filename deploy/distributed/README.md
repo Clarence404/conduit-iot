@@ -223,7 +223,7 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 
 **开放 API（V0.7-A）**
 - 新增可选变量 `CONDUIT_API_TENANT_RATE_LIMIT`（同一租户全部密钥合计的每秒请求数，缺省 200）；限流计数在 Redis（经哨兵连主库），三台共享。限流脚本在 Lua 内取 Redis `TIME` 拼键，只适用于非 Cluster 的 Redis，本包的主从 + 哨兵满足。
-- **安全提示：VIP 入口对公网暴露时必须在前面配置 TLS**，API 密钥经请求头明文传输。调用记录中的来源 IP 是 HAProxy 所在节点的地址。接入说明见 `docs/open-api.md`。
+- **安全提示：VIP 入口对公网暴露时必须在前面配置 TLS**，API 密钥经请求头明文传输。调用记录中的来源 IP 是 HAProxy 所在节点的地址。接入说明见 `docs/guides/zh/open-api.md`。
 
 **CSV 导出（V0.6-B）**
 - **导出的单条 SQL 仍受 JDBC `socketTimeout=60` 约束**：导出的计数查询与每一段明细查询各自不能超过 60 秒，超过即报错（写出开始前返回错误，写出途中中断连接）；300 秒只放宽整次导出等首字节与写出的时长。范围过大时缩小筛选范围。

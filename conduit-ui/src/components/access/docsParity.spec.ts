@@ -3,10 +3,10 @@
  * 比对章节（级别与编号）、每节的代码块 / 表格行 / 列表项数量、代码内容与链接目标；英文版不得含中文。
  */
 import { describe, expect, it } from 'vitest'
-import deviceZh from '../../../../docs/device-integration.md?raw'
-import apiZh from '../../../../docs/open-api.md?raw'
-import deviceEn from '../../../../docs/en/device-integration.md?raw'
-import apiEn from '../../../../docs/en/open-api.md?raw'
+import deviceZh from '../../../../docs/guides/zh/device-integration.md?raw'
+import apiZh from '../../../../docs/guides/zh/open-api.md?raw'
+import deviceEn from '../../../../docs/guides/en/device-integration.md?raw'
+import apiEn from '../../../../docs/guides/en/open-api.md?raw'
 
 const HAN = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/
 

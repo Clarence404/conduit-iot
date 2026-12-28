@@ -21,5 +21,5 @@
 
 ## Task 4：网关、文档与部署
 - `conduit-ui/nginx.conf.template` location 正则加 `(/staging)?`。
-- CLAUDE.md「OTA 固件升级 · 固件包」与第 4 节决定记录、`docs/device-integration.md` 无需改（设备协议不变）、测试报告、README 如有上传说明同步。
+- CLAUDE.md「OTA 固件升级 · 固件包」与第 4 节决定记录、`docs/guides/zh/device-integration.md` 无需改（设备协议不变）、测试报告、README 如有上传说明同步。
 - 全量后端 / 前端测试，部署 129（server + web），在 Chrome 实测选文件即出现进度。

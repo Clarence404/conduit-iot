@@ -312,7 +312,7 @@
 
 **Files:**
 - Create: `docs/test-reports/2026-12-23-i18n-a.md`
-- Modify: `CLAUDE.md`、`README.md`、`docs/roadmap-saas.md`、`docs/backlog.md`、`docs/reference/i18n-glossary.md`、`docs/superpowers/README.md`（索引加本 spec / plan 行与状态）、spec 状态行、`deploy/standalone/UPGRADING.md`、`deploy/split/UPGRADING.md`（V32 只加列，server 与 web 一起升级，回滚列留在库中）、`docs/device-integration.md` 与 `docs/open-api.md`（错误响应一节：所有错误带 `code`、`detail` 随 `Accept-Language`，缺省中文）
+- Modify: `CLAUDE.md`、`README.md`、`docs/roadmap-saas.md`、`docs/backlog.md`、`docs/reference/i18n-glossary.md`、`docs/superpowers/README.md`（索引加本 spec / plan 行与状态）、spec 状态行、`deploy/standalone/UPGRADING.md`、`deploy/split/UPGRADING.md`（V32 只加列，server 与 web 一起升级，回滚列留在库中）、`docs/guides/zh/device-integration.md` 与 `docs/guides/zh/open-api.md`（错误响应一节：所有错误带 `code`、`detail` 随 `Accept-Language`，缺省中文）
 
 - [ ] **Step 1: 仓库文档**（只写已实现行为，键名 / 码 / 路径与代码逐条核对）：
   - `CLAUDE.md`：1.1 模块表 `conduit-server`（`web` 错误目录、`ProblemWriter`）、`conduit-ui`（vue-i18n、语言菜单）；1.2「界面与总览」后新增「国际化（国际化 A）」小节（语言与解析规则、目录键与变体 / 参数约定、默认码、缺键行为、过滤器层、Bean Validation、`LocalizedMessage`、前端词条组织与 `setLocale`、账号语言与 V32、守护测试、英文界面下仍为中文的部分、已知限制）；「会话与令牌」或「角色与账号规则」补 `app_user.locale`；2.2「界面」改为「文案走词条（中英文），新增文字须同时写两份词条」、「日志」不变；第 4 节追加一行 2026-12-23 国际化 A 决定（spec 第 11 节要点）。

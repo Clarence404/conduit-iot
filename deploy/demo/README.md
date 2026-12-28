@@ -6,10 +6,10 @@
 |---|---|---|
 | `authorization-demo.py` | 项目 / 站点授权演示（A 可写 / B 只读 / C 不可见的账号与绑定） | 见 [`docs/reference/authorization.md`](../../docs/reference/authorization.md) |
 | `identity-demo.py` | 身份治理演示：待处理邀请与两条可查看会话 | 见 [`docs/reference/identity-governance.md`](../../docs/reference/identity-governance.md) |
-| `api-demo.py` | 开放 API 演示：现建只读 API 密钥并调用、演示 403 与 429、打印调用记录 | 见下文「开放 API 演示」与 [`docs/open-api.md`](../../docs/open-api.md) |
-| `platform-api-demo.py` | 平台密钥演示：现建只读平台密钥，演示读接口、403、429 与吊销后 401 | 见下文「平台密钥演示」与 [`docs/platform-api.md`](../../docs/platform-api.md) |
+| `api-demo.py` | 开放 API 演示：现建只读 API 密钥并调用、演示 403 与 429、打印调用记录 | 见下文「开放 API 演示」与 [`docs/guides/zh/open-api.md`](../../docs/guides/zh/open-api.md) |
+| `platform-api-demo.py` | 平台密钥演示：现建只读平台密钥，演示读接口、403、429 与吊销后 401 | 见下文「平台密钥演示」与 [`docs/guides/zh/platform-api.md`](../../docs/guides/zh/platform-api.md) |
 | `null-zero-demo.py` | 缺测与零值对照演示：在默认租户建一台停用的专用设备，写入一小时的合成历史 | 在运行独立部署的 Docker 主机上执行 `python3 deploy/demo/null-zero-demo.py`，不需要设环境变量；含义见 [`docs/reference/telemetry-value-semantics.md`](../../docs/reference/telemetry-value-semantics.md) |
-| `import-demo.csv` | 设备批量导入示例（西北新能源，10 行，第 8 行故意出错） | 见 [`docs/device-integration.md`](../../docs/device-integration.md) 第 2 节 |
+| `import-demo.csv` | 设备批量导入示例（西北新能源，10 行，第 8 行故意出错） | 见 [`docs/guides/zh/device-integration.md`](../../docs/guides/zh/device-integration.md) 第 2 节 |
 
 口令一律从环境变量读取（`null-zero-demo.py` 从运行中的容器读取），不写进脚本或命令历史。动态数据（在线状态、曲线、指令回执等）由模拟器产生。
 

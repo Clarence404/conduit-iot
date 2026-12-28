@@ -114,7 +114,7 @@ QoS 0 的理由：回执丢失的后果只是设备重发，而重发是安全�
 
 ## 7. 文档
 
-- `docs/device-integration.md`：上行格式中 `id` 的新语义、`ts` 必填规则、回执主题与内容、回执语义（已持久接收 ≠ 已入库）、设备侧需持久化队列；
+- `docs/guides/zh/device-integration.md`：上行格式中 `id` 的新语义、`ts` 必填规则、回执主题与内容、回执语义（已持久接收 ≠ 已入库）、设备侧需持久化队列；
 - `CLAUDE.md` 1.2 增加「端到端可靠上报」条目，第 4 节追加决定记录；
 - `docs/test-reports/2026-10-19-durability-validation.md` 的问题状态表更新：EMQX Broker 崩溃丢数据一项，由可靠上报覆盖后标注覆盖范围。
 

@@ -260,7 +260,7 @@
 ## 2026-11-16 transport 内部监听器遗留
 
 - **Redis AOF 重写拖慢命令导致 transport 主备切换**（所有者 2026-11-17 决定另立项，排在后面；2026-11-19 改为身份池多活后，同样的超时会让所有实例同时丢失续期失败的身份，影响面不小于原来）：2026-11-16 画像压测中，129 上 Redis 后台 AOF 重写期间（`appendfsync always`）命令超时超过 2 秒，transport 主实例续锁失败、按设计断开，另一实例约 23 秒后接管；计数守恒、未丢数，但切换期间入库停顿、PUBACK 时延升高。待查：重写期间 fsync 的耗时分布、`no-appendfsync-on-rewrite` 与磁盘 I/O 的取舍、身份租约 ttl 15 秒 / Redis 命令超时 2 秒是否偏紧。见 [验收报告](test-reports/2026-11-16-transport-internal-listener.md) 第 3 节。
-- **补传洪峰的时延**：断网补传期间 p99 约 1.7 秒、EMQX 1 次过载告警，所有者决定不作为验收不通过，作为已知限制写进设备接入规范（重连随机延迟、每台每秒补传不超过 1 条），见 `docs/device-integration.md` 4.3 节。
+- **补传洪峰的时延**：断网补传期间 p99 约 1.7 秒、EMQX 1 次过载告警，所有者决定不作为验收不通过，作为已知限制写进设备接入规范（重连随机延迟、每台每秒补传不超过 1 条），见 `docs/guides/zh/device-integration.md` 4.3 节。
 
 ## 2026-11-19 transport 身份池多活遗留
 
@@ -457,7 +457,7 @@
 
 ## 2026-12-23 V0.7-A 开放 API 遗留
 
-设计层面的已知限制见 V0.7-A spec 第 16 节与 [`open-api.md`](open-api.md) 第 10 节；以下为延后事项。
+设计层面的已知限制见 V0.7-A spec 第 16 节与 [`open-api.md`](guides/zh/open-api.md) 第 10 节；以下为延后事项。
 
 - 按密钥可配的 IP 白名单。
 - 可信转发头解析来源 IP：调用记录与最后使用 IP 现在取连接地址，经 web nginx / HAProxy 时是代理地址；需配置可信代理网段后解析 `X-Forwarded-For`（或 HAProxy PROXY protocol）。

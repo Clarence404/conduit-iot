@@ -13,8 +13,8 @@ import { ROUTE_META } from '@/router/meta'
 import { canRead } from '@/utils/permissions'
 import { headingSlug } from '@/utils/docLinks'
 import { t, useLocaleRef } from '@/i18n'
-import deviceDocZh from '../../../../docs/device-integration.md?raw'
-import deviceDocEn from '../../../../docs/en/device-integration.md?raw'
+import deviceDocZh from '../../../../docs/guides/zh/device-integration.md?raw'
+import deviceDocEn from '../../../../docs/guides/en/device-integration.md?raw'
 
 /** 接入中心的标签 */
 type Tab = 'device' | 'api' | 'docs'

@@ -23,7 +23,7 @@
 ## 第二批
 
 8. springdoc 按语言缓存的技术验证；两份接口文档的标题、介绍与分组名。
-9. `docs/en/device-integration.md`、`docs/en/open-api.md`，接入中心按语言显示，两份结构一致性测试。
+9. `docs/guides/en/device-integration.md`、`docs/guides/en/open-api.md`，接入中心按语言显示，两份结构一致性测试。
 10. 审查、回归、文档、部署验收。
 
 ## 重点核对

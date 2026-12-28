@@ -7,10 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import MarkdownDoc from './MarkdownDoc.vue'
-import deviceDoc from '../../../../docs/device-integration.md?raw'
-import apiDoc from '../../../../docs/open-api.md?raw'
-import deviceDocEn from '../../../../docs/en/device-integration.md?raw'
-import apiDocEn from '../../../../docs/en/open-api.md?raw'
+import deviceDoc from '../../../../docs/guides/zh/device-integration.md?raw'
+import apiDoc from '../../../../docs/guides/zh/open-api.md?raw'
+import deviceDocEn from '../../../../docs/guides/en/device-integration.md?raw'
+import apiDocEn from '../../../../docs/guides/en/open-api.md?raw'
 import { DOC_ASSETS, headingSlug } from '@/utils/docLinks'
 import { setLocale } from '@/i18n'
 import { stubScrollGeometry } from '@/test/scrollGeometry'
@@ -44,7 +44,7 @@ const SAMPLE = `# 标题
 
 ## 1. 第一节
 
-正文，见[第二节](device-integration.md#2-第二节)、[系统接入](open-api.md)、[spec](superpowers/specs/x.md)、[授权说明](authorization.md)、[外链](https://example.com/)。
+正文，见[第二节](device-integration.md#2-第二节)、[系统接入](open-api.md)、[spec](../../superpowers/specs/x.md)、[授权说明](../../reference/authorization.md)、[外链](https://example.com/)。
 
 ### 1.1 小节
 
@@ -56,7 +56,7 @@ const SAMPLE = `# 标题
 
 ## 2. 第二节
 
-![示意图](images/reliable-uplink.svg)
+![示意图](../../images/reliable-uplink.svg)
 `
 
 describe('MarkdownDoc', () => {
@@ -141,12 +141,12 @@ describe('MarkdownDoc', () => {
     expect(external.attributes('rel')).toBe('noopener noreferrer')
   })
 
-  it('shows the bundled image for images/reliable-uplink.svg', () => {
+  it('shows the bundled image for ../../images/reliable-uplink.svg', () => {
     const wrapper = render(SAMPLE)
     const img = wrapper.find('[data-test="doc-body"] img')
     expect(img.attributes('alt')).toBe('示意图')
-    expect(img.attributes('src')).toBe(DOC_ASSETS['images/reliable-uplink.svg'])
-    expect(img.attributes('src')).not.toBe('images/reliable-uplink.svg')
+    expect(img.attributes('src')).toBe(DOC_ASSETS['../../images/reliable-uplink.svg'])
+    expect(img.attributes('src')).not.toBe('../../images/reliable-uplink.svg')
   })
 
   it('renders an unknown image as its alt text', () => {
@@ -191,7 +191,7 @@ describe('MarkdownDoc', () => {
     const device = render(deviceDoc)
     expect(device.findAll('[data-test="toc-item"]').length).toBeGreaterThan(10)
     expect(device.find('[id="4-上报格式"]').exists()).toBe(true)
-    expect(device.find('[data-test="doc-body"] img').attributes('src')).toBe(DOC_ASSETS['images/reliable-uplink.svg'])
+    expect(device.find('[data-test="doc-body"] img').attributes('src')).toBe(DOC_ASSETS['../../images/reliable-uplink.svg'])
     const api = render(apiDoc)
     expect(api.findAll('[data-test="toc-item"]').length).toBeGreaterThan(5)
     expect(api.find('[data-test="doc-body"] h1').exists()).toBe(true)

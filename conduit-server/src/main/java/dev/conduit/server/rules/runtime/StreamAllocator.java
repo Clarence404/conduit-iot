@@ -88,6 +88,8 @@ public class StreamAllocator implements SmartLifecycle {
      * 因此分配线程卡在数据库调用时，调用方仍能立刻读到并发现本地已过期。
      */
     private final Map<StreamRef, Held> held = new ConcurrentHashMap<>();
+    /** 处理线程已自行退出、待下一轮放弃的流及其租约号，见 {@link #abandon}。 */
+    private final Map<StreamRef, Long> abandoned = new ConcurrentHashMap<>();
     private final LongSupplier nanoClock;
     /** 上一轮读到的成员列表及其开始稳定的时刻（nanoTime）。仅在 this 锁内读写。 */
     private List<String> lastMembers = List.of();
@@ -184,6 +186,40 @@ public class StreamAllocator implements SmartLifecycle {
         if (h != null) {
             leases.release(ref.epoch(), ref.index(), instanceId, h.token());
             log.info("Rule stream {}:{} released by instance {}", ref.epoch(), ref.index(), instanceId);
+        }
+    }
+
+    /**
+     * 处理线程自行退出时上报：下一轮放弃以该租约号持有的流，随后按配额重新认领（新的租约号、新的处理线程）。
+     *
+     * <p>为什么需要：整机卡顿超过本地期限、而分配线程恰好停在一轮续期中途时，处理线程恢复后看到已过期而退出，
+     * 分配线程随后却把剩下的流续期成功。没有上报时这些流会一直占着租约，却没有线程在处理。
+     *
+     * <p>只登记、不加锁：调用方是虚拟线程，不能等分配线程的数据库调用。
+     */
+    void abandon(StreamRef ref, long token) {
+        abandoned.put(ref, token);
+    }
+
+    /** 放弃处理线程已退出的流：移出持有、通知 lost、释放租约，本轮即可重新认领。租约号不符（已换过主）的忽略。 */
+    private void dropAbandoned() {
+        for (Map.Entry<StreamRef, Long> e : new ArrayList<>(abandoned.entrySet())) {
+            StreamRef ref = e.getKey();
+            abandoned.remove(ref, e.getValue());
+            Held h = held.get(ref);
+            if (h == null || h.token() != e.getValue()) {
+                continue;
+            }
+            held.remove(ref);
+            log.warn("Rule stream {}:{} given up by instance {}: its worker exited on its own (token {})",
+                    ref.epoch(), ref.index(), instanceId, h.token());
+            notifyLost(ref);
+            try {
+                leases.release(ref.epoch(), ref.index(), instanceId, h.token());
+            } catch (RuntimeException ex) {
+                log.warn("Could not release rule stream {}:{} (it expires after {}): {}",
+                        ref.epoch(), ref.index(), props.lease(), ex.getMessage());
+            }
         }
     }
 
@@ -292,12 +328,13 @@ public class StreamAllocator implements SmartLifecycle {
     }
 
     /**
-     * 执行一轮：续期 → 丢弃已不在布局中的流 → 按配额抢占或让出。未启用或尚无布局时只做续期。
+     * 执行一轮：放弃处理线程已退出的流 → 续期 → 丢弃已不在布局中的流 → 按配额抢占或让出。未启用或尚无布局时只做续期。
      */
     synchronized void pollOnce() {
         if (!props.enabled()) {
             return;
         }
+        dropAbandoned();
         if (!renewAll()) {
             return;
         }

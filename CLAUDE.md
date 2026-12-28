@@ -489,6 +489,7 @@
 *归属*
 - server 进程内的组件，`conduit.rules.runtime.enabled`（缺省 true）；关掉的实例不注册成员、不领流，入库与接口照常。
 - 成员表 `rule_runtime_member` 每 `heartbeat`（5 秒）心跳，超过 `member-ttl`（15 秒）视为下线；流租约 `rule_stream_lease`（`epoch`、`stream_index`、`owner`、`lease_token`、`lease_until`），每次认领 `lease_token + 1` 作为栅栏号。时间一律取 PostgreSQL `now()`；分配器另记本地截止时刻 = 认领 / 续期时刻 + `lease − max(heartbeat, lease/5)`，过了即当作已丢失。
+- 处理线程不是被要求停止而退出时，必须上报分配器（`abandon`），由它放弃租约并在下一轮重新认领；否则租约会一直续着却没有线程在处理（2026-12-25 整机卡顿实测，`docs/test-reports/2026-12-28-rule-stream-stall.md`）。
 - 每 `poll`（2 秒）续期全部持有的租约，按与 transport 相同的配额（字典序位置、rendezvous 偏好，`common.lease.Shares`）抢占或让出；续期失败立即停止该流、丢弃内存状态、不写存档。
 - 参与分配：当前 epoch 的 S 条流；上一 epoch（≥ 1）未交接的流。**epoch 0（旧单流）不经规则处理**。
 

@@ -67,6 +67,13 @@ final class StreamWorker implements Runnable {
 
         /** 交接完成后释放该流（租约行已在交接事务中释放，这里只更新分配器的持有表）。 */
         void release(StreamRef ref);
+
+        /**
+         * 处理线程自行退出（不是被要求停止）时上报：分配器须放弃这份租约并重新认领，
+         * 否则租约会一直续下去却没有线程在处理。不阻塞；已不以该租约号持有时无操作。
+         */
+        default void abandon(StreamRef ref, long token) {
+        }
     }
 
     /**
@@ -179,7 +186,7 @@ final class StreamWorker implements Runnable {
                         break;
                     }
                 } catch (LeaseLostException e) {
-                    log.warn("Rule stream {}:{} stopped: lease fence rejected token {} (taken over by another instance)",
+                    log.warn("Rule stream {}:{} stopped: no longer holds lease token {} (expired, or taken over by another instance)",
                             ref.epoch(), ref.index(), token);
                     break;
                 } catch (Throwable t) {
@@ -194,6 +201,9 @@ final class StreamWorker implements Runnable {
             dropState();
             ctx.metrics().unregister(gauges);
             finished = true;
+            if (!stopRequested) {
+                ctx.leases().abandon(ref, token);
+            }
             if (onExit != null) {
                 onExit.run();
             }

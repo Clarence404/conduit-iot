@@ -1,6 +1,7 @@
 package dev.conduit.server.rollup;
 
 import dev.conduit.common.redis.LuaScripts;
+import dev.conduit.server.telemetry.InfluxTime;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -13,8 +14,11 @@ import org.springframework.stereotype.Component;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -42,6 +46,8 @@ public class RollupScheduler implements SmartLifecycle {
     private final AtomicInteger pendingDays = new AtomicInteger();
     private volatile Thread thread;
     private volatile boolean running;
+    /** 最近一次计算失败的日子。 */
+    private final Set<Long> failed = new HashSet<>();
     private long lateAt;
 
     RollupScheduler(RollupStore store, RollupWorker worker, LateData late, RollupProperties props, StringRedisTemplate redis, Clock clock,
@@ -53,8 +59,7 @@ public class RollupScheduler implements SmartLifecycle {
         this.redis = redis;
         this.clock = clock;
         // 运维告警「RollupStale」用；关闭汇总时恒为 0
-        Gauge.builder("conduit.rollup.pending.days", pendingDays, AtomicInteger::get)
-                .description("已经结束、还没有算好小时汇总的天数").register(meters);
+        Gauge.builder("conduit.rollup.pending.days", pendingDays, AtomicInteger::get).description("已经结束、还没有算好小时汇总的天数").register(meters);
     }
 
     @Override
@@ -118,10 +123,27 @@ public class RollupScheduler implements SmartLifecycle {
             return;
         }
         try {
+            // 上次失败的放到最后：某一天一直算不出来，不能挡住其他日子
+            missing.sort(Comparator.comparing(failed::contains));
+            RuntimeException error = null;
             for (long day : missing) {
-                if (!worker.day(day, this::proceed)) {
-                    return;
+                try {
+                    if (!worker.day(day, this::proceed)) {
+                        return;
+                    }
+                    failed.remove(day);
+                } catch (RuntimeException e) {
+                    failed.add(day);
+                    if (error != null) {
+                        // 连着两天失败，多半是时序库或 Redis 不可用，下一轮再来
+                        throw e;
+                    }
+                    error = e;
+                    log.warn("Hourly rollup failed for one day, trying the others first: day={} error={}",
+                            InfluxTime.iso(RollupTime.dayStart(day)), e.toString());
+                    continue;
                 }
+                error = null;
                 pendingDays.set(missingDays().size());
             }
             for (long day : store.doneDays().keySet()) {

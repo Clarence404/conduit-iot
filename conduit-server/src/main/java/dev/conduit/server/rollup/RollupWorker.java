@@ -2,6 +2,7 @@ package dev.conduit.server.rollup;
 
 import dev.conduit.server.rollup.RollupSql.Column;
 import dev.conduit.server.telemetry.HistoryQueryBuilder.SqlQuery;
+import dev.conduit.server.telemetry.InfluxHttpException;
 import dev.conduit.server.telemetry.InfluxSchema;
 import dev.conduit.server.telemetry.InfluxSchema.ColumnType;
 import dev.conduit.server.telemetry.InfluxTime;
@@ -9,12 +10,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.io.UncheckedIOException;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
-import java.util.function.Function;
 
 /**
  * 计算小时汇总：整天（全部设备）与补传（指定设备的一天）。写入按同一时刻覆盖，中途停下后重做不会重复。
@@ -23,6 +25,9 @@ import java.util.function.Function;
 class RollupWorker {
 
     private static final Logger log = LoggerFactory.getLogger(RollupWorker.class);
+
+    /** 一个时序文件覆盖的时间。 */
+    private static final long FILE_SPAN = 600_000;
 
     private final RollupStore store;
     private final LateData late;
@@ -56,11 +61,10 @@ class RollupWorker {
         if (!bounds.isEmpty()) {
             for (long hour = from; hour < from + RollupTime.DAY; hour += RollupTime.HOUR) {
                 long to = hour + RollupTime.HOUR;
-                long at = hour;
                 for (int b = 0; b < bounds.size(); b++) {
                     String first = b == 0 ? null : bounds.get(b);
                     String before = b + 1 == bounds.size() ? null : bounds.get(b + 1);
-                    long n = compute(chunks, c -> RollupSql.devices(at, to, c, first, before), out, proceed);
+                    long n = compute(chunks, hour, to, (f, t, c) -> RollupSql.devices(f, t, c, first, before), out, proceed);
                     if (n < 0) {
                         return false;
                     }
@@ -83,7 +87,7 @@ class RollupWorker {
         long from = RollupTime.dayStart(day);
         List<String> devices = List.copyOf(taken.keySet());
         List<String> out = new ArrayList<>();
-        if (compute(columns(), c -> RollupSql.devices(from, from + RollupTime.DAY, c, devices), out, proceed) < 0) {
+        if (compute(columns(), from, from + RollupTime.DAY, (f, t, c) -> RollupSql.devices(f, t, c, devices), out, proceed) < 0) {
             return -1;
         }
         store.write(out);
@@ -93,29 +97,76 @@ class RollupWorker {
     }
 
     /** 逐组测点查询，结果攒在 out 里、够多时写入（余下的由调用方写），返回算出多少条；停下时为 -1。 */
-    private long compute(List<List<Column>> chunks, Function<List<Column>, SqlQuery> sql, List<String> out, BooleanSupplier proceed) {
+    private long compute(List<List<Column>> chunks, long from, long to, Source sql, List<String> out, BooleanSupplier proceed) {
         long rows = 0;
         for (List<Column> chunk : chunks) {
-            if (!proceed.getAsBoolean()) {
+            Map<Key, HourCell> cells = new LinkedHashMap<>();
+            if (!collect(chunk, from, to, sql, cells, proceed)) {
                 return -1;
             }
-            for (Map<String, Object> row : store.query(sql.apply(chunk))) {
-                long hour = InfluxTime.epochMillis(row.get("t"));
-                for (int i = 0; i < chunk.size(); i++) {
-                    HourCell cell = RollupSql.cell(row, i, chunk.get(i).type());
-                    if (cell != null) {
-                        rows++;
-                        out.add(RollupStore.line(hour, (String) row.get("tenant_id"), (String) row.get("product_key"),
-                                (String) row.get("device_key"), chunk.get(i), cell));
-                    }
-                }
-            }
+            rows += cells.size();
+            cells.forEach((k, cell) -> out.add(RollupStore.line(k.hour, k.tenant, k.product, k.device, k.column, cell)));
             if (out.size() >= RollupStore.LINES_PER_WRITE) {
                 store.write(out);
                 out.clear();
             }
         }
         return rows;
+    }
+
+    /**
+     * 查询一段时间并合并进 cells。时序文件互相重叠时查询要先排序去重，数据多了会超出时序库的查询内存而中途断开，
+     * 因此失败后切小再查：先按小时，再按 10 分钟（一个时序文件的跨度），最后逐个测点；切到最小仍失败才算失败。
+     *
+     * @return 是否查完，停下时为 false
+     */
+    private boolean collect(List<Column> chunk, long from, long to, Source sql, Map<Key, HourCell> cells, BooleanSupplier proceed) {
+        if (!proceed.getAsBoolean()) {
+            return false;
+        }
+        List<Map<String, Object>> result;
+        try {
+            result = store.query(sql.query(from, to, chunk));
+        } catch (UncheckedIOException | InfluxHttpException e) {
+            long part = to - from > RollupTime.HOUR ? RollupTime.HOUR : FILE_SPAN;
+            if (to - from > part) {
+                for (long at = from; at < to; at += part) {
+                    if (!collect(chunk, at, Math.min(to, at + part), sql, cells, proceed)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            if (chunk.size() > 1) {
+                for (Column c : chunk) {
+                    if (!collect(List.of(c), from, to, sql, cells, proceed)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            throw e;
+        }
+        for (Map<String, Object> row : result) {
+            long hour = InfluxTime.epochMillis(row.get("t"));
+            for (int i = 0; i < chunk.size(); i++) {
+                HourCell cell = RollupSql.cell(row, i, chunk.get(i).type());
+                if (cell != null) {
+                    cells.merge(new Key(hour, (String) row.get("tenant_id"), (String) row.get("product_key"),
+                            (String) row.get("device_key"), chunk.get(i)), cell, HourCell::plus);
+                }
+            }
+        }
+        return true;
+    }
+
+    /** 按时间段与测点生成查询。 */
+    private interface Source {
+        SqlQuery query(long from, long to, List<Column> columns);
+    }
+
+    /** 一条汇总的归属。 */
+    private record Key(long hour, String tenant, String product, String device, Column column) {
     }
 
     /** 全部可汇总的测点，按配置分组。 */

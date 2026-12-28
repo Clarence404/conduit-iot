@@ -22,6 +22,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -273,6 +275,36 @@ class RollupIT extends IntegrationTestBase {
         assertThat(result.hours().values()).extracting(c -> c[0].lastTs()).containsExactlyElementsOf(points.stream().map(TelemetryPoint::ts).toList());
         assertThat(result.hours().values()).extracting(c -> c[0].last()).containsExactlyElementsOf(
                 points.stream().map(p -> p.fields().get(temp)).toList());
+    }
+
+    /** 时序库内存不够、大查询中途断开：切小后算出的结果仍与原始数据一致。整天与补传两条路都验证。 */
+    @Test
+    void splitsQueriesThatDoNotFit() {
+        seed(2);
+        AtomicInteger failures = new AtomicInteger();
+        RollupStore tight = new RollupStore(client, influx, late, clock) {
+            @Override
+            List<Map<String, Object>> query(SqlQuery q) {
+                long span = InfluxTime.epochMillis(q.params().get("to")) - InfluxTime.epochMillis(q.params().get("from"));
+                if (q.sql().contains("GROUP BY") && (span > 600_000 || q.sql().contains(" AS n1"))) {
+                    failures.incrementAndGet();
+                    throw new UncheckedIOException(new IOException("chunked transfer encoding, state: READING_LENGTH"));
+                }
+                return super.query(q);
+            }
+        };
+        RollupWorker split = new RollupWorker(tight, late, schema, PROPS, clock);
+        assertThat(split.day(today - 2, () -> true)).isTrue();
+        assertThat(split.day(today - 1, () -> true)).isTrue();
+        assertThat(failures.get()).isPositive();
+        store.refresh();
+        assertSameAsRaw(RollupTime.dayStart(today - 2), RollupTime.dayStart(today));
+
+        ingestor.write(List.of(point(RollupTime.dayStart(today - 1) + 5 * RollupTime.HOUR + 1, Map.of(temp, 9999.0))));
+        failures.set(0);
+        assertThat(split.late(today - 1, () -> true)).isEqualTo(1);
+        assertThat(failures.get()).isPositive();
+        assertSameAsRaw(RollupTime.dayStart(today - 2), RollupTime.dayStart(today));
     }
 
     /** 走曲线查询服务：7 天密集数据为每小时一个点，与现查一致；稀疏数据仍为原始点。 */

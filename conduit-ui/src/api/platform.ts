@@ -4,6 +4,7 @@
  */
 
 import { http } from './client'
+import type { Uplink } from './overview'
 import type {
   CreateTenantRequest,
   PageView,
@@ -17,7 +18,36 @@ import type {
 
 const tenantPath = (code: string) => `/api/v1/platform/tenants/${encodeURIComponent(code)}`
 
+/** 平台首页状态（最多约一分钟前的数据）；某一项读不到时为 null，不用 0 代替 */
+export interface PlatformStatus {
+  totals: {
+    tenants: number
+    activeTenants: number
+    devices: number
+    enabledDevices: number
+    online: number | null
+    ingestTps: number | null
+    peakTps: number | null
+  }
+  health: { streams: number | null; runningStreams: number | null; lagMs: number | null; rollupPending: number; failingPushes: number }
+  attention: { code: string; name: string; reason: 'CRITICAL_ALARMS' | 'DEVICES_OFFLINE' | 'NO_DEVICES'; count: number }[]
+  tenants: {
+    code: string
+    name: string
+    active: boolean
+    deviceCount: number
+    enabledCount: number
+    onlineCount: number | null
+    uplinkToday: number | null
+    activeAlarms: number
+    criticalAlarms: number
+  }[]
+  uplink: Uplink | null
+  deadLastHour: number | null
+}
+
 export const platformApi = {
+  status: () => http.get<PlatformStatus>('/api/v1/platform/overview/status').then((r) => r.data),
   overview: () => http.get<PlatformOverview>('/api/v1/platform/overview').then((r) => r.data),
   listTenants: (query: TenantQuery) =>
     http.get<PageView<TenantView>>('/api/v1/platform/tenants', { params: query }).then((r) => r.data),

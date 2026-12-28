@@ -1,0 +1,129 @@
+package dev.conduit.server.overview;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.stereotype.Component;
+
+import java.time.Clock;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+
+/**
+ * 首页统计的共用快照。逐台读在线状态的开销与设备数成正比，几万台时一次要几秒，不能每次打开页面都读一遍。
+ *
+ * <p>同一份数据第一次使用时读取，同时到来的请求等同一次结果；之后只要 10 分钟内有人用过，就每 30 秒在后台重读，
+ * 页面直接拿现成的。因此首页上的数字最多晚约一分钟。没人看时不读。
+ * 快照不分使用者，<b>按可见范围过滤由调用方做</b>。各 server 实例各有一份。
+ */
+@Component
+public class Snapshots implements DisposableBean {
+
+    static final long REFRESH_MILLIS = 30_000;
+    /** 后台重读连续失败时，超过这么久的旧数据不再给出，改为当场读取。 */
+    static final long MAX_AGE_MILLIS = 90_000;
+    static final long IDLE_MILLIS = 600_000;
+    private static final Logger log = LoggerFactory.getLogger(Snapshots.class);
+
+    private final Clock clock;
+    private final Map<Object, Entry> entries = new ConcurrentHashMap<>();
+    /** 后台重读逐个进行，不同时压数据库与 Redis。 */
+    private final ScheduledExecutorService refresher = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "home-refresh"));
+    /** 首次读取用，避免一个大租户挡住其他人。 */
+    private final ExecutorService loaders = Executors.newFixedThreadPool(4, r -> daemon(r, "home-load"));
+
+    private static final class Entry {
+        final Supplier<?> loader;
+        volatile Object value;
+        volatile long loadedAt = Long.MIN_VALUE;
+        volatile long usedAt;
+        CompletableFuture<Object> loading;
+
+        Entry(Supplier<?> loader) {
+            this.loader = loader;
+        }
+    }
+
+    public Snapshots(Clock clock) {
+        this.clock = clock;
+        refresher.scheduleWithFixedDelay(this::refresh, REFRESH_MILLIS, REFRESH_MILLIS, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * 取一份快照，没有或太旧时等待读取。
+     *
+     * @param loader 读取方式；在单独的线程上执行，没有请求的租户与授权上下文，须自己设置
+     */
+    @SuppressWarnings("unchecked")
+    public <T> T get(Object key, Supplier<T> loader) {
+        Entry e = entries.computeIfAbsent(key, k -> new Entry(loader));
+        long now = clock.millis();
+        e.usedAt = now;
+        if (e.loadedAt != Long.MIN_VALUE && now - e.loadedAt <= MAX_AGE_MILLIS) {
+            return (T) e.value;
+        }
+        try {
+            return (T) load(e).join();
+        } catch (CompletionException ex) {
+            if (ex.getCause() instanceof RuntimeException cause) {
+                throw cause;
+            }
+            throw ex;
+        }
+    }
+
+    private CompletableFuture<Object> load(Entry e) {
+        synchronized (e) {
+            if (e.loading == null) {
+                CompletableFuture<Object> f = CompletableFuture.supplyAsync(() -> read(e), loaders);
+                e.loading = f;
+                f.whenComplete((v, t) -> {
+                    synchronized (e) {
+                        e.loading = null;
+                    }
+                });
+            }
+            return e.loading == null ? CompletableFuture.completedFuture(e.value) : e.loading;
+        }
+    }
+
+    private Object read(Entry e) {
+        long at = clock.millis();
+        Object value = e.loader.get();
+        e.value = value;
+        e.loadedAt = at;
+        return value;
+    }
+
+    /** 重读还有人用的，丢掉没人用的。 */
+    void refresh() {
+        long now = clock.millis();
+        entries.values().removeIf(e -> now - e.usedAt > IDLE_MILLIS);
+        for (Entry e : entries.values()) {
+            try {
+                read(e);
+            } catch (RuntimeException ex) {
+                log.warn("Home snapshot refresh failed, keeping the previous one: {}", ex.toString());
+            }
+        }
+    }
+
+    @Override
+    public void destroy() {
+        refresher.shutdownNow();
+        loaders.shutdownNow();
+    }
+
+    private static Thread daemon(Runnable r, String name) {
+        Thread t = new Thread(r, name);
+        t.setDaemon(true);
+        return t;
+    }
+}

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import dev.conduit.server.auth.AppUser;
 import dev.conduit.server.auth.AppUserMapper;
 import dev.conduit.server.auth.Roles;
+import dev.conduit.server.device.Device;
 import dev.conduit.server.tenant.system.PlatformStatsMapper.TenantCount;
 import dev.conduit.server.tenant.system.PlatformStatsMapper.TenantDevice;
 import dev.conduit.server.presence.Presence;
@@ -46,9 +47,11 @@ public class TenantStats {
      *
      * @param userCount   租户用户数（不含平台管理员）
      * @param adminCount  租户管理员数（含已禁用的）
+     * @param enabledCount 启用的设备数
      * @param onlineCount 在线设备数；Redis 不可用时为 null
      */
-    public record TenantCounts(int userCount, int adminCount, int productCount, int deviceCount, Integer onlineCount) {
+    public record TenantCounts(int userCount, int adminCount, int productCount, int deviceCount, int enabledCount,
+                               Integer onlineCount) {
     }
 
     /**
@@ -61,7 +64,7 @@ public class TenantStats {
 
         /** 指定租户的计数；没有任何数据的租户为全 0（Redis 不可用时在线数为 null）。 */
         public TenantCounts of(long tenantId) {
-            return byTenant.getOrDefault(tenantId, new TenantCounts(0, 0, 0, 0, onlineCount == null ? null : 0));
+            return byTenant.getOrDefault(tenantId, new TenantCounts(0, 0, 0, 0, 0, onlineCount == null ? null : 0));
         }
 
         /** 全平台租户用户数。 */
@@ -101,6 +104,9 @@ public class TenantStats {
         List<TenantDevice> devices = systemStats.devices();
         for (TenantDevice d : devices) {
             slot(acc, d.tenantId())[3]++;
+            if (Device.ENABLED.equals(d.status())) {
+                slot(acc, d.tenantId())[5]++;
+            }
         }
         Set<String> online = onlineKeys(devices);
         if (online != null) {
@@ -112,7 +118,7 @@ public class TenantStats {
         }
         Map<Long, TenantCounts> byTenant = new HashMap<>();
         acc.forEach((tenantId, a) -> byTenant.put(tenantId,
-                new TenantCounts(a[0], a[1], a[2], a[3], online == null ? null : a[4])));
+                new TenantCounts(a[0], a[1], a[2], a[3], a[5], online == null ? null : a[4])));
         return new Snapshot(Map.copyOf(byTenant), online == null ? null : online.size());
     }
 
@@ -120,9 +126,9 @@ public class TenantStats {
     private record SystemStats(List<TenantCount> productCounts, List<TenantDevice> devices) {
     }
 
-    /** 取某租户的累加槽位：[用户, 管理员, 产品, 设备, 在线]。 */
+    /** 取某租户的累加槽位：[用户, 管理员, 产品, 设备, 在线, 启用]。 */
     private static int[] slot(Map<Long, int[]> acc, long tenantId) {
-        return acc.computeIfAbsent(tenantId, id -> new int[5]);
+        return acc.computeIfAbsent(tenantId, id -> new int[6]);
     }
 
     /** 在线设备集合；没有设备时不访问 Redis 直接返回空集合；Redis 不可用时记录告警并返回 null。 */

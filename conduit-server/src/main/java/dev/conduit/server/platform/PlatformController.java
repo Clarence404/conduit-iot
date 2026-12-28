@@ -6,6 +6,7 @@ import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.auth.SessionService;
 import dev.conduit.server.platform.PlatformDtos.CreateTenantRequest;
 import dev.conduit.server.platform.PlatformDtos.PlatformOverview;
+import dev.conduit.server.platform.PlatformDtos.PlatformStatus;
 import dev.conduit.server.platform.PlatformDtos.TenantView;
 import dev.conduit.server.platform.PlatformDtos.UpdateTenantRequest;
 import dev.conduit.server.tenant.Tenant;
@@ -41,11 +42,13 @@ import java.util.List;
 public class PlatformController {
 
     private final PlatformOverviewService overview;
+    private final PlatformHomeService home;
     private final TenantAdminService tenants;
     private final SessionService sessions;
 
-    public PlatformController(PlatformOverviewService overview, TenantAdminService tenants, SessionService sessions) {
+    public PlatformController(PlatformOverviewService overview, PlatformHomeService home, TenantAdminService tenants, SessionService sessions) {
         this.overview = overview;
+        this.home = home;
         this.tenants = tenants;
         this.sessions = sessions;
     }
@@ -54,6 +57,12 @@ public class PlatformController {
     @GetMapping("/overview")
     public PlatformOverview overview() {
         return overview.overview();
+    }
+
+    /** 平台首页：系统状态、需要关注的租户、各租户概况与上报量；最多约一分钟前的数据。 */
+    @GetMapping("/overview/status")
+    public PlatformStatus status() {
+        return home.status();
     }
 
     /** 分页列出租户（默认每页 10 条），可按名称/编码关键字与状态筛选。 */

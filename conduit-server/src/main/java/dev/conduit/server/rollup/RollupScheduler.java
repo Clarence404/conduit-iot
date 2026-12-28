@@ -62,6 +62,11 @@ public class RollupScheduler implements SmartLifecycle {
         Gauge.builder("conduit.rollup.pending.days", pendingDays, AtomicInteger::get).description("已经结束、还没有算好小时汇总的天数").register(meters);
     }
 
+    /** 已经结束、还没有算好的天数；关闭汇总时恒为 0。 */
+    public int pendingDays() {
+        return pendingDays.get();
+    }
+
     @Override
     public synchronized void start() {
         if (running || !props.enabled() || !props.executor()) {

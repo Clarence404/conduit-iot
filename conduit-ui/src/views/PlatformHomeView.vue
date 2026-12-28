@@ -1,279 +1,206 @@
 <script setup lang="ts">
 /**
- * 平台首页（未代入的平台管理员）：4 个指标卡（租户、用户、设备、在线率）、「实时吞吐」一行
- * （入库 TPS、峰值、累计入库、累计死信，为全部存活 server 实例合计，Redis 不可用时退回单个实例；
- * 峰值是集群历史最高值，存 Redis 保留 24 小时，重启不归零）与「设备最多的租户」列表，
- * 点击租户卡（Enter / 空格）进入租户管理，点击某个租户进入租户管理并按该租户筛选。数据来自 GET /api/v1/platform/overview，
- * 每 30 秒自动刷新（页面隐藏时暂停）；首次加载失败时显示「加载失败，点击重试」；服务端 Redis 不可用时在线相关数值为 null，显示「—」。
- * 刷新失败时保留上次数据，同一段连续失败只提示一次。
+ * 平台首页（未代入的平台管理员）：平台现在正常吗、哪个租户要先处理。
+ * 顶部指标卡（租户、在线设备、入库速度、今日上报、异常数据）；中间全平台近 24 小时上报量与系统状态；
+ * 下方需要关注的租户与租户概况，点击进入租户管理并按该租户筛选。
+ * 数据来自 GET /api/v1/platform/overview/status，每 30 秒刷新；读不到的项显示「—」或「未知」，不当作 0 或正常。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { Connection, Cpu, OfficeBuilding, TrendCharts, User, WarningFilled } from '@element-plus/icons-vue'
-import { platformApi } from '@/api/platform'
-import { problemMessage } from '@/api/errors'
-import type { PlatformOverview } from '@/api/types'
-import { createVisiblePoller } from '@/composables/usePolling'
-import { createRequestSeq } from '@/utils/requestSeq'
-import { intlLocale, t } from '@/i18n'
-import { formatCount } from '@/utils/format'
+import { computed } from 'vue'
+import { useRouter, type RouteLocationRaw } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { Connection, OfficeBuilding, TrendCharts, Upload, Warning } from '@element-plus/icons-vue'
+import { platformApi, type PlatformStatus } from '@/api/platform'
+import { useHomeBlock } from '@/composables/useHomeBlock'
+import { useLocaleRef } from '@/i18n'
+import { formatNumber } from '@/utils/format'
+import { compareText, HOUR_FORMAT, trendChart } from '@/utils/homeTrend'
 import { onlineRate } from '@/utils/overview'
 import PageHeader from '@/components/PageHeader.vue'
+import HomeBlock from '@/components/HomeBlock.vue'
+import WidgetChart from '@/components/dashboard/WidgetChart.vue'
 
 const REFRESH_MS = 30_000
+/** 处理延迟超过多少毫秒提示注意 */
+const LAG_WARN_MS = 30_000
 
+const { t } = useI18n()
+const locale = useLocaleRef()
 const router = useRouter()
-const data = ref<PlatformOverview | null>(null)
-/** 首次加载失败（还没有任何数据）：显示可重试的失败状态而不是一直骨架屏 */
-const failed = ref(false)
-const seq = createRequestSeq()
-let errorShown = false
+const { data, failed, load } = useHomeBlock(platformApi.status, REFRESH_MS)
 
-/** 在线率；在线数未知时为 null */
-const rate = computed(() => (data.value ? onlineRate(data.value.onlineCount, data.value.deviceCount) : null))
+const totals = computed(() => data.value?.totals)
+const rate = computed(() => (totals.value ? onlineRate(totals.value.online, totals.value.enabledDevices) : null))
+const chart = computed(() => (void locale.value, trendChart(data.value?.uplink?.hours ?? [], HOUR_FORMAT, t('home.uplinkCount'))))
 
-/**
- * 速率显示：null 表示采样还不足、取不到速率（显示「—」），
- * 0 是真实的零流量（照常显示 0），两者不能混为一谈。
- */
-function formatRate(v: number | null): string {
-  return v === null ? '—' : v.toLocaleString(intlLocale(), { maximumFractionDigits: 1 })
-}
-
-/** 累计量用千分位，便于一眼看出数量级 */
-function formatTotal(v: number): string {
-  return v.toLocaleString(intlLocale())
-}
-
-/** 速率窗口的说明，如「近 60 秒平均」 */
-const windowLabel = computed(() => (data.value ? t('platformHome.window', { seconds: data.value.throughput.windowSeconds }) : ''))
-
-/** 加载平台概况：只有最后发出的请求能写入结果；失败时保留上次数据，连续失败只提示一次 */
-async function load() {
-  const id = seq.next()
-  try {
-    const res = await platformApi.overview()
-    if (seq.isLatest(id)) {
-      data.value = res
-      failed.value = false
-      errorShown = false
-    }
-  } catch (e) {
-    if (!seq.isLatest(id)) return
-    if (!data.value) failed.value = true
-    if (!errorShown) {
-      errorShown = true
-      ElMessage.error(problemMessage(e))
-    }
-  }
-}
-
-/** 点击「重试」：回到骨架屏并重新加载 */
-function retry() {
-  failed.value = false
-  void load()
-}
-
-const poller = createVisiblePoller(load, REFRESH_MS)
-
-/** 进入租户管理；给出 code 时按该租户筛选 */
-function openTenants(code?: string) {
-  void router.push(code ? { name: 'tenants', query: { keyword: code } } : { name: 'tenants' })
-}
-
-onMounted(() => poller.start())
-onBeforeUnmount(() => {
-  poller.dispose()
-  seq.next()
+/** 系统状态各行；ok 为 null 表示读不到 */
+const health = computed(() => {
+  const h = data.value?.health
+  if (!h) return []
+  return [
+    {
+      key: 'rules', name: t('platformHome.rules'),
+      sub: t('platformHome.rulesSub', { running: formatNumber(h.runningStreams), total: formatNumber(h.streams) }),
+      ok: h.streams === null ? null : h.runningStreams === h.streams,
+    },
+    {
+      key: 'lag', name: t('platformHome.lag'),
+      sub: h.lagMs === null ? '—' : t('platformHome.lagSub', { seconds: formatNumber(h.lagMs / 1000, 1) }),
+      ok: h.lagMs === null ? null : h.lagMs < LAG_WARN_MS,
+    },
+    {
+      key: 'rollup', name: t('platformHome.rollup'),
+      sub: h.rollupPending ? t('platformHome.rollupPending', h.rollupPending) : t('platformHome.rollupDone'),
+      ok: h.rollupPending === 0,
+    },
+    {
+      key: 'push', name: t('platformHome.push'),
+      sub: h.failingPushes ? t('platformHome.pushFailing', h.failingPushes) : t('platformHome.pushOk'),
+      ok: h.failingPushes === 0,
+    },
+  ]
 })
+
+function reasonText(a: PlatformStatus['attention'][number]): string {
+  if (a.reason === 'CRITICAL_ALARMS') return t('platformHome.criticalAlarms', a.count)
+  if (a.reason === 'DEVICES_OFFLINE') return t('platformHome.devicesOffline', { count: formatNumber(a.count) }, a.count)
+  return t('platformHome.noDevices')
+}
+
+function go(to: RouteLocationRaw) {
+  void router.push(to)
+}
+const openTenant = (code: string) => go({ name: 'tenants', query: { keyword: code } })
 </script>
 
 <template>
   <div class="home">
-    <PageHeader :title="$t('platformHome.title')" :subtitle="$t('platformHome.subtitle')" />
+    <PageHeader :title="t('platformHome.title')" :subtitle="t('platformHome.subtitle')" />
 
-    <el-empty v-if="!data && failed" :description="$t('common.loadFailed')">
-      <el-button type="primary" @click="retry">{{ $t('common.retry') }}</el-button>
-    </el-empty>
-    <el-skeleton v-else-if="!data" :rows="6" animated />
-    <template v-else>
-      <div class="tiles">
-        <div class="tile cd-panel clickable" data-test="tile-tenants" role="button" tabindex="0" @click="openTenants()" @keydown.enter="openTenants()" @keydown.space.prevent="openTenants()">
-          <div class="tile-head"><el-icon><OfficeBuilding /></el-icon>{{ $t('platformHome.tenants') }}</div>
-          <div class="tile-value">{{ data.tenantCount }}</div>
-          <div class="tile-sub">{{ $t('platformHome.tenantsSub', { active: data.activeTenantCount, disabled: data.disabledTenantCount }) }}</div>
-        </div>
-        <div class="tile cd-panel" data-test="tile-users">
-          <div class="tile-head"><el-icon><User /></el-icon>{{ $t('platformHome.users') }}</div>
-          <div class="tile-value">{{ data.userCount }}</div>
-          <div class="tile-sub">{{ $t('platformHome.usersSub') }}</div>
-        </div>
-        <div class="tile cd-panel" data-test="tile-devices">
-          <div class="tile-head"><el-icon><Cpu /></el-icon>{{ $t('platformHome.devices') }}</div>
-          <div class="tile-value">{{ data.deviceCount }}</div>
-          <div class="tile-sub">{{ $t('platformHome.productsSub', { count: data.productCount }, data.productCount) }}</div>
-        </div>
-        <div class="tile cd-panel" data-test="tile-online">
-          <div class="tile-head"><el-icon><Connection /></el-icon>{{ $t('platformHome.onlineRate') }}</div>
-          <div class="tile-value">{{ rate === null ? '—' : `${rate}%` }}</div>
-          <el-progress v-if="rate !== null" :percentage="rate" :show-text="false" :stroke-width="6" status="success" />
-          <div class="tile-sub">
-            {{ rate === null ? $t('home.presenceUnavailable') : $t('platformHome.onlineSub', { online: formatCount(data.onlineCount), total: data.deviceCount }) }}
-          </div>
-        </div>
+    <div class="tiles">
+      <div class="tile cd-panel clickable" data-test="tile-tenants" role="link" tabindex="0" @click="go({ name: 'tenants' })" @keydown.enter="go({ name: 'tenants' })">
+        <div class="tile-head"><el-icon><OfficeBuilding /></el-icon>{{ t('platformHome.tenants') }}</div>
+        <div class="tile-value">{{ formatNumber(totals?.tenants) }}</div>
+        <div class="tile-sub">{{ totals ? t('platformHome.tenantsSub', { active: totals.activeTenants, disabled: totals.tenants - totals.activeTenants }) : '' }}</div>
       </div>
+      <div class="tile cd-panel" data-test="tile-online">
+        <div class="tile-head"><el-icon><Connection /></el-icon>{{ t('platformHome.online') }}</div>
+        <div class="tile-value">{{ formatNumber(totals?.online) }}</div>
+        <div class="tile-sub">{{ !totals ? '' : rate === null ? t('home.presenceUnavailable') : t('platformHome.onlineSub', { total: formatNumber(totals.enabledDevices), rate }) }}</div>
+      </div>
+      <div class="tile cd-panel" data-test="tile-ingest">
+        <div class="tile-head"><el-icon><TrendCharts /></el-icon>{{ t('platformHome.ingest') }}</div>
+        <div class="tile-value">{{ formatNumber(totals?.ingestTps, 1) }}</div>
+        <div class="tile-sub">{{ totals ? t('platformHome.ingestSub', { peak: formatNumber(totals.peakTps) }) : '' }}</div>
+      </div>
+      <div class="tile cd-panel" data-test="tile-uplink">
+        <div class="tile-head"><el-icon><Upload /></el-icon>{{ t('platformHome.uplinkToday') }}</div>
+        <div class="tile-value">{{ formatNumber(data?.uplink?.today) }}</div>
+        <div class="tile-sub">{{ data ? compareText(data.uplink) : '' }}</div>
+      </div>
+      <div class="tile cd-panel" data-test="tile-dead">
+        <div class="tile-head"><el-icon><Warning /></el-icon>{{ t('platformHome.dead') }}</div>
+        <div class="tile-value">{{ formatNumber(data?.deadLastHour) }}</div>
+        <div class="tile-sub">{{ t('platformHome.deadSub') }}</div>
+      </div>
+    </div>
 
-      <div class="section-head">
-        <span class="section-title">{{ $t('platformHome.throughput') }}</span>
-        <span class="cd-muted">{{ $t('platformHome.throughputHint') }}</span>
-      </div>
-      <div class="tiles">
-        <div class="tile cd-panel" data-test="tile-tps">
-          <div class="tile-head"><el-icon><TrendCharts /></el-icon>{{ $t('platformHome.tps') }}</div>
-          <div class="tile-value">{{ formatRate(data.throughput.ingestTps) }}</div>
-          <div class="tile-sub">
-            {{ data.throughput.ingestTps === null ? $t('platformHome.sampling') : $t('platformHome.tpsSub', { window: windowLabel }) }}
-          </div>
-        </div>
-        <div class="tile cd-panel" data-test="tile-peak">
-          <div class="tile-head"><el-icon><TrendCharts /></el-icon>{{ $t('platformHome.peak') }}</div>
-          <div class="tile-value">{{ formatRate(data.throughput.peakTps) }}</div>
-          <div class="tile-sub">{{ $t('platformHome.peakSub') }}</div>
-        </div>
-        <div class="tile cd-panel" data-test="tile-ingested">
-          <div class="tile-head"><el-icon><Cpu /></el-icon>{{ $t('platformHome.ingested') }}</div>
-          <div class="tile-value">{{ formatTotal(data.throughput.ingestTotal) }}</div>
-          <div class="tile-sub">{{ $t('platformHome.ingestedSub') }}</div>
-        </div>
-        <div class="tile cd-panel" data-test="tile-dead">
-          <div class="tile-head"><el-icon><WarningFilled /></el-icon>{{ $t('platformHome.dead') }}</div>
-          <div class="tile-value" :class="{ warn: data.throughput.deadTotal > 0 }">
-            {{ formatTotal(data.throughput.deadTotal) }}
-          </div>
-          <div class="tile-sub">{{ $t('platformHome.deadSub') }}</div>
-        </div>
-      </div>
-
-      <div class="list cd-panel top-tenants">
-        <div class="list-head">{{ $t('platformHome.topTenants') }}</div>
-        <el-empty v-if="data.topTenants.length === 0" :description="$t('platformHome.noTenants')" :image-size="64">
-          <el-button type="primary" @click="openTenants()">{{ $t('platformHome.goCreate') }}</el-button>
-        </el-empty>
-        <ul v-else>
-          <li v-for="t in data.topTenants" :key="t.code">
-            <!-- 原生按钮：键盘 Enter / 空格都能触发点击，保持 ul/li 列表语义 -->
-            <button type="button" class="row" @click="openTenants(t.code)">
-              <span class="row-main">
-                <span class="row-title">{{ t.name }}</span>
-                <span class="cd-muted">{{ $t('platformHome.rowSub', { code: t.code }) }}</span>
-              </span>
-              <span class="row-count">{{ formatCount(t.onlineCount) }} / {{ t.deviceCount }}</span>
-            </button>
+    <div class="grid wide-left">
+      <HomeBlock :title="t('platformHome.uplink24h')" :loading="!data" :failed="failed" data-test="uplink" @retry="load">
+        <div v-if="data?.uplink" class="chart"><WidgetChart :option="chart" /></div>
+        <div v-else class="cd-muted">{{ t('home.unavailable') }}</div>
+      </HomeBlock>
+      <HomeBlock :title="t('platformHome.health')" :loading="!data" :failed="failed" data-test="health" @retry="load">
+        <ul>
+          <li v-for="h in health" :key="h.key" class="row plain" :data-test="`health-${h.key}`">
+            <div class="row-main">
+              <span class="row-title">{{ h.name }}</span>
+              <span class="cd-muted row-sub">{{ h.sub }}</span>
+            </div>
+            <el-tag :type="h.ok === null ? 'info' : h.ok ? 'success' : 'warning'" effect="light">
+              {{ h.ok === null ? t('platformHome.unknown') : h.ok ? t('platformHome.normal') : t('platformHome.warn') }}
+            </el-tag>
           </li>
         </ul>
-      </div>
-    </template>
+      </HomeBlock>
+    </div>
+
+    <div class="grid wide-right">
+      <HomeBlock :title="t('platformHome.attention')" :loading="!data" :failed="failed" data-test="attention" @retry="load">
+        <div v-if="!data?.attention.length" class="cd-muted">{{ t('platformHome.allGood') }}</div>
+        <ul v-else>
+          <li v-for="a in data.attention" :key="a.code" class="row" role="link" tabindex="0" @click="openTenant(a.code)" @keydown.enter="openTenant(a.code)">
+            <span class="row-title">{{ a.name }}</span>
+            <span class="row-side">{{ reasonText(a) }}</span>
+          </li>
+        </ul>
+      </HomeBlock>
+      <HomeBlock :title="t('platformHome.overview')" :link="{ name: 'tenants' }" :link-text="t('platformHome.manage')" :loading="!data" :failed="failed" data-test="tenants" @retry="load">
+        <el-empty v-if="!data?.tenants.length" :description="t('platformHome.noTenants')" :image-size="64">
+          <el-button type="primary" @click="go({ name: 'tenants' })">{{ t('platformHome.goCreate') }}</el-button>
+        </el-empty>
+        <table v-else>
+          <thead>
+            <tr>
+              <th>{{ t('platformHome.colTenant') }}</th>
+              <th>{{ t('platformHome.colOnline') }}</th>
+              <th>{{ t('platformHome.colUplink') }}</th>
+              <th>{{ t('platformHome.colAlarms') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in data.tenants" :key="r.code" tabindex="0" @click="openTenant(r.code)" @keydown.enter="openTenant(r.code)">
+              <td>{{ r.name }} <el-tag v-if="!r.active" size="small" type="info">{{ t('platformHome.disabled') }}</el-tag></td>
+              <td>{{ formatNumber(r.onlineCount) }} / {{ formatNumber(r.enabledCount) }}</td>
+              <td>{{ formatNumber(r.uplinkToday) }}</td>
+              <td :class="{ critical: r.criticalAlarms > 0 }">{{ formatNumber(r.activeAlarms) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </HomeBlock>
+    </div>
   </div>
 </template>
 
+<style scoped src="../styles/home.css"></style>
 <style scoped>
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: var(--cd-space-4);
-  margin-bottom: var(--cd-space-4);
+.wide-left {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 }
-.tile {
-  display: flex;
-  flex-direction: column;
-  gap: var(--cd-space-2);
+.wide-right {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
 }
-.tile.clickable {
-  cursor: pointer;
+table {
+  width: 100%;
+  border-collapse: collapse;
 }
-.tile.clickable:hover,
-.tile.clickable:focus-visible {
-  outline: 1px solid var(--el-color-primary);
-}
-.tile-head {
-  display: flex;
-  align-items: center;
-  gap: var(--cd-space-2);
+th {
   color: var(--cd-text-muted);
-  font-size: 13px;
-}
-.tile-value {
-  color: var(--el-text-color-primary);
-  font-size: 28px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.tile-sub {
-  color: var(--cd-text-muted);
-  font-size: 12px;
-}
-.section-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--cd-space-2);
-  margin-bottom: var(--cd-space-2);
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-.section-title {
-  flex-shrink: 0;
-}
-.section-head .cd-muted {
   font-size: 12px;
   font-weight: 400;
 }
-.tile-value.warn {
-  color: var(--el-color-warning);
+th,
+td {
+  padding: var(--cd-space-2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
-.list-head {
-  margin-bottom: var(--cd-space-2);
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-.list ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.row {
-  width: 100%;
-  border: none;
-  background: none;
-  color: inherit;
-  font: inherit;
+th:first-child,
+td:first-child {
   text-align: left;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--cd-space-3);
-  padding: var(--cd-space-2) var(--cd-space-2);
-  border-radius: var(--cd-radius-sm);
+}
+tbody tr {
+  border-top: 1px solid var(--el-border-color-lighter);
   cursor: pointer;
 }
-.row:hover,
-.row:focus-visible {
+tbody tr:hover,
+tbody tr:focus-visible {
   background: var(--el-fill-color-light);
   outline: none;
 }
-.row-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.row-title {
-  overflow: hidden;
-  color: var(--el-text-color-primary);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.row-count {
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
+@media (max-width: 900px) {
+  .wide-left,
+  .wide-right {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

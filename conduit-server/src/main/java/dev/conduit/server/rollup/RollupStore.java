@@ -76,7 +76,8 @@ class RollupStore {
             for (Map<String, Object> row : client.querySql(props.database(), "SELECT time, started FROM " + RollupSql.DAYS)) {
                 long started = ((Number) row.get("started")).longValue();
                 if (started >= rebuildBefore) {
-                    result.put(RollupTime.dayOf(InfluxTime.epochMillis(row.get("time"))), started);
+                    // 重写的标记落盘前会与旧的同时查到，取较新的
+                    result.merge(RollupTime.dayOf(InfluxTime.epochMillis(row.get("time"))), started, Math::max);
                 }
             }
         }
@@ -116,16 +117,21 @@ class RollupStore {
         for (String d : List.of("sum", "fmin", "fmax", "flast")) {
             f.put(d, 0.0);
         }
-        for (String l : List.of("n", "imin", "imax", "ilast", "last_ts")) {
+        for (String l : List.of("n", "imin", "imax", "ilast", "last_ts", RollupSql.CALCULATED)) {
             f.put(l, 0L);
         }
         f.put("blast", false);
         write(List.of(line("0", "-", "-", "-", f, RollupTime.dayStart(day))));
     }
 
-    /** 一条汇总的行协议。 */
-    static String line(long hour, String tenant, String product, String device, Column column, HourCell c) {
+    /**
+     * 一条汇总的行协议。
+     *
+     * @param calculated 计算时刻：同一条汇总重写后，新旧两行在落盘前会同时查到，读取时以它判断哪个是新的
+     */
+    static String line(long hour, String tenant, String product, String device, Column column, HourCell c, long calculated) {
         Map<String, Object> f = new LinkedHashMap<>();
+        f.put(RollupSql.CALCULATED, calculated);
         f.put("n", c.n());
         f.put("last_ts", c.lastTs());
         switch (column.type()) {
@@ -171,13 +177,17 @@ class RollupStore {
             index.put(columns.get(i).name(), i);
         }
         TreeMap<Long, HourCell[]> result = new TreeMap<>();
+        Map<List<Object>, Long> newest = new HashMap<>();
         for (Map<String, Object> row : client.querySql(props.database(),
                 RollupSql.SELECT_CELLS + " AND " + RollupSql.POINT + " IN (" + String.join(", ", any) + ")", p)) {
             int i = index.get((String) row.get(RollupSql.POINT));
             HourCell cell = stored(row, columns.get(i).type());
-            if (cell != null) {
-                result.computeIfAbsent(RollupTime.hourOf(InfluxTime.epochMillis(row.get("time"))),
-                        h -> new HourCell[columns.size()])[i] = cell;
+            long hour = RollupTime.hourOf(InfluxTime.epochMillis(row.get("time")));
+            long calculated = row.get(RollupSql.CALCULATED) instanceof Number n ? n.longValue() : 0;
+            // 时序库不会把刚写入、还没落盘的数据与已落盘的去重，重算过的小时会查到新旧两行
+            if (cell != null && calculated >= newest.getOrDefault(List.<Object>of(hour, i), 0L)) {
+                newest.put(List.of(hour, i), calculated);
+                result.computeIfAbsent(hour, h -> new HourCell[columns.size()])[i] = cell;
             }
         }
         return result;

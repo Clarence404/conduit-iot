@@ -23,14 +23,6 @@ class HistoryQueryBuilderTest {
             "from", "2025-10-14T00:00:00.000Z", "to", "2025-10-14T01:00:00.000Z");
 
     @Test
-    void countSql() {
-        SqlQuery q = HistoryQueryBuilder.count(SCOPE, List.of("Ua", "st"));
-
-        assertThat(q.sql()).isEqualTo("SELECT COUNT(\"Ua\") AS \"n_0\", COUNT(\"st\") AS \"n_1\"" + WHERE);
-        assertThat(q.params()).isEqualTo(PARAMS);
-    }
-
-    @Test
     void rawSql() {
         SqlQuery q = HistoryQueryBuilder.raw(SCOPE, List.of("Ua", "on"));
 
@@ -44,8 +36,8 @@ class HistoryQueryBuilderTest {
                 List.of(new AggColumn("Ua", false), new AggColumn("st", true)), 300);
 
         assertThat(q.sql()).isEqualTo("SELECT date_bin(INTERVAL '300 seconds', time) AS t,"
-                + " avg(\"Ua\") AS \"avg_0\", min(\"Ua\") AS \"min_0\", max(\"Ua\") AS \"max_0\","
-                + " selector_last(\"st\", time)['value'] AS \"last_1\"" + WHERE + " GROUP BY 1 ORDER BY 1");
+                + " avg(\"Ua\") AS \"avg_0\", min(\"Ua\") AS \"min_0\", max(\"Ua\") AS \"max_0\", count(\"Ua\") AS \"n_0\","
+                + " selector_last(\"st\", time)['value'] AS \"last_1\", count(\"st\") AS \"n_1\"" + WHERE + " GROUP BY 1 ORDER BY 1");
         assertThat(q.params()).isEqualTo(PARAMS);
     }
 
@@ -79,7 +71,7 @@ class HistoryQueryBuilderTest {
     @ValueSource(strings = {"", "1a", "_a", "a-b", "a\"b", "Ua; DROP", "a b", "中文"})
     void rejectsIllegalIdentifiers(String id) {
         assertThatThrownBy(() -> HistoryQueryBuilder.quote(id)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> HistoryQueryBuilder.count(SCOPE, List.of(id)))
+        assertThatThrownBy(() -> HistoryQueryBuilder.raw(SCOPE, List.of(id)))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

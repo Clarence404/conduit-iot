@@ -68,14 +68,16 @@ class HistoryServiceTest {
         return service.query(7, device, model, new HistoryRequest(List.of(ids), FROM, TO));
     }
 
-    private void counts(Map<String, Object> countRow) {
-        when(client.querySql(eq("telemetry"), startsWith("SELECT COUNT"), anyMap())).thenReturn(List.of(countRow));
+    /** 汇总查询的结果：每桶一行，n_i 为该桶内各测点的条数。 */
+    @SafeVarargs
+    private void buckets(Map<String, Object>... rows) {
+        when(client.querySql(eq("telemetry"), startsWith("SELECT date_bin"), anyMap())).thenReturn(List.of(rows));
     }
 
     @Test
     void rawWhenEveryPropertyHasAtMostMaxPoints() {
         when(schema.lookup(List.of("Ua", "st"))).thenReturn(Map.of("Ua", ColumnType.FLOAT, "st", ColumnType.INTEGER));
-        counts(row("n_0", 1000, "n_1", 2));
+        buckets(row("t", "2025-10-14T00:00:00", "n_0", 400, "n_1", 2), row("t", "2025-10-14T00:00:05", "n_0", 600, "n_1", 0));
         when(client.querySql(eq("telemetry"), startsWith("SELECT time"), anyMap())).thenReturn(List.of(
                 row("time", "2025-10-14T00:00:01", "v_0", 220.5, "v_1", 1),
                 row("time", "2025-10-14T00:00:02", "v_0", 221.0, "v_1", null),
@@ -105,17 +107,16 @@ class HistoryServiceTest {
     @Test
     void aggregatesWhenAnyPropertyExceedsMaxPoints() {
         when(schema.lookup(List.of("Ua", "st"))).thenReturn(Map.of("Ua", ColumnType.FLOAT, "st", ColumnType.INTEGER));
-        counts(row("n_0", 1001, "n_1", 5));
-        when(client.querySql(eq("telemetry"), startsWith("SELECT date_bin"), anyMap())).thenReturn(List.of(
-                row("t", "2025-10-14T00:00:00", "avg_0", 220.0, "min_0", 219.0, "max_0", 221.0, "last_1", 2),
-                row("t", "2025-10-14T00:00:05", "avg_0", null, "min_0", null, "max_0", null, "last_1", 0),
-                row("t", "2025-10-14T00:00:15", "avg_0", 0.0, "min_0", 0.0, "max_0", 0.0)));
+        buckets(row("t", "2025-10-14T00:00:00", "avg_0", 220.0, "min_0", 219.0, "max_0", 221.0, "n_0", 1000, "last_1", 2, "n_1", 4),
+                row("t", "2025-10-14T00:00:05", "avg_0", null, "min_0", null, "max_0", null, "n_0", 0, "last_1", 0, "n_1", 1),
+                row("t", "2025-10-14T00:00:15", "avg_0", 0.0, "min_0", 0.0, "max_0", 0.0, "n_0", 1, "n_1", 0));
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
 
         HistoryView view = query(Map.of("st", enumSpec("st")), "Ua", "st");
 
-        verify(client, times(2)).querySql(eq("telemetry"), sql.capture(), anyMap());
-        assertThat(sql.getAllValues()).anySatisfy(s -> assertThat(s).contains("INTERVAL '5 seconds'"));
+        // 数据多时只查一遍：长时间范围每多查一遍都要重新打开全部文件
+        verify(client, times(1)).querySql(eq("telemetry"), sql.capture(), anyMap());
+        assertThat(sql.getValue()).contains("INTERVAL '5 seconds'");
         assertThat(view.bucketMs()).isEqualTo(5_000L);
         SeriesView ua = view.series().get(0);
         assertThat(ua.dataType()).isEqualTo(DataType.DOUBLE);
@@ -135,7 +136,7 @@ class HistoryServiceTest {
     @Test
     void missingColumnsAreNeitherCountedNorQueried() {
         when(schema.lookup(List.of("Ua", "st"))).thenReturn(Map.of("Ua", ColumnType.FLOAT));
-        counts(row("n_0", 0));
+        buckets(row("t", "2025-10-14T00:00:00", "n_0", 1));
         when(client.querySql(eq("telemetry"), startsWith("SELECT time"), anyMap())).thenReturn(List.of());
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
 
@@ -146,6 +147,20 @@ class HistoryServiceTest {
         assertThat(view.series().get(1).points()).isEmpty();
         assertThat(view.series().get(1).dataType()).isEqualTo(DataType.ENUM);
         assertThat(view.series().get(1).mode()).isEqualTo(Mode.RAW);
+    }
+
+    /** 范围内没有数据：汇总查询已能确定，不再查原始点。 */
+    @Test
+    void noDataNeedsOneQueryOnly() {
+        when(schema.lookup(List.of("Ua"))).thenReturn(Map.of("Ua", ColumnType.FLOAT));
+        buckets();
+
+        HistoryView view = query(Map.of(), "Ua");
+
+        verify(client, times(1)).querySql(eq("telemetry"), anyString(), anyMap());
+        assertThat(view.bucketMs()).isNull();
+        assertThat(view.series().getFirst().mode()).isEqualTo(Mode.RAW);
+        assertThat(view.series().getFirst().points()).isEmpty();
     }
 
     @Test
@@ -168,7 +183,7 @@ class HistoryServiceTest {
     void noModelColumnsTakeTheInfluxType() {
         when(schema.lookup(List.of("a", "b", "c")))
                 .thenReturn(Map.of("a", ColumnType.INTEGER, "b", ColumnType.BOOLEAN, "c", ColumnType.FLOAT));
-        counts(row("n_0", 1, "n_1", 1, "n_2", 1));
+        buckets(row("t", "2025-10-14T00:00:00", "n_0", 1, "n_1", 1, "n_2", 1));
         when(client.querySql(eq("telemetry"), startsWith("SELECT time"), anyMap())).thenReturn(List.of(
                 row("time", "2025-10-14T00:00:00", "v_0", 5, "v_1", true, "v_2", 1.5)));
 

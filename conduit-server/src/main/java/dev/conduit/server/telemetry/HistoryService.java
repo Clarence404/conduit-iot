@@ -27,7 +27,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 /**
- * 设备历史查询（V0.2-B spec 2.2）：确定测点类型 → 统计点数 → 选原始或聚合模式 → 执行查询 → 按请求顺序组装曲线。
+ * 设备历史查询（V0.2-B spec 2.2）：确定测点类型 → 汇总并统计点数 → 点数少时改取原始点 → 按请求顺序组装曲线。
  * SQL 只使用已校验且经 {@link InfluxSchema} 确认存在的列名；InfluxDB 不可达或返回 5xx 映射为 503，
  * 其他查询错误为 500（只记日志，不向调用方暴露 SQL）。
  */
@@ -77,12 +77,17 @@ public class HistoryService {
         Map<String, List<List<Object>>> points = Map.of();
         Long bucketMs = null;
         if (!present.isEmpty()) {
-            if (fitsRaw(scope, present)) {
-                points = queryRaw(scope, present);
-            } else {
-                Duration bucket = BucketPolicy.bucketFor(request.to() - request.from());
+            // 先汇总并顺带数条数，数据多时只查这一遍。长时间范围的耗时几乎都在逐个打开时序库的小文件，
+            // 先单独数一遍再汇总要打开两遍（2026-12-28 实测 30 天约 15 秒 + 15 秒）
+            Duration bucket = BucketPolicy.bucketFor(request.to() - request.from());
+            List<AggColumn> columns = present.stream().map(r -> new AggColumn(r.identifier(), r.state())).toList();
+            List<Map<String, Object>> rows = run(HistoryQueryBuilder.aggregate(scope, columns, bucket.toSeconds()));
+            long max = maxCount(rows, columns.size());
+            if (max > BucketPolicy.MAX_POINTS) {
                 bucketMs = bucket.toMillis();
-                points = queryAggregate(scope, present, bucket);
+                points = aggregated(scope, columns, bucket, rows);
+            } else if (max > 0) {
+                points = queryRaw(scope, present);
             }
         }
         boolean aggregated = bucketMs != null;
@@ -140,18 +145,19 @@ public class HistoryService {
         return new Resolved(identifier, null, type, type == DataType.BOOL, true);
     }
 
-    /** 统计每个测点在 [from, to) 内的非空点数；全部不超过 {@link BucketPolicy#MAX_POINTS} 时返回 true。 */
-    private boolean fitsRaw(Scope scope, List<Resolved> present) {
-        List<String> ids = present.stream().map(Resolved::identifier).toList();
-        List<Map<String, Object>> rows = run(HistoryQueryBuilder.count(scope, ids));
-        Map<String, Object> row = rows.isEmpty() ? Map.of() : rows.getFirst();
-        for (int i = 0; i < ids.size(); i++) {
-            if (row.get(HistoryQueryBuilder.countAlias(i)) instanceof Number n
-                    && n.longValue() > BucketPolicy.MAX_POINTS) {
-                return false;
+    /** 各测点在整个范围内的非空点数（各桶条数之和）中最大的一个；没有数据为 0。 */
+    private static long maxCount(List<Map<String, Object>> rows, int columns) {
+        long max = 0;
+        for (int i = 0; i < columns; i++) {
+            long total = 0;
+            for (Map<String, Object> row : rows) {
+                if (row.get(HistoryQueryBuilder.countAlias(i)) instanceof Number n) {
+                    total += n.longValue();
+                }
             }
+            max = Math.max(max, total);
         }
-        return true;
+        return max;
     }
 
     /** 原始模式：逐行取各列的非空值，得到按时间升序的 [ts, value]。 */
@@ -171,10 +177,10 @@ public class HistoryService {
     }
 
     /** 聚合模式补齐时间桶；无值使用 null 占位，保留真实 0/false，禁止跨缺桶连线。 */
-    private Map<String, List<List<Object>>> queryAggregate(Scope scope, List<Resolved> present, Duration bucket) {
-        List<AggColumn> columns = present.stream().map(r -> new AggColumn(r.identifier(), r.state())).toList();
+    private static Map<String, List<List<Object>>> aggregated(Scope scope, List<AggColumn> columns, Duration bucket,
+                                                              List<Map<String, Object>> rows) {
         Map<String, List<List<Object>>> result = new HashMap<>();
-        for (Map<String, Object> row : run(HistoryQueryBuilder.aggregate(scope, columns, bucket.toSeconds()))) {
+        for (Map<String, Object> row : rows) {
             long ts = InfluxTime.epochMillis(row.get("t"));
             for (int i = 0; i < columns.size(); i++) {
                 AggColumn column = columns.get(i);

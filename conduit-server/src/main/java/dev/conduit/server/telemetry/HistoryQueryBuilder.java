@@ -7,7 +7,7 @@ import java.util.StringJoiner;
 import java.util.regex.Pattern;
 
 /**
- * 生成历史查询的 SQL（计数、原始、聚合；V0.6-B 原始导出分段，V0.6-C 指定原点的聚合）及其参数（V0.2-B spec 3）。纯函数。
+ * 生成历史查询的 SQL（原始、聚合；V0.6-B 原始导出分段，V0.6-C 指定原点的聚合）及其参数（V0.2-B spec 3）。纯函数。
  * 防注入：列名只接受匹配 {@link #IDENTIFIER} 的标识符并加双引号；租户、产品、设备与时间范围一律经 $参数 传入，
  * SQL 文本中不出现任何请求值。结果列使用按位置编号的别名（n_0、v_0、avg_0、last_1 …），与测点名无关。
  */
@@ -32,21 +32,6 @@ public final class HistoryQueryBuilder {
     }
 
     private HistoryQueryBuilder() {
-    }
-
-    /**
-     * 计数 SQL：每列在范围内的非空点数，结果为一行，别名 n_i。
-     *
-     * @param scope   查询范围
-     * @param columns 已确认存在的列，至少一个
-     */
-    public static SqlQuery count(Scope scope, List<String> columns) {
-        requireColumns(columns);
-        StringJoiner select = new StringJoiner(", ", "SELECT ", "");
-        for (int i = 0; i < columns.size(); i++) {
-            select.add("COUNT(" + quote(columns.get(i)) + ") AS " + quote(countAlias(i)));
-        }
-        return new SqlQuery(select + WHERE, params(scope));
     }
 
     /**
@@ -115,7 +100,8 @@ public final class HistoryQueryBuilder {
 
     /**
      * 聚合 SQL：按 date_bin（原点 1970-01-01）分桶，桶起点列为 t。数值列输出 avg_i/min_i/max_i，
-     * 状态列输出 last_i（selector_last 取桶内时间最大的值）。首桶可能早于 from。
+     * 状态列输出 last_i（selector_last 取桶内时间最大的值），每列另输出桶内条数 n_i，供调用方判断是否改取原始点。
+     * 首桶可能早于 from。
      *
      * @param scope         查询范围
      * @param columns       已确认存在的列，至少一个
@@ -139,6 +125,7 @@ public final class HistoryQueryBuilder {
                 select.add("min(" + column + ") AS " + quote(minAlias(i)));
                 select.add("max(" + column + ") AS " + quote(maxAlias(i)));
             }
+            select.add("count(" + column + ") AS " + quote(countAlias(i)));
         }
         return new SqlQuery(select + WHERE + " GROUP BY 1 ORDER BY 1", params(scope));
     }

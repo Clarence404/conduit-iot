@@ -14,7 +14,7 @@ class BucketPolicyTest {
     @Test
     void ladderIsTheSpecLadder() {
         assertThat(BucketPolicy.LADDER).extracting(Duration::toSeconds)
-                .containsExactly(1L, 5L, 10L, 30L, 60L, 300L, 900L, 1800L, 3600L, 10800L, 21600L, 43200L);
+                .containsExactly(1L, 5L, 10L, 30L, 60L, 300L, 3600L, 10800L, 21600L, 43200L);
         assertThat(BucketPolicy.MAX_POINTS).isEqualTo(1000);
     }
 
@@ -30,7 +30,8 @@ class BucketPolicyTest {
             "21600000, 30",        // 6 小时
             "30000001, 60",
             "86400000, 300",       // 24 小时 → 5 分钟（1440 个 1 分钟桶超过 1000）
-            "604800000, 900",      // 7 天 → 15 分钟
+            "300000001, 3600",     // 超过约 3.5 天 → 1 小时
+            "604800000, 3600",     // 7 天 → 1 小时
             "2592000000, 3600",    // 30 天 → 1 小时
             "43200000000, 43200",  // 正好 1000 个 12 小时桶
             "43200000001, 43200"   // 超出最大档时仍取 12 小时

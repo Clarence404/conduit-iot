@@ -90,6 +90,12 @@ public class InfluxSchema {
         return result;
     }
 
+    /** 重新加载并返回全部列（小时汇总用：要包含刚刚首次写入的测点）。 */
+    public synchronized Map<String, ColumnType> all() {
+        reload();
+        return snapshot.columns();
+    }
+
     /** 从 information_schema 重新加载 property 表的全部列。 */
     private void reload() {
         List<Map<String, Object>> rows = client.querySql(props.database(), COLUMNS_SQL);

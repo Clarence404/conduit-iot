@@ -1,6 +1,8 @@
 package dev.conduit.server.telemetry;
 
 import dev.conduit.server.device.DeviceDtos.DeviceView;
+import dev.conduit.server.rollup.HourlyHistory;
+import dev.conduit.server.rollup.HourlyHistory.Hourly;
 import dev.conduit.server.telemetry.HistoryDtos.HistoryView;
 import dev.conduit.server.telemetry.HistoryDtos.Mode;
 import dev.conduit.server.telemetry.HistoryDtos.SeriesView;
@@ -14,6 +16,7 @@ import dev.conduit.server.thingmodel.PropertySpec;
 import dev.conduit.server.web.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -50,11 +53,20 @@ public class HistoryService {
     private final InfluxClient client;
     private final InfluxSchema schema;
     private final InfluxProperties props;
+    /** 小时汇总；测试直接构造时没有，全部查原始数据。 */
+    private final HourlyHistory hourly;
 
+    /** 不使用小时汇总（测试）。 */
     public HistoryService(InfluxClient client, InfluxSchema schema, InfluxProperties props) {
+        this(client, schema, props, null);
+    }
+
+    @Autowired
+    public HistoryService(InfluxClient client, InfluxSchema schema, InfluxProperties props, HourlyHistory hourly) {
         this.client = client;
         this.schema = schema;
         this.props = props;
+        this.hourly = hourly;
     }
 
     /**
@@ -81,13 +93,17 @@ public class HistoryService {
             // 先单独数一遍再汇总要打开两遍（2026-12-28 实测 30 天约 15 秒 + 15 秒）
             Duration bucket = BucketPolicy.bucketFor(request.to() - request.from());
             List<AggColumn> columns = present.stream().map(r -> new AggColumn(r.identifier(), r.state())).toList();
-            List<Map<String, Object>> rows = run(HistoryQueryBuilder.aggregate(scope, columns, bucket.toSeconds()));
-            long max = maxCount(rows, columns.size());
+            Hourly byHour = hourly(scope, columns, bucket.toSeconds());
+            List<Map<String, Object>> rows = byHour != null ? byHour.rows(bucket.toSeconds())
+                    : run(HistoryQueryBuilder.aggregate(scope, columns, bucket.toSeconds()));
+            long max = byHour != null ? byHour.maxCount() : maxCount(rows, columns.size());
             if (max > BucketPolicy.MAX_POINTS) {
                 bucketMs = bucket.toMillis();
                 points = aggregated(scope, columns, bucket, rows);
+            } else if (max > 0 && byHour != null && byHour.oneEachHour()) {
+                points = single(byHour);
             } else if (max > 0) {
-                points = queryRaw(scope, present);
+                points = queryRaw(byHour == null ? scope : narrowed(scope, byHour), present);
             }
         }
         boolean aggregated = bucketMs != null;
@@ -143,6 +159,42 @@ public class HistoryService {
             case STRING, OTHER -> throw new IllegalStateException("unreachable: " + column);
         };
         return new Resolved(identifier, null, type, type == DataType.BOOL, true);
+    }
+
+    /**
+     * 按桶聚合（原点 1970-01-01 UTC）。整小时的桶优先用小时汇总，行的形状与 {@link HistoryQueryBuilder#aggregate} 相同。
+     * 历史导出与报表共用。
+     */
+    public List<Map<String, Object>> aggregate(Scope scope, List<AggColumn> columns, long bucketSeconds) {
+        Hourly byHour = hourly(scope, columns, bucketSeconds);
+        return byHour != null ? byHour.rows(bucketSeconds) : run(HistoryQueryBuilder.aggregate(scope, columns, bucketSeconds));
+    }
+
+    /** 桶宽为整小时且可以使用汇总时，按小时取数；否则为 null。 */
+    private Hourly hourly(Scope scope, List<AggColumn> columns, long bucketSeconds) {
+        return hourly == null || bucketSeconds % 3600 != 0 ? null
+                : influx(() -> hourly.query(scope, columns)).orElse(null);
+    }
+
+    /** 每小时至多一条时，汇总里的最后值与时刻就是那一条，直接还原成原始点。 */
+    private static Map<String, List<List<Object>>> single(Hourly byHour) {
+        Map<String, List<List<Object>>> result = new HashMap<>();
+        byHour.hours().values().forEach(cells -> {
+            for (int i = 0; i < cells.length; i++) {
+                if (cells[i] != null) {
+                    result.computeIfAbsent(byHour.columns().get(i).identifier(), k -> new ArrayList<>())
+                            .add(List.of(cells[i].lastTs(), cells[i].last()));
+                }
+            }
+        });
+        return result;
+    }
+
+    /** 只取有数据的那一段，少打开一些文件。 */
+    private static Scope narrowed(Scope scope, Hourly byHour) {
+        return new Scope(scope.tenantId(), scope.productKey(), scope.deviceKey(),
+                Math.max(scope.from(), byHour.hours().firstKey()),
+                Math.min(scope.to(), byHour.hours().lastKey() + 3_600_000));
     }
 
     /** 各测点在整个范围内的非空点数（各桶条数之和）中最大的一个；没有数据为 0。 */

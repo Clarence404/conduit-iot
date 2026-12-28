@@ -104,13 +104,14 @@ class RollupWorker {
     /** 逐组测点查询，结果攒在 out 里、够多时写入（余下的由调用方写），返回算出多少条；停下时为 -1。 */
     private long compute(List<List<Column>> chunks, long from, long to, Source sql, List<String> out, BooleanSupplier proceed) {
         long rows = 0;
+        long calculated = clock.millis();
         for (List<Column> chunk : chunks) {
             Map<Key, HourCell> cells = new LinkedHashMap<>();
             if (!collect(chunk, from, to, sql, cells, proceed)) {
                 return -1;
             }
             rows += cells.size();
-            cells.forEach((k, cell) -> out.add(RollupStore.line(k.hour, k.tenant, k.product, k.device, k.column, cell)));
+            cells.forEach((k, cell) -> out.add(RollupStore.line(k.hour, k.tenant, k.product, k.device, k.column, cell, calculated)));
             if (out.size() >= RollupStore.LINES_PER_WRITE) {
                 store.write(out);
                 out.clear();

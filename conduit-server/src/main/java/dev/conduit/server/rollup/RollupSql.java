@@ -21,7 +21,9 @@ final class RollupSql {
     static final String DAYS = "property_hourly_day";
     /** 汇总表里测点名所在的标签。 */
     static final String POINT = "point";
-    static final String SELECT_CELLS = "SELECT time, " + POINT + ", n, sum, fmin, fmax, imin, imax, flast, ilast, blast, last_ts FROM "
+    /** 计算时刻（毫秒）所在的字段。 */
+    static final String CALCULATED = "calc";
+    static final String SELECT_CELLS = "SELECT time, " + POINT + ", n, sum, fmin, fmax, imin, imax, flast, ilast, blast, last_ts, calc FROM "
             + TABLE + " WHERE tenant_id = $tenant AND product_key = $product AND device_key = $device"
             + " AND time >= $from AND time < $to";
 
@@ -60,7 +62,7 @@ final class RollupSql {
         return devices(columns, where, p);
     }
 
-    /** 指定的几台设备在 [from, to) 内每小时的汇总。 */
+    /** 指定的几台设备在 [from, to) 内每小时的汇总（补传后重算用），同一时刻的重复数据只算一次。 */
     static SqlQuery devices(long from, long to, List<Column> columns, List<String> deviceKeys) {
         Map<String, Object> p = new LinkedHashMap<>();
         range(p, from, to);
@@ -69,14 +71,29 @@ final class RollupSql {
             in.add("$d" + i);
             p.put("d" + i, deviceKeys.get(i));
         }
-        return devices(columns, in.toString(), p);
+        return devices(columns, in.toString(), p, true);
     }
 
     private static SqlQuery devices(List<Column> columns, String where, Map<String, Object> params) {
+        return devices(columns, where, params, false);
+    }
+
+    /**
+     * @param distinct 先把同一设备同一时刻的多行合成一行。重发、重放的数据在落盘前会与原来的同时查到，
+     *                 不合并的话条数与合计会多算，并永久留在汇总里
+     */
+    private static SqlQuery devices(List<Column> columns, String where, Map<String, Object> params, boolean distinct) {
         StringJoiner any = new StringJoiner(" OR ", " AND (", ")");
         columns.forEach(c -> any.add(HistoryQueryBuilder.quote(c.name()) + " IS NOT NULL"));
         return new SqlQuery("SELECT date_bin(INTERVAL '1 hour', time) AS t, tenant_id, product_key, device_key, " + cells(columns)
-                + " FROM property WHERE time >= $from AND time < $to" + where + any + " GROUP BY 1, 2, 3, 4", params);
+                + (distinct ? " FROM (SELECT time, tenant_id, product_key, device_key, " + merged(columns) : "")
+                + " FROM property WHERE time >= $from AND time < $to" + where + any
+                + (distinct ? " GROUP BY time, tenant_id, product_key, device_key)" : "") + " GROUP BY 1, 2, 3, 4", params);
+    }
+
+    private static String merged(List<Column> columns) {
+        return columns.stream().map(c -> HistoryQueryBuilder.quote(c.name())).map(c -> "max(" + c + ") AS " + c)
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     /** [from, to) 内有数据的设备。 */

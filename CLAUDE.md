@@ -1429,7 +1429,7 @@
 - 规则只有一份 `alerts.yml`；应有份数 `conduit:expected` 由各部署给出。加规则要同时写触发与不触发的测试（`tests/gen.py`）、中英文三句说明与手册小节，`tests/run.sh` 会检查。
 - **新增会默默停下来的后台处理时，要考虑加一条规则**。规则流那次的教训：处理线程退出后，它的存档时间指标一起消失，所以判断的是「正在处理的流数 < 总流数」。
 - 看板的整机面板只看 job `node`（应用主机或节点 1），其他机器放 `node-extra`，规则用 `node.*`。
-- 分布式部署在节点 1、2 各一套（节点 2 加 `--profile monitor`），Alertmanager 互相去重；Kubernetes 一份，从机器名单取目标（失联的机器仍在名单里），尽量不与数据服务同机。
+- 分布式部署在节点 1、2 各一套（节点 2 加 `--profile monitor`），Alertmanager 互相去重；Kubernetes 一份，采集程序走集群内部网络（用主机端口会被防火墙挡住而误报失联，实测），尽量不与数据服务同机。
 - 发信加密 `SMTP_TLS`（`none` / `starttls` / `ssl`）由平台与告警共用，平台侧为 `MailTlsPostProcessor`：`starttls` 是必须加密，不允许降级为明文。
 - Helm 的 Pod 模板标签只用 `conduit.selector`，不带版本号；带上会使换应用版本时数据服务一起重启。
 - 抓取方式：

@@ -61,8 +61,9 @@ exp = lambda n: {r['labels']['job']: r['expr'] for r in yaml.safe_load(cm(n)['ex
 check(exp('default') == {'conduit-server': 'vector(2)', 'conduit-transport': 'vector(2)', 'redis': 'vector(1)', 'emqx': 'vector(1)', 'influxdb': 'vector(1)', 'backup': 'vector(1)'}, '应有份数取自部署参数')
 check(set(exp('external')) == {'conduit-server', 'conduit-transport', 'redis'}, '外部数据服务不判断份数')
 check(bool(yaml.safe_load(cm('default')['prometheus.yml'])['scrape_configs']), '抓取配置是合法的 YAML')
-roles = [r for y in load('default') if y['kind'] in ('Role', 'ClusterRole') for r in y['rules']]
-check(all(set(r['verbs']) <= {'get', 'list', 'watch'} and set(r['resources']) <= {'nodes', 'pods'} for r in roles), '集群权限只读，只有机器与 Pod 名单')
+roles = [r for y in load('default') if y['kind'] == 'Role' for r in y['rules']]
+check(all(set(r['verbs']) <= {'get', 'list', 'watch'} and set(r['resources']) == {'pods'} for r in roles) and not [y for y in load('default') if y['kind'].startswith('ClusterRole')], '权限只读，只限本命名空间的 Pod 名单')
+check(not [y for y in load('default') if y['kind'] == 'DaemonSet' and y['spec']['template']['spec'].get('hostNetwork')], '采集程序不占机器端口')
 check(not [y for y in load('nomon') if 'monitoring' in y['metadata']['name'] or y['kind'] in ('ClusterRole', 'DaemonSet')], '关掉监控后不留任何东西')
 check(env(pods(x)['conduit-server'])['INFLUX_URL']['value'] == 'https://i.example', '外部时序库地址')
 check('i.example 443' in pods(x)['conduit-server']['spec']['template']['spec']['initContainers'][0]['args'], '外部地址没写端口时按协议取')

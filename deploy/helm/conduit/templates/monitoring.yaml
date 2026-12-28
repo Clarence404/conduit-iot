@@ -26,12 +26,6 @@ data: {{- (.Files.Glob "files/monitoring/*").AsConfig | nindent 2 }}
     rule_files: [/conduit/monitoring/alerts.yml, /conduit/monitoring/expected.yml]
     alerting: { alertmanagers: [{ static_configs: [{ targets: ["127.0.0.1:9093"] }] }] }
     scrape_configs:
-      # 从集群的机器名单里取，失联的机器仍在名单里，才能发现它不见了
-      - job_name: node
-        kubernetes_sd_configs: [{ role: node }]
-        relabel_configs:
-          - { source_labels: [__meta_kubernetes_node_address_InternalIP], target_label: __address__, replacement: "$1:{{ $m.nodeExporterPort }}" }
-          - { source_labels: [__meta_kubernetes_node_name], target_label: instance }
       - job_name: redis
         static_configs: [{ targets: ["127.0.0.1:9121"] }]
       {{- $jobs := list
@@ -39,7 +33,8 @@ data: {{- (.Files.Glob "files/monitoring/*").AsConfig | nindent 2 }}
             (dict "job" "conduit-transport" "component" "transport" "port" "8081" "path" "/actuator/prometheus")
             (dict "job" "emqx" "component" "emqx" "port" "18083" "path" "/api/v5/prometheus/stats")
             (dict "job" "influxdb" "component" "influxdb" "port" "8181" "path" "/metrics")
-            (dict "job" "backup" "component" "backup" "port" "9101" "path" "/metrics") }}
+            (dict "job" "backup" "component" "backup" "port" "9101" "path" "/metrics")
+            (dict "job" "node" "component" "node-exporter" "port" "9100" "path" "/metrics") }}
       {{- range $jobs }}
       - job_name: {{ .job }}
         metrics_path: {{ .path }}
@@ -54,7 +49,12 @@ data: {{- (.Files.Glob "files/monitoring/*").AsConfig | nindent 2 }}
           - { source_labels: [__meta_kubernetes_pod_phase], regex: Running, action: keep }
           # 一个 Pod 有多个端口或容器时会出现多次，统一成同一个地址后自动去重
           - { source_labels: [__meta_kubernetes_pod_ip], target_label: __address__, replacement: "$1:{{ .port }}" }
+          {{- if eq .job "node" }}
+          # 机器失联后，它上面的采集程序仍在名单里，只是抓不到，因此能发现
+          - { source_labels: [__meta_kubernetes_pod_node_name], target_label: instance }
+          {{- else }}
           - { source_labels: [__meta_kubernetes_pod_name], target_label: instance }
+          {{- end }}
       {{- end }}
 ---
 apiVersion: v1
@@ -77,22 +77,6 @@ metadata:
   name: {{ include "conduit.name" $c }}
   labels: {{- include "conduit.labels" $c | nindent 4 }}
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ include "conduit.name" $c }} }
-subjects: [{ kind: ServiceAccount, name: {{ include "conduit.name" $c }}, namespace: {{ .Release.Namespace }} }]
----
-# 只读：集群的机器名单
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: {{ .Release.Namespace }}-{{ include "conduit.name" $c }}
-  labels: {{- include "conduit.labels" $c | nindent 4 }}
-rules: [{ apiGroups: [""], resources: [nodes], verbs: [get, list, watch] }]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: {{ .Release.Namespace }}-{{ include "conduit.name" $c }}
-  labels: {{- include "conduit.labels" $c | nindent 4 }}
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .Release.Namespace }}-{{ include "conduit.name" $c }} }
 subjects: [{ kind: ServiceAccount, name: {{ include "conduit.name" $c }}, namespace: {{ .Release.Namespace }} }]
 ---
 apiVersion: apps/v1
@@ -192,7 +176,7 @@ spec:
             items: [{ key: internal-token, path: internal-token }, { key: emqx-api-key, path: emqx-api-key }, { key: emqx-api-secret, path: emqx-api-secret }]
         - { name: data, emptyDir: {} }
 ---
-# 每台机器一个：是否在线、磁盘、内存
+# 每台机器一个：是否在线、磁盘、内存。走集群内部网络，不占机器端口，也不用另开防火墙
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -210,8 +194,6 @@ spec:
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
       {{- end }}
-      hostNetwork: true
-      hostPID: true
       tolerations: [{ operator: Exists }]
       containers:
         - name: node-exporter
@@ -220,7 +202,6 @@ spec:
           args:
             - --path.rootfs=/host
             - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|run|var/lib/(kubelet|containerd|docker|rancher))($|/)
-            - --web.listen-address=:{{ $m.nodeExporterPort }}
           resources: { requests: { cpu: 10m, memory: 24Mi }, limits: { memory: 64Mi } }
           volumeMounts: [{ name: root, mountPath: /host, readOnly: true, mountPropagation: HostToContainer }]
       volumes: [{ name: root, hostPath: { path: / } }]

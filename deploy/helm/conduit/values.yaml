@@ -132,7 +132,6 @@ monitoring:
   heartbeatUrl: ""              # 可选，每分钟访问一次，对方几分钟收不到就通知你
   retention: 7d                 # 指标只存在临时空间里，换机器后重新开始
   retentionSize: 1GB
-  nodeExporterPort: 9100        # 每台机器上的端口，被占用时改
   images:
     prometheus: prom/prometheus:v3.5.0
     alertmanager: prom/alertmanager:v0.35.1

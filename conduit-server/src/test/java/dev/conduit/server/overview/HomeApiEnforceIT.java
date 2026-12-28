@@ -34,8 +34,6 @@ class HomeApiEnforceIT extends IntegrationTestBase {
     PresenceStore presence;
     @Autowired
     UplinkStats uplink;
-    @Autowired
-    Snapshots snapshots;
 
     private long tenant;
     private String admin;
@@ -69,8 +67,6 @@ class HomeApiEnforceIT extends IntegrationTestBase {
         alarm(offline, "MINOR");
         uplink.record(List.of(new TelemetryPoint(tenant, "pk", offline, now, Map.of("t", 1.0)),
                 new TelemetryPoint(tenant, "pk", online, now, Map.of("t", 1.0))));
-        // 登录时已在后台预读，那时还没有这些设备
-        snapshots.refresh();
     }
 
     private long site(long projectId, String code) {

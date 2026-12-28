@@ -19,11 +19,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
-/** 一个租户全部设备的精简信息、在线状态与最后上报时间，取自共用快照（{@link Snapshots}），再按调用者的可见范围过滤。 */
+/** 一个租户全部设备的精简信息、在线状态与最后上报时间，按调用者的可见范围过滤。设备很多时取自共用快照（{@link Snapshots}），否则实时读取。 */
 @Component
 public class TenantDevices {
 
     private static final Logger log = LoggerFactory.getLogger(TenantDevices.class);
+
+    /** 可见设备不超过这么多时每次实时读，超过才用共用快照。 */
+    static final int REAL_TIME_LIMIT = 1_000;
 
     private final DeviceMapper devices;
     private final PresenceStore presence;
@@ -53,7 +56,9 @@ public class TenantDevices {
 
     /** 提前在后台读取一个租户的设备与状态。 */
     void warm(long tenant) {
-        snapshots.warm(key(tenant), loader(tenant));
+        if (TenantContext.callAs(tenant, () -> devices.selectCount(null)) > REAL_TIME_LIMIT) {
+            snapshots.warm(key(tenant), loader(tenant));
+        }
     }
 
     private static String key(long tenant) {
@@ -66,6 +71,10 @@ public class TenantDevices {
 
     /** 当前租户中调用者可见的设备。 */
     public View visible() {
+        if (devices.selectCount(null) <= REAL_TIME_LIMIT) {
+            // 设备不多时现查只要几毫秒，刚建的设备立即算进去；数据库已按可见范围过滤
+            return load();
+        }
         long tenant = TenantContext.require();
         View all = snapshots.get(key(tenant), loader(tenant));
         AuthorizationContext.State auth = AuthorizationContext.current();

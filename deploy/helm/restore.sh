@@ -62,6 +62,8 @@ if [ -n "$DB_AT" ]; then
   if [ -n "$REDIS" ]; then k exec "$REDIS-0" -- sh -c "redis-cli --scan --pattern 'conduit:auth:*' | while read -r x; do echo \"UNLINK \\\"\$x\\\"\"; done | redis-cli" >/dev/null; fi
 fi
 if [ -n "$HIST_AT" ]; then
+  # 小时汇总一律作废，由 server 自动重算（算完之前曲线直接查原始数据）
+  if [ -n "$REDIS" ]; then k exec "$REDIS-0" -- redis-cli set conduit:rollup:rebuild-before "$(date +%s%3N)" >/dev/null; else echo "Redis 是外部的：请自己执行 set conduit:rollup:rebuild-before $(date +%s%3N)"; fi
   step "换上恢复的历史数据"
   k scale statefulset "$INFLUX" --replicas=0; k wait --for=delete pod "$INFLUX-0" --timeout=120s >/dev/null 2>&1 || true
   inb bash -euc "mv /influx-rw/data /influx-rw/data-before-$NOW; mv /influx-rw/data-new-$NOW /influx-rw/data"

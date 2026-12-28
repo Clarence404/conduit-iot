@@ -160,6 +160,18 @@ groups:
           check_zh: '看首页「死信」按原因的分布，通常是某批设备的格式不对或已停用。'
           check_en: 'See dead letters by reason on the home page; usually one batch of devices sends a bad format or is disabled.'
 
+      - alert: RollupStale
+        expr: max(conduit_rollup_pending_days) > 0
+        for: 12h
+        labels: { severity: warning }
+        annotations:
+          title_zh: '有 {{ $value }} 天的历史数据汇总一直没算好'
+          title_en: 'Hourly history rollups are missing for {{ $value }} day(s)'
+          impact_zh: '近 7 天、30 天的曲线会变慢，数据没有错。'
+          impact_en: 'Charts over 7 or 30 days load slowly. The data shown is still correct.'
+          check_zh: '看 conduit-server 日志里带 rollup 的报错，通常是时序库忙或报错。'
+          check_en: 'Look for rollup errors in the conduit-server log; usually the time-series database is busy or failing.'
+
       - alert: PushAbnormal
         expr: |
           max(label_replace(conduit_push_abnormal, "kind", "push", "", "")) by (kind) > 0

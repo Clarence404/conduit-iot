@@ -1,12 +1,17 @@
 package dev.conduit.server.rollup;
 
+import dev.conduit.server.device.DeviceDtos.DeviceView;
 import dev.conduit.server.pipeline.TelemetryIngestor;
 import dev.conduit.server.rollup.HourlyHistory.Hourly;
 import dev.conduit.server.support.IntegrationTestBase;
+import dev.conduit.server.telemetry.HistoryDtos.HistoryView;
+import dev.conduit.server.telemetry.HistoryDtos.Mode;
 import dev.conduit.server.telemetry.HistoryQueryBuilder;
 import dev.conduit.server.telemetry.HistoryQueryBuilder.AggColumn;
 import dev.conduit.server.telemetry.HistoryQueryBuilder.Scope;
 import dev.conduit.server.telemetry.HistoryQueryBuilder.SqlQuery;
+import dev.conduit.server.telemetry.HistoryRequest;
+import dev.conduit.server.telemetry.HistoryService;
 import dev.conduit.server.telemetry.InfluxClient;
 import dev.conduit.server.telemetry.InfluxProperties;
 import dev.conduit.server.telemetry.InfluxSchema;
@@ -93,9 +98,13 @@ class RollupIT extends IntegrationTestBase {
 
     /** 从 days 天前到现在的数据：间隔不匀、有几小时没有数据、各测点不一定都有，含 0 与负数。 */
     private void seed(int days) {
+        seed(days, 900_000);
+    }
+
+    private void seed(int days, int spread) {
         Random r = new Random(42);
         List<TelemetryPoint> points = new ArrayList<>();
-        for (long ts = RollupTime.dayStart(today - days); ts < clock.millis(); ts += 60_000 + r.nextInt(900_000)) {
+        for (long ts = RollupTime.dayStart(today - days); ts < clock.millis(); ts += 60_000 + r.nextInt(spread)) {
             if (ts / RollupTime.HOUR % 7 == 3) {
                 continue;
             }
@@ -264,6 +273,54 @@ class RollupIT extends IntegrationTestBase {
         assertThat(result.hours().values()).extracting(c -> c[0].lastTs()).containsExactlyElementsOf(points.stream().map(TelemetryPoint::ts).toList());
         assertThat(result.hours().values()).extracting(c -> c[0].last()).containsExactlyElementsOf(
                 points.stream().map(p -> p.fields().get(temp)).toList());
+    }
+
+    /** 走曲线查询服务：7 天密集数据为每小时一个点，与现查一致；稀疏数据仍为原始点。 */
+    @Test
+    void chartsUseTheRollup() {
+        seed(7, 240_000);
+        for (long d = today - 7; d < today; d++) {
+            compute(d);
+        }
+        HistoryService withRollup = new HistoryService(client, schema, influx, history);
+        HistoryService rawOnly = new HistoryService(client, schema, influx);
+        DeviceView view = new DeviceView(device, "测试设备", "pk-rollup", "ENABLED", true, null, null);
+        long to = clock.millis();
+        HistoryRequest dense = new HistoryRequest(List.of(temp, count), to - 7 * RollupTime.DAY, to);
+
+        HistoryView a = withRollup.query(7, view, Map.of(), dense);
+        HistoryView b = rawOnly.query(7, view, Map.of(), dense);
+
+        assertThat(a.bucketMs()).isEqualTo(3_600_000L).isEqualTo(b.bucketMs());
+        for (int s = 0; s < 2; s++) {
+            assertThat(a.series().get(s).points()).hasSameSizeAs(b.series().get(s).points()).hasSizeBetween(168, 170);
+            for (int i = 0; i < b.series().get(s).points().size(); i++) {
+                List<Object> x = a.series().get(s).points().get(i);
+                List<Object> y = b.series().get(s).points().get(i);
+                assertThat(x.get(0)).isEqualTo(y.get(0));
+                for (int v = 1; v < 4; v++) {
+                    if (y.get(v) == null) {
+                        assertThat(x.get(v)).isNull();
+                    } else {
+                        assertThat(((Number) x.get(v)).doubleValue()).isCloseTo(((Number) y.get(v)).doubleValue(), within(1e-9));
+                    }
+                }
+            }
+        }
+
+        // 稀疏：某一天每两小时一条
+        String rare = unique("r_");
+        List<TelemetryPoint> points = new ArrayList<>();
+        for (int h = 0; h < 24; h += 2) {
+            points.add(point(RollupTime.dayStart(today - 3) + h * RollupTime.HOUR + 99_001, Map.of(rare, h * 1.5)));
+        }
+        ingestor.write(points);
+        assertThat(worker.late(today - 3, () -> true)).isEqualTo(1);
+        HistoryView sparse = withRollup.query(7, view, Map.of(), new HistoryRequest(List.of(rare), to - 7 * RollupTime.DAY, to));
+        assertThat(sparse.bucketMs()).isNull();
+        assertThat(sparse.series().getFirst().mode()).isEqualTo(Mode.RAW);
+        assertThat(sparse.series().getFirst().points()).containsExactlyElementsOf(points.stream()
+                .map(p -> List.<Object>of(p.ts(), p.fields().get(rare))).toList());
     }
 
     /** 今天的数据不登记，也就不访问 Redis。 */

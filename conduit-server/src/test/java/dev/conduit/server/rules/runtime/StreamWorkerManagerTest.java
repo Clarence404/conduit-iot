@@ -24,6 +24,7 @@ class StreamWorkerManagerTest {
 
     final AtomicBoolean holding = new AtomicBoolean(true);
     final List<StreamAllocator.Listener> registered = new ArrayList<>();
+    final List<String> abandoned = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private StreamWorkerManager manager() {
         return manager(Duration.ofMillis(50));
@@ -40,6 +41,11 @@ class StreamWorkerManagerTest {
 
             @Override
             public void release(StreamRef ref) {
+            }
+
+            @Override
+            public void abandon(StreamRef ref, long token) {
+                abandoned.add(ref.index() + ":" + token);
             }
         };
         // 布局尚未读到：处理线程停在就绪等待里，不触碰存储
@@ -81,6 +87,20 @@ class StreamWorkerManagerTest {
         await().atMost(Duration.ofSeconds(5)).until(() -> m.activeStreams().isEmpty());
         m.stop();
         assertThat(m.isRunning()).isFalse();
+    }
+
+    /** 处理线程自己退出（本地租约过期）必须告诉分配器放弃租约；被要求停止的不用，分配器已经知道。 */
+    @Test
+    void workerExitingOnItsOwnAbandonsTheLease() {
+        StreamWorkerManager m = manager();
+        m.start();
+        m.acquired(new StreamRef(1, 0), 7);
+        m.acquired(new StreamRef(1, 1), 8);
+        m.lost(new StreamRef(1, 1));
+        holding.set(false);
+        await().atMost(Duration.ofSeconds(5)).until(() -> m.activeStreams().isEmpty());
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(abandoned).containsExactly("0:7"));
+        m.stop();
     }
 
     /**

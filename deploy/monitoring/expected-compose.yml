@@ -1,0 +1,10 @@
+# Compose 三种部署的应有份数：抓取配置里写了几个就应当有几个；数据库只有分布式部署有指标
+groups:
+  - name: conduit-expected
+    interval: 15s
+    rules:
+      - record: conduit:expected
+        expr: count by (job) (up{job=~"conduit-server|conduit-transport|emqx|influxdb|redis|postgres"})
+      - record: conduit:expected
+        expr: vector(1)
+        labels: { job: backup }

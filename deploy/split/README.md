@@ -7,7 +7,7 @@
 
 | 主机 | 目录 | Compose 项目 / 容器 | 服务 |
 |---|---|---|---|
-| EMQX 主机 | `deploy/split/emqx` | 项目 `conduit-emqx`，容器 `conduit-emqx` | EMQX；可选 node-exporter（`--profile metrics`） |
+| EMQX 主机 | `deploy/split/emqx` | 项目 `conduit-emqx`，容器 `conduit-emqx` | EMQX、node-exporter（机器指标） |
 | 应用主机 | `deploy/split/app` | 项目 `conduit` | PostgreSQL、Redis、InfluxDB、InfluxDB Explorer、Mailpit、conduit-server、两个同时工作的 transport（身份池多活）、conduit-web、模拟器；可选观测栈 Prometheus / Grafana / node-exporter / redis-exporter（`--profile metrics`） |
 
 两边都不复制服务定义：`emqx/` 以 `extends` 引用 `deploy/dev` 的 emqx，`app/` 以 `extends` 逐个引用 `deploy/standalone` 的服务，
@@ -20,6 +20,7 @@
 |---|---|---|
 | 设备 → EMQX 主机 | MQTT 接入 | 1883 |
 | 应用主机 → EMQX 主机 | transport 连内部监听器；会话监控与 Prometheus 访问 REST API | 1884、18083 |
+| 应用主机 → EMQX 主机 | 机器指标（是否在线、磁盘、内存），匿名，防火墙只对应用主机放行 | 9100 |
 | **EMQX 主机 → 应用主机** | **每次设备连接的鉴权回调**（同步，不通则设备全部连不上） | server 的 API 端口（默认 8091） |
 
 1884 是只供 transport 使用的内部监听器：server 会拒绝设备连它，但仍建议防火墙只对应用主机放行。
@@ -55,7 +56,7 @@ cd deploy/split/app
 cp .env.example .env
 # 必改：EMQX_REMOTE_HOST=<EMQX 主机地址>，以及全部「必须改」的口令（四个与 EMQX 主机一致）；登录账号演示缺省口令 123456，对外使用须改
 docker compose up -d --remove-orphans
-docker compose --profile metrics up -d          # 可选：观测栈
+docker compose --profile metrics up -d          # 可选：看板
 ```
 
 `.env.example` 由 `deploy/standalone/.env.example` 改出，只有标注「拆分部署」的几处不同；修改独立部署包的 `.env.example` 时同步这里。
@@ -193,8 +194,8 @@ transport 会话的队列上限是 6 万：队列水位在 4.8 万条触发，�
 ## 观测
 
 应用主机的 Prometheus 经 `EMQX_METRICS_TARGET`（由 `EMQX_REMOTE_HOST` 自动拼出）抓取远端 EMQX，看板的 EMQX 面板照常可用。
-看板上的整机 CPU / 内存面板只反映应用主机；EMQX 主机的资源用 `docker stats conduit-emqx` 或其上的 node-exporter 另看
-（未接入看板：整机面板不按主机区分，混入后会把两台机器的 CPU 合并计算）。
+看板上的整机 CPU / 内存面板只反映应用主机；EMQX 主机的资源用 `docker stats conduit-emqx` 看。
+两台机器的磁盘、内存与是否在线都在[运维告警](../monitoring/README.md)里，EMQX 主机显示为 `emqx-host`。
 
 ## 一台 EMQX 只对应一套 Conduit
 

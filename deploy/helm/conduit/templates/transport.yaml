@@ -13,7 +13,7 @@ spec:
     matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "conduit.labels" $c | nindent 8 }}
+      labels: {{- include "conduit.selector" $c | nindent 8 }}
     spec:
       {{- include "conduit.appPod" $c | nindent 6 }}
       # 停适配器、断开 MQTT、释放身份租约，其他实例才能立即接手

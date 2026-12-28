@@ -5,6 +5,13 @@ global:
   scrape_interval: 15s
   scrape_timeout: 10s
 
+# 告警规则与邮件（../monitoring）：由独立 / 拆分部署包挂载；开发环境不挂载，没有规则
+rule_files: ["/conduit/rules/*.yml"]
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 scrape_configs:
   # conduit-server：/actuator/** 除 health 外仅平台管理员可访问（JWT 会过期），不能为抓取放开，
   # 所以改抓专用端点 /internal/metrics：由控制器自行校验与 EMQX 鉴权回调相同的内部令牌（请求头 X-Conduit-Internal-Token）。
@@ -40,6 +47,13 @@ scrape_configs:
   - job_name: node
     static_configs:
       - targets: ["node-exporter:9100"]
+        labels: { instance: __NODE_NAME__ }
+
+  # 拆分部署的 EMQX 主机。与上面分开：看板的整机面板只看应用所在的机器
+  - job_name: node-extra
+    static_configs:
+      - targets: [__EXTRA_NODE_TARGETS__]
+        labels: { instance: emqx-host }
 
   # cadvisor 默认不启动（镜像在 gcr.io，部分网络不可达），目标永久 down 会让人习惯性忽略告警，故默认注释。
   # 启用 metrics-cadvisor profile 时必须同时取消下面三行的注释。

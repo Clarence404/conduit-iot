@@ -50,7 +50,7 @@ spec:
     matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "conduit.labels" $c | nindent 8 }}
+      labels: {{- include "conduit.selector" $c | nindent 8 }}
       annotations: { checksum/config: {{ (.Files.Glob "files/emqx/*").AsConfig | sha256sum }} }
     spec:
       enableServiceLinks: false

@@ -7,7 +7,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 APPS=(server transport simulator web)
-PUBLIC=(postgres:16.8 redis:7.4.2 influxdb:3.12.0-core emqx/emqx:5.10.5 axllent/mailpit:v1.27.4)
+PUBLIC=(postgres:16.8 redis:7.4.2 influxdb:3.12.0-core emqx/emqx:5.10.5 axllent/mailpit:v1.27.4
+        prom/prometheus:v3.5.0 prom/alertmanager:v0.35.1 prom/node-exporter:v1.9.1 oliver006/redis_exporter:v1.74.0)
 usage() { sed -n '3,6p' deploy/helm/images.sh; exit 2; }
 case "${1:-}" in
   build)

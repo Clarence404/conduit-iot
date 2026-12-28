@@ -56,6 +56,7 @@ smtp:
   port: 25
   username: ""                  # 密码放在 Secret 的 smtp-password
   from: conduit@localhost
+  tls: none                     # none / starttls（587 端口，多数邮箱）/ ssl（465 端口）
 
 # ── 数据服务：每个只跑一份，数据在持久卷里。enabled: false 时改用 external 的地址 ──────────
 # storageClass 空表示用集群缺省的；k3s 自带的 local-path 把数据放在某一台机器的本地盘上，那台坏了要等它恢复
@@ -121,6 +122,23 @@ backup:
   historyHour: 2
   historyKeep: 7
   resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 512Mi } }
+
+# ── 运维告警：平台自己出问题时发邮件给运维人员，手册见 deploy/monitoring/README.md ──────────
+# 集群已有自己的 Prometheus 时可以关掉，把 files/monitoring/alerts.yml 导入过去
+monitoring:
+  enabled: true
+  emails: ""                    # 收件人，逗号分隔；空则不发邮件（开了 demo 时发到演示收件箱）
+  language: zh                  # zh / en
+  heartbeatUrl: ""              # 可选，每分钟访问一次，对方几分钟收不到就通知你
+  retention: 7d                 # 指标只存在临时空间里，换机器后重新开始
+  retentionSize: 1GB
+  nodeExporterPort: 9100        # 每台机器上的端口，被占用时改
+  images:
+    prometheus: prom/prometheus:v3.5.0
+    alertmanager: prom/alertmanager:v0.35.1
+    nodeExporter: prom/node-exporter:v1.9.1
+    redisExporter: oliver006/redis_exporter:v1.74.0
+  resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
 
 # ── 演示：模拟设备与演示收件箱，正式环境保持关闭 ──────────────────────
 demo:

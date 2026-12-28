@@ -35,7 +35,7 @@ spec:
     matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "conduit.labels" $c | nindent 8 }}
+      labels: {{- include "conduit.selector" $c | nindent 8 }}
       annotations: { checksum/config: {{ (.Files.Glob "files/backup/*").AsConfig | sha256sum }} }
     spec:
       enableServiceLinks: false
@@ -77,6 +77,17 @@ spec:
             # 只给恢复脚本用
             - { name: influx, mountPath: /influx-rw }
             - { name: backup, mountPath: /backup }
+        {{- if .Values.monitoring.enabled }}
+        # 把备份结果给运维告警读
+        - name: status
+          image: {{ .Values.monitoring.images.nodeExporter }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/sh", "-c", "exec /bin/node_exporter --collector.disable-defaults --collector.textfile --collector.textfile.directory=/backup/status --web.listen-address=:9101"]
+          securityContext: { runAsUser: 0 }
+          ports: [{ name: metrics, containerPort: 9101 }]
+          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 64Mi } }
+          volumeMounts: [{ name: backup, mountPath: /backup, readOnly: true }]
+        {{- end }}
       volumes:
         - { name: scripts, configMap: { name: {{ include "conduit.name" $c }} } }
         - { name: influx, persistentVolumeClaim: { claimName: data-{{ include "conduit.name" (list . "influxdb") }}-0 } }

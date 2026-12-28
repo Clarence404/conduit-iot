@@ -1384,7 +1384,7 @@
 - 鉴权回调是 EMQX → 应用主机的同步调用。EMQX 开源版没有 vhost，一台 EMQX 只对应一套环境。
 
 *`deploy/distributed`*（2026-12-03，`2026-12-03-conduit-distributed-deployment-design.md`）
-- 项目名 `conduit-dist`，三台同一份编排，`.env` 只有本节点三项（`NODE_ID` / `NODE_ADDR` / `NODE_PRIORITY`）不同；节点 1 加 `--profile node1` 运行 InfluxDB、Mailpit、模拟器、观测栈。
+- 项目名 `conduit-dist`，三台同一份编排，`.env` 只有本节点三项（`NODE_ID` / `NODE_ADDR` / `NODE_PRIORITY`）不同；节点 1 加 `--profile node1` 运行 InfluxDB、Mailpit、模拟器、看板。
 - 基础组件用 host 网络（etcd、Patroni PostgreSQL、Redis、哨兵、EMQX、HAProxy、keepalived），应用三件用桥接网络；server / transport / web extends standalone，EMQX extends dev（会话上限与 zone `transport` 原样继承）。
 - 入口：keepalived VRRP 单播争 VIP（抢占模式，高优先级节点恢复后抢回 VIP），HAProxy 把 MQTT（leastconn）、Web、API 分发到三台；server 健康检查用 `/actuator/health/liveness`（不含 Redis 与数据库）。EMQX 鉴权回调与 web 的 API 上游都经 VIP。
 - EMQX：静态发现三节点，节点名 `emqx@<节点地址>`；集群端口 4370（Erlang 分布式）与 5369（RPC）固定，只能对三台开放。**EMQX 5.9 起没有商业许可不能组集群**（节点报 `SINGLE_NODE_LICENSE` 退出，2026-12-25 实测；因此本包缺省用开源的 `emqx/emqx:5.8.9`（2026-12-25 所有者决定），其他部署包仍为 5.10.5，不要改成一致。5.8 的 API 密钥只有管理员角色，由 `EMQX_API_KEY_ROLE`（缺省 `administrator`）给出，其他部署包固定 `viewer`。
@@ -1405,7 +1405,7 @@
   - EMQX 的 `startupProbe` 等 transport 订阅上才算启动（最多 2 分钟），内部服务 `publishNotReadyAddresses`：否则设备重连后立刻补发，没有订阅者就被 EMQX 确认后丢弃，不带 `id` 的会丢（实测；Compose 部署仍有这个限制）。
   - 分散规则带 `matchLabelKeys: [pod-template-hash]`：不带时滚动升级会把旧 Pod 算进去，新 Pod 全挤到一台。
   - transport 的存活检查只看端口：EMQX 或 Redis 故障时健康检查也是 DOWN，重启它没有用。
-- `files/` 是 `dev/emqx` 与 `backup` 的副本（Helm 读不到包外的文件），改源文件后执行 `sync-files.sh`；`tests/render.sh` 会比较。
+- `files/` 是 `dev/emqx`、`backup` 与 `monitoring` 的副本（Helm 读不到包外的文件），改源文件后执行 `sync-files.sh`；`tests/render.sh` 会比较。
 - 突然断电的机器约 50 秒才被判定失联，期间约一半网页与接口请求失败；上报不丢。
 
 *容器名（`container_name`）*
@@ -1424,8 +1424,14 @@
 - 新增「后台自动执行、会影响设备或外部系统」的任务表时，要考虑恢复后是否该暂停，并改 `reset-runtime.sql`。
 - 缺省目录 `deploy/backups` 与数据同盘，只适合演示；正式环境必须设 `BACKUP_DIR`。
 
-*观测栈*（profile `metrics`）
-- 组件：Prometheus v3.5.0、Grafana 11.6.1、node-exporter、cadvisor、redis-exporter。各设 `mem_limit`，合计约 1GB；Prometheus 保留 7 天，上限 2GB。
+*运维告警与指标*（V0.8-B，`2026-12-28-conduit-v0.8b-monitoring-alerts-design.md`；`deploy/monitoring/`，手册在其 README）
+- 四种部署缺省启动 Prometheus v3.5.0（保留 7 天、上限 2GB）、Alertmanager v0.35.1、node-exporter、redis-exporter；看板 Grafana 与 cadvisor 仍在 profile `metrics` / `metrics-cadvisor`。平台自己出问题时发邮件给 `OPS_ALERT_EMAILS`，与租户的「告警中心」无关。
+- 规则只有一份 `alerts.yml`；应有份数 `conduit:expected` 由各部署给出。加规则要同时写触发与不触发的测试（`tests/gen.py`）、中英文三句说明与手册小节，`tests/run.sh` 会检查。
+- **新增会默默停下来的后台处理时，要考虑加一条规则**。规则流那次的教训：处理线程退出后，它的存档时间指标一起消失，所以判断的是「正在处理的流数 < 总流数」。
+- 看板的整机面板只看 job `node`（应用主机或节点 1），其他机器放 `node-extra`，规则用 `node.*`。
+- 分布式部署在节点 1、2 各一套（节点 2 加 `--profile monitor`），Alertmanager 互相去重；Kubernetes 一份，从机器名单取目标（失联的机器仍在名单里），尽量不与数据服务同机。
+- 发信加密 `SMTP_TLS`（`none` / `starttls` / `ssl`）由平台与告警共用，平台侧为 `MailTlsPostProcessor`：`starttls` 是必须加密，不允许降级为明文。
+- Helm 的 Pod 模板标签只用 `conduit.selector`，不带版本号；带上会使换应用版本时数据服务一起重启。
 - 抓取方式：
   - server 指标走 `/internal/metrics`，校验 `X-Conduit-Internal-Token`，与鉴权回调同一令牌。
   - transport 直接抓 `/actuator/prometheus`；`/actuator/**` 除 health 外仅平台管理员可访问。
@@ -1566,6 +1572,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-25 侧栏菜单：分组可折叠并记住，「数据推送、API 密钥、平台密钥、接入中心」从系统管理拆成「开放集成」，「设备接入」与「设备控制」合并为「设备管理」；「配置导入导出」改名「配置迁移」。比较过「系统管理收成一项、页内二级导航」，因常用的「用户」要多点一次而不采用。
 - 2026-12-25 V0.8 顺序：A 自动备份与恢复 → C Kubernetes → B 监控告警（C 用 k3s 实施，部署包写标准 Helm，控制台用 Headlamp）。V0.8-A：所有者接受最多丢 1 小时配置、1 天历史；整库导出而不做连续归档（多一套工具，库很小）；备份容器而不是宿主机定时任务（`2026-12-25-conduit-v0.8a-backup-restore-design.md`、`docs/test-reports/2026-12-25-v0.8a-backup-restore.md`）。
 - 2026-12-25 V0.8-C Kubernetes 部署：Helm 部署包，应用多副本、数据服务单份（所有者同意；多副本要另引入每种一套的管理程序，两台机器也凑不够多数）；用 k3s 不用 kubeadm（省内存，部署包通用）；控制台 Headlamp 单独安装（`2026-12-25-conduit-v0.8c-kubernetes-design.md`、`docs/test-reports/2026-12-25-v0.8c-kubernetes.md`）。
+- 2026-12-28 V0.8-B 监控告警：Prometheus 判断、Alertmanager 发邮件，四种部署缺省开启。不用 Grafana 自带告警（规则不能自动测试、看板要常开），不由 server 自己检查（它停了就没有通知）；演示先发到演示收件箱（所有者同意）（`2026-12-28-conduit-v0.8b-monitoring-alerts-design.md`、`docs/test-reports/2026-12-28-v0.8b-monitoring-alerts.md`）。
 - 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。
 - 2026-12-23 所有者决定：国际化作为 V0.7-A 之后紧接着的独立子项目——vue-i18n（zh-CN + en）覆盖全部界面文案、后端错误信息按 `code` 翻译、建立全系统错误码目录与统一错误处理；V0.7-A 本身不引入 i18n 基础设施（`roadmap-saas.md` V0.7）。
 
@@ -1589,7 +1596,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-10-20：架构图统一为单一 SVG 源文件，并确立架构同步规则；每次实际测试都要留报告。
 - 2026-10-21：V0.3 拆为 A～F 六个子项目；CI 暂不建设，理由见 roadmap。
 - 2026-10-26：新功能必须带可复现的演示数据。
-- 2026-10-28：性能观测栈（profile `metrics`）；server 指标走 `/internal/metrics`。
+- 2026-10-28：性能观测栈（profile `metrics`，2026-12-28 起指标部分缺省启动）；server 指标走 `/internal/metrics`。
 - 2026-10-29：看板按数据流重排，增加守恒差面板。
 - 2026-10-29：压测改用计数守恒判据；压测前必须回读运行配置（部署漂移曾导致决定写错）。
 - 2026-10-29：所有者确定目标为「当前压测 VM 上不崩溃的最大吞吐」，信箱上限可按实测调大，堆上限不得上调。

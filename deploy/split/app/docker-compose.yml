@@ -1,7 +1,7 @@
 # 拆分部署 · 应用主机：除 EMQX 外的全部服务。EMQX 在另一台主机（见 ../emqx），本文件不定义 emqx。
 # 每个服务以 extends 引用独立部署包 ../../standalone/docker-compose.yml 中的同名定义（构建方式、镜像、口令、内存上限、
 # 健康检查等全在那里），本文件只写拆分后不同的部分：连远端 EMQX，去掉对本机 emqx 的依赖。
-# 用法：cp .env.example .env 并填写，然后 docker compose up -d（观测栈再加 --profile metrics）
+# 用法：cp .env.example .env 并填写，然后 docker compose up -d（看板再加 --profile metrics）
 # 项目名与数据卷和独立部署包相同（conduit_pg-data 等），从单机切换过来时数据沿用。需要 Docker Compose 2.24.4 及以上（!override）。
 name: conduit
 
@@ -94,13 +94,16 @@ services:
       conduit-transport:
         condition: service_started
 
-  # ───────────── 性能观测栈（profile metrics，默认不启动）─────────────
-  # node-exporter / cadvisor 只观测本机；EMQX 主机的资源要在那台机器上另看
+  # ───────────── 指标与运维告警（缺省启动；看板 Grafana 与 cadvisor 要加 --profile metrics）─────────────
   prometheus:
     extends: { <<: *standalone, service: prometheus }
     environment:
-      # 抓取远端 EMQX 的指标
+      # 远端 EMQX 的指标，以及那台机器本身（../emqx 里的 node-exporter）
       EMQX_METRICS_TARGET: ${EMQX_REMOTE_HOST:?EMQX_REMOTE_HOST is required}:${EMQX_DASHBOARD_PORT:-18083}
+      EXTRA_NODE_TARGETS: '"${EMQX_REMOTE_HOST}:${NODE_EXPORTER_PORT:-9100}"'
+
+  alertmanager:
+    extends: { <<: *standalone, service: alertmanager }
 
   grafana:
     extends: { <<: *standalone, service: grafana }
@@ -122,5 +125,6 @@ volumes:
   influx-explorer-data:
   conduit-logs:
   mailpit-data:
+  alertmanager-data:
   prometheus-data:
   grafana-data:

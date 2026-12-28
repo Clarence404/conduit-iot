@@ -1,0 +1,35 @@
+{{ define "ops.subject.zh" }}{{ if .Alerts.Firing }}{{ $c := false }}{{ range .Alerts.Firing }}{{ if eq .Labels.severity "critical" }}{{ $c = true }}{{ end }}{{ end }}[{{ if $c }}紧急{{ else }}注意{{ end }}] Conduit 运维告警：{{ (index .Alerts.Firing 0).Annotations.title_zh }}{{ if gt (len .Alerts.Firing) 1 }} 等 {{ len .Alerts.Firing }} 项{{ end }}{{ else }}[已恢复] Conduit 运维告警：{{ (index .Alerts.Resolved 0).Annotations.title_zh }}{{ if gt (len .Alerts.Resolved) 1 }} 等 {{ len .Alerts.Resolved }} 项{{ end }}{{ end }}{{ end }}
+
+{{ define "ops.body.zh" }}{{ if .Alerts.Firing }}正在发生（{{ len .Alerts.Firing }} 项）
+{{ range .Alerts.Firing }}
+■ [{{ if eq .Labels.severity "critical" }}紧急{{ else }}注意{{ end }}] {{ .Annotations.title_zh }}
+  影响：{{ .Annotations.impact_zh }}
+  先查：{{ .Annotations.check_zh }}
+  开始：{{ (.StartsAt | tz "__TZ__").Format "2006-01-02 15:04:05" }}　手册小节：{{ .Labels.alertname }}
+{{ end }}{{ end }}{{ if .Alerts.Resolved }}
+已恢复（{{ len .Alerts.Resolved }} 项）
+{{ range .Alerts.Resolved }}
+□ {{ .Annotations.title_zh }}
+  {{ (.StartsAt | tz "__TZ__").Format "2006-01-02 15:04:05" }} 至 {{ (.EndsAt | tz "__TZ__").Format "2006-01-02 15:04:05" }}
+{{ end }}{{ end }}
+平台：__PLATFORM__
+处理步骤见部署包 deploy/monitoring/README.md。没恢复的每 12 小时提醒一次。
+{{ end }}
+
+{{ define "ops.subject.en" }}{{ if .Alerts.Firing }}{{ $c := false }}{{ range .Alerts.Firing }}{{ if eq .Labels.severity "critical" }}{{ $c = true }}{{ end }}{{ end }}[{{ if $c }}Critical{{ else }}Warning{{ end }}] Conduit operations: {{ (index .Alerts.Firing 0).Annotations.title_en }}{{ if gt (len .Alerts.Firing) 1 }} and {{ len (slice .Alerts.Firing 1) }} more{{ end }}{{ else }}[Resolved] Conduit operations: {{ (index .Alerts.Resolved 0).Annotations.title_en }}{{ if gt (len .Alerts.Resolved) 1 }} and {{ len (slice .Alerts.Resolved 1) }} more{{ end }}{{ end }}{{ end }}
+
+{{ define "ops.body.en" }}{{ if .Alerts.Firing }}Happening now ({{ len .Alerts.Firing }})
+{{ range .Alerts.Firing }}
+* [{{ if eq .Labels.severity "critical" }}Critical{{ else }}Warning{{ end }}] {{ .Annotations.title_en }}
+  Impact: {{ .Annotations.impact_en }}
+  Check first: {{ .Annotations.check_en }}
+  Since: {{ (.StartsAt | tz "__TZ__").Format "2006-01-02 15:04:05" }}  Handbook section: {{ .Labels.alertname }}
+{{ end }}{{ end }}{{ if .Alerts.Resolved }}
+Resolved ({{ len .Alerts.Resolved }})
+{{ range .Alerts.Resolved }}
+- {{ .Annotations.title_en }}
+  {{ (.StartsAt | tz "__TZ__").Format "2006-01-02 15:04:05" }} to {{ (.EndsAt | tz "__TZ__").Format "2006-01-02 15:04:05" }}
+{{ end }}{{ end }}
+Platform: __PLATFORM__
+Steps are in deploy/monitoring/README.md of the deployment package. Unresolved items are repeated every 12 hours.
+{{ end }}

@@ -68,7 +68,8 @@ helm rollback conduit -n conduit
 
 - **升级前先备份**：`kubectl -n conduit exec deploy/conduit-backup -- backup now`。
 - 服务逐个替换，不中断。每个版本的特别注意事项（先升哪个、能否回退）见 [`../standalone/UPGRADING.md`](../standalone/UPGRADING.md)，同样适用。数据库改动不会随回退撤销。
-- 改了 `../dev/emqx` 或 `../backup` 的文件后，执行 `bash sync-files.sh` 再升级。
+- 只换应用版本时，数据库、Redis、时序库和 EMQX 不会重启。从 2026-12-28 之前的版本升上来的那一次会重启它们，网页和接口会中断一两分钟。
+- 改了 `../dev/emqx`、`../backup` 或 `../monitoring` 的文件后，执行 `bash sync-files.sh` 再升级。
 
 ## 备份与恢复
 
@@ -92,6 +93,15 @@ bash restore.sh 20261225-140000 --apply    # 真正恢复，原来的数据改�
 ## 卸载
 
 `helm uninstall conduit -n conduit`。数据卷、备份和口令都会保留；确认不要了再自己删 `kubectl -n conduit delete pvc --all`。
+
+## 运维告警
+
+缺省开启。**正式环境要填收件人和发信服务器**：`monitoring.emails`、`smtp.*`，见[运维告警手册](../monitoring/README.md)。
+
+- 需要两项只读权限：集群里的机器名单、本命名空间的 Pod 名单。安装的人没有集群级权限时，设 `monitoring.enabled=false`。
+- 每台机器会占用 9100 端口，被占用时改 `monitoring.nodeExporterPort`。
+- 指标只存在临时空间，监控换机器后重新开始。
+- 集群已有自己的 Prometheus 时可以关掉，把 `conduit/files/monitoring/alerts.yml` 导入过去；「应有份数」`conduit:expected` 要自己定义。
 
 ## 网页控制台（可选）
 

@@ -2,9 +2,9 @@
 
 基础服务（PostgreSQL、Redis、InfluxDB 3、InfluxDB 3 Explorer、EMQX，定义在 `../dev/docker-compose.yml`，以 `extends` 引用）+ conduit-server、两个同时工作的 transport（身份池多活）、conduit-web、演示模拟器与 Mailpit 演示收件箱。需要 Docker 与 Docker Compose v2。
 
-邮件邀请需先在 `.env` 设置 `CONDUIT_PUBLIC_URL` 为收件人可打开的 Web 地址。演示邮件可在 `http://<docker-host>:8025` 查看；真实 SMTP 的替换方式、演示脚本与升级后会话行为见[身份治理说明](../../docs/identity-governance.md)。
+邮件邀请需先在 `.env` 设置 `CONDUIT_PUBLIC_URL` 为收件人可打开的 Web 地址。演示邮件可在 `http://<docker-host>:8025` 查看；真实 SMTP 的替换方式、演示脚本与升级后会话行为见[身份治理说明](../../docs/reference/identity-governance.md)。
 
-项目/站点授权采用扩展迁移与分阶段开关：`CONDUIT_AUTHORIZATION_MODE=shadow`（默认观察）、`enforce`（正式执行）、`read-only`（保留范围的只读保护）。启用前备份 PostgreSQL；已依赖范围授权后不能回退旧应用恢复全租户权限。配置和演示初始化见 [授权说明](../../docs/authorization.md)。新功能演示关系数据通过版本化 `deploy/demo/authorization-demo.py` 复现，动态遥测仍由模拟器生成。
+项目/站点授权采用扩展迁移与分阶段开关：`CONDUIT_AUTHORIZATION_MODE=shadow`（默认观察）、`enforce`（正式执行）、`read-only`（保留范围的只读保护）。启用前备份 PostgreSQL；已依赖范围授权后不能回退旧应用恢复全租户权限。配置和演示初始化见 [授权说明](../../docs/reference/authorization.md)。新功能演示关系数据通过版本化 `deploy/demo/authorization-demo.py` 复现，动态遥测仍由模拟器生成。
 
 EMQX 单连接进程堆上限由 `EMQX_CONNECTION_MAX_HEAP_SIZE` 配置，默认 `256MB`，用于持久会话恢复；仍保留内存保护，不等于每连接预留256MB。已存在 Dashboard/CLI 运行时覆盖配置时，应以 `emqx ctl conf show force_shutdown` 检查实际生效值。调高不会自动修复既有会话的确认序号异常，运维处理须独立验证，不能通过静默清空持久会话掩盖积压丢失。
 
@@ -58,7 +58,7 @@ docker compose up -d --build
 
 ## 开放 API 配置（V0.7-A）
 
-- 租户用户在「开放集成 → API 密钥」创建密钥，外部系统以 `Authorization: Bearer cdk_…` 调用业务接口，接入说明见 [`docs/open-api.md`](../../docs/open-api.md)（离线包不含 `docs/` 时见仓库）。
+- 租户用户在「开放集成 → API 密钥」创建密钥，外部系统以 `Authorization: Bearer cdk_…` 调用业务接口，接入说明见 [`docs/guides/zh/open-api.md`](../../docs/guides/zh/open-api.md)（离线包不含 `docs/` 时见仓库）。
 - **`CONDUIT_API_TENANT_RATE_LIMIT`**（缺省 200）：同一租户全部 API 密钥合计的每秒请求数上限；单把密钥可设的上限取它与 1000 的较小值。
 - **`CONDUIT_PUSH_ALLOWED_NETWORKS`**（缺省为空）：数据推送（事件推送与数据转发）允许的内网网段（CIDR，逗号分隔）。缺省只能推到公网 `https` 地址；客户系统在内网时写它的地址，如 `10.2.0.8/32`。不要放行容器网段或本平台主机：租户管理员能借推送访问这些地址上的端口。写错格式时 server 启动失败。
 - **`CONDUIT_FORWARD_MAX_BACKLOG`**（缺省 `1GB`）：每个数据转发最多占用的数据库空间（压缩后，积压与失败的数据合计），超出时丢弃最早的。对方长时间收不到时才会用到；磁盘按「转发数 × 上限」预留，每租户最多 5 个。调大后对方宕机时能补发更久。

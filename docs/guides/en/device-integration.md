@@ -14,7 +14,7 @@ Device integration has two stages: provisioning and authentication first, and on
 
 Once connected, every message flows along the path shown below. The MQTT PUBACK only confirms that the endpoint (broker) has received the message; the device must keep its local copy until it receives the platform acknowledgment. The platform sends that acknowledgment after durably writing the message to its internal message queue. It means "durably received by the platform"; it does not mean that the properties have passed validation or been written to the time-series database.
 
-![End-to-end reliable reporting path](../images/reliable-uplink.svg)
+![End-to-end reliable reporting path](../../images/reliable-uplink.svg)
 
 Devices do not need to report going online or offline themselves: the platform updates the online status automatically from MQTT connect and disconnect events.
 

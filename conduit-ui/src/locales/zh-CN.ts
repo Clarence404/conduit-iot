@@ -2560,7 +2560,7 @@ const zhCN = {
     guideIntro: '在请求头带上密钥即可调用开放接口，例如查询设备列表：',
     guideScope: '密钥只能调用开放接口（产品、设备、遥测、告警、批量任务、组织、仪表盘、报表等），完整清单见 OpenAPI 文档。',
     guideLimit: '每把密钥按设定的「次/秒」限流，超过返回 429；响应头 X-RateLimit-Limit / X-RateLimit-Remaining 给出额度。',
-    guideErrors: '错误响应为 problem+json，按其中的 code 字段区分错误；详细说明见仓库文档 docs/open-api.md。',
+    guideErrors: '错误响应为 problem+json，按其中的 code 字段区分错误；详细说明见仓库文档 docs/guides/zh/open-api.md。',
     mine: '我的密钥',
     all: '全部密钥',
     key: '密钥',

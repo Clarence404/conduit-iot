@@ -88,7 +88,7 @@ export DOCKER_HOST="tcp://<docker-host>:2375" TESTCONTAINERS_HOST_OVERRIDE="<doc
 | `.dockerignore` | Rewrite (Task 2) | Repo-root build context: small, no secrets |
 | `.gitignore` | Modify (Task 2) | `deploy/infra/.env`, `deploy/full/.env`, `deploy/full/artifacts/*` |
 | `Dockerfile`, `conduit-ui/Dockerfile`, `conduit-ui/.dockerignore`, `deploy/docker-compose.yml`, `deploy/.env.example`, `deploy/build-local.sh`, `deploy/sync-to-host.sh` | Delete (Task 2) | Replaced by the packages |
-| `README.md`, `CLAUDE.md`, `docs/backlog.md`, `docs/device-integration.md`, spec status line | Modify (Task 3) | Docs sync |
+| `README.md`, `CLAUDE.md`, `docs/backlog.md`, `docs/guides/zh/device-integration.md`, spec status line | Modify (Task 3) | Docs sync |
 | spec `## 9. 验收记录` | Append (Task 4) | Acceptance record |
 
 ---
@@ -990,7 +990,7 @@ The tarball sits in the git-ignored `target/` and is not committed. If a check f
 ## Task 3: Docs sync (README, CLAUDE.md, backlog, device guide, spec status)
 
 **Files:**
-- Modify: `README.md`, `CLAUDE.md`, `docs/backlog.md`, `docs/device-integration.md`, `docs/superpowers/specs/2026-10-16-conduit-deploy-packages-design.md`
+- Modify: `README.md`, `CLAUDE.md`, `docs/backlog.md`, `docs/guides/zh/device-integration.md`, `docs/superpowers/specs/2026-10-16-conduit-deploy-packages-design.md`
 
 **Interfaces:**
 - Consumes: the paths, names and commands from Tasks 1–2 (`deploy/infra`, `deploy/full`, `deploy/package.sh`, `BUILD_FROM`, `target/conduit-full-<短提交>.tar.gz`).
@@ -1186,7 +1186,7 @@ Expected: `README clean`. The IDEA lines about Spring `local` profiles do not ma
 
 - [ ] **Step 4: Device guide**
 
-In `docs/device-integration.md`, replace
+In `docs/guides/zh/device-integration.md`, replace
 
 ```
 docker compose -f deploy/docker-compose.yml exec redis \
@@ -1343,7 +1343,7 @@ with
 - [ ] **Step 9: Commit**
 
 ```bash
-git add README.md CLAUDE.md docs/backlog.md docs/device-integration.md docs/superpowers/specs/2026-10-16-conduit-deploy-packages-design.md
+git add README.md CLAUDE.md docs/backlog.md docs/guides/zh/device-integration.md docs/superpowers/specs/2026-10-16-conduit-deploy-packages-design.md
 git commit -m "docs: describe the infra and full deploy packages"
 ```
 

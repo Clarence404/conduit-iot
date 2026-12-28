@@ -2,27 +2,27 @@
 
 Conduit IoT 以建设面向工业、能源、园区与设备运营场景的生产级多租户 IoT SaaS 平台为目标。当前版本已跑通「设备 MQTT 直连 → 接入 → 总线 → 处理 → 时序存储 → Web 展示」主链路，正在按 SaaS Roadmap 补齐安全隔离、设备控制、规则引擎、资产与仪表盘、开放生态、云原生和商业化能力；生产就绪状态以阶段验收与测试报告为准。
 
-功能：产品与设备管理、租户内客户/项目/站点/资产组织模型与管理界面、设备组织归属（V0.3-B1）、MQTT 接入与鉴权、物模型逐测点校验与可插拔解码（V0.2-A）、设备历史曲线（V0.2-B：设备详情「历史」标签页，按时间范围自动聚合，多测点联动缩放）、前端体验优化（首页总览、分组侧栏与面包屑、设备指标卡片与迷你趋势线、暗色模式与侧栏风格切换）、多租户与用户管理（V0.2-C：平台管理员管理租户并可进入租户代为操作，租户管理员管理本租户的产品、设备与用户，只读用户只能查看）、可靠性加固（V0.2-R/R2；transport 身份池多活：多个实例同时工作、在线调大身份池；设备收到平台持久接收回执前保留并重发本地副本；模拟器按物模型模拟各演示租户的设备）、单设备指令（V0.4-A1：物模型「服务」定义，设备详情「控制」标签对在线设备下发，设备回执后显示结果，并区分「未下发」与「结果未知」）、设备影子（V0.4-A2：物模型属性可标为「可写」，设备详情「影子」标签设置期望值，设备离线时保存、上线后自动补发，按版本确认，并与上报值对比显示是否已同步）、批量任务（V0.4-A3：按产品加项目 / 站点 / 资产圈选设备，批量设期望值或批量调用服务；速率限制、灰度首批、失败率阈值自动暂停、暂停 / 继续 / 取消，已下发的不撤回；每台设备的结果可追溯，多实例以租约接力执行）、设备开通与凭据（V0.4-B：CSV 批量导入设备并一次性下载密钥，自定义 deviceKey；设备详情「凭据」标签在线轮换密钥——新密钥加密后经 MQTT 下发，设备用新密钥连上即完成、旧密钥失效；批量轮换密钥作为批量任务的第三种类型；设备退役不可逆，记录与历史保留）、OTA 固件升级（V0.4-C：产品详情「固件」标签上传固件包，平台计算 SHA-256、可附厂商签名；设备详情「固件」标签对一台在线设备发起升级，经 MQTT 下发升级通知、设备经 HTTP 带一次性令牌下载（支持断点续传），按步骤上报进度，以设备重连后上报的版本等于目标版本判成功；设备列表显示固件版本；批量升级固件作为批量任务的第四种类型，已是目标版本的设备跳过）、规则与告警（V0.5-B：按产品与项目 / 站点配置阈值持续、离线超时、按日累计三类规则，约 10 秒内生效；「告警中心」查看、批量确认告警，恢复自动记录、时间线可追溯；告警邮件发给能看到该设备的用户与规则另填的邮箱，同一规则同一设备 10 分钟内合并；换主、重放不重复告警）、网关与子设备（V0.4-D：产品分直连设备 / 网关两种节点类型，管理员把电表等设备绑定到网关；网关一条报文批量代报多台子设备，子设备的数据、在线状态、指令与影子与直连设备一致，网关掉线时名下子设备随之离线；网关详情「子设备」标签、设备列表「接入方式」列）、资产工作台（V0.6-A：「资产」页按项目 / 站点 / 资产树查看设备，节点显示含后代的设备数，选中节点看设备数、在线、停用与活跃告警，设备表可加最新值列，勾选设备批量调整归属；设备列表可按站点 / 资产筛选并显示归属）、仪表盘（V0.6-A：租户、项目或站点范围的看板，8 种组件——数值、仪表、曲线、柱状对比、设备状态、设备表、活跃告警、文本，拖动缩放编辑、两人同时编辑时后保存者得到冲突提示，大屏模式全屏深色、按 1920 × 1080 等比缩放；组件取数按查看者自己的设备权限执行，缺测显示「—」不补零）、告警处理（V0.6-B：指派给人并发指派邮件、评论、手工关闭与重新打开、批量处理，菜单徽标显示指派给我且未关闭的条数）、CSV 导出（V0.6-B：设备列表、告警列表与单设备历史，按当前筛选与权限导出，Excel 打开不乱码，缺测为空单元格）、报表计划（V0.6-C：按日 / 周 / 月定时生成告警汇总、设备状态、遥测三类 CSV 报表，以附件加正文摘要发给选定的人，运行记录与文件保留 90 天可下载，可「立即运行」试发）、开放 API（V0.7-A：租户用户在「开放集成 → API 密钥」生成长期有效、可吊销的 API 密钥，外部系统带 `Authorization: Bearer cdk_…` 直接调用设备、遥测、告警、规则、批量任务、组织、仪表盘、报表等业务接口；只读 / 同用户权限两档，按密钥与租户每秒限流，每次调用可在界面查到；可下载 OpenAPI 文档导入 Postman / Apifox；登录用户可在「开放集成 → 接入中心」查看快速开始、设备接入与系统接入说明，并在「接口文档」标签在线浏览、试调开放接口，接入说明见 [`docs/open-api.md`](docs/open-api.md)）、中英文界面（国际化 A：顶栏与登录页切换中文 / English，选择保存到账号；每个接口错误都带稳定的错误码 `code`，`detail` 按请求头 `Accept-Language` 返回中文或英文、缺省中文，错误响应格式见 [`docs/open-api.md`](docs/open-api.md) 第 8 节；邮件、CSV / 报表与接入说明暂只有中文）。
+功能：产品与设备管理、租户内客户/项目/站点/资产组织模型与管理界面、设备组织归属（V0.3-B1）、MQTT 接入与鉴权、物模型逐测点校验与可插拔解码（V0.2-A）、设备历史曲线（V0.2-B：设备详情「历史」标签页，按时间范围自动聚合，多测点联动缩放）、前端体验优化（首页总览、分组侧栏与面包屑、设备指标卡片与迷你趋势线、暗色模式与侧栏风格切换）、多租户与用户管理（V0.2-C：平台管理员管理租户并可进入租户代为操作，租户管理员管理本租户的产品、设备与用户，只读用户只能查看）、可靠性加固（V0.2-R/R2；transport 身份池多活：多个实例同时工作、在线调大身份池；设备收到平台持久接收回执前保留并重发本地副本；模拟器按物模型模拟各演示租户的设备）、单设备指令（V0.4-A1：物模型「服务」定义，设备详情「控制」标签对在线设备下发，设备回执后显示结果，并区分「未下发」与「结果未知」）、设备影子（V0.4-A2：物模型属性可标为「可写」，设备详情「影子」标签设置期望值，设备离线时保存、上线后自动补发，按版本确认，并与上报值对比显示是否已同步）、批量任务（V0.4-A3：按产品加项目 / 站点 / 资产圈选设备，批量设期望值或批量调用服务；速率限制、灰度首批、失败率阈值自动暂停、暂停 / 继续 / 取消，已下发的不撤回；每台设备的结果可追溯，多实例以租约接力执行）、设备开通与凭据（V0.4-B：CSV 批量导入设备并一次性下载密钥，自定义 deviceKey；设备详情「凭据」标签在线轮换密钥——新密钥加密后经 MQTT 下发，设备用新密钥连上即完成、旧密钥失效；批量轮换密钥作为批量任务的第三种类型；设备退役不可逆，记录与历史保留）、OTA 固件升级（V0.4-C：产品详情「固件」标签上传固件包，平台计算 SHA-256、可附厂商签名；设备详情「固件」标签对一台在线设备发起升级，经 MQTT 下发升级通知、设备经 HTTP 带一次性令牌下载（支持断点续传），按步骤上报进度，以设备重连后上报的版本等于目标版本判成功；设备列表显示固件版本；批量升级固件作为批量任务的第四种类型，已是目标版本的设备跳过）、规则与告警（V0.5-B：按产品与项目 / 站点配置阈值持续、离线超时、按日累计三类规则，约 10 秒内生效；「告警中心」查看、批量确认告警，恢复自动记录、时间线可追溯；告警邮件发给能看到该设备的用户与规则另填的邮箱，同一规则同一设备 10 分钟内合并；换主、重放不重复告警）、网关与子设备（V0.4-D：产品分直连设备 / 网关两种节点类型，管理员把电表等设备绑定到网关；网关一条报文批量代报多台子设备，子设备的数据、在线状态、指令与影子与直连设备一致，网关掉线时名下子设备随之离线；网关详情「子设备」标签、设备列表「接入方式」列）、资产工作台（V0.6-A：「资产」页按项目 / 站点 / 资产树查看设备，节点显示含后代的设备数，选中节点看设备数、在线、停用与活跃告警，设备表可加最新值列，勾选设备批量调整归属；设备列表可按站点 / 资产筛选并显示归属）、仪表盘（V0.6-A：租户、项目或站点范围的看板，8 种组件——数值、仪表、曲线、柱状对比、设备状态、设备表、活跃告警、文本，拖动缩放编辑、两人同时编辑时后保存者得到冲突提示，大屏模式全屏深色、按 1920 × 1080 等比缩放；组件取数按查看者自己的设备权限执行，缺测显示「—」不补零）、告警处理（V0.6-B：指派给人并发指派邮件、评论、手工关闭与重新打开、批量处理，菜单徽标显示指派给我且未关闭的条数）、CSV 导出（V0.6-B：设备列表、告警列表与单设备历史，按当前筛选与权限导出，Excel 打开不乱码，缺测为空单元格）、报表计划（V0.6-C：按日 / 周 / 月定时生成告警汇总、设备状态、遥测三类 CSV 报表，以附件加正文摘要发给选定的人，运行记录与文件保留 90 天可下载，可「立即运行」试发）、开放 API（V0.7-A：租户用户在「开放集成 → API 密钥」生成长期有效、可吊销的 API 密钥，外部系统带 `Authorization: Bearer cdk_…` 直接调用设备、遥测、告警、规则、批量任务、组织、仪表盘、报表等业务接口；只读 / 同用户权限两档，按密钥与租户每秒限流，每次调用可在界面查到；可下载 OpenAPI 文档导入 Postman / Apifox；登录用户可在「开放集成 → 接入中心」查看快速开始、设备接入与系统接入说明，并在「接口文档」标签在线浏览、试调开放接口，接入说明见 [`docs/guides/zh/open-api.md`](docs/guides/zh/open-api.md)）、中英文界面（国际化 A：顶栏与登录页切换中文 / English，选择保存到账号；每个接口错误都带稳定的错误码 `code`，`detail` 按请求头 `Accept-Language` 返回中文或英文、缺省中文，错误响应格式见 [`docs/guides/zh/open-api.md`](docs/guides/zh/open-api.md) 第 8 节；邮件、CSV / 报表与接入说明暂只有中文）。
 
 当前产品路线：[`docs/roadmap-saas.md`](docs/roadmap-saas.md)。历史与专项设计文档：`docs/superpowers/specs/2026-10-14-conduit-v0.1-design.md`（V0.1）、`docs/superpowers/specs/2026-10-15-conduit-v0.2a-thing-model-design.md`（V0.2-A 物模型与编解码）、`docs/superpowers/specs/2026-10-15-conduit-v0.2b-history-design.md`（V0.2-B 历史查询与曲线）、`docs/superpowers/specs/2026-10-15-conduit-ui-refresh-design.md`（前端体验优化）、`docs/superpowers/specs/2026-10-16-conduit-v0.2c-tenants-users-design.md`（V0.2-C 多租户与用户管理）、`docs/superpowers/specs/2026-10-16-conduit-v0.2r-reliability-design.md`（V0.2-R 可靠性加固）、`docs/superpowers/specs/2026-10-20-conduit-reliable-uplink-design.md`（V0.2-R2 端到端可靠上报）、`docs/superpowers/specs/2026-11-25-conduit-v0.4a1-device-commands-design.md`（V0.4-A1 单设备指令）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a2-device-shadow-design.md`（V0.4-A2 设备影子）、`docs/superpowers/specs/2026-12-03-conduit-v0.4a3-batch-jobs-design.md`（V0.4-A3 批量任务）、`docs/superpowers/specs/2026-12-04-conduit-v0.4b-device-provisioning-design.md`（V0.4-B 设备开通与凭据）、`docs/superpowers/specs/2026-12-04-conduit-v0.4c-ota-design.md`（V0.4-C OTA 固件升级）、`docs/superpowers/specs/2026-12-10-conduit-v0.5a-device-partitioning-design.md`（V0.5-A 按设备分区与规则运行时）、`docs/superpowers/specs/2026-12-11-conduit-v0.5b-rules-alarms-design.md`（V0.5-B 规则与告警）、`docs/superpowers/specs/2026-12-14-conduit-v0.4d-gateway-subdevices-design.md`（V0.4-D 网关与子设备）、`docs/superpowers/specs/2026-12-15-conduit-v0.6a-assets-dashboards-design.md`（V0.6-A 资产工作台与仪表盘）、`docs/superpowers/specs/2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md`（V0.6-B 告警工作台与 CSV 导出）、`docs/superpowers/specs/2026-12-16-conduit-v0.6c-report-schedules-design.md`（V0.6-C 报表计划）、`docs/superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md`（V0.7-A 开放 API）、`docs/superpowers/specs/2026-12-23-conduit-i18n-a-ui-errors-design.md`（国际化 A 界面与报错）。
 
-设备接入指南（流程、连接参数、上报格式、接收平台指令、示例代码、排错）：[`docs/device-integration.md`](docs/device-integration.md)（[English](docs/en/device-integration.md)）；第三方系统接入（API 密钥）：[`docs/open-api.md`](docs/open-api.md)（[English](docs/en/open-api.md)）；平台运维脚本（平台密钥）：[`docs/platform-api.md`](docs/platform-api.md)。两份文档同时在平台界面「开放集成 → 接入中心」展示（登录后可见，另有快速开始与在线接口文档）。
+设备接入指南（流程、连接参数、上报格式、接收平台指令、示例代码、排错）：[`docs/guides/zh/device-integration.md`](docs/guides/zh/device-integration.md)（[English](docs/guides/en/device-integration.md)）；第三方系统接入（API 密钥）：[`docs/guides/zh/open-api.md`](docs/guides/zh/open-api.md)（[English](docs/guides/en/open-api.md)）；平台运维脚本（平台密钥）：[`docs/guides/zh/platform-api.md`](docs/guides/zh/platform-api.md)。两份文档同时在平台界面「开放集成 → 接入中心」展示（登录后可见，另有快速开始与在线接口文档）。
 
 ## 架构
 
-遥测数据统一遵守 [缺测与零值约定](docs/telemetry-value-semantics.md)：null 表示该时刻未上报，0 表示实际上报零值。聚合历史空桶明确返回 null，曲线与趋势线在缺桶处断开；原始历史没有采样周期时不推测缺失时刻。
+遥测数据统一遵守 [缺测与零值约定](docs/reference/telemetry-value-semantics.md)：null 表示该时刻未上报，0 表示实际上报零值。聚合历史空桶明确返回 null，曲线与趋势线在缺桶处断开；原始历史没有采样周期时不推测缺失时刻。
 
 ![Conduit 当前架构：设备接入、同步鉴权、异步数据流水线与存储](docs/images/architecture.svg)
 
 图中展示当前已实现架构；后续 SaaS 能力见 [Roadmap](docs/roadmap-saas.md)。存储连线表示 server 进程的数据访问，具体入口职责见下文。
 
-租户内组织层级与设备归属如下；已实现 B1 组织模型与 B2 授权：五个预置角色、自定义角色、项目/站点范围授权、用户页资源权限与角色管理、组织页项目成员委派。详见[授权使用与发布说明](docs/authorization.md)。
+租户内组织层级与设备归属如下；已实现 B1 组织模型与 B2 授权：五个预置角色、自定义角色、项目/站点范围授权、用户页资源权限与角色管理、组织页项目成员委派。详见[授权使用与发布说明](docs/reference/authorization.md)。
 
 ![Conduit 租户内组织模型与设备归属](docs/images/organization-model.svg)
 
 ![Conduit 项目与站点授权链路](docs/images/authorization-flow.svg)
 
-授权演示提供 `rbac-demo` 账号与 A可写/B只读/C不可见的项目、站点、资产和设备，另有 `rbac-inspector` 展示自定义只读角色和项目成员委派；初始化脚本与查看步骤见[演示说明](docs/authorization.md#可复现演示)。新授权默认 shadow 观察，启用 enforce 后执行范围校验。B3 已提供邮件邀请与可吊销会话：用户页「邮件邀请」、右上角「个人设置 → 登录会话」，演示邮件在 Mailpit；演示准备见[身份治理说明](docs/identity-governance.md)。密码策略扩展、MFA 数据结构和完整审计仍在后续阶段。
+授权演示提供 `rbac-demo` 账号与 A可写/B只读/C不可见的项目、站点、资产和设备，另有 `rbac-inspector` 展示自定义只读角色和项目成员委派；初始化脚本与查看步骤见[演示说明](docs/reference/authorization.md#可复现演示)。新授权默认 shadow 观察，启用 enforce 后执行范围校验。B3 已提供邮件邀请与可吊销会话：用户页「邮件邀请」、右上角「个人设置 → 登录会话」，演示邮件在 Mailpit；演示准备见[身份治理说明](docs/reference/identity-governance.md)。密码策略扩展、MFA 数据结构和完整审计仍在后续阶段。
 
 Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 个客户、8 个业务项目、16 个业务站点、48 个资产；加上系统默认组织，全新库共 12 个项目、20 个站点。174 台原有演示设备自动分配到各站点的主设备组；已有人工归属保留。打开「组织」即可查看，其他电脑使用同一版本初始化也会得到这些数据。动态遥测、最新值和在线状态仍由模拟器产生。
 
@@ -33,7 +33,7 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 另有一个后台组件 **③ 规则运行时**（V0.5-A），作为旁路读同一份上行数据，不在入库路径上；V0.5-B 的告警处理器就运行在其中。告警邮件由 server 内的发件箱发送器异步发出，同样不在入库路径上。
 
-设备数据从不直连 server，所以 server 重启或变慢不会堵住 EMQX；新增协议也只需在 transport 侧加适配器。完整接入流程见[设备接入指南](docs/device-integration.md)。
+设备数据从不直连 server，所以 server 重启或变慢不会堵住 EMQX；新增协议也只需在 transport 侧加适配器。完整接入流程见[设备接入指南](docs/guides/zh/device-integration.md)。
 
 **下行链路（设备指令，V0.4-A1）**：REST 接口校验权限、在线状态与参数后，在事务内写指令记录（PENDING），提交后写 Redis 下行流 `conduit:stream:down`。各 transport 实例以消费组 `conduit-transport-down` 读取（本实例没有已连接的身份时不读），经自己已连接的身份以 QoS 1 发布到 `conduit/{productKey}/{deviceKey}/down/service`，带 MQTT 5 消息过期间隔；发送结果（已发送 / 无订阅者 / 发送前已过期）作为发送报告写回上行流后才确认下行条目，实例宕机后未确认的条目空闲 30 秒由其他实例认领重发（此时无订阅者或已过期只报结果未知，不判「未下发」），设备按指令 `id` 去重。设备回执发到 `up/reply`，与发送报告一起沿上行链路回到流水线更新指令状态（在同批属性写库之后处理；PostgreSQL 故障时等认领重投，不阻塞遥测入库）。下发用独立线程，不拖慢上行。
 
@@ -45,7 +45,7 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 **OTA 固件升级（V0.4-C）**：固件包（≤ 64 MiB，版本号、SHA-256、可选厂商签名）存 PostgreSQL，产品内版本唯一。发起升级时插入升级记录（NOTIFIED）并生成一次性下载令牌（只存哈希），提交后把升级通知写入同一下行流（条目种类 OTA）；transport 发布到 `down/ota` 后直接 ack，不写发送报告。设备经 web 入口（`CONDUIT_OTA_DOWNLOAD_BASE_URL`）以 `GET /api/v1/ota/download/{id}` + `Authorization: Bearer <令牌>` 下载，支持单段 `Range` 续传；令牌在升级结束、取消、被取代或过期时失效（一律 404）。设备按步骤把进度发到 `up/ota`，重启后以 `inform` 上报当前版本，沿上行链路回到流水线：版本等于目标版本即成功，2 分钟内没有响应或有效期内没有结果记为结果未知（之后上报目标版本仍改写为成功，仅限该设备最新一次升级）。平台不比较版本大小、不验签、不撤回已开始的安装。批量升级是批量任务的第四种类型 `UPGRADE_FIRMWARE`，已是目标版本的设备跳过、固件包被删除时任务暂停且不能继续（须取消后用新包重建）。`CONDUIT_OTA_DOWNLOAD_BASE_URL` 未设置时单台与批量升级都返回 503（部署包不兜底）。升级时先 transport 后 server（详见 spec 第 12 节）。
 
-**网关与子设备（V0.4-D）**：产品节点类型分直连设备与网关；管理员把子设备绑定到网关（每台网关最多 200 台，不支持多级网关与自动注册），绑定即授权，子设备不需要连 MQTT。网关按普通设备鉴权，在自己的 `conduit/{网关产品}/{网关设备}/up/sub/*` 上发子设备上下线、批量属性、回执与影子确认；transport 只拆外层结构，把一条报文拆成每台子设备一条、按子设备写入它所属的上行流，整组写成功才回 PUBACK（批次带 `id` 时另回 `down/sub/ack`），拆不开的整条进死信 `INVALID_GATEWAY_BATCH`。server 流水线与规则运行时逐条校验「子设备绑定到这台网关、同租户、网关与租户启用」，不合格进死信 `SUB_DEVICE_NOT_BOUND`（规则运行时跳过），通过后按子设备身份与直连数据同路处理，历史、最新值、规则不区分接入方式。在线状态记录接入来源 `via`（直连或经某网关），下线只撤销同一来源的在线；网关掉线时，server 用 Redis 网关 Key 集合 `conduit:gateway:keys` 筛出网关、按绑定查出子设备，为每台写一条下线到其所属的流（级联离线），普通设备的断开不查数据库。指令与影子对经网关在线的子设备复核租户与绑定后，在下行条目里写明网关的 `down/sub/*` 完整 topic（`fullTopic`），transport 照此发布；经网关在线的子设备不支持在线轮换与 OTA（409 `SUB_DEVICE_VIA_GATEWAY`，批量任务跳过）。升级时先 server 后 transport；Flyway 为 V24 / V25，须在 V0.5-B 之后合入。接入规范见[设备接入指南](docs/device-integration.md)第 10 节，设计见 [spec](docs/superpowers/specs/2026-12-14-conduit-v0.4d-gateway-subdevices-design.md)。
+**网关与子设备（V0.4-D）**：产品节点类型分直连设备与网关；管理员把子设备绑定到网关（每台网关最多 200 台，不支持多级网关与自动注册），绑定即授权，子设备不需要连 MQTT。网关按普通设备鉴权，在自己的 `conduit/{网关产品}/{网关设备}/up/sub/*` 上发子设备上下线、批量属性、回执与影子确认；transport 只拆外层结构，把一条报文拆成每台子设备一条、按子设备写入它所属的上行流，整组写成功才回 PUBACK（批次带 `id` 时另回 `down/sub/ack`），拆不开的整条进死信 `INVALID_GATEWAY_BATCH`。server 流水线与规则运行时逐条校验「子设备绑定到这台网关、同租户、网关与租户启用」，不合格进死信 `SUB_DEVICE_NOT_BOUND`（规则运行时跳过），通过后按子设备身份与直连数据同路处理，历史、最新值、规则不区分接入方式。在线状态记录接入来源 `via`（直连或经某网关），下线只撤销同一来源的在线；网关掉线时，server 用 Redis 网关 Key 集合 `conduit:gateway:keys` 筛出网关、按绑定查出子设备，为每台写一条下线到其所属的流（级联离线），普通设备的断开不查数据库。指令与影子对经网关在线的子设备复核租户与绑定后，在下行条目里写明网关的 `down/sub/*` 完整 topic（`fullTopic`），transport 照此发布；经网关在线的子设备不支持在线轮换与 OTA（409 `SUB_DEVICE_VIA_GATEWAY`，批量任务跳过）。升级时先 server 后 transport；Flyway 为 V24 / V25，须在 V0.5-B 之后合入。接入规范见[设备接入指南](docs/guides/zh/device-integration.md)第 10 节，设计见 [spec](docs/superpowers/specs/2026-12-14-conduit-v0.4d-gateway-subdevices-design.md)。
 
 **按设备分区与规则运行时（V0.5-A）**：上行总线按设备分区。设备按 `murmur3(deviceKey) mod 1024` 落到固定的 1024 个槽之一（永不改变），槽再按 `槽 mod S` 落到 S 条上行流 `conduit:stream:up:e{epoch}:{i}`（S 起步 16，取 2 的幂）。布局存在 Redis `conduit:bus:layout`（`epoch`、`streams`，切换中另有上一布局）。transport 同一批按流分组、在一个 pipeline 中写入，每 2 秒刷新一次布局；入库流水线读当前与上一 epoch 的全部流，处理逻辑与 ack 语义不变；全部流的 `MAXLEN` 合计仍为 100 万条。规则运行时在每个 server 进程内（`CONDUIT_RULES_RUNTIME_ENABLED`，缺省开启）：
 - 按 PostgreSQL 中的流租约（带栅栏号，时间取数据库 `now()`）把流分给存活的 server，每条流只由一个实例不经消费组顺序读取；
@@ -70,11 +70,11 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 **开放 API（V0.7-A）**：不改拓扑，外部系统经 web 入口（公网须配 TLS）以 `Authorization: Bearer cdk_<keyId>_<secret>` 调用 server 的 REST 接口。server 的 `ApiKeyAuthFilter` 排在 `JwtAuthFilter` 之前，每次请求按 keyId 回源 PostgreSQL 校验（只存 secret 的 SHA-256），认证为密钥所属用户后照常经过改密码闸门、权限网关与 SQL 范围过滤：密钥的权限 = 用户当前权限 ∩ 访问级别（只读 / 同用户权限）∩ 开放清单（`OpenApiCatalog`，身份、权限、密钥、平台接口不开放）。限流按密钥与按租户各一个自然秒计数（Redis，多实例共享，超出 429）；每次调用异步批量写调用审计（PostgreSQL `api_call_log`，保留 30 天）。OpenAPI 文档 `GET /api/v1/openapi.json` 由 springdoc 生成、按同一份清单过滤。新权限点 `apikey.manage`（本租户全部密钥）；PostgreSQL 多两张表（Flyway V31）。server 与 web 一起升级，见两个部署包的 `UPGRADING.md`；演示见 [`deploy/demo/README.md`](deploy/demo/README.md)「开放 API 演示」，设计见 [spec](docs/superpowers/specs/2026-12-23-conduit-v0.7a-open-api-design.md)。
 
-**平台密钥（V0.7-A 补充）**：不改拓扑。平台管理员创建 `cdp_<keyId>_<secret>` 密钥（最长 90 天），供运维脚本调用平台接口。同一个 `ApiKeyAuthFilter` 按前缀分派：范围按 `PlatformApiCatalog` 逐个「方法 + 路径」登记（总览、租户列表 / 新建 / 改名、规则运行时、总线扩容、数据重放），停用 / 启用 / 删除 / 进入租户、重置管理员密码、租户用户名单都不开放；身份为创建人、不绑定租户，两类密钥互不通用。存 `platform_api_key` / `platform_api_call_log`（Flyway V33），文档 `GET /api/v1/openapi.json/platform` 只给平台管理员与平台密钥。说明见 [`docs/platform-api.md`](docs/platform-api.md)，设计见 [spec](docs/superpowers/specs/2026-12-24-conduit-v0.7a-platform-api-keys-design.md)。
+**平台密钥（V0.7-A 补充）**：不改拓扑。平台管理员创建 `cdp_<keyId>_<secret>` 密钥（最长 90 天），供运维脚本调用平台接口。同一个 `ApiKeyAuthFilter` 按前缀分派：范围按 `PlatformApiCatalog` 逐个「方法 + 路径」登记（总览、租户列表 / 新建 / 改名、规则运行时、总线扩容、数据重放），停用 / 启用 / 删除 / 进入租户、重置管理员密码、租户用户名单都不开放；身份为创建人、不绑定租户，两类密钥互不通用。存 `platform_api_key` / `platform_api_call_log`（Flyway V33），文档 `GET /api/v1/openapi.json/platform` 只给平台管理员与平台密钥。说明见 [`docs/guides/zh/platform-api.md`](docs/guides/zh/platform-api.md)，设计见 [spec](docs/superpowers/specs/2026-12-24-conduit-v0.7a-platform-api-keys-design.md)。
 
-**数据推送（V0.7-B 第一批：事件推送）**：租户管理员在「开放集成 → 数据推送」配置外部地址，告警变化与设备上下线发生时 server 主动 `POST` 带签名的 JSON。告警时间线每插入一行，数据库触发器在同一事务里为匹配的推送各写一条待发记录（告警回滚就没有记录，提交了就一定会发）；设备上下线由规则运行时里的处理器写入，不占用入库流水线。每台 server 的发送器以 `skip locked` 认领，每个推送用自己的任务并发发送，慢的地址只占住自己；失败重试到事件后 72 小时，连续失败 10 次后只间隔试探，恢复后补发积压；同一条告警的事件按先后送达，至少一次、按 `id` 去重。出站地址在建立连接时检查解析出的 IP（防 DNS 重绑定），默认只允许公网 `https`，内网须由 `CONDUIT_PUSH_ALLOWED_NETWORKS` 放行，本机与链路本地地址永远禁止。接收方说明见 [`docs/open-api.md`](docs/open-api.md) 第 11 节，设计见 [spec](docs/superpowers/specs/2026-12-24-conduit-v0.7b-webhooks-design.md)。
+**数据推送（V0.7-B 第一批：事件推送）**：租户管理员在「开放集成 → 数据推送」配置外部地址，告警变化与设备上下线发生时 server 主动 `POST` 带签名的 JSON。告警时间线每插入一行，数据库触发器在同一事务里为匹配的推送各写一条待发记录（告警回滚就没有记录，提交了就一定会发）；设备上下线由规则运行时里的处理器写入，不占用入库流水线。每台 server 的发送器以 `skip locked` 认领，每个推送用自己的任务并发发送，慢的地址只占住自己；失败重试到事件后 72 小时，连续失败 10 次后只间隔试探，恢复后补发积压；同一条告警的事件按先后送达，至少一次、按 `id` 去重。出站地址在建立连接时检查解析出的 IP（防 DNS 重绑定），默认只允许公网 `https`，内网须由 `CONDUIT_PUSH_ALLOWED_NETWORKS` 放行，本机与链路本地地址永远禁止。接收方说明见 [`docs/guides/zh/open-api.md`](docs/guides/zh/open-api.md) 第 11 节，设计见 [spec](docs/superpowers/specs/2026-12-24-conduit-v0.7b-webhooks-design.md)。
 
-**数据转发（V0.7-B 第二批）**：同一页的「数据转发」把设备上报的数据持续送到租户自己的 HTTP 地址、Kafka 或 MQTT 服务器，可按产品、测点、项目 / 站点筛选。规则运行时处理每条上报时顺带挑出要转发的，与它每 5 秒一次的存档在同一事务里写成待发批次（`data_forward_batch`，压缩存储），因此换主、重启都不漏写也不重写，且不在入库链路上；送达延迟约 5～10 秒，关掉规则运行时的部署没有数据转发。发送器与事件推送分开线程与名额，重试规则相同（最长 72 小时），每个转发的积压另有空间上限 `CONDUIT_FORWARD_MAX_BACKLOG`（缺省 1 GB），超出时丢弃最早的。三种方式共用同一套出站地址检查，Kafka 服务器告知的其他地址在连接前同样检查。至少一次、不保证先后，接收方按 `deviceKey` + `ts` 去重。接收方说明见 [`docs/open-api.md`](docs/open-api.md) 第 12 节，设计见 [spec](docs/superpowers/specs/2026-12-25-conduit-v0.7b-data-forwarding-design.md)。
+**数据转发（V0.7-B 第二批）**：同一页的「数据转发」把设备上报的数据持续送到租户自己的 HTTP 地址、Kafka 或 MQTT 服务器，可按产品、测点、项目 / 站点筛选。规则运行时处理每条上报时顺带挑出要转发的，与它每 5 秒一次的存档在同一事务里写成待发批次（`data_forward_batch`，压缩存储），因此换主、重启都不漏写也不重写，且不在入库链路上；送达延迟约 5～10 秒，关掉规则运行时的部署没有数据转发。发送器与事件推送分开线程与名额，重试规则相同（最长 72 小时），每个转发的积压另有空间上限 `CONDUIT_FORWARD_MAX_BACKLOG`（缺省 1 GB），超出时丢弃最早的。三种方式共用同一套出站地址检查，Kafka 服务器告知的其他地址在连接前同样检查。至少一次、不保证先后，接收方按 `deviceKey` + `ts` 去重。接收方说明见 [`docs/guides/zh/open-api.md`](docs/guides/zh/open-api.md) 第 12 节，设计见 [spec](docs/superpowers/specs/2026-12-25-conduit-v0.7b-data-forwarding-design.md)。
 
 **历史数据小时汇总**：每天零点半起，server 把前一天每台设备每小时的合计、最大、最小、最后值算好写回 InfluxDB，7 天、30 天的曲线和周报月报直接读它，不用逐个打开几千个小文件。补传的旧数据会让那台设备的那一天自动重算，算好之前照常查原始数据。
 
@@ -155,6 +155,8 @@ conduit/
 │   ├── split/                       拆分部署包：EMQX 主机与应用主机
 │   ├── helm/                        Kubernetes 部署包（Helm）
 │   ├── distributed/                 三节点分布式部署包：VIP、EMQX 集群、Patroni、Redis 哨兵，check.py 状态脚本
+│   ├── backup/                      各部署共用的自动备份与恢复脚本
+│   ├── monitoring/                  各部署共用的运维告警规则与处理手册
 │   ├── demo/                        演示数据初始化脚本（经 API 创建账号、会话等）
 │   └── package.sh                   开发机打独立部署包 target/conduit-standalone-<短提交>.tar.gz
 ├── .dockerignore                    独立部署包镜像的构建上下文（仓库根目录）排除规则
@@ -177,7 +179,7 @@ conduit/
 
 ![Conduit 的 Kubernetes 部署：应用多副本分散在各机器，数据服务各一份](docs/images/kubernetes-deployment.svg)
 
-分布式部署：三台主机运行同一份编排，任一台失效时除 InfluxDB（只在节点 1，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用。应用侧为多实例补了三项：数据重放任务存 PostgreSQL、任意实例可提交查询取消，平台吞吐改为全集群口径，多个 server 同时首次启动不再因唯一约束失败；另有两个缺省不启用的选项：总线复制确认 `conduit.bus.replica-acks`（至少一个 Redis 从库确认后 transport 才回 PUBACK）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`。2026-12-25 已完成三机故障演练（[报告](docs/test-reports/2026-12-25-distributed-drill.md)），**1 节点对 3 节点的吞吐对比尚未执行**；EMQX 用开源的 5.8.9（5.9 起没有商业许可不能组集群），其他部署包仍为 5.10.5。步骤与通过标准见 `deploy/distributed/README.md`，设计见 [spec](docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md)，测试记录见 [测试报告](docs/test-reports/2026-12-03-distributed-deployment.md)。
+分布式部署：三台主机运行同一份编排，任一台失效时除 InfluxDB（只在节点 1，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用。应用侧为多实例补了三项：数据重放任务存 PostgreSQL、任意实例可提交查询取消，平台吞吐改为全集群口径，多个 server 同时首次启动不再因唯一约束失败；另有两个缺省不启用的选项：总线复制确认 `conduit.bus.replica-acks`（至少一个 Redis 从库确认后 transport 才回 PUBACK）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`。2026-12-25 已完成三机故障演练（[报告](docs/test-reports/2026-12-25-distributed-drill.md)），**1 节点对 3 节点的吞吐对比尚未执行**；EMQX 用开源的 5.8.9（5.9 起没有商业许可不能组集群），其他部署包仍为 5.10.5。步骤与通过标准见 `deploy/distributed/README.md`，版本升级见 `deploy/distributed/UPGRADING.md`，设计见 [spec](docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md)，测试记录见 [测试报告](docs/test-reports/2026-12-03-distributed-deployment.md)。
 
 ## 部署：开发环境包与独立部署包
 
@@ -207,14 +209,7 @@ docker compose up -d
 
 `CONDUIT_AUTH_URL` 必填，是 EMQX 鉴权回调的地址，即开发机上 IDE 中运行的 conduit-server（`<dev-host>` 为宿主机访问开发机的地址）；修改后执行 `docker compose up -d --force-recreate emqx`。EMQX 默认使用官方镜像 `emqx/emqx:5.10.5`，`emqx/base.hocon.tpl` 与 `emqx/acl.conf` 以只读方式挂载，启动时渲染回调地址与内部 token；EMQX 不依赖 conduit-server，server 未就绪时自行重试。详见 `deploy/dev/README.md`。
 
-从旧的开发基础设施迁移（旧的 `deploy/docker-compose.yml`，可能是在开发机上用 `DOCKER_HOST` 加 `docker compose -f deploy/docker-compose.yml` 启动的，也可能是 1Panel 从宿主机上的 `/opt/conduit` 启动的）：
-
-1. 不依赖任何文件，按项目名停止旧项目：`docker compose -p conduit down`（绝不加 `-v`）。
-2. 旧 `.env` 在开发机的 `deploy/.env` 或宿主机的 `/opt/conduit/.env`。复制为 `deploy/dev/.env`，下列值必须原样保留：`POSTGRES_PASSWORD`、`INFLUX_TOKEN`、`INFLUX_EXPLORER_SESSION_KEY`、`CONDUIT_INTERNAL_TOKEN`、`EMQX_DASHBOARD_PASSWORD`，以及各端口与 `CONDUIT_AUTH_URL`。PostgreSQL 与 InfluxDB 只在数据卷首次启动时应用口令与 token，所以换成新值会导致已有数据无法访问。
-3. 1Panel 用户：先删除旧编排（不要删除数据卷），再导入 `deploy/dev` 目录。
-4. 在 `deploy/dev` 执行 `docker compose up -d`，然后用 `docker volume ls` 检查没有出现新的 `conduit_*` 数据卷（有则说明项目名或卷名不对，立即 `down` 排查）。
-
-项目名与数据卷不变，数据沿用。旧的自定义镜像 `conduit-emqx` 不再使用。
+从旧的 `deploy/docker-compose.yml` 迁移，步骤见 [`deploy/dev/README.md`](deploy/dev/README.md#从旧的开发基础设施迁移)。
 
 EMQX 已关闭磁盘持久会话、改用内存持久会话（见「transport 身份池多活、共享订阅与内存持久会话」）；compose 环境变量仍设 `EMQX_CLUSTER__DISCOVERY_STRATEGY=singleton` 并固定节点名 `EMQX_NODE__NAME=emqx@127.0.0.1`。**升级必读：`.env` 新增必填变量 `CONDUIT_EMQX_API_KEY` / `CONDUIT_EMQX_API_SECRET`，缺失则 compose 无法启动。**已有部署升级注意：EMQX 以前按容器 IP 命名节点，改为固定节点名后，旧节点名下的运行时数据不再使用，例如在控制台里改过的密码会恢复为 `.env` 中的 `EMQX_DASHBOARD_PASSWORD`，首次重建后 EMQX 也以全新的数据目录启动。
 
@@ -345,7 +340,7 @@ conduit-server 的指标经专用端点 `/internal/metrics` 抓取：它与 EMQX
 - 影子：订阅 `down/shadow`（QoS 1），上线先向 `up/shadow` 发 `{"method":"get"}`；只原子应用版本大于已处理版本的完整文档，向 `up/shadow` 确认 `{"method":"ack","version","code"}`
 - 在线轮换密钥（可选）：订阅 `down/credential`（QoS 1），用当前密钥解密新密钥并持久保存（不删旧密钥），向 `up/credential` 确认 `{"id","code","message"}` 后用新密钥重连，被拒时回退旧密钥
 - OTA 固件升级（可选）：每次连上后订阅 `down/ota`（QoS 1）并向 `up/ota` 发 `{"method":"inform","version"}`；收到通知后带 `Authorization: Bearer <令牌>` 经 HTTP 下载（可用 `Range` 续传）、校验 SHA-256，按步骤向 `up/ota` 报进度，安装重启后再 `inform` 新版本
-- 产品可选解码器「标准 JSON」（上面的格式）或「扁平 JSON」（`{"ts":…,"Ua":220.1}`），并可定义物模型逐测点校验，详见 [设备接入指南](docs/device-integration.md)。
+- 产品可选解码器「标准 JSON」（上面的格式）或「扁平 JSON」（`{"ts":…,"Ua":220.1}`），并可定义物模型逐测点校验，详见 [设备接入指南](docs/guides/zh/device-integration.md)。
 
 ## 开发
 
@@ -528,7 +523,7 @@ InfluxDB 3 Core 的写入响应不代表数据已落盘（`object_store` 的本�
 
 ## 已知限制
 
-- EMQX 5.10.5 自身仍可能丢失已 PUBACK 的消息或会话；带 `id` 的可靠上报由设备本地待确认副本覆盖该边界，旧设备仍不具备这一保证。InfluxDB 曾因零字节 catalog 无法启动。Redis 部署已改为 AOF 每次刷盘，详见 [持久性验证](docs/durability-validation.md)。
+- EMQX 5.10.5 自身仍可能丢失已 PUBACK 的消息或会话；带 `id` 的可靠上报由设备本地待确认副本覆盖该边界，旧设备仍不具备这一保证。InfluxDB 曾因零字节 catalog 无法启动。Redis 部署已改为 AOF 每次刷盘，详见 [持久性验证](docs/test-reports/2026-10-19-durability-validation.md)。
 
 - 物模型缓存为进程内缓存：多实例部署时，修改物模型最多 60 秒后在其他实例生效。
 - 未启用 TLS；凭证均为演示用途。

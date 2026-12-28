@@ -7,7 +7,7 @@
 
 ## 1. 背景
 
-`docs/durability-validation.md` 与 2026-10-20 的 InfluxDB 专项调查查明：InfluxDB 3 Core 3.12.0 的写入响应不代表数据已落盘。
+`docs/test-reports/2026-10-19-durability-validation.md` 与 2026-10-20 的 InfluxDB 专项调查查明：InfluxDB 3 Core 3.12.0 的写入响应不代表数据已落盘。
 
 核对 v3.12.0 源码：`no_sync` 默认为 `false`（`influxdb3_types/src/http.rs`、`influxdb3_server/src/http.rs`），走 `WalObjectStore::write_ops`（`influxdb3_wal/src/object_store.rs`）等待 `object_store.put_opts` 返回；但 `object_store` 0.12.5 的 `LocalFileSystem::put_opts`（`src/local.rs`）只做 `write_all` 加 `rename`，**没有 `sync_all`**。所以 2xx 的含义是「字节已进入操作系统页缓存、文件已改名」。
 
@@ -138,7 +138,7 @@
 ## 7. 文档
 
 - `README.md`：运维一节增加「InfluxDB 断电后恢复」步骤，说明何时重放、重放范围怎么选、保留窗口约 16 小时（随 `MAXLEN` 与负载变化）。
-- `docs/durability-validation.md`：InfluxDB 一节补上调查结论与重放这一恢复手段。
+- `docs/test-reports/2026-10-19-durability-validation.md`：InfluxDB 一节补上调查结论与重放这一恢复手段。
 - `CLAUDE.md` 1.2 增加「遥测重放」条目，第 4 节追加决定记录。
 
 ## 8. 完成标准

@@ -6,11 +6,11 @@
 - 日期：2026-10-20
 - 状态：已完成（2026-10-20，e2e 五个场景通过，含强杀 EMQX；见 `docs/test-reports/2026-10-20-demo-seed.md`）
 - 范围：设备带消息 id 上报、平台在数据写入总线后回执、设备收到回执才删除本地副本；模拟器作为参考实现；e2e 验证强杀 EMQX 不丢数据。
-- 前置：V0.2-R 已完成；EMQX 已统一为 5.10.5；Redis 已改为 `appendfsync always`（见 `docs/durability-validation.md`）。
+- 前置：V0.2-R 已完成；EMQX 已统一为 5.10.5；Redis 已改为 `appendfsync always`（见 `docs/test-reports/2026-10-19-durability-validation.md`）。
 
 ## 1. 背景
 
-`docs/durability-validation.md` 查明：EMQX 5.10.5 的 PUBACK 不代表消息已落盘。源码层面 `emqx_persistent_message:store_message/1` 使用 `#{sync => false}`，经 `gen_server:cast` 异步排队，默认 100 ms 刷新一次，RocksDB 写选项为空。实测强杀 Broker 进程，500 条中最多 142 条已 PUBACK 的消息丢失；客户机强制重启时三轮中两轮持久会话未恢复，500 条全部未取回。
+`docs/test-reports/2026-10-19-durability-validation.md` 查明：EMQX 5.10.5 的 PUBACK 不代表消息已落盘。源码层面 `emqx_persistent_message:store_message/1` 使用 `#{sync => false}`，经 `gen_server:cast` 异步排队，默认 100 ms 刷新一次，RocksDB 写选项为空。实测强杀 Broker 进程，500 条中最多 142 条已 PUBACK 的消息丢失；客户机强制重启时三轮中两轮持久会话未恢复，500 条全部未取回。
 
 这一跳是链路第一跳，无法绕开，也不是调参能解决的：调低刷新间隔不能消除异步排队与底层刷盘两个边界。平台内部其余各跳都遵守「下一跳收妥前不松手」，e2e 四个场景（杀 server、杀主 transport、杀全部 transport、重启 EMQX）均 500/500，链路本身不是丢数据的原因。
 
@@ -114,9 +114,9 @@ QoS 0 的理由：回执丢失的后果只是设备重发，而重发是安全�
 
 ## 7. 文档
 
-- `docs/device-integration.md`：上行格式中 `id` 的新语义、`ts` 必填规则、回执主题与内容、回执语义（已持久接收 ≠ 已入库）、设备侧需持久化队列；
+- `docs/guides/zh/device-integration.md`：上行格式中 `id` 的新语义、`ts` 必填规则、回执主题与内容、回执语义（已持久接收 ≠ 已入库）、设备侧需持久化队列；
 - `CLAUDE.md` 1.2 增加「端到端可靠上报」条目，第 4 节追加决定记录；
-- `docs/durability-validation.md` 的问题状态表更新：EMQX Broker 崩溃丢数据一项，由可靠上报覆盖后标注覆盖范围。
+- `docs/test-reports/2026-10-19-durability-validation.md` 的问题状态表更新：EMQX Broker 崩溃丢数据一项，由可靠上报覆盖后标注覆盖范围。
 
 ## 8. 延后事项（写入 backlog）
 

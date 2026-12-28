@@ -208,85 +208,25 @@ python check.py --env .env --docker-host tcp://192.0.2.12:2375   # 经 Docker TC
 - 经 HAProxy 的设备连接，EMQX 看到的客户端地址是 HAProxy 所在节点的地址，在线状态里的 `clientIp` 也是它（没有启用 PROXY protocol，因为吞吐对比要求设备能直连 EMQX 监听器）。
 - 设备 keepalive 必须小于 10 分钟：HAProxy MQTT 空闲上限 15 分钟。
 
+**升级与回滚**
+- 各版本的升级顺序、额外步骤与回滚见 [`UPGRADING.md`](UPGRADING.md)，升级前先看。
+
 **OTA 固件升级（V0.4-C）**
 - **`CONDUIT_OTA_DOWNLOAD_BASE_URL`** 是写进升级通知的下载地址前缀，必须是**设备能访问到的 web 入口**（如 `http://<主机>:8090`），下载地址为它 + `/api/v1/ota/download/<升级 id>`。分布式部署应设为 VIP 上的 web 入口（`http://<VIP>:<DIST_WEB_PORT>`），任一台 server 都能从 PostgreSQL 读出固件。**部署包不兜底**：未设置时发起升级返回 503 `OTA_NOT_CONFIGURED`，批量升级在创建与预览时同样返回 503（不建任务）；若任务创建后去掉了该配置，之后开始的设备记 FAILED(`OTA_NOT_CONFIGURED`)。演示模拟器在容器内经 `http://conduit-web` 下载，但发起升级同样需要设置此值。
 - 固件包上传经 web 镜像的 nginx（该路径 `client_max_body_size 70m`、关闭请求缓冲），server 侧上限 64 MiB；固件文件存 PostgreSQL，备份体积随之增大。
-- **先升级 transport，再升级 server**：滚动期间旧 transport 对不认识的 OTA 下行条目记 ERROR 后 ack 跳过，旧 server 把 `up/ota` 按 `MALFORMED_ENVELOPE` 进死信，只影响升级窗口内发起的升级（2 分钟后记为结果未知，重新发起即可）。全部 server 升级完成之前不要发起升级或创建批量升级任务。
-- 回滚到 V18 之前的 server：先取消全部进行中的升级；一旦创建过批量升级任务（`UPGRADE_FIRMWARE`）不得回滚（旧版不认识该类型）。
 - 下载经 VIP 所在节点的 HAProxy 转发；大量设备同时下载大固件的带宽未测。
 
 **按设备分区与规则运行时（V0.5-A）**
 - 上行总线按设备分成 S 条流 `conduit:stream:up:e{epoch}:{i}`（起步 16，可在「系统管理 → 规则引擎」翻倍扩容）；三台 server 都运行规则运行时，按 PostgreSQL 中的流租约分摊各流，某台失效后约 30 秒内由其他 server 接手。Redis `maxmemory` 无需调整：全部流的 `MAXLEN` 合计仍为 100 万条。
-- **升级顺序：先三台 server，再三台 transport**（与 V0.4 各版本相反）。逐台执行 `docker compose up -d --build --no-deps conduit-server`，三台都健康后再逐台 `docker compose up -d --build --no-deps conduit-transport`，最后 `docker compose [--profile node1] up -d --build`。新 server 执行 Flyway V21，因旧单流存在而把布局初始化为 `epoch=1, S=16, prevEpoch=0`，入库同时读旧单流与新流；旧 transport 继续写旧单流，新 transport 每 2 秒读布局、改写新流，新旧可以混跑。全部存活 transport 都切换且满 30 秒后旧单流封口，入库确认完毕再过 24 小时自动删除（`check.py` 第 7 项可看封口状态）。
-- 先升级了 transport 也不丢数据：没有布局时它继续写旧单流（每分钟一条 WARN）。
-- 新 transport 每轮先读布局再做身份分配：第一次读布局成功（读到布局，或确认还没有布局）之前不抢 MQTT 身份，此时的写入失败、不回 PUBACK（每分钟一条 WARN），EMQX 会话里的积压留到读到布局之后再接手；读不到布局（如 Redis 不可用）时该实例不接管任何身份。
-- **旧单流封口之后，不得再启动 V0.5-A 之前的 transport 镜像**：旧版只写旧单流 `conduit:stream:up`，封口后没有 server 读它，写入的消息被 PUBACK 后静默丢失。需要回到旧版时按下面「回滚」整体进行。
 - `.env` 的 `CONDUIT_RULES_RUNTIME_ENABLED`（缺省 `true`）可关闭某台 server 的规则运行时（不领流，入库与接口照常）。
-- **回滚**（只能在旧单流尚未删除时）：停三台 transport → 等全部上行流的入库积压为 0（`check.py` 第 7 项显示「入库已排空：是」；有「lag 未知」的流不算排空，按提示比较 last-delivered-id 与 last-generated-id）→ 回滚三台 server → 回滚 transport → 在 Redis 主库删除 `conduit:bus:layout*`（布局与切换 / 封口记录）。之后再次升级前必须清空 V21 的规则运行时表（`rule_runtime_member`、`rule_stream_lease`、`rule_stream_checkpoint`、`rule_slot_state`、`rule_runtime_probe_effect`）与残留的新流，否则运行时会从过期存档续读、可能报一次 `gap`。完整说明见 `deploy/standalone/UPGRADING.md`「升级到按设备分区」与 spec 第 9 节。
 - 观测：redis-exporter 改为按模式检查 `conduit:stream:up:*`（另单独检查旧单流与死信流），Grafana「Redis 总线」面板按全部流求和并可按流展开。
 
-**配置迁移（V0.7-C，2026-12-25）**
-- 只改 server、web 与 HAProxy（导入路径的等待时间放宽到 300 秒），没有数据库迁移。逐台升级 server，再逐台升级 web，最后逐台重建 HAProxy。
-- 回滚见 `deploy/standalone/UPGRADING.md`「升级到配置迁移」。
-
-**数据转发（V0.7-B 第二批，2026-12-25）**
-- 只改 server 与 web（Flyway V36 三张表）。逐台升级 server，三台都健康后再逐台升级 web，命令同下；新增可选变量 `CONDUIT_FORWARD_MAX_BACKLOG`（三台写成一样）。三台 server 都升级完再新建转发。
-- 积压存 PostgreSQL 主库并同步复制到从库，磁盘按「转发数 × 上限」在每台预留。
-- 回滚前先停用全部转发，见 `deploy/standalone/UPGRADING.md`「升级到数据转发」。
-
-**数据推送（V0.7-B 第一批，2026-12-24）**
-- 只改 server 与 web（Flyway V35：两张表与告警时间线触发器）。逐台升级 server，三台都健康后再逐台升级 web，命令同下；新增可选变量 `CONDUIT_PUSH_ALLOWED_NETWORKS`（三台写成一样），HAProxy 不改。
-- 三台 server 共同发送，同一条由一台认领；请求从当时认领的那台主机发出，对方按来源 IP 放行时须写三台的出口地址。
-- 回滚前先停用全部推送，见 `deploy/standalone/UPGRADING.md`「升级到数据推送」。
-
-**国际化 B：告警说明、邮件、报表与接入文档（2026-12-24）**
-- 只改 server 与 web（Flyway V34 加宽一列、加一个可空列）。逐台升级 server，三台都健康后再逐台升级 web，命令同下；不新增部署变量，HAProxy 不改。
-- 滚动升级期间旧 server 发的邮件与报表仍是中文；回滚不需要处理数据。完整说明见 `deploy/standalone/UPGRADING.md`「升级到国际化 B」。
-
-**平台密钥（V0.7-A 补充，2026-12-24）**
-- 只改 server 与 web（Flyway V33 两张新表，无演示数据）。逐台升级 server，三台都健康后再逐台升级 web，命令同下；不新增部署变量，HAProxy 不改。
-- 三台 server 全部升级完成之前不要发放平台密钥（旧版一律 401）。回滚后平台密钥失效，表留在库中。完整说明见 `deploy/standalone/UPGRADING.md`「升级到平台密钥」。
-
-**国际化 A：界面与报错（2026-12-23）**
-- 只改 server 与 web（Flyway V32 只给 `app_user` 加一列 `locale`，无演示数据）。逐台 `docker compose up -d --build --no-deps conduit-server`，三台都健康后再逐台 `docker compose up -d --build --no-deps conduit-web`；server 与 web 一起升级。不新增部署变量，HAProxy 与 nginx 不改（`Accept-Language` 原样透传）。
-- 行为变化：每个错误响应都带 `code`；`detail` 随请求头 `Accept-Language`（首选英文时英文，其余中文）；Spring MVC 校验 / 解析错误改为 400 `INVALID_REQUEST`（带 `path`、中文 `detail`），不合法的分页参数由 500 改为 400；problem 内容类型带 `charset=UTF-8`。滚动升级期间经 HAProxy 分到旧 server 的请求仍按旧行为返回（中文、部分无码），三台升级完再验收英文界面。
-- 回滚：逐台回滚 server 与 web，`locale` 列留在库中不再使用。完整说明见 `deploy/standalone/UPGRADING.md`「升级到国际化 A」。
-
 **开放 API（V0.7-A）**
-- 只改 server 与 web（Flyway V31 只含表结构 `api_key`、`api_call_log`，无演示种子）。逐台 `docker compose up -d --build --no-deps conduit-server`，三台都健康后再逐台 `docker compose up -d --build --no-deps conduit-web`；server 与 web 一起升级（新页面依赖新接口）。HAProxy 与 nginx 不改（原样透传 `Authorization`）。
 - 新增可选变量 `CONDUIT_API_TENANT_RATE_LIMIT`（同一租户全部密钥合计的每秒请求数，缺省 200）；限流计数在 Redis（经哨兵连主库），三台共享。限流脚本在 Lua 内取 Redis `TIME` 拼键，只适用于非 Cluster 的 Redis，本包的主从 + 哨兵满足。
-- **安全提示：VIP 入口对公网暴露时必须在前面配置 TLS**，API 密钥经请求头明文传输。调用记录中的来源 IP 是 HAProxy 所在节点的地址。接入说明见 `docs/open-api.md`。
-- **三台 server 都升级完成之前不要发放密钥**：旧 server 把 `Bearer cdk_…` 当 JWT 解析失败、返回 401，经 HAProxy 分到旧实例的调用会间歇 401。
-- 回滚到 V0.7-A 之前的 server：逐台回滚 server 与 web，两张表与数据留在库中不再使用，已发放的密钥失效（401）。自定义角色若勾选过 `apikey.manage`，旧版界面编辑这类角色会 400；要在旧版编辑，先在 **Patroni 主库**删除这些行（重新升级后需重新勾选）：
-  ```bash
-  echo "delete from role_permission where permission_code = 'apikey.manage';" \
-    | docker exec -i conduit-dist-postgres sh -c 'psql -h /var/run/postgresql -p "$PG_PORT" -U "$POSTGRES_USER" "$POSTGRES_DB"'
-  ```
-  完整说明见 `deploy/standalone/UPGRADING.md`「升级到开放 API」与 spec 第 13 节。
+- **安全提示：VIP 入口对公网暴露时必须在前面配置 TLS**，API 密钥经请求头明文传输。调用记录中的来源 IP 是 HAProxy 所在节点的地址。接入说明见 `docs/guides/zh/open-api.md`。
 
-**报表计划（V0.6-C）**
-- 只改 server 与 web（Flyway V29 只含表结构，V30 为演示租户的三条停用计划）。逐台 `docker compose up -d --build --no-deps conduit-server`，三台都健康后再逐台 `docker compose up -d --build --no-deps conduit-web`；server 与 web 一起升级（新菜单依赖新接口）。
-- 不新增部署变量，HAProxy 与 nginx 不改。报表邮件复用 SMTP 配置（`spring.mail.*`），没有 SMTP 时报表只生成、停在「待发送」、可下载；之后再配置 SMTP 时，生成超过 48 小时的不再补发。
-- 三台 server 都跑报表执行线程：到期计划以 `skip locked` 分给不同实例，同一周期由唯一索引保证只入队一次；生成与发送的认领、租约与退避按应用时钟，**三台须时钟同步**。
-- 滚动升级窗口内旧 server 不执行报表；用旧 server 删除被报表引用的项目 / 站点时撞外键，返回通用错误。
-- 回滚到 V0.6-C 之前的 server：逐台回滚 server 与 web，三张表与数据留在库中不再使用。自定义角色若勾选过 `report.*`，旧版界面编辑这类角色会 400；要在旧版编辑，先在 **Patroni 主库**删除这些行（重新升级后需重新勾选）：
-  ```bash
-  echo "delete from role_permission where permission_code in ('report.read', 'report.manage');" \
-    | docker exec -i conduit-dist-postgres sh -c 'psql -h /var/run/postgresql -p "$PG_PORT" -U "$POSTGRES_USER" "$POSTGRES_DB"'
-  ```
-  再次升级时停机期间错过的周期每个计划只补最近一个。完整说明见 `deploy/standalone/UPGRADING.md`「升级到报表计划」与 spec 第 15 节。
-
-**告警工作台与 CSV 导出（V0.6-B）**
-- 只改 server 与 web（Flyway V28 只含表结构）。逐台 `docker compose up -d --build --no-deps conduit-server`，三台都健康后再逐台 `docker compose up -d --build --no-deps conduit-web`。
-- **三台 server 都升级完成之前不要指派告警**：旧 server 的发件箱发送器不认识 `ASSIGNED` 行，认领到它时会当作「开启」邮件发给该告警的全部收件人（并参与合并）。只有多个 server 滚动升级时存在这个窗口，本包正是这种情况。
-- **web 必须随 server 一起升级**：三个导出路径（`/api/v1/device-exports`、`/api/v1/alarms/export`、`/api/v1/telemetry/history/export`）的 `proxy_read_timeout 300s` 与 `proxy_buffering off` 在 web 镜像的 nginx 模板里，旧 web 按默认 60 秒超时。本包的 HAProxy 也对这三个路径放宽到 300 秒（`backend api` / `backend web` 的服务端超时与 `frontend web` 的客户端超时，`haproxy.cfg.tpl` 中 `set-timeout` 三行），改了模板要重建 haproxy 容器（`docker compose up -d --force-recreate --no-deps haproxy`，逐台进行，先做非 VIP 所在的两台）。
+**CSV 导出（V0.6-B）**
 - **导出的单条 SQL 仍受 JDBC `socketTimeout=60` 约束**：导出的计数查询与每一段明细查询各自不能超过 60 秒，超过即报错（写出开始前返回错误，写出途中中断连接）；300 秒只放宽整次导出等首字节与写出的时长。范围过大时缩小筛选范围。
-- 回滚到 V0.6-B 之前的 server：先停掉三台 server（之后不会再产生指派行），在 **Patroni 主库**（`patronictl list` 中 Leader 所在节点）把待发的指派邮件行标为已发送，否则旧版发送器会把它们当开启邮件群发；再逐台回滚 server 与 web：
-  ```bash
-  echo "update alarm_notification set status = 'SENT', last_error = 'ROLLBACK', sent_at = now() where event = 'ASSIGNED' and status = 'PENDING';" \
-    | docker exec -i conduit-dist-postgres sh -c 'psql -h /var/run/postgresql -p "$PG_PORT" -U "$POSTGRES_USER" "$POSTGRES_DB"'
-  ```
-  完整说明见 `deploy/standalone/UPGRADING.md`「升级到告警工作台与 CSV 导出」与 spec 第 9 节。
 
 **EMQX**
 - 开源版的内存持久会话**不跨节点复制**。失效节点上的 transport 会话及其排队消息丢失：带 `id` 的设备收不到回执会重发，不丢；不带 `id` 的设备丢这一小段。

@@ -12,7 +12,7 @@
 - 生产就绪状态以阶段验收与测试报告为准。本文件记录整体设计与编码约定。
 
 **维护规则**
-- 每次升级都要写 `docs/superpowers/` 下的 spec / plan，命名与索引见 [`docs/superpowers/README.md`](docs/superpowers/README.md)：设计 `specs/YYYY-MM-DD-conduit-<主题>-design.md`、计划 `plans/` 下同日期同主题（测试计划加 `-test-plan`、技术验证加 `-spike`），开头写状态行并链接测试报告，新增或状态变化时同步索引。`docs/` 与 `deploy/` 的目录说明分别见 `docs/README.md`、`deploy/README.md`。
+- 每次升级都要写 `docs/superpowers/` 下的 spec / plan，命名与索引见 [`docs/superpowers/README.md`](docs/superpowers/README.md)：设计 `specs/YYYY-MM-DD-conduit-<主题>-design.md`、计划 `plans/` 下同日期同主题（测试计划加 `-test-plan`、技术验证加 `-spike`），开头写状态行并链接测试报告，新增或状态变化时同步索引。`docs/` 与 `deploy/` 的目录说明分别见 `docs/README.md`、`deploy/README.md`；对外的接入说明放 `docs/guides/`（中英文并排），开发与运维长期查阅的说明放 `docs/reference/`。
 - 决定性质的约定同步写进本文件对应章节：技术选型、模块职责、数据语义、接口、界面、部署。并在第 4 节追加一行。
 - 与新决定冲突的旧描述直接改掉，不留过期内容。
 - 讨论中确定的后续方向，即使暂不实施，也要当时写进 `docs/roadmap-saas.md` 或对应 spec。
@@ -158,7 +158,7 @@
 - 只存一次性 token 的 SHA-256；48 小时过期，可撤销，只能接受一次。
 - 经 `InvitationNotificationChannel` 发送（首个实现为 SMTP）；邮件发送失败则回滚，未配置通道则拒绝创建。
 - **只支持租户级管理员 / 只读两种角色，这是最终形态**。需要细粒度范围的成员，接受邀请后由管理员到用户页配置。
-- 演示数据：`deploy/demo/identity-demo.py`；详见 `docs/identity-governance.md`。
+- 演示数据：`deploy/demo/identity-demo.py`；详见 `docs/reference/identity-governance.md`。
 
 **组织模型**（V0.3-B1，Flyway V6 / V7）
 - `tenant` 是合同、计费、资源与安全边界。
@@ -169,7 +169,7 @@
 - V7 只为 4 个演示租户创建 `demo-*` 组织，并把演示设备分到主设备组；不覆盖已有组织或人工归属。
 - Redis 键与 InfluxDB 标签不含组织维度。
 
-**项目 / 站点授权**（V0.3-B2，详见 `docs/authorization.md`）
+**项目 / 站点授权**（V0.3-B2，详见 `docs/reference/authorization.md`）
 - 权限模型：5 个预置角色、自定义角色、租户 / 项目 / 站点三级绑定。
 - 执行链：`PermissionGateFilter → AuthorizationService → 租户 / 范围 / 分页拦截器`。列表、计数、详情与写入都先在 SQL 中限制范围；访问 Redis / InfluxDB 前必须查到已授权设备。
 - 业务请求每次回源 PostgreSQL，撤权下一请求即生效。
@@ -182,7 +182,7 @@
 
 #### 遥测语义与查询
 
-**缺测与零值（全局强制，详见 `docs/telemetry-value-semantics.md`）**
+**缺测与零值（全局强制，详见 `docs/reference/telemetry-value-semantics.md`）**
 - null 或测点缺省表示该时刻没有上报；0、false、枚举 0 都是有效值。
 - 禁止缺测补零：无样本的聚合桶为 null，曲线在缺口处断线，不前值填充、不插值。
 - 查询失败另报错误，不返回全零。最新值保留最后一个有效样本的时间戳。
@@ -349,7 +349,7 @@
 - 指标：仪表 `conduit.transport.identities.held`、`conduit.transport.pool.size`、`conduit.transport.members`；计数 `conduit.transport.identities.moved{reason=acquire|release|lost}`、`conduit.transport.batcher.failures`（合批提交器的意外错误）。
 
 *已知限制*
-- Broker 自身崩溃仍可能丢失已确认消息，见 `docs/durability-validation.md`。
+- Broker 自身崩溃仍可能丢失已确认消息，见 `docs/test-reports/2026-10-19-durability-validation.md`。
 - 缩小 K、缩小 S 尚未实施，见 `docs/roadmap-saas.md` 第 2 节。
 
 **transport 微批与会话监控**（10-28；实例内合批 11-19）
@@ -633,7 +633,7 @@
 
 #### 设备控制
 
-**设备指令**（V0.4-A1，`2026-11-25-conduit-v0.4a1-device-commands-design.md`，接入说明见 `docs/device-integration.md` 第 6 节）
+**设备指令**（V0.4-A1，`2026-11-25-conduit-v0.4a1-device-commands-design.md`，接入说明见 `docs/guides/zh/device-integration.md` 第 6 节）
 
 *协议*
 - 物模型「服务」`product_service`（V11）：标识 `^[A-Za-z][A-Za-z0-9_]{0,63}$`，产品内唯一；输入参数最多 16 个，类型与约束同属性；超时 5～60 秒，默认 10。
@@ -672,7 +672,7 @@
 - V12 为演示产品补服务：智能水表 `setValve` / `selfTest`，光伏逆变器 `setPowerLimit`（INT 0～100 %）/ `diagnose`，两个三相电表演示产品 `selfTest`；按产品与标识存在即跳过。
 - 模拟器订阅 `down/service`，按 id 去重（LRU 1000 条），回执前随机延迟 200～800 毫秒；关阀后流量为 0，有功限值截顶功率；`selfTest` 回 `code = 2` 演示失败，`diagnose` 不回执演示结果未知；过期回 `-1`。
 
-**设备影子**（V0.4-A2，`2026-12-03-conduit-v0.4a2-device-shadow-design.md`，接入说明见 `docs/device-integration.md` 第 7 节）
+**设备影子**（V0.4-A2，`2026-12-03-conduit-v0.4a2-device-shadow-design.md`，接入说明见 `docs/guides/zh/device-integration.md` 第 7 节）
 
 *协议*
 - 只有物模型中 `writable` 的属性能设期望值（`product_property.writable`，V14）。
@@ -786,7 +786,7 @@
 
 #### 设备开通与凭据
 
-**设备开通与凭据**（V0.4-B，`2026-12-04-conduit-v0.4b-device-provisioning-design.md`，接入说明见 `docs/device-integration.md` 第 2、8 节）
+**设备开通与凭据**（V0.4-B，`2026-12-04-conduit-v0.4b-device-provisioning-design.md`，接入说明见 `docs/guides/zh/device-integration.md` 第 2、8 节）
 
 *批量导入*
 - `POST /api/v1/device-imports`（multipart：`productKey`、`file` ≤ 1 MiB、`dryRun` 缺省 `true`）。不放在 `/devices/` 下，避免与 `/devices/{deviceKey}` 路由和权限网关路径规则冲突。权限 `device.manage`（网关登记，无权 403）；enforce 下逐行检查目标站点，站点不存在与无权报同一句「站点不存在或无权限」。
@@ -864,7 +864,7 @@
 
 #### OTA 固件升级
 
-**OTA 固件升级**（V0.4-C，`2026-12-04-conduit-v0.4c-ota-design.md`，接入说明见 `docs/device-integration.md` 第 9 节）
+**OTA 固件升级**（V0.4-C，`2026-12-04-conduit-v0.4c-ota-design.md`，接入说明见 `docs/guides/zh/device-integration.md` 第 9 节）
 
 *固件包*
 - `ota_package`（带 `tenant_id`、`(tenant_id, product_id)` 组合外键，唯一 `(product_id, version)`）存元数据与 SHA-256；`ota_package_chunk` 按 1 MiB 分块（`seq` 从 0，最后一块可更小）存文件，包删除级联。两张表都受租户拦截器过滤。原因：分布式部署三台 server 都要能下载，存 PostgreSQL 无需共享卷、随备份与复制（spec 13.1）；代价是数据库体积，单包上限 64 MiB，大文件与海量并发下载留到对象存储（V0.8）。
@@ -928,7 +928,7 @@
 
 #### 网关与子设备
 
-**网关与子设备**（V0.4-D，`2026-12-14-conduit-v0.4d-gateway-subdevices-design.md`，接入说明见 `docs/device-integration.md` 第 10 节）
+**网关与子设备**（V0.4-D，`2026-12-14-conduit-v0.4d-gateway-subdevices-design.md`，接入说明见 `docs/guides/zh/device-integration.md` 第 10 节）
 
 *模型与绑定*
 - 产品节点类型 `product.node_type`：`DIRECT`（缺省）/ `GATEWAY`，创建时选，有设备后改变 409 `NODE_TYPE_LOCKED`。网关是普通设备：有密钥、照常直连 MQTT、可有自己的物模型属性；任何 `DIRECT` 产品的设备都可作子设备。
@@ -1136,7 +1136,7 @@
 
 *部署*
 - Flyway V29 表结构、V30 演示；只改 server 与 web，server 与 web 一起升级；不新增部署变量（SMTP 复用 `spring.mail.*`，链接复用 `CONDUIT_PUBLIC_URL`），nginx 与 HAProxy 不改。没有 SMTP 时报表只生成不发送。
-- 滚动升级期间旧 server 不认识新表、不执行报表；旧 server 删除被报表引用的项目 / 站点时撞外键返回通用错误。回滚到 V29 之前：三张表与数据留在库中不再使用；自定义角色的 `report.*` 权限行留在库中，旧版编辑这类角色会 400，须先删这些行或重新升级。步骤见两个部署包的 `UPGRADING.md` 与 `deploy/distributed/README.md`。
+- 滚动升级期间旧 server 不认识新表、不执行报表；旧 server 删除被报表引用的项目 / 站点时撞外键返回通用错误。回滚到 V29 之前：三张表与数据留在库中不再使用；自定义角色的 `report.*` 权限行留在库中，旧版编辑这类角色会 400，须先删这些行或重新升级。步骤见各部署包的 `UPGRADING.md`。
 
 *演示*
 - V30（只在演示租户、按（租户，名称）存在即跳过）：华东电力运维「每日告警汇总」、西北新能源「光伏逆变器周报」（逆变器按 Key 前 20 台启用设备，测点 `pac`、`eday`；产品、测点或启用设备缺失时整条跳过）、华南水务「每日设备状态」；时区 Asia/Shanghai，收件人为该租户启用且有邮箱的用户（前 20）与另填 `<租户编码>-report@demo.conduit.local`。三条一律停用、`NO_OWNER`、`next_run_at` 为空，由「启用」确定负责人并在 Java 中算下次运行。步骤见 `deploy/demo/README.md`「报表计划演示」。
@@ -1177,7 +1177,7 @@
 
 #### 开放 API
 
-**开放 API**（V0.7-A，`2026-12-23-conduit-v0.7a-open-api-design.md`；包 `dev.conduit.server.apikey`；接入说明 `docs/open-api.md`）
+**开放 API**（V0.7-A，`2026-12-23-conduit-v0.7a-open-api-design.md`；包 `dev.conduit.server.apikey`；接入说明 `docs/guides/zh/open-api.md`）
 
 *密钥*
 - 密钥挂在租户用户名下（不做独立应用账号；需要不随人员变动的集成时由管理员建专用「集成账号」用户），权限 = **用户当前权限 ∩ 访问级别 ∩ 开放清单**；两档访问级别 `FULL`（同用户权限）/ `READ_ONLY`。
@@ -1216,11 +1216,11 @@
 
 *界面*
 - 「开放集成 → API 密钥」（`/api-keys`，`requires: 'apiKeys'`：所有租户用户，平台管理员与代入身份不显示也不能进入），标签「我的密钥」/「全部密钥」（租户级 `apikey.manage`，与 query `tab` 双向同步，前进 / 后退切换标签，无权时去掉残留的 `?tab=all`）；创建对话框（访问级别说明、限流上限取 `maxRateLimit`、有效期含不过期）、结果视图只显示一次完整密钥并在关闭前确认、吊销确认、调用记录抽屉（分页 20）、「下载 OpenAPI 文档」（axios Blob，`conduit-openapi.json`）与「接入说明」（curl 示例）。错误经 `apiKeyErrorMessage`：有码时显示后端 `detail`（`INVALID_REQUEST` 带已知字段 `path` 且 `detail` 未含字段名时加字段名前缀），无码时按状态码取词条兜底，不展示无码响应的 `detail`。页头另有「接入说明」（接入中心「系统接入」标签）与「在线文档」（「接口文档」标签），原 curl 示例按钮改名「调用示例」。
-- 「开放集成 → 接入中心」（`/access`，2026-12-23 补充，`2026-12-23-conduit-v0.7a-access-center-design.md`；两份说明随界面语言，见「国际化 B」）：不设 `scope` / `requires`，平台管理员、租户用户、代入身份都显示（总在「系统管理」末尾，图标 `Guide`）；四个标签与 query `tab` 双向同步（`quick` 缺省不写入、`device`、`api`、`docs`，非法值回落快速开始）。快速开始为设备接入五步与系统接入三步，跳到页面的按钮按 `accessRedirect` 与 `canRead` 显示。设备接入 / 系统接入以 Vite `?raw` 在构建时导入 `docs/device-integration.md` / `docs/open-api.md`（界面与仓库是同一份文档，两份文档面向外部读者措辞，不写仓库路径、类名、部署变量与内部组件名），`markdown-it` 15.2.1 渲染（`html: false`、`linkify: false`、`typographer: false`）；链接按 `utils/docLinks.rewriteDocLink` 改写：两份文档互链（含锚点）跳标签并滚动、`images/reliable-uplink.svg` 用打包资源、http(s) 新窗口 `noopener noreferrer`、其余相对链接（spec、测试报告、`authorization.md` 等）为纯文本；h2 / h3 锚点与 GitHub 规则一致（同名追加 -1、-2，且不与已有 id 撞车，`createSlugger`），页内滚动（2026-12-24 所有者确认）：页头与标签栏固定，只有当前标签的内容区（`components/access/ScrollArea.vue`）滚动，下滚 150px 后出现「回到顶部」；宽屏（≥ 1200px）右侧目录列始终可见、列 h2 并高亮当前章节，窄屏隐藏；跳转锚点带 nonce，先等 query 切换完成、文档所在标签可见后才滚动，同一锚点再次跳转会再滚动。`vite.config.ts` 在缺省之外只放开 `docs/` 的读取；web 镜像源码构建同时复制这两份文档与示意图。旧地址 `/api-docs` 重定向到 `/access?tab=docs`。接入中心为独立懒加载 chunk（含 markdown-it 与两份文档），swagger-ui 另在自己的 chunk。
+- 「开放集成 → 接入中心」（`/access`，2026-12-23 补充，`2026-12-23-conduit-v0.7a-access-center-design.md`；两份说明随界面语言，见「国际化 B」）：不设 `scope` / `requires`，平台管理员、租户用户、代入身份都显示（总在「系统管理」末尾，图标 `Guide`）；四个标签与 query `tab` 双向同步（`quick` 缺省不写入、`device`、`api`、`docs`，非法值回落快速开始）。快速开始为设备接入五步与系统接入三步，跳到页面的按钮按 `accessRedirect` 与 `canRead` 显示。设备接入 / 系统接入以 Vite `?raw` 在构建时导入 `docs/guides/zh/device-integration.md` / `docs/guides/zh/open-api.md`（界面与仓库是同一份文档，两份文档面向外部读者措辞，不写仓库路径、类名、部署变量与内部组件名），`markdown-it` 15.2.1 渲染（`html: false`、`linkify: false`、`typographer: false`）；链接按 `utils/docLinks.rewriteDocLink` 改写：两份文档互链（含锚点）跳标签并滚动、`../../images/reliable-uplink.svg` 用打包资源、http(s) 新窗口 `noopener noreferrer`、其余相对链接（spec、测试报告、`authorization.md` 等）为纯文本；h2 / h3 锚点与 GitHub 规则一致（同名追加 -1、-2，且不与已有 id 撞车，`createSlugger`），页内滚动（2026-12-24 所有者确认）：页头与标签栏固定，只有当前标签的内容区（`components/access/ScrollArea.vue`）滚动，下滚 150px 后出现「回到顶部」；宽屏（≥ 1200px）右侧目录列始终可见、列 h2 并高亮当前章节，窄屏隐藏；跳转锚点带 nonce，先等 query 切换完成、文档所在标签可见后才滚动，同一锚点再次跳转会再滚动。`vite.config.ts` 在缺省之外只放开 `docs/` 的读取；web 镜像源码构建同时复制这两份文档与示意图。旧地址 `/api-docs` 重定向到 `/access?tab=docs`。接入中心为独立懒加载 chunk（含 markdown-it 与两份文档），swagger-ui 另在自己的 chunk。
 - 接入中心「接口文档」标签（`components/access/ApiDocsPanel.vue`，原 2026-12-23 内置接口文档页 `2026-12-23-conduit-v0.7a-api-docs-page-design.md` 并入）：经 axios 取 `/api/v1/openapi.json`，动态加载 `swagger-ui-dist` 5.36.0（ES 打包产物与样式，独立 chunk，不进主包）以 `spec` 渲染（不传 `url`，`deepLinking` / `tryItOutEnabled` / `persistAuthorization` / `showMutatedRequest` 关闭、全部折叠；后者使试调后的 curl 片段不含注入的登录令牌）；`requestInterceptor`（`utils/swaggerAuth.withLoginToken`）在请求没有 `Authorization` 时补当前登录令牌、不覆盖 Authorize 里填的 `cdk_…` 密钥，没有 `Accept-Language` 时补当前界面语言（国际化 A），令牌只在内存、卸载时清空渲染节点；试调经 fetch 不经 axios，401 不自动续期（说明文字提示刷新页面）。文档加载失败按 `apiKeyErrorMessage`、组件加载失败「接口文档组件加载失败，请刷新页面重试」，均可重试；渲染区固定白底（swagger-ui 只有浅色样式，CSS 变量规则的唯一例外），隐藏 Servers 下拉。纯前端，后端不变。
 - 平台管理员菜单「租户」同期更名为「租户管理」。
 
-*平台密钥*（V0.7-A 补充，`2026-12-24-conduit-v0.7a-platform-api-keys-design.md`；使用说明 `docs/platform-api.md`）
+*平台密钥*（V0.7-A 补充，`2026-12-24-conduit-v0.7a-platform-api-keys-design.md`；使用说明 `docs/guides/zh/platform-api.md`）
 - 只有平台管理员本人能创建（代入不行），文本 `cdp_<keyId>_<secret>`，格式与存储规则同租户密钥；独立表 `platform_api_key` / `platform_api_call_log`（Flyway V33，没有租户）。`expiresInDays` ∈ {7, 30, 60, 90}，省略 30，null 为 400，库约束兜底 90 天；`rateLimit` 1～50，缺省 10；全平台 20 把有效密钥、有效密钥中名称唯一，**已过期的不占数量与名称**，创建以事务级咨询锁串行化。
 - `ApiKeyAuthFilter` 按前缀选 `ApiKeyScheme`（租户 `TenantApiKeyScheme` / 平台 `PlatformApiKeyAuthenticator`），限流、审计、错误码共用。校验每请求回源：格式 → 存在 → 未吊销 → 未过期 → 创建人启用 → 创建人仍是没有租户的平台管理员 → secret。身份为创建人，**不绑定租户**；`JwtAuthFilter` 同样跳过 `Bearer cdp_`。
 - 范围 `PlatformApiCatalog`：按**方法 + 路径**逐个登记，只有总览、租户列表 / 新建 / 改名、规则运行时状态、总线扩容、数据重放三个，加两份接口文档。**不开放**：停用 / 启用 / 删除 / 进入租户、重置租户管理员密码（重置后可登录该租户，等于绕过不能进入租户）、租户用户名单（个人信息）、单台设备自检计数、平台密钥管理。新增平台接口必须在 `PlatformApiKeyIT.CLOSED` 或登记表中归类，否则测试失败。两类密钥互相越界都是 403 `API_KEY_PATH_NOT_ALLOWED`。
@@ -1232,7 +1232,7 @@
 
 *配置与部署*
 - `conduit.api.*`：`tenant-rate-limit` 200（`${CONDUIT_API_TENANT_RATE_LIMIT:200}`，三个部署包 `.env` 示例）、`default-rate-limit` 20、`platform-rate-limit` 100、`audit.queue-capacity` 10000、`audit.flush-interval` 1s、`audit.batch-size` 500、`audit.retention` 30d；非正启动失败，除第一项外只供测试调小。
-- 只改 server 与 web，server 与 web 一起升级；nginx 已透传 `Authorization`，HAProxy 不改。滚动升级期间旧 server 把 `Bearer cdk_…` 当 JWT 401，全部 server 升级完成前不要发放密钥。之后调小 `CONDUIT_API_TENANT_RATE_LIMIT` 不改写已有密钥存的 `rate_limit`（租户上限照常生效，单把密钥实际不超过租户上限）。回滚到 V31 之前：两张表留在库中、已发放的密钥失效；自定义角色里的 `apikey.manage` 行会让旧版编辑该角色 400，须先删（见两个部署包 `UPGRADING.md` 与 `deploy/distributed/README.md`）。**公网暴露须在入口配 TLS**（密钥经请求头明文传输，不做签名）。
+- 只改 server 与 web，server 与 web 一起升级；nginx 已透传 `Authorization`，HAProxy 不改。滚动升级期间旧 server 把 `Bearer cdk_…` 当 JWT 401，全部 server 升级完成前不要发放密钥。之后调小 `CONDUIT_API_TENANT_RATE_LIMIT` 不改写已有密钥存的 `rate_limit`（租户上限照常生效，单把密钥实际不超过租户上限）。回滚到 V31 之前：两张表留在库中、已发放的密钥失效；自定义角色里的 `apikey.manage` 行会让旧版编辑该角色 400，须先删（见各部署包的 `UPGRADING.md`）。**公网暴露须在入口配 TLS**（密钥经请求头明文传输，不做签名）。
 - 演示：无种子（密钥明文不能入库），`deploy/demo/api-demo.py` 现建只读密钥演示读接口、403、429 与调用记录（`deploy/demo/README.md`「开放 API 演示」）。
 
 *已知限制*
@@ -1240,7 +1240,7 @@
 
 #### 数据推送
 
-**事件推送**（V0.7-B 第一批，`2026-12-24-conduit-v0.7b-webhooks-design.md`；包 `dev.conduit.server.webhook`；接收说明 `docs/open-api.md` 第 11 节）
+**事件推送**（V0.7-B 第一批，`2026-12-24-conduit-v0.7b-webhooks-design.md`；包 `dev.conduit.server.webhook`；接收说明 `docs/guides/zh/open-api.md` 第 11 节）
 - 界面名「数据推送」（`/push`），接口 `/api/v1/webhooks`，权限点 `push.manage`（租户级，读写同码；进入租户的平台管理员可用，不在 API 密钥开放清单）。每租户 10 个。
 - **待发记录由数据库触发器写**（V35，`alarm_event` 每插入一行）：时间线有四处写入，用触发器才一处不漏且与告警同事务。新增时间线事件类型时要同时看触发器是否该推；触发器与上下线写入都对推送行 `for key share`，删除推送先停用再分批删记录，否则并发删除会让告警回滚。上下线由规则运行时处理器 `push.presence` 写（不经入库流水线）；状态变化才推，规则引擎关闭的实例上没有。
 - 发送器 `WebhookDispatcher`：`skip locked` 认领，`next_attempt_at` 兼作租约令牌；每台 server 每个推送同时 4 个请求、每租户 4 个推送、合计 32 个推送，慢的地址只占住自己。同一条告警（设备）按先后，前一条没定不发后一条。至少一次，按 `id` 去重，重试正文不变。
@@ -1250,7 +1250,7 @@
 - 配置 `conduit.push.*`：`allowed-networks` 空、`poll` 2s、`connect-timeout` 3s、`request-timeout` 10s、`retention` 30d、`dispatcher-enabled` true。演示 `deploy/demo/webhook-demo.py`，无预置数据。
 - 已知限制：推送异常不发邮件、只在页面显示（所有者定）；不同告警之间不保证先后；三台 server 出口 IP 不同；规则引擎关闭时没有上下线推送。
 
-**数据转发**（V0.7-B 第二批，`2026-12-25-conduit-v0.7b-data-forwarding-design.md`；包 `dev.conduit.server.forward`，发送方式在 `forward.sender`；接收说明 `docs/open-api.md` 第 12 节）
+**数据转发**（V0.7-B 第二批，`2026-12-25-conduit-v0.7b-data-forwarding-design.md`；包 `dev.conduit.server.forward`，发送方式在 `forward.sender`；接收说明 `docs/guides/zh/open-api.md` 第 12 节）
 - 数据推送页的「数据转发」标签（`/push?tab=data`），接口 `/api/v1/data-forwards`，权限同事件推送（`push.manage`）。每租户 5 个；方式 HTTP / KAFKA / MQTT 创建后不可改；筛选为一个或全部产品、其中的测点、项目 / 站点。
 - **取数随规则运行时的存档提交**：`CheckpointTap`（实现 `ForwardTap`）收下每条属性事件，攒下的批次与存档（含交接）同一事务写入，因此换主与重放不漏写、不重写。送达延迟约 5～10 秒。写入语句必须带 `for key share` 并在转发已删除、停用时一行不写，**不得因业务原因让存档失败**（会拖住同一条流上的告警）；读不到设备归属时抛出、从存档重放。每批最多 500 条、1 MB；单流攒满 8 MB 或本实例合计 64 MB 提前存档。
 - 正文为每行一条 JSON 的 gzip，发送时原文转出、不重新序列化。所选测点一个都没有的数据不发，缺测的测点不出现。遥测重放不触发转发；规则引擎关闭的部署没有数据转发。
@@ -1263,7 +1263,7 @@
 
 #### 配置迁移
 
-**配置迁移**（V0.7-C，2026-12-25 由「配置导入导出」改名，界面与文档一律用新名、接口路径不变；`2026-12-25-conduit-v0.7c-config-transfer-design.md`；包 `dev.conduit.server.transfer`；接口说明 `docs/open-api.md` 第 13 节）
+**配置迁移**（V0.7-C，2026-12-25 由「配置导入导出」改名，界面与文档一律用新名、接口路径不变；`2026-12-25-conduit-v0.7c-config-transfer-design.md`；包 `dev.conduit.server.transfer`；接口说明 `docs/guides/zh/open-api.md` 第 13 节）
 - 「系统管理 → 配置迁移」（`/config-transfer`），接口 `GET /api/v1/config-export`、`POST /api/v1/config-import/preview`、`POST /api/v1/config-import`；权限点 `config.transfer`（租户级，项目管理员不开放，所有者定），另须有所选内容各自的权限。API 密钥可用、但不能带角色（防扩权），只读密钥可导出与预览。
 - 一个 JSON 文件（`conduit-config`，版本 1）：组织、自定义角色、产品（含物模型与服务）、告警规则、仪表盘、报表计划；对象之间只用编码、产品 Key、名称引用，**不含设备、用户、密钥、邮箱与收件人**。新增可配置的业务对象时考虑是否加进来；改结构要加大版本并能读旧版本。
 - **预览与导入是同一段代码**：一个租户事务里真做一遍，每项一个保存点，预览最后撤销；导入须带预览的摘要，不同则 409 `CONFIG_PREVIEW_STALE`。逐项调用业务服务，不直接写表。保存点退回后要清 MyBatis 一级缓存；事务内物模型经 `ThingModelCache.withLookup` 直读，提交后再清缓存。
@@ -1274,7 +1274,7 @@
 
 #### 国际化
 
-**国际化 A：界面与报错**（`2026-12-23-conduit-i18n-a-ui-errors-design.md`；后端 `dev.conduit.server.web` 与 `config.I18nConfig`，前端 `src/i18n`、`src/locales`；术语表 `docs/i18n-glossary.md`）
+**国际化 A：界面与报错**（`2026-12-23-conduit-i18n-a-ui-errors-design.md`；后端 `dev.conduit.server.web` 与 `config.I18nConfig`，前端 `src/i18n`、`src/locales`；术语表 `docs/reference/i18n-glossary.md`）
 
 *语言与解析*
 - 只有 `zh-CN`（缺省）与 `en`。后端只看请求头 `Accept-Language`（`ConduitLocaleResolver`，Bean 名 `localeResolver`）：权重最高的首选条目主语言为 `en`（`en`、`en-US`、`en-GB;q=0.8` 为首选）取英文，其余一切（缺失、`zh-TW`、`fr`、`*`、格式错误）取中文。直接解析请求头、不用 `request.getLocales()`（后者缺省值随部署主机语言变化）；不读账号保存的语言。不带该头的调用方（含现有脚本）得到中文，与之前一致。
@@ -1338,7 +1338,7 @@
 
 *接口文档与接入说明*
 - 两份 OpenAPI 文档的标题、介绍、服务器说明与分组名按请求语言（`OpenApiConfig.localize`，键 `openapi.*`；springdoc 按 `Locale` 各缓存一份）。`@Tag` 在代码里写中文名，新增分组须同时在 `TAGS` 与两份目录登记，否则英文文档测试失败。逐个接口的说明仍缺（中文也没有）。
-- 接入说明英文版在 `docs/en/`（`device-integration.md`、`open-api.md`），接入中心按界面语言显示；`platform-api.md` 没有英文版。**改一份必须同步改另一份**：`docsParity.spec.ts` 比对章节、表格行、列表项、代码块与链接，英文版不得含中文。
+- 对外的接入说明在 `docs/guides/`，中文 `zh/`、英文 `en/`，文件名相同，接入中心按界面语言显示；`platform-api.md` 没有英文版。**改一份必须同步改另一份**：`docsParity.spec.ts` 比对章节、表格行、列表项、代码块与链接，英文版不得含中文。
 
 #### 日志与部署
 
@@ -1479,7 +1479,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 
 - **技术栈**：Java 21、Spring Boot 3.5、MyBatis-Plus、Flyway。包名 `dev.conduit.<模块>`，按业务分包。
 - **测试**：先写失败测试（TDD）。集成测试用 Testcontainers；前端用 Vitest + `@vue/test-utils`。
-- **测试报告**：每次实际执行测试后，在 `docs/test-reports/YYYY-MM-DD-<主题>.md` 新建或更新报告。
+- **测试报告**：每次实际执行测试后，在 `docs/test-reports/YYYY-MM-DD-<主题>.md` 新建或更新报告，新建时在 `docs/test-reports/README.md` 的索引加一行。
   - 必须写明：被测范围与代码版本、环境、实际命令、结果与耗时、跳过与阻塞项、警告及日志位置；失败和无效尝试也要如实记录。
   - 没执行的测试不得写成「通过」。交付时给出报告链接。
 - **压测报告**：
@@ -1489,7 +1489,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
   - **压测与排障前必须回读运行中的实际配置**，不以仓库内容为准。
   - 本地 VM 压测前，确认宿主机不紧张，并核对网卡的 `pkts rx OOB` 增量。
 - **界面**：
-  - 文案走词条（中英文）：界面文字一律写进 `src/locales/zh-CN.ts` 与 `en.ts`，新增文字须同时写两份词条（英文用词以 `docs/i18n-glossary.md` 为准），守护测试禁止在 `.vue` / `.ts` 中写死中文；确认框用 `confirmAction`。后端新增错误须带码，并在两份错误目录 `messages_zh_CN.properties` / `messages_en.properties` 中同时写文字（见「国际化」）。
+  - 文案走词条（中英文）：界面文字一律写进 `src/locales/zh-CN.ts` 与 `en.ts`，新增文字须同时写两份词条（英文用词以 `docs/reference/i18n-glossary.md` 为准），守护测试禁止在 `.vue` / `.ts` 中写死中文；确认框用 `confirmAction`。后端新增错误须带码，并在两份错误目录 `messages_zh_CN.properties` / `messages_en.properties` 中同时写文字（见「国际化」）。
   - 分页表格默认每页 10 条（可选 10 / 20 / 50 / 100），统一用 `useTable`；需要给错误提示加上下文（如字段名前缀）时传可选的 `errorMessage`（如 API 密钥页的 `apiKeyErrorMessage`），缺省按 problem 的 `detail`（后端已按语言生成）提示。
   - 组件：`PageHeader`、`FilterBar`、`OnlineDot`、`el-tag`、`RelativeTime`；空状态用 `el-empty` + 引导按钮，首次加载显示骨架屏。
   - 入口要显眼：列表有操作列、全局面包屑、产品与设备可互相跳转。详情页的标签页与 query `tab` 同步。
@@ -1573,7 +1573,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-16 V0.6-B：告警工作台与 CSV 导出，拓扑不变。指派 / 评论 / 手工关闭 / 重新打开不新增权限点、统一要求 `alarm.ack`；指派邮件为发件箱 `ASSIGNED` 行（`rule_id` 为空），不参与合并、只发被指派人、发送时复核；手工关闭不改规则处理器状态、不发通知，重新打开回到待确认；单条候选人在只读模式 403（唯一例外）；报表计划拆到 V0.6-C。导出同步流式、超上限（5 万 / 历史 20 万）整次 400 不截断、每实例并发 4、告警导出按（开启时刻，id）键集分页、纯数字单元格不加公式前缀、导出路径网关超时 300 秒（nginx，分布式部署另有 HAProxy `set-timeout`）；Flyway V28 只含表结构；server 与 web 一起升级，全部 server 升级完成前不要指派，回滚前把 PENDING 的 ASSIGNED 行标 SENT（`2026-12-16-conduit-v0.6b-alarm-workbench-export-design.md`、`docs/test-reports/2026-12-16-v0.6b-alarm-workbench-export.md`）。
 - 2026-12-22 V0.6-C：报表计划，拓扑不变（server 内一个守护线程、PostgreSQL 三张表、SMTP 多一类邮件）。三类报表（告警汇总、设备状态、遥测）复用 V0.6-B 导出器的列与写行（导出器拆为「校验计数 + `writeRows`」，导出输出不变）；遥测以周期起点为原点查小时桶、周 / 月报在 Java 中按本地日加权归并（spike：InfluxDB 3.12 参数化原点可用）；定时运行以（计划，周期起点，周期终点）唯一保证恰好一次，错过的周期只补最近一个，修改 / 启用先补入已到期的运行，停用期间错过的周期重新启用后不补；生成与发送是两条独立的 `skip locked` 认领（租约 10 / 5 分钟，应用时钟），邮件至少一次，5 次后 FAILED，400 / 500 直接 `QUERY_ERROR`，非致命 Error 直接 `GENERATION_ERROR`；内容 gzip 存 `bytea`、未压缩 20 MiB / 附件 10 MiB 上限，无 SMTP 停在 READY、超过 48 小时不补发；负责人 = 创建 / 修改 / 启用者，失权自动停用计划（范围对象不在 `SCOPE_NOT_FOUND`、负责人看不到范围或缺权限 `OWNER_NO_ACCESS`），只读授权模式照常生成（`ScopeAccess.holds`）；收件人发送时按数据权限过滤、不看告警邮件开关；下载要求 `report.read` + 数据权限（同日最终审查修复：数据权限按运行快照范围判断，`FAILED(SEND_ERROR)` 可下载，自动停用按复核时负责人条件更新，自动停用的计划立即运行 409 `REPORT_SCHEDULE_DISABLED`，生成中断重新认领计次）；新权限点 `report.read` / `report.manage`；`callAsSystemQuietly` 使用者增至九处；`SCOPE_IN_USE` 同时数报表计划；Flyway V29 表结构、V30 演示（三条停用计划）；server 与 web 一起升级（`2026-12-16-conduit-v0.6c-report-schedules-design.md`、`docs/test-reports/2026-12-22-v0.6c-report-schedules.md`）。
 - 2026-12-23 V0.7-A：开放 API，拓扑不变（server 内一个认证过滤器与一个审计线程、PostgreSQL 两张表、Redis 限流键）。API 密钥挂在租户用户名下（不做独立应用账号与 OAuth2，集成用专用「集成账号」用户），权限 = 用户当前权限 ∩ 访问级别（只读 / 同用户权限两档，不做细粒度作用域）∩ 开放清单（白名单，身份、权限、密钥、平台接口不开放）；secret 只存 SHA-256（256 位随机数不用慢哈希），每请求回源不缓存，校验、最后使用、审计写入与清理用 `JdbcTemplate`（认证 / 审计例外，`callAsSystemQuietly` 仍九处），回源失败 503 `API_KEY_AUTH_UNAVAILABLE`；被要求改密码的用户其密钥暂停；平台管理员与代入身份不能创建密钥（代入可吊销）；过滤器在 `JwtAuthFilter` 之前、完全跳过 OTA 下载；只读密钥可调批量任务预览，导入预览按写；限流按密钥与租户自然秒固定窗口（Lua 取 Redis `TIME` 拼键，只适用于非 Cluster Redis），Redis 故障放行，被拒也计入密钥计数（超出密钥自身上限的不计入租户），403 不耗额度，租户上限为部署变量 `CONDUIT_API_TENANT_RATE_LIMIT`；审计异步批量、尽力而为、保留 30 天，不记查询串与请求体，401 不审计；OpenAPI 文档不分组、用 `OpenApiCustomizer` 按同一清单过滤、`servers` 固定 `/`、只强制 `@Tag`；签名、幂等键、IP 白名单不在本期（同日补充内置接口文档页：前端 swagger-ui-dist 5.36.0 渲染，`2026-12-23-conduit-v0.7a-api-docs-page-design.md`；随后并入登录用户可见的「接入中心」`/access`：快速开始、设备接入与系统接入两份文档在界面渲染、接口文档，两份接入文档改为面向外部读者措辞，`2026-12-23-conduit-v0.7a-access-center-design.md`）；新权限点 `apikey.manage`（租户级）；Flyway V31 只含表结构、无演示种子；平台管理员菜单「租户」更名「租户管理」；server 与 web 一起升级（`2026-12-23-conduit-v0.7a-open-api-design.md`、`docs/test-reports/2026-12-23-v0.7a-open-api.md`）。
-- 2026-12-23 国际化 A：界面与报错，拓扑不变（server 多一个错误目录、Flyway V32 一列）。后端为错误文字唯一来源（前端直接显示有码响应的 `detail`，不在前后端各存一份）；`ApiException` 只接受码、目录键与参数，码与文字键分开（`error.<CODE>[.<变体>]`）、码名不变，参数只放原始值、需翻译的片段写进句子或拆变体；每个错误都带 `code`（八个状态默认码另加 405 / 406 / 413 / 415 与 `HTTP_<状态码>`），中文目录与原 `detail` 逐字相同；语言只看 `Accept-Language` 首选主语言（`en` 为英文，其余与缺省为中文），不读账号保存值；Spring MVC 校验 / 解析错误统一 400 `INVALID_REQUEST`（带 `path`，中文 `detail`，原为英文无码），方法参数校验失败由 500 改为 400，内建约束文字也取自目录（不随 JVM 语言），problem 内容类型一律 `application/problem+json;charset=UTF-8`（MVC 与过滤器层一致）；逐行说明用 `LocalizedMessage` 在序列化时本地化；批量任务按码分支冻结为基线码集合；前端 vue-i18n 11.5.3 词条为 TS 对象（`zh-CN` 为类型基准）、语言菜单在顶栏与登录页、切换不刷新、保存到账号（`app_user.locale`，失败不回滚界面语言）、确认框统一 `confirmAction`（英文按钮 OK）；前后端守护测试阻止写死中文与无码异常；MVC 之外的 `/error` 路径、已存库的服务端中文、OpenAPI 文档、邮件、CSV / 报表、接入说明英文版归国际化 B；英文由开发方翻译并附术语表 `docs/i18n-glossary.md`；`callAsSystemQuietly` 使用者仍九处；server 与 web 一起升级；下一项为平台密钥（`2026-12-23-conduit-i18n-a-ui-errors-design.md`、`docs/test-reports/2026-12-23-i18n-a.md`）。
+- 2026-12-23 国际化 A：界面与报错，拓扑不变（server 多一个错误目录、Flyway V32 一列）。后端为错误文字唯一来源（前端直接显示有码响应的 `detail`，不在前后端各存一份）；`ApiException` 只接受码、目录键与参数，码与文字键分开（`error.<CODE>[.<变体>]`）、码名不变，参数只放原始值、需翻译的片段写进句子或拆变体；每个错误都带 `code`（八个状态默认码另加 405 / 406 / 413 / 415 与 `HTTP_<状态码>`），中文目录与原 `detail` 逐字相同；语言只看 `Accept-Language` 首选主语言（`en` 为英文，其余与缺省为中文），不读账号保存值；Spring MVC 校验 / 解析错误统一 400 `INVALID_REQUEST`（带 `path`，中文 `detail`，原为英文无码），方法参数校验失败由 500 改为 400，内建约束文字也取自目录（不随 JVM 语言），problem 内容类型一律 `application/problem+json;charset=UTF-8`（MVC 与过滤器层一致）；逐行说明用 `LocalizedMessage` 在序列化时本地化；批量任务按码分支冻结为基线码集合；前端 vue-i18n 11.5.3 词条为 TS 对象（`zh-CN` 为类型基准）、语言菜单在顶栏与登录页、切换不刷新、保存到账号（`app_user.locale`，失败不回滚界面语言）、确认框统一 `confirmAction`（英文按钮 OK）；前后端守护测试阻止写死中文与无码异常；MVC 之外的 `/error` 路径、已存库的服务端中文、OpenAPI 文档、邮件、CSV / 报表、接入说明英文版归国际化 B；英文由开发方翻译并附术语表 `docs/reference/i18n-glossary.md`；`callAsSystemQuietly` 使用者仍九处；server 与 web 一起升级；下一项为平台密钥（`2026-12-23-conduit-i18n-a-ui-errors-design.md`、`docs/test-reports/2026-12-23-i18n-a.md`）。
 - 2026-12-24 平台密钥（V0.7-A 补充），拓扑不变：平台管理员创建、只能调平台接口的 `cdp_…` 密钥，独立表与独立前缀（不把 `api_key.tenant_id` 改可空，免得「租户为空」散进所有查询）；范围按方法 + 路径逐个登记并由测试强制归类；所有者决定不能进入 / 停用 / 删除 / 启用租户、不能读租户用户名单、最长 90 天，实施中另排除重置租户管理员密码与设备自检计数；过期密钥不占数量与名称；平台接口文档为 springdoc 分组，其余分组地址与 YAML 变体一律拒绝；Flyway V33 只含表结构；同期各列表操作列固定在右侧（`2026-12-24-conduit-v0.7a-platform-api-keys-design.md`、`docs/test-reports/2026-12-24-platform-api-keys.md`）。
 - 2026-12-24 国际化 B：告警说明、邮件、CSV、报表、接口文档与接入说明英文版，拓扑不变。所有者决定语言一律跟随界面语言、不另设选项（另填邮箱跟规则创建人、报表跟负责人），已有告警说明（含带数值的）也要有英文；因此库里继续存中文，显示时识别固定句式并逐字回验，不采用另存码与参数（旧数据仍须识别句式，等于两套）；代价是中文句式成为存储格式；Flyway V34；server 与 web 一起升级（`2026-12-24-conduit-i18n-b-content-design.md`、`docs/test-reports/2026-12-24-i18n-b.md`）。
 - 2026-12-24 V0.7-B 第一批 事件推送：告警变化与设备上下线由平台主动 `POST` 到租户配置的地址。所有者决定分两批（第二批为设备数据转发，先 HTTP 与 Kafka、MQTT 延后）、只给租户管理员与进入租户的平台管理员、不做跨租户的平台推送、默认禁止内网地址由部署放行、异常不发邮件；待发记录改用时间线触发器写入（四处写入一处不漏）；同期「规则运行时」页面改名「规则引擎」；新权限点 `push.manage`，`callAsSystemQuietly` 使用者增至十处，Flyway V35，server 与 web 一起升级（`2026-12-24-conduit-v0.7b-webhooks-design.md`、`docs/test-reports/2026-12-24-v0.7b-webhooks.md`）。
@@ -1592,7 +1592,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 **租户、组织与身份**
 - 2026-10-16 V0.2-C：三种角色、JWT 声明、`SecurityConfig` 路径矩阵、强制改密码、平台接口与代入、停用租户（`2026-10-16-conduit-v0.2c-tenants-users-design.md`）。
 - 2026-10-22：租户隔离用拦截器 + 组合外键 + 受控系统通道（`2026-10-22-conduit-tenant-isolation-design.md`）。10-27 复核：**不采用 RLS，不再定期重提**；唯一触发条件是出现真实的跨租户泄露。
-- 2026-10-26 V0.3-B1 / B2：组织骨架（V6 / V7）与项目 / 站点授权（`2026-10-26-conduit-v0.3b-organization-rbac-design.md`、`docs/authorization.md`）。
+- 2026-10-26 V0.3-B1 / B2：组织骨架（V6 / V7）与项目 / 站点授权（`2026-10-26-conduit-v0.3b-organization-rbac-design.md`、`docs/reference/authorization.md`）。
 - 2026-10-27 V0.3-B3：服务端会话、授权版本、一次性邀请。租户密码策略、锁定、MFA **不实施**，也不预留字段。邀请携带范围角色**不实施**。B 阶段只剩 B4 持久化审计。
 - 2026-11-23 V0.3-C：**不实施**。租户维持启用 / 停用两种状态与「只能删除空租户」，不做生命周期状态机，也不预留区域 / 集群 / 存储路由字段；演示数据剥离与 production / demo 启动模式同样不做，演示数据继续随迁移 V4 / V7 进入每个环境。理由：收费 SaaS 已暂缓，当前环境都用于演示与压测。有真实生产部署或收费 SaaS 恢复时再评估（`roadmap-saas.md`）。
 - 2026-11-25：V0.3 收尾。B4 持久化审计、D 计量配额、E 资源治理、F 工程与运维基线（CI、备份恢复、告警规则）**暂缓**，收费 SaaS 恢复或有真实生产部署时再做；10-21「CI 暂不建设」的决定不变。主线转入 V0.4-A 设备控制最小闭环（属性下发 / 影子、RPC、批量任务骨架）（`roadmap-saas.md`）。
@@ -1620,6 +1620,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-11-02：交接文件只放 `docs/handoffs/`，全局 `~/.codex/AGENTS.md` 已同步。
 - 2026-12-10：规则引擎底座定为「分区旁路」三层映射：设备 → 1024 个固定槽 → S 条上行流（起步 16，翻倍扩容）→ 规则运行时实例；入库不变，规则引擎旁路读同一份数据，状态内存 + PostgreSQL 存档；V0.5 第一批规则为阈值持续、离线超时、按日累计 + 告警开启 / 恢复 / 确认与邮件通知。比较过定时查库、状态放 Redis、Flink 与 ThingsBoard（`roadmap-saas.md` 第 2 节与 V0.5）。
 - 2026-12-10：文档整理。spec / plan 统一为 `YYYY-MM-DD-conduit-<主题>`，计划与设计同日期同主题，测试计划 `-test-plan`、验证 `-spike`；`docs/superpowers/README.md` 为索引，每份设计开头有状态行；`docs/backlog-v0.2.md` 改名 `docs/backlog.md`；`docs/experiments/` 并入 `docs/script/durability/`；新增 `docs/README.md`、`deploy/README.md`、`deploy/demo/README.md`；部署文档仍留在 `deploy/`（离线包不含 `docs/`），`split` 与 `standalone` 的升级与回退步骤拆到各自的 `UPGRADING.md`，README 只讲部署与配置。
+- 2026-12-28：docs 与 deploy 再整理。对外接入说明放 `docs/guides/zh`、`docs/guides/en`，内部长期说明放 `docs/reference/`，持久性验证归入测试报告，演示脚本只放 `deploy/demo/`，新增测试报告索引；`distributed` 的升级与回退也拆到 `UPGRADING.md`。部署包路径与 `docs/script/loadtest` 不移动。
 
 **方法教训**
 - 2026-10-28：Redis `commandstats` 会把 Lua 内部调用一并计数；模型与实测不符时，先怀疑模型。

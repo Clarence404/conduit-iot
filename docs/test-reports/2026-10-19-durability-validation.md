@@ -1,5 +1,7 @@
 # 基础服务部署与持久性验证（2026-10-19）
 
+> 原为 `docs/durability-validation.md`，2026-12-28 移到这里。文中「当前部署」指测试当时的环境；EMQX 磁盘持久会话已于 2026-10-28 关闭，现状见仓库根 `CLAUDE.md`。
+
 ## 当前部署
 
 - 主机：`192.168.126.128`，CentOS 7，4 vCPU、约 8 GB 内存。
@@ -16,7 +18,7 @@
 
 | 问题 | 当前状态 | 依据 |
 |---|---|---|
-| EMQX 5.8.6/5.8.9 正常交接时补发错位、丢少量消息 | **已解决** | 升级到当前项目版本 5.10.5 后，专项实验 9 次结果全部正确，未再复现；磁盘持久会话关闭后 5.8.9 上也不再出现（[2026-12-25](test-reports/2026-12-25-emqx-589-handover.md)） |
+| EMQX 5.8.6/5.8.9 正常交接时补发错位、丢少量消息 | **已解决** | 升级到当前项目版本 5.10.5 后，专项实验 9 次结果全部正确，未再复现；磁盘持久会话关闭后 5.8.9 上也不再出现（[2026-12-25](2026-12-25-emqx-589-handover.md)） |
 | EMQX 5.10.5 Broker 进程强杀后丢已 PUBACK 的尾部消息 | **可靠上报覆盖** | Broker 限制仍存在；带 `id` 的设备收到平台业务回执前保留本地副本并重发 |
 | EMQX 5.10.5 客户机强制重启后新建持久会话未恢复 | **可靠上报覆盖** | Broker 限制仍存在；设备重连后重新订阅回执并重发待确认消息 |
 | Redis 已确认写入在客户机强制重启时丢失 | **已处理** | 改为 `appendfsync always` 后三轮均未丢；仍受底层存储是否兑现刷盘约束 |
@@ -50,7 +52,7 @@
 
 将控制程序整理为仓库中的通用 CLI 后，额外运行一轮强杀验证：两种 Redis 均保留 2000 条；MQTT Session Present 为 true，500 条中取回 358 条，尾部 142 条未取回。该轮单列在 JSON 的 `cli_validation` 字段，不并入最初三轮。
 
-逐轮对账与基准原始数据见 [JSON 记录](script/durability/2026-10-19-durability-results.json)。`target/ops/` 下另有开发机原始对账文件；服务器的基准 CSV 位于 `/opt/conduit/durability-results/redis-benchmark.csv`。
+逐轮对账与基准原始数据见 [JSON 记录](../script/durability/2026-10-19-durability-results.json)。`target/ops/` 下另有开发机原始对账文件；服务器的基准 CSV 位于 `/opt/conduit/durability-results/redis-benchmark.csv`。
 
 **结论：Redis 改为 always 有明确依据；EMQX 5.10.5 仍不能保证 PUBACK 对应的消息已经持久化。** Broker 强杀时已经能复现尾部数据丢失，不必等到真正断电才能证伪这个保证。
 
@@ -106,7 +108,7 @@ always 单连接吞吐约下降 80%，16 连接约下降 60%。当前演示负�
 
 ## 复现入口
 
-工具位于 [`docs/script/durability`](script/durability)：
+工具位于 [`docs/script/durability`](../script/durability)：
 
 1. 在可中断的专用虚拟机启动 `compose.yml`；控制程序跨机器运行时将 `TEST_BIND_ADDR` 设为虚拟机私网地址。测试 Broker 无应用鉴权，只在测试网开放。
 2. 控制机使用 Python 3.12，执行 `pip install -r docs/script/durability/requirements.txt`；通过环境变量 `CONDUIT_SSH_PASSWORD` 提供密码，使用已核验的 SSH ED25519 公钥 base64 字段传给 `--host-key`。

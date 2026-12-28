@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
  * 接入中心（V0.7-A 补充，`/access`，菜单「开放集成 → 接入中心」，平台管理员、租户用户、代入身份都可进）。
- * 四个标签：快速开始（缺省）/ 设备接入（渲染 docs/device-integration.md）/ 系统接入（渲染 docs/open-api.md，页首「API 密钥」入口）/
+ * 四个标签：快速开始（缺省）/ 设备接入（渲染 docs/guides/zh/device-integration.md）/ 系统接入（渲染 docs/guides/zh/open-api.md，页首「API 密钥」入口）/
  * 接口文档（ApiDocsPanel，swagger-ui）。当前标签由 query tab 推出（非法值回落快速开始，前进 / 后退即切换），点标签以 replace 写回，
- * 快速开始不带 tab。两份文档在构建时以原文导入（?raw），与仓库文档是同一份，英文界面用 docs/en/ 下的英文版；标签内容首次打开时才渲染（接口文档标签此时才加载 swagger-ui）。
+ * 快速开始不带 tab。两份文档在构建时以原文导入（?raw），与仓库文档是同一份，英文界面用 docs/guides/en/ 下的英文版；标签内容首次打开时才渲染（接口文档标签此时才加载 swagger-ui）。
  * 快速开始与文档内链接跳到其他标签时可带锚点：先等 query 改完（标签切换），文档在标签可见后才滚动到该标题；
  * 每次跳转带新的 nonce，同一锚点再次跳转也会再滚动。
  * 页内滚动：页面占满内容区高度，页面头与标签栏固定，只有当前标签的内容区（ScrollArea / MarkdownDoc 的正文滚动区）滚动，
@@ -12,10 +12,10 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Key } from '@element-plus/icons-vue'
-import deviceDocZh from '../../../docs/device-integration.md?raw'
-import apiDocZh from '../../../docs/open-api.md?raw'
-import deviceDocEn from '../../../docs/en/device-integration.md?raw'
-import apiDocEn from '../../../docs/en/open-api.md?raw'
+import deviceDocZh from '../../../docs/guides/zh/device-integration.md?raw'
+import apiDocZh from '../../../docs/guides/zh/open-api.md?raw'
+import deviceDocEn from '../../../docs/guides/en/device-integration.md?raw'
+import apiDocEn from '../../../docs/guides/en/open-api.md?raw'
 import { useLocaleRef } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
 import { accessRedirect } from '@/router/access'

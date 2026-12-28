@@ -1,0 +1,103 @@
+/* 租户首页与平台首页共用的布局：指标卡、两列卡片、列表行。以 scoped 方式引入，只作用于引入它的页面。 */
+.tiles,
+.grid {
+  display: grid;
+  gap: var(--cd-space-4);
+  margin-bottom: var(--cd-space-4);
+}
+.tiles {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+.grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-1, 4px);
+}
+.clickable {
+  cursor: pointer;
+}
+.clickable:hover,
+.clickable:focus-visible {
+  outline: 1px solid var(--el-color-primary);
+}
+.tile-head {
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-2);
+  color: var(--cd-text-muted);
+  font-size: 13px;
+}
+.tile-value {
+  color: var(--el-text-color-primary);
+  font-size: 28px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tile-value small {
+  color: var(--cd-text-muted);
+  font-size: 16px;
+  font-weight: 400;
+}
+.tile-sub {
+  min-height: 18px;
+  color: var(--cd-text-muted);
+  font-size: 12px;
+}
+.critical {
+  color: var(--el-color-danger);
+}
+.chart {
+  height: 200px;
+}
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cd-space-3);
+  padding: var(--cd-space-2);
+  border-radius: var(--cd-radius-sm);
+  cursor: pointer;
+}
+.row.plain {
+  cursor: default;
+}
+.row:hover,
+.row:focus-visible {
+  background: var(--el-fill-color-light);
+  outline: none;
+}
+.row-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.row-title {
+  overflow: hidden;
+  color: var(--el-text-color-primary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.row-sub {
+  font-size: 12px;
+}
+.row-side {
+  flex-shrink: 0;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+}
+.row-bar {
+  flex: 0 0 120px;
+}
+@media (max-width: 900px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

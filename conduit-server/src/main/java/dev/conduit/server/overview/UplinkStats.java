@@ -1,5 +1,7 @@
 package dev.conduit.server.overview;
 
+import dev.conduit.server.overview.HomeDtos.Point;
+import dev.conduit.server.overview.HomeDtos.Uplink;
 import dev.conduit.server.telemetry.TelemetryPoint;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,8 +13,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
@@ -89,6 +94,46 @@ public class UplinkStats {
             result.add(v != null ? Long.valueOf(v) : counted ? 0L : null);
         }
         return result;
+    }
+
+    /**
+     * 上报量视图：近 24 小时与今天，多个租户时逐小时相加。Redis 不可用时抛 DataAccessException。
+     *
+     * @param dayStartHour 今天 0 点所在的小时（自 1970 年起的小时数）
+     */
+    public Uplink view(Collection<Long> tenants, long dayStartHour) {
+        long hour = clock.millis() / HOUR;
+        int done = (int) (hour - dayStartHour);
+        // 从昨天 0 点读到当前小时，近 24 小时一定包含在内
+        long first = dayStartHour - 24;
+        List<Long> counts = new ArrayList<>(Collections.nCopies(done + 25, null));
+        for (long tenant : tenants) {
+            List<Long> one = read(tenant, first, done + 25);
+            for (int i = 0; i < one.size(); i++) {
+                if (one.get(i) != null) {
+                    counts.set(i, one.get(i) + (counts.get(i) == null ? 0 : counts.get(i)));
+                }
+            }
+        }
+        List<Point> hours = new ArrayList<>();
+        for (int i = done + 1; i < done + 25; i++) {
+            hours.add(new Point((first + i) * HOUR, counts.get(i)));
+        }
+        List<Long> today = counts.subList(24, done + 25);
+        Long doneToday = sumIfComplete(today.subList(0, done));
+        Long yesterday = sumIfComplete(counts.subList(0, done));
+        boolean comparable = done > 0 && doneToday != null && yesterday != null;
+        return new Uplink(hours, sumOfCounted(today), comparable ? doneToday : null, comparable ? yesterday : null);
+    }
+
+    /** 有小时没统计到时为 null：不完整的合计不能拿来比较。 */
+    private static Long sumIfComplete(List<Long> counts) {
+        return counts.contains(null) ? null : Long.valueOf(counts.stream().mapToLong(Long::longValue).sum());
+    }
+
+    /** 统计到的小时的合计；全都没有时为 null。 */
+    private static Long sumOfCounted(List<Long> counts) {
+        return counts.stream().filter(Objects::nonNull).reduce(Long::sum).orElse(null);
     }
 
     private static String key(long tenantId, long hour) {

@@ -2,15 +2,12 @@ package dev.conduit.server.overview;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import dev.conduit.server.device.Device;
-import dev.conduit.server.device.DeviceStats;
-import dev.conduit.server.device.DeviceStats.ProductCounts;
 import dev.conduit.server.overview.OverviewDtos.DeadSummary;
 import dev.conduit.server.overview.OverviewDtos.OverviewView;
 import dev.conduit.server.overview.OverviewDtos.ProductStat;
 import dev.conduit.server.overview.OverviewDtos.RecentDevice;
 import dev.conduit.server.product.Product;
 import dev.conduit.server.product.ProductMapper;
-import dev.conduit.server.telemetry.LatestValueStore;
 import dev.conduit.server.thingmodel.ProductPropertyMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,7 +28,7 @@ import java.util.stream.Collectors;
  * 首页总览：按当前租户统计产品、属性、设备（启用/禁用/在线）、最近上报的设备、各产品设备数与最近 1 小时死信。
  * 产品、属性与设备计数来自 PostgreSQL（租户拦截器过滤）；在线数、最后上报时间与死信来自 Redis，
  * 这三项各自容错：Redis 不可用时对应字段为 null（最近上报列表为空），其余照常返回。
- * 本期把租户设备全部读出再统计，设备到万级时改为增量计数（见 docs/backlog.md）。
+ * 设备与在线状态取自共用快照（{@link TenantDevices}），不在每次请求时逐台读取。
  */
 @Service
 public class OverviewService {
@@ -44,17 +41,15 @@ public class OverviewService {
 
     private final ProductMapper products;
     private final ProductPropertyMapper properties;
-    private final DeviceStats stats;
-    private final LatestValueStore latest;
+    private final TenantDevices devices;
     private final DeadLetterReader deadLetters;
     private final Clock clock;
 
-    public OverviewService(ProductMapper products, ProductPropertyMapper properties, DeviceStats stats,
-                           LatestValueStore latest, DeadLetterReader deadLetters, Clock clock) {
+    public OverviewService(ProductMapper products, ProductPropertyMapper properties, TenantDevices devices,
+                           DeadLetterReader deadLetters, Clock clock) {
         this.products = products;
         this.properties = properties;
-        this.stats = stats;
-        this.latest = latest;
+        this.devices = devices;
         this.deadLetters = deadLetters;
         this.clock = clock;
     }
@@ -68,22 +63,22 @@ public class OverviewService {
         long start = System.nanoTime();
         List<Product> productList = products.selectList(new LambdaQueryWrapper<Product>().orderByDesc(Product::getId));
         int propertyCount = Math.toIntExact(properties.selectCount(null));
-        DeviceStats.Snapshot snapshot = stats.snapshot(null);
+        TenantDevices.View view = devices.visible();
         Map<Long, Product> productsById = productList.stream()
                 .collect(Collectors.toMap(Product::getId, Function.identity()));
-        int deviceCount = snapshot.deviceCount();
-        int enabledCount = snapshot.enabledCount();
+        int deviceCount = view.devices().size();
+        int enabledCount = (int) view.devices().stream().filter(d -> Device.ENABLED.equals(d.getStatus())).count();
+        Integer onlineCount = view.states() == null ? null : (int) view.devices().stream().filter(view::online).count();
         var authorization = dev.conduit.server.authorization.AuthorizationContext.current();
         DeadSummary dead = authorization != null && !authorization.scope().tenantPermission("device.read")
                 ? null : deadLastHour(productList);
-        List<RecentDevice> recent = recentDevices(snapshot.devices(), productsById);
-        OverviewView view = new OverviewView(productList.size(), propertyCount, deviceCount, enabledCount,
-                deviceCount - enabledCount, snapshot.onlineCount(), dead, recent,
-                productStats(productList, snapshot));
+        List<RecentDevice> recent = recentDevices(view, productsById);
+        OverviewView result = new OverviewView(productList.size(), propertyCount, deviceCount, enabledCount,
+                deviceCount - enabledCount, onlineCount, dead, recent, productStats(productList, view));
         log.debug("Overview: products={} properties={} devices={} online={} deadLastHour={} recent={} elapsedMs={}",
-                productList.size(), propertyCount, deviceCount, snapshot.onlineCount(),
+                productList.size(), propertyCount, deviceCount, onlineCount,
                 dead == null ? null : dead.total(), recent.size(), (System.nanoTime() - start) / 1_000_000);
-        return view;
+        return result;
     }
 
     /**
@@ -120,21 +115,14 @@ public class OverviewService {
     }
 
     /**
-     * 最后上报时间最近的设备（最多 RECENT_LIMIT 台，新的在前；从未上报的不列出）。
-     * 最后上报时间读不到（Redis 不可用）时返回空列表。
+     * 最后上报时间最近的设备（最多 RECENT_LIMIT 台，新的在前；从未上报的不列出）；读不到时为空列表。
      */
-    private List<RecentDevice> recentDevices(List<Device> devices, Map<Long, Product> productsById) {
-        if (devices.isEmpty()) {
+    private static List<RecentDevice> recentDevices(TenantDevices.View view, Map<Long, Product> productsById) {
+        Map<String, Long> times = view.reportedAt();
+        if (times == null) {
             return List.of();
         }
-        Map<String, Long> times;
-        try {
-            times = latest.lastReportTimes(devices.stream().map(Device::getDeviceKey).toList());
-        } catch (DataAccessException e) {
-            log.warn("Latest-value store unavailable, recentDevices omitted", e);
-            return List.of();
-        }
-        return devices.stream()
+        return view.devices().stream()
                 .filter(d -> times.containsKey(d.getDeviceKey()))
                 .sorted(Comparator.comparing((Device d) -> times.get(d.getDeviceKey())).reversed())
                 .limit(RECENT_LIMIT)
@@ -146,14 +134,14 @@ public class OverviewService {
                 .toList();
     }
 
-    /**
-     * 每个产品的设备数与在线数，按设备数降序；设备数相同的保持产品 id 倒序（新的在前，排序是稳定的）。
-     */
-    private static List<ProductStat> productStats(List<Product> productList, DeviceStats.Snapshot snapshot) {
+    /** 每个产品的设备数与在线数，按设备数降序；设备数相同的保持产品 id 倒序（新的在前，排序是稳定的）。 */
+    private static List<ProductStat> productStats(List<Product> productList, TenantDevices.View view) {
+        Map<Long, List<Device>> byProduct = view.devices().stream().collect(Collectors.groupingBy(Device::getProductId));
         return productList.stream()
                 .map(p -> {
-                    ProductCounts c = snapshot.of(p.getId());
-                    return new ProductStat(p.getProductKey(), p.getName(), c.deviceCount(), c.onlineCount());
+                    List<Device> in = byProduct.getOrDefault(p.getId(), List.of());
+                    return new ProductStat(p.getProductKey(), p.getName(), in.size(),
+                            view.states() == null ? null : (int) in.stream().filter(view::online).count());
                 })
                 .sorted(Comparator.comparingInt(ProductStat::deviceCount).reversed())
                 .toList();

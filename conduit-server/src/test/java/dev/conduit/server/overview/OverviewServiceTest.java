@@ -1,14 +1,12 @@
 package dev.conduit.server.overview;
 
 import dev.conduit.server.device.Device;
-import dev.conduit.server.device.DeviceStats;
-import dev.conduit.server.device.DeviceStats.ProductCounts;
 import dev.conduit.server.overview.OverviewDtos.OverviewView;
 import dev.conduit.server.overview.OverviewDtos.ProductStat;
 import dev.conduit.server.overview.OverviewDtos.RecentDevice;
+import dev.conduit.server.presence.Presence;
 import dev.conduit.server.product.Product;
 import dev.conduit.server.product.ProductMapper;
-import dev.conduit.server.telemetry.LatestValueStore;
 import dev.conduit.server.thingmodel.ProductPropertyMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,14 +18,11 @@ import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -39,10 +34,9 @@ class OverviewServiceTest {
 
     private final ProductMapper products = mock(ProductMapper.class);
     private final ProductPropertyMapper properties = mock(ProductPropertyMapper.class);
-    private final DeviceStats stats = mock(DeviceStats.class);
-    private final LatestValueStore latest = mock(LatestValueStore.class);
+    private final TenantDevices tenantDevices = mock(TenantDevices.class);
     private final DeadLetterReader deadLetters = mock(DeadLetterReader.class);
-    private final OverviewService service = new OverviewService(products, properties, stats, latest, deadLetters,
+    private final OverviewService service = new OverviewService(products, properties, tenantDevices, deadLetters,
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     private final List<Device> devices = List.of(
@@ -82,9 +76,8 @@ class OverviewServiceTest {
         // id 倒序：水表（id 2）在前
         when(products.selectList(any())).thenReturn(List.of(product(2, "pk2", "水表（演示）"), product(1, "pk1", "三相电表（演示）")));
         when(properties.selectCount(any())).thenReturn(15L);
-        when(stats.snapshot(isNull())).thenReturn(new DeviceStats.Snapshot(devices,
-                Map.of(1L, new ProductCounts(2, 2, 1), 2L, new ProductCounts(1, 0, 0)), Set.of("dk1")));
-        when(latest.lastReportTimes(anyList())).thenReturn(Map.of("dk1", 3000L, "dk3", 5000L));
+        when(tenantDevices.visible()).thenReturn(new TenantDevices.View(devices,
+                Map.of("dk1", new Presence(true, 1, ""), "dk2", new Presence(false, 1, "")), Map.of("dk1", 3000L, "dk3", 5000L)));
         when(deadLetters.since(anyLong(), anyInt())).thenReturn(List.of(
                 dead("pk1", "FIELD_REJECTED"), dead("pk1", "FIELD_REJECTED"), dead("pk2", "MALFORMED_JSON"),
                 dead("pk-other-tenant", "PROCESSING_ERROR"), dead(null, "UNKNOWN_DEVICE")));
@@ -123,9 +116,8 @@ class OverviewServiceTest {
         List<Device> many = List.of(
                 device(1, "a", "A", "ENABLED"), device(1, "b", "B", "ENABLED"), device(1, "c", "C", "ENABLED"),
                 device(1, "d", "D", "ENABLED"), device(1, "e", "E", "ENABLED"), device(1, "f", "F", "ENABLED"));
-        when(stats.snapshot(isNull())).thenReturn(new DeviceStats.Snapshot(many,
-                Map.of(1L, new ProductCounts(6, 6, 0)), Set.of()));
-        when(latest.lastReportTimes(anyList())).thenReturn(Map.of("a", 1L, "b", 6L, "c", 3L, "d", 5L, "e", 2L, "f", 4L));
+        when(tenantDevices.visible()).thenReturn(new TenantDevices.View(many, Map.of(),
+                Map.of("a", 1L, "b", 6L, "c", 3L, "d", 5L, "e", 2L, "f", 4L)));
 
         assertThat(service.overview().recentDevices()).extracting(RecentDevice::deviceKey)
                 .containsExactly("b", "d", "f", "c", "e");
@@ -133,9 +125,7 @@ class OverviewServiceTest {
 
     @Test
     void redisUnavailableNullsPresenceFieldsButKeepsTheRest() {
-        when(stats.snapshot(isNull())).thenReturn(new DeviceStats.Snapshot(devices,
-                Map.of(1L, new ProductCounts(2, 2, null), 2L, new ProductCounts(1, 0, null)), null));
-        when(latest.lastReportTimes(anyList())).thenThrow(new RedisConnectionFailureException("down"));
+        when(tenantDevices.visible()).thenReturn(new TenantDevices.View(devices, null, null));
         when(deadLetters.since(anyLong(), anyInt())).thenThrow(new RedisConnectionFailureException("down"));
 
         OverviewView v = service.overview();

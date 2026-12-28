@@ -94,7 +94,7 @@ describe('HomeView', () => {
 
     vi.mocked(overviewApi.activity).mockResolvedValue(activity({ uplink: { hours: [], today: 10, todayDone: null, yesterdaySameTime: null } }))
     const second = await mountView()
-    expect(block(second.wrapper, 'tile-uplink').text()).toContain('明天起显示与昨日的比较')
+    expect(block(second.wrapper, 'tile-uplink').text()).toContain('昨日数据完整后显示比较')
     second.wrapper.unmount()
   })
 

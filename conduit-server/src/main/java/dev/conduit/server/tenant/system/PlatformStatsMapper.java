@@ -16,8 +16,24 @@ public interface PlatformStatsMapper {
     }
 
     /** 某租户的一台设备。 */
-    record TenantDevice(long tenantId, String deviceKey) {
+    record TenantDevice(long tenantId, String deviceKey, String status) {
     }
+
+    /** 某租户的活跃告警数，其中紧急的几条。 */
+    record TenantAlarms(long tenantId, long active, long critical) {
+    }
+
+    /** 各租户的活跃告警数（没有的不出现）。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("select tenant_id, count(*) as active, count(*) filter (where severity = 'CRITICAL') as critical "
+            + "from alarm where status = 'ACTIVE' group by tenant_id")
+    List<TenantAlarms> activeAlarms();
+
+    /** 全平台处于异常状态的推送与转发个数。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("select (select count(*) from webhook where enabled and probe_at is not null) "
+            + "+ (select count(*) from data_forward where enabled and probe_at is not null)")
+    long failingPushes();
 
     /** 各租户的产品数（没有产品的租户不出现）。 */
     @InterceptorIgnore(tenantLine = "true")
@@ -26,7 +42,7 @@ public interface PlatformStatsMapper {
 
     /** 全平台设备及其租户。 */
     @InterceptorIgnore(tenantLine = "true")
-    @Select("select tenant_id, device_key from device")
+    @Select("select tenant_id, device_key, status from device")
     List<TenantDevice> devices();
 
     /** 指定租户全部设备的 deviceKey。 */

@@ -37,8 +37,16 @@ export interface TrendPoint {
   count: number | null
 }
 
+/** 上报条数；todayDone 与 yesterdaySameTime 只算已经过完的小时，数据不全时都为 null */
+export interface Uplink {
+  hours: TrendPoint[]
+  today: number | null
+  todayDone: number | null
+  yesterdaySameTime: number | null
+}
+
 export interface HomeActivity {
-  uplink: { hours: TrendPoint[]; today: number | null; todayDone: number | null; yesterdaySameTime: number | null } | null
+  uplink: Uplink | null
   alarms: TrendPoint[] | null
 }
 

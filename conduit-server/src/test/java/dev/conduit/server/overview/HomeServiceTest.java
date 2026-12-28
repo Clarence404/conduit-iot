@@ -1,18 +1,16 @@
 package dev.conduit.server.overview;
 
 import dev.conduit.server.alarm.AlarmService;
-import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.organization.SiteMapper;
 import dev.conduit.server.overview.HomeDtos.AttentionDevice;
 import dev.conduit.server.overview.HomeDtos.Point;
 import dev.conduit.server.overview.HomeDtos.Reason;
 import dev.conduit.server.overview.HomeDtos.Uplink;
-import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.product.ProductMapper;
-import dev.conduit.server.telemetry.LatestValueStore;
 import dev.conduit.server.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -27,7 +25,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 /** 首页的纯计算部分：需要关注的设备的名额与去重、上报条数的切段与同比、告警按天补零。 */
@@ -38,9 +39,9 @@ class HomeServiceTest {
     private static final long HOUR = 3_600_000L;
 
     private final AlarmService alarms = mock(AlarmService.class);
-    private final UplinkStats uplink = mock(UplinkStats.class);
-    private final HomeService service = new HomeService(mock(DeviceMapper.class), mock(ProductMapper.class), mock(SiteMapper.class),
-            mock(PresenceStore.class), mock(LatestValueStore.class), alarms, uplink, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final UplinkStats uplink = spy(new UplinkStats(mock(StringRedisTemplate.class), Clock.fixed(NOW, ZoneOffset.UTC)));
+    private final HomeService service = new HomeService(mock(TenantDevices.class), mock(ProductMapper.class), mock(SiteMapper.class),
+            alarms, uplink, Clock.fixed(NOW, ZoneOffset.UTC));
 
     private static List<AttentionDevice> items(Reason reason, String... keys) {
         return java.util.Arrays.stream(keys).map(k -> new AttentionDevice(k, k, null, reason, null, null)).toList();
@@ -63,7 +64,7 @@ class HomeServiceTest {
     }
 
     private Uplink uplink(List<Long> counts) {
-        when(uplink.read(eq(7L), anyLong(), anyInt())).thenReturn(counts);
+        doReturn(counts).when(uplink).read(eq(7L), anyLong(), anyInt());
         return TenantContext.callAs(7L, () -> service.activity().uplink());
     }
 
@@ -98,7 +99,7 @@ class HomeServiceTest {
 
     @Test
     void redisFailureHidesOnlyTheUplink() {
-        when(uplink.read(anyLong(), anyLong(), anyInt())).thenThrow(new RedisConnectionFailureException("down"));
+        doThrow(new RedisConnectionFailureException("down")).when(uplink).read(anyLong(), anyLong(), anyInt());
         long today = Math.floorDiv(NOW.toEpochMilli() + 8 * HOUR, 24 * HOUR);
         when(alarms.openedByDay(anyLong(), eq(28_800L))).thenReturn(Map.of(today, 6L, today - 6, 5L));
 

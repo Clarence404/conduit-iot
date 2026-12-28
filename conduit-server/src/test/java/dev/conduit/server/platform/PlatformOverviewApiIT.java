@@ -55,9 +55,30 @@ class PlatformOverviewApiIT extends IntegrationTestBase {
         assertThat(top).isEqualTo(sorted);
     }
 
+    /** 平台首页状态：跨租户的查询能执行，各块齐全；数据是共用快照，只与自身比较。 */
+    @Test
+    void homeStatusCoversAllParts() throws Exception {
+        createDevice(createTenant("po-"), "ENABLED");
+
+        String body = mvc.perform(get("/api/v1/platform/overview/status").header(HttpHeaders.AUTHORIZATION, bearer(loginAsPlatformAdmin())))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Integer) JsonPath.read(body, "$.totals.devices")).isPositive();
+        assertThat((Integer) JsonPath.read(body, "$.totals.activeTenants")).isPositive();
+        assertThat((Object) JsonPath.read(body, "$.totals.online")).isNotNull();
+        assertThat((Integer) JsonPath.read(body, "$.health.failingPushes")).isNotNegative();
+        assertThat((List<?>) JsonPath.read(body, "$.uplink.hours")).hasSize(24);
+        assertThat((Object) JsonPath.read(body, "$.deadLastHour")).isNotNull();
+        List<Integer> devices = JsonPath.read(body, "$.tenants[*].deviceCount");
+        assertThat(devices).hasSizeBetween(1, 8).isSortedAccordingTo(Comparator.reverseOrder());
+    }
+
     @Test
     void tenantUsersAreForbidden() throws Exception {
         mvc.perform(get("/api/v1/platform/overview").header(HttpHeaders.AUTHORIZATION, bearer(loginAsAdmin())))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/platform/overview/status").header(HttpHeaders.AUTHORIZATION, bearer(loginAsAdmin())))
                 .andExpect(status().isForbidden());
     }
 }

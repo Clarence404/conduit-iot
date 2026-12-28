@@ -7,7 +7,6 @@ import dev.conduit.server.auth.AuthPrincipal;
 import dev.conduit.server.authorization.AuthorizationContext;
 import dev.conduit.server.authorization.ScopeAccess;
 import dev.conduit.server.device.Device;
-import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.organization.Site;
 import dev.conduit.server.organization.SiteMapper;
 import dev.conduit.server.overview.HomeDtos.ActivityView;
@@ -19,10 +18,8 @@ import dev.conduit.server.overview.HomeDtos.SiteStatus;
 import dev.conduit.server.overview.HomeDtos.StatusView;
 import dev.conduit.server.overview.HomeDtos.Uplink;
 import dev.conduit.server.presence.Presence;
-import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.product.Product;
 import dev.conduit.server.product.ProductMapper;
-import dev.conduit.server.telemetry.LatestValueStore;
 import dev.conduit.server.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,7 +33,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -59,22 +55,18 @@ public class HomeService {
     private static final long DAY = 24 * HOUR;
     private static final Logger log = LoggerFactory.getLogger(HomeService.class);
 
-    private final DeviceMapper devices;
+    private final TenantDevices devices;
     private final ProductMapper products;
     private final SiteMapper sites;
-    private final PresenceStore presence;
-    private final LatestValueStore latest;
     private final AlarmService alarms;
     private final UplinkStats uplink;
     private final Clock clock;
 
-    public HomeService(DeviceMapper devices, ProductMapper products, SiteMapper sites, PresenceStore presence,
-                       LatestValueStore latest, AlarmService alarms, UplinkStats uplink, Clock clock) {
+    public HomeService(TenantDevices devices, ProductMapper products, SiteMapper sites, AlarmService alarms,
+                       UplinkStats uplink, Clock clock) {
         this.devices = devices;
         this.products = products;
         this.sites = sites;
-        this.presence = presence;
-        this.latest = latest;
         this.alarms = alarms;
         this.uplink = uplink;
         this.clock = clock;
@@ -82,14 +74,12 @@ public class HomeService {
 
     /** 现在的状态：告警、需要关注的设备、站点。 */
     public StatusView status(AuthPrincipal actor) {
-        List<Device> enabled = devices.selectList(new LambdaQueryWrapper<Device>()
-                .select(Device::getId, Device::getProductId, Device::getSiteId, Device::getDeviceKey, Device::getName)
-                .eq(Device::getStatus, Device.ENABLED));
-        Map<String, Presence> states = states(enabled);
+        TenantDevices.View view = devices.visible();
+        List<Device> enabled = view.devices().stream().filter(d -> Device.ENABLED.equals(d.getStatus())).toList();
         boolean canReadAlarms = holds(AlarmService.READ);
         return new StatusView(canReadAlarms ? alarmSummary(actor) : null,
-                states == null ? null : attention(enabled, states, canReadAlarms),
-                holds("site.read") ? siteStatus(enabled, states, canReadAlarms) : null);
+                view.states() == null ? null : attention(enabled, view, canReadAlarms),
+                holds("site.read") ? siteStatus(enabled, view, canReadAlarms) : null);
     }
 
     /** 趋势：近 24 小时上报条数、近 7 天新增告警。 */
@@ -112,33 +102,15 @@ public class HomeService {
                 bySeverity.getOrDefault("MINOR", 0L), mine, top);
     }
 
-    /** 启用设备的在线状态；读不到时为 null。 */
-    private Map<String, Presence> states(List<Device> enabled) {
-        try {
-            return presence.getAll(enabled.stream().map(Device::getDeviceKey).toList());
-        } catch (DataAccessException e) {
-            log.warn("Presence store unavailable, home status omitted: {}", e.toString());
-            return null;
-        }
-    }
-
-    private List<AttentionDevice> attention(List<Device> enabled, Map<String, Presence> states, boolean canReadAlarms) {
-        List<Device> notOnline = enabled.stream()
-                .filter(d -> states.get(d.getDeviceKey()) == null || !states.get(d.getDeviceKey()).online()).toList();
-        Map<String, Long> reported;
-        try {
-            reported = latest.lastReportTimes(notOnline.stream().map(Device::getDeviceKey).toList());
-        } catch (DataAccessException e) {
-            log.warn("Latest-value store unavailable, devices needing attention omitted: {}", e.toString());
-            return null;
-        }
+    private List<AttentionDevice> attention(List<Device> enabled, TenantDevices.View view, boolean canReadAlarms) {
+        List<Device> notOnline = enabled.stream().filter(d -> !view.online(d)).toList();
         Map<Long, String> names = products.selectList(new LambdaQueryWrapper<Product>().select(Product::getId, Product::getName))
                 .stream().collect(Collectors.toMap(Product::getId, Product::getName));
         List<AttentionDevice> offline = new ArrayList<>();
         List<AttentionDevice> never = new ArrayList<>();
         for (Device d : notOnline) {
-            Presence p = states.get(d.getDeviceKey());
-            Long last = reported.get(d.getDeviceKey());
+            Presence p = view.states().get(d.getDeviceKey());
+            Long last = view.reportedAt().get(d.getDeviceKey());
             if (p == null && last == null) {
                 never.add(item(d, names, Reason.NEVER_REPORTED, null, null));
             } else {
@@ -174,15 +146,14 @@ public class HomeService {
     }
 
     /** 有问题的站点在前：活跃告警多的、离线多的、设备多的。没有启用设备的站点不列。 */
-    private List<SiteStatus> siteStatus(List<Device> enabled, Map<String, Presence> states, boolean canReadAlarms) {
+    private List<SiteStatus> siteStatus(List<Device> enabled, TenantDevices.View view, boolean canReadAlarms) {
         Map<Long, Long> alarmsByDevice = canReadAlarms ? alarms.activeByDevice() : Map.of();
         Map<Long, List<Device>> bySite = enabled.stream().collect(Collectors.groupingBy(Device::getSiteId));
         List<Site> visible = ScopeAccess.withPermission("site.read", () -> sites.selectList(
                 new LambdaQueryWrapper<Site>().select(Site::getId, Site::getCode, Site::getName)));
         return visible.stream().filter(s -> bySite.containsKey(s.getId())).map(s -> {
             List<Device> in = bySite.get(s.getId());
-            Integer online = states == null ? null : (int) in.stream().map(d -> states.get(d.getDeviceKey()))
-                    .filter(p -> p != null && p.online()).count();
+            Integer online = view.states() == null ? null : (int) in.stream().filter(view::online).count();
             Long active = canReadAlarms ? in.stream().mapToLong(d -> alarmsByDevice.getOrDefault(d.getId(), 0L)).sum() : null;
             return new SiteStatus(s.getCode(), s.getName(), in.size(), online, active);
         }).sorted(Comparator.comparing((SiteStatus s) -> s.activeAlarms() == null ? 0 : -s.activeAlarms())
@@ -192,31 +163,12 @@ public class HomeService {
 
     /** 上报条数；Redis 不可用时为 null。 */
     private Uplink uplink() {
-        long hour = clock.millis() / HOUR;
-        int done = (int) (hour - dayStart(today()) / HOUR);
-        // 从昨天 0 点读到当前小时，近 24 小时一定包含在内
-        List<Long> counts;
         try {
-            counts = uplink.read(TenantContext.require(), hour - done - 24, done + 25);
+            return uplink.view(List.of(TenantContext.require()), dayStart(today()) / HOUR);
         } catch (DataAccessException e) {
             log.warn("Uplink statistics unavailable: {}", e.toString());
             return null;
         }
-        List<Point> hours = new ArrayList<>();
-        for (int i = done + 1; i < done + 25; i++) {
-            hours.add(new Point((hour - done - 24 + i) * HOUR, counts.get(i)));
-        }
-        List<Long> today = counts.subList(24, 24 + done + 1);
-        Long doneToday = sumIfComplete(today.subList(0, done));
-        Long yesterday = sumIfComplete(counts.subList(0, done));
-        boolean comparable = done > 0 && doneToday != null && yesterday != null;
-        return new Uplink(hours, today.stream().allMatch(Objects::isNull) ? null
-                : Long.valueOf(today.stream().filter(Objects::nonNull).mapToLong(Long::longValue).sum()),
-                comparable ? doneToday : null, comparable ? yesterday : null);
-    }
-
-    private static Long sumIfComplete(List<Long> counts) {
-        return counts.contains(null) ? null : Long.valueOf(counts.stream().mapToLong(Long::longValue).sum());
     }
 
     private List<Point> alarmTrend() {
@@ -233,7 +185,12 @@ public class HomeService {
         return Math.floorDiv(clock.millis() + ZONE_HOURS * HOUR, DAY);
     }
 
-    private static long dayStart(long day) {
+    /** 给定时刻所在那天（北京时间）的 0 点，毫秒。 */
+    public static long todayStart(long millis) {
+        return dayStart(Math.floorDiv(millis + ZONE_HOURS * HOUR, DAY));
+    }
+
+    static long dayStart(long day) {
         return day * DAY - ZONE_HOURS * HOUR;
     }
 

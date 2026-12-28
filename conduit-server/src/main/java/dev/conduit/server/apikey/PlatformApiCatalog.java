@@ -25,6 +25,7 @@ public final class PlatformApiCatalog {
     /** 全部开放接口。 */
     public static final List<Entry> ENTRIES = List.of(
             new Entry("GET", ROOT + "/overview"),
+            new Entry("GET", ROOT + "/overview/status"),
             new Entry("GET", ROOT + "/tenants"),
             new Entry("POST", ROOT + "/tenants"),
             new Entry("PUT", ROOT + "/tenants/{code}"),

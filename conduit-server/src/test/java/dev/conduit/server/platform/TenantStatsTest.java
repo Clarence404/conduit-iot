@@ -44,7 +44,7 @@ class TenantStatsTest {
                 user(1, Roles.TENANT_ADMIN), user(1, Roles.TENANT_VIEWER), user(2, Roles.TENANT_ADMIN)));
         when(statsMapper.productCounts()).thenReturn(List.of(new TenantCount(1, 2), new TenantCount(3, 1)));
         when(statsMapper.devices()).thenReturn(List.of(
-                new TenantDevice(1, "a"), new TenantDevice(1, "b"), new TenantDevice(3, "c")));
+                new TenantDevice(1, "a", "ENABLED"), new TenantDevice(1, "b", "DISABLED"), new TenantDevice(3, "c", "ENABLED")));
     }
 
     @Test
@@ -55,10 +55,10 @@ class TenantStatsTest {
 
         Snapshot s = stats.snapshot();
 
-        assertThat(s.of(1)).isEqualTo(new TenantCounts(2, 1, 2, 2, 1));
-        assertThat(s.of(2)).isEqualTo(new TenantCounts(1, 1, 0, 0, 0));
-        assertThat(s.of(3)).isEqualTo(new TenantCounts(0, 0, 1, 1, 0));
-        assertThat(s.of(99)).isEqualTo(new TenantCounts(0, 0, 0, 0, 0));
+        assertThat(s.of(1)).isEqualTo(new TenantCounts(2, 1, 2, 2, 1, 1));
+        assertThat(s.of(2)).isEqualTo(new TenantCounts(1, 1, 0, 0, 0, 0));
+        assertThat(s.of(3)).isEqualTo(new TenantCounts(0, 0, 1, 1, 1, 0));
+        assertThat(s.of(99)).isEqualTo(new TenantCounts(0, 0, 0, 0, 0, 0));
         assertThat(s.userCount()).isEqualTo(3);
         assertThat(s.productCount()).isEqualTo(3);
         assertThat(s.deviceCount()).isEqualTo(3);
@@ -73,7 +73,7 @@ class TenantStatsTest {
         Snapshot s = stats.snapshot();
 
         assertThat(s.onlineCount()).isNull();
-        assertThat(s.of(1)).isEqualTo(new TenantCounts(2, 1, 2, 2, null));
+        assertThat(s.of(1)).isEqualTo(new TenantCounts(2, 1, 2, 2, 1, null));
         assertThat(s.of(99).onlineCount()).isNull();
         assertThat(s.deviceCount()).isEqualTo(3);
     }

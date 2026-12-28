@@ -333,4 +333,60 @@ class StreamAllocatorIT extends IntegrationTestBase {
             t.join(10_000);
         }
     }
+
+    /**
+     * 续期进行到一半时整机卡住超过本地期限（2026-12-25 实测）：处理线程恢复后看到已过期而退出，
+     * 分配器随后把剩下的流续期成功。没有放弃机制时这些流一直占着租约却没有线程处理。
+     */
+    @Test
+    void streamsWhoseWorkersGaveUpDuringAStalledRenewalAreClaimedAgain() {
+        AtomicLong clock = new AtomicLong(0);
+        AtomicBoolean stall = new AtomicBoolean(false);
+        Recorder rec = new Recorder();
+        List<StreamAllocator> self = new ArrayList<>();
+        StreamLeaseMapper stalling = (StreamLeaseMapper) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{StreamLeaseMapper.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("renew") && stall.compareAndSet(true, false)) {
+                        java.util.Map<StreamRef, Long> before = self.get(0).heldTokens();
+                        clock.addAndGet(TimeUnit.SECONDS.toNanos(25));
+                        // 全部处理线程此刻都看到本地已过期，自行退出
+                        assertThat(self.get(0).heldTokens()).isEmpty();
+                        before.forEach((ref, token) -> self.get(0).abandon(ref, token));
+                    }
+                    if (method.isDefault()) {
+                        return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
+                    }
+                    try {
+                        return method.invoke(leases, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        StreamAllocator a = new StreamAllocator(props(true), members, stalling, checkpoints,
+                () -> Optional.of(layout), "a", Duration.ZERO, clock::get);
+        self.add(a);
+        a.addListener(rec);
+        created.add(a);
+        round(a);
+        assertThat(a.held()).hasSize(16);
+        rec.events.clear();
+
+        stall.set(true);
+        round(a);
+        round(a);
+
+        assertThat(a.held()).hasSize(16);
+        assertThat(rec.events.stream().filter(e -> e.startsWith("acquired:")).distinct().count())
+                .as("每条流都重新认领，处理线程重新启动").isEqualTo(16);
+        assertThat(a.heldTokens().values()).as("新的租约号").allMatch(t -> t == 2L);
+    }
+
+    @Test
+    void abandonWithAnOldTokenDoesNothing() {
+        StreamAllocator a = allocator("a");
+        round(a);
+        a.abandon(new StreamRef(1, 0), 99);
+        round(a);
+        assertThat(a.heldTokens()).hasSize(16).containsEntry(new StreamRef(1, 0), 1L);
+    }
 }

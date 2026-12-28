@@ -72,6 +72,11 @@ public class StreamWorkerManager implements StreamAllocator.Listener, SmartLifec
             public void release(StreamRef ref) {
                 allocator.release(ref);
             }
+
+            @Override
+            public void abandon(StreamRef ref, long token) {
+                allocator.abandon(ref, token);
+            }
         };
     }
 

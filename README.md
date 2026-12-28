@@ -149,6 +149,7 @@ conduit/
 │   ├── dev/                         开发环境包（deploy/dev）：compose、.env.example、EMQX 鉴权与 ACL 配置
 │   ├── standalone/                  独立部署包：extends 基础服务 + 应用服务，Dockerfile（预编译产物 / 源码两种来源）
 │   ├── split/                       拆分部署包：EMQX 主机与应用主机
+│   ├── helm/                        Kubernetes 部署包（Helm）
 │   ├── distributed/                 三节点分布式部署包：VIP、EMQX 集群、Patroni、Redis 哨兵，check.py 状态脚本
 │   ├── demo/                        演示数据初始化脚本（经 API 创建账号、会话等）
 │   └── package.sh                   开发机打独立部署包 target/conduit-standalone-<短提交>.tar.gz
@@ -164,10 +165,13 @@ conduit/
 | 独立部署（`deploy/standalone`） | 1 台 | 全部组件同机 | 演示、小规模私有部署 | 已实现 |
 | 拆分部署（`deploy/split`，见其 README） | 2 台 | EMQX 一台，其余一台 | 单套环境需要更多设备连接 | 已实现 |
 | 分布式部署（`deploy/distributed`，见其 README） | 3 台 | 每台同一份编排：VIP 入口（keepalived + HAProxy）、EMQX 集群、transport、server、web、Patroni PostgreSQL、Redis 哨兵；InfluxDB 只在节点 1 | 高可用与水平扩展（V0.8 第一步，Compose 版） | 已实现，2026-12-25 故障演练通过 |
+| Kubernetes 部署（`deploy/helm`，见其 README） | ≥ 1 台 | 一条 `helm install`：web / server / transport 多副本，EMQX、PostgreSQL、Redis、InfluxDB 各一份，可换成外部服务 | 已有 Kubernetes 集群，或需要方便地扩容与不中断升级 | 已实现，2026-12-25 两节点 k3s 演练通过；放数据的机器坏了要等它恢复；未测容量 |
 
 三种使用同一代码、镜像与会话上限；前两种都只有一个 EMQX 节点，容量与限制见 `CLAUDE.md`「部署形态」与「容量结论」。
 
 ![Conduit 分布式部署：三台主机经 VIP 接入，EMQX 集群、Patroni 同步复制与 Redis 哨兵，InfluxDB 为节点 1 单点](docs/images/distributed-deployment.svg)
+
+![Conduit 的 Kubernetes 部署：应用多副本分散在各机器，数据服务各一份](docs/images/kubernetes-deployment.svg)
 
 分布式部署：三台主机运行同一份编排，任一台失效时除 InfluxDB（只在节点 1，2026-12-03 所有者决定不做高可用）外无需人工操作；同时失效两台不保证可用。应用侧为多实例补了三项：数据重放任务存 PostgreSQL、任意实例可提交查询取消，平台吞吐改为全集群口径，多个 server 同时首次启动不再因唯一约束失败；另有两个缺省不启用的选项：总线复制确认 `conduit.bus.replica-acks`（至少一个 Redis 从库确认后 transport 才回 PUBACK）与 Redis 死连接检测 `conduit.redis.dead-peer-timeout`。2026-12-25 已完成三机故障演练（[报告](docs/test-reports/2026-12-25-distributed-drill.md)），**1 节点对 3 节点的吞吐对比尚未执行**；EMQX 用开源的 5.8.9（5.9 起没有商业许可不能组集群），其他部署包仍为 5.10.5。步骤与通过标准见 `deploy/distributed/README.md`，设计见 [spec](docs/superpowers/specs/2026-12-03-conduit-distributed-deployment-design.md)，测试记录见 [测试报告](docs/test-reports/2026-12-03-distributed-deployment.md)。
 

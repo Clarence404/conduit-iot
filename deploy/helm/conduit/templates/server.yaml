@@ -1,0 +1,97 @@
+{{- $c := list . "server" }}
+{{- $influx := urlParse (include "conduit.influxUrl" .) }}
+{{- $influxHost := splitList ":" $influx.host }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "conduit.selector" $c | nindent 4 }}
+  ports: [{ name: http, port: 8080, targetPort: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  replicas: {{ .Values.server.replicas }}
+  # 先起新的、就绪后再停旧的
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector:
+    matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "conduit.labels" $c | nindent 8 }}
+    spec:
+      {{- include "conduit.appPod" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        {{- include "conduit.waitFor" (dict "root" . "image" "server" "targets" (list
+            (printf "%s %s" (include "conduit.pgHost" .) (include "conduit.pgPort" .))
+            (printf "%s %s" (include "conduit.redisHost" .) (include "conduit.redisPort" .))
+            (printf "%s %s" (first $influxHost) (gt (len $influxHost) 1 | ternary (last $influxHost) (eq $influx.scheme "https" | ternary "443" "80"))))) | nindent 8 }}
+      containers:
+        - name: server
+          image: {{ include "conduit.image" $c }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ name: http, containerPort: 8080 }]
+          env:
+            - { name: TZ, value: {{ .Values.timezone | quote }} }
+            - { name: POSTGRES_HOST, value: {{ include "conduit.pgHost" . | quote }} }
+            - { name: POSTGRES_PORT, value: {{ include "conduit.pgPort" . | quote }} }
+            - { name: POSTGRES_DB, value: {{ .Values.postgresql.database | quote }} }
+            - { name: POSTGRES_USER, value: {{ .Values.postgresql.username | quote }} }
+            {{- include "conduit.secretEnv" (list . "POSTGRES_PASSWORD" "postgres-password") | nindent 12 }}
+            - { name: REDIS_HOST, value: {{ include "conduit.redisHost" . | quote }} }
+            - { name: REDIS_PORT, value: {{ include "conduit.redisPort" . | quote }} }
+            {{- include "conduit.secretEnv" (list . "SPRING_DATA_REDIS_PASSWORD" "redis-password" true) | nindent 12 }}
+            - { name: INFLUX_URL, value: {{ include "conduit.influxUrl" . | quote }} }
+            {{- include "conduit.secretEnv" (list . "INFLUX_TOKEN" "influx-token") | nindent 12 }}
+            {{- include "conduit.secretEnv" (list . "CONDUIT_JWT_SECRET" "jwt-secret") | nindent 12 }}
+            {{- include "conduit.secretEnv" (list . "CONDUIT_INTERNAL_TOKEN" "internal-token") | nindent 12 }}
+            {{- include "conduit.secretEnv" (list . "TRANSPORT_MQTT_PASSWORD" "transport-mqtt-password") | nindent 12 }}
+            - { name: CONDUIT_ADMIN_USERNAME, value: {{ .Values.server.adminUsername | quote }} }
+            {{- include "conduit.secretEnv" (list . "CONDUIT_ADMIN_PASSWORD" "admin-password") | nindent 12 }}
+            - { name: CONDUIT_PLATFORM_ADMIN_USERNAME, value: {{ .Values.server.platformAdminUsername | quote }} }
+            {{- include "conduit.secretEnv" (list . "CONDUIT_PLATFORM_ADMIN_PASSWORD" "platform-admin-password") | nindent 12 }}
+            - { name: CONDUIT_AUTHORIZATION_MODE, value: {{ .Values.server.authorizationMode | quote }} }
+            - { name: CONDUIT_NOTIFICATION_PUBLIC_URL, value: {{ .Values.server.publicUrl | quote }} }
+            - { name: CONDUIT_OTA_DOWNLOAD_BASE_URL, value: {{ .Values.server.otaDownloadBaseUrl | quote }} }
+            - { name: CONDUIT_API_TENANT_RATE_LIMIT, value: {{ .Values.server.apiTenantRateLimit | quote }} }
+            - { name: CONDUIT_PUSH_ALLOWED_NETWORKS, value: {{ .Values.server.pushAllowedNetworks | quote }} }
+            - { name: CONDUIT_FORWARD_MAX_BACKLOG, value: {{ .Values.server.forwardMaxBacklog | quote }} }
+            {{- if .Values.smtp.host }}
+            - { name: SPRING_MAIL_HOST, value: {{ .Values.smtp.host | quote }} }
+            - { name: SPRING_MAIL_PORT, value: {{ .Values.smtp.port | quote }} }
+            - { name: SPRING_MAIL_USERNAME, value: {{ .Values.smtp.username | quote }} }
+            {{- include "conduit.secretEnv" (list . "SPRING_MAIL_PASSWORD" "smtp-password" true) | nindent 12 }}
+            {{- else if .Values.demo.enabled }}
+            - { name: SPRING_MAIL_HOST, value: {{ include "conduit.name" (list . "mailpit") | quote }} }
+            - { name: SPRING_MAIL_PORT, value: "1025" }
+            {{- end }}
+            - { name: CONDUIT_NOTIFICATION_EMAIL_FROM, value: {{ .Values.smtp.from | quote }} }
+            - { name: CONDUIT_LOG_DIR, value: /var/log/conduit }
+            {{- with .Values.server.extraEnv }}{{ toYaml . | nindent 12 }}{{ end }}
+          # 首次启动要执行数据库迁移，最多等 5 分钟
+          startupProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 5, failureThreshold: 60 }
+          readinessProbe: { httpGet: { path: /actuator/health/readiness, port: http }, periodSeconds: 5, timeoutSeconds: 3 }
+          livenessProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
+          # 停止前先等流量移走，正在进行的请求与鉴权回调不会断
+          lifecycle: { preStop: { exec: { command: [sleep, "5"] } } }
+          resources: {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts: [{ name: logs, mountPath: /var/log/conduit }]
+      volumes: [{ name: logs, emptyDir: { sizeLimit: 2Gi } }]
+{{- if gt (int .Values.server.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
+{{- end }}

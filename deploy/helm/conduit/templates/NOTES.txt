@@ -1,0 +1,18 @@
+Conduit 已安装到 {{ .Release.Namespace }}。首次启动约 2 分钟，看进度：
+
+  kubectl -n {{ .Release.Namespace }} get pods
+
+{{- if and .Values.web.service.nodePort (ne .Values.web.service.type "ClusterIP") }}
+网页：http://<任一机器地址>:{{ .Values.web.service.nodePort }}
+{{- end }}
+{{- if and .Values.emqx.enabled .Values.emqx.service.nodePort (ne .Values.emqx.service.type "ClusterIP") }}
+设备接入（MQTT）：<任一机器地址>:{{ .Values.emqx.service.nodePort }}
+{{- end }}
+{{- if not .Values.server.otaDownloadBaseUrl }}
+提醒：没有设置 server.otaDownloadBaseUrl，不能升级固件。
+{{- end }}
+{{- if and .Values.backup.enabled (or (not .Values.postgresql.enabled) (not .Values.influxdb.enabled)) }}
+提醒：数据库或时序库用了外部的，自动备份没有启用，请由外部服务自己备份。
+{{- else if and .Values.backup.enabled (not .Values.backup.volume) (not .Values.backup.storage.storageClass) }}
+提醒：备份和数据可能在同一块盘上，盘坏了会一起丢。正式环境请设置 backup.volume 或 backup.storage.storageClass。
+{{- end }}

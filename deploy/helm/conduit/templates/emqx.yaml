@@ -1,0 +1,125 @@
+{{- if .Values.emqx.enabled }}
+{{- $c := list . "emqx" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+data: {{- (.Files.Glob "files/emqx/*").AsConfig | nindent 2 }}
+---
+# 设备接入
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "conduit.name" $c }}-mqtt
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+  {{- with .Values.emqx.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.emqx.service.type }}
+  selector: {{- include "conduit.selector" $c | nindent 4 }}
+  ports:
+    - name: mqtt
+      port: 1883
+      targetPort: mqtt
+      {{- if and .Values.emqx.service.nodePort (ne .Values.emqx.service.type "ClusterIP") }}
+      nodePort: {{ .Values.emqx.service.nodePort }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  # transport 要在 EMQX 就绪之前连上（见 startupProbe）
+  publishNotReadyAddresses: true
+  selector: {{- include "conduit.selector" $c | nindent 4 }}
+  ports: [{ name: internal, port: 1884 }, { name: api, port: 18083 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  serviceName: {{ include "conduit.name" $c }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "conduit.labels" $c | nindent 8 }}
+      annotations: { checksum/config: {{ (.Files.Glob "files/emqx/*").AsConfig | sha256sum }} }
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.emqx.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: { fsGroup: 1000 }
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: emqx
+          image: {{ .Values.emqx.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # 每条设备连接占一个文件描述符，先把软上限提到硬上限；其余同 deploy/dev/docker-compose.yml：渲染鉴权回调与接口密钥
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              ulimit -n "$(ulimit -Hn)"; echo "file descriptors: $(ulimit -n)"
+              esc() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
+              sed -e "s|__CONDUIT_INTERNAL_TOKEN__|$(esc "${CONDUIT_INTERNAL_TOKEN}")|" -e "s|__CONDUIT_AUTH_URL__|$(esc "${CONDUIT_AUTH_URL}")|" \
+                /conduit/base.hocon.tpl > /opt/emqx/etc/base.hocon
+              sed -e "s|__EMQX_API_KEY__|$(esc "${CONDUIT_EMQX_API_KEY}")|" -e "s|__EMQX_API_SECRET__|$(esc "${CONDUIT_EMQX_API_SECRET}")|" \
+                -e "s|__EMQX_API_ROLE__|${CONDUIT_EMQX_API_ROLE}|" /conduit/api-key.bootstrap.tpl > /opt/emqx/data/api-key.bootstrap
+              exec /usr/bin/docker-entrypoint.sh /opt/emqx/bin/emqx foreground
+          ports: [{ name: mqtt, containerPort: 1883 }, { name: internal, containerPort: 1884 }, { name: api, containerPort: 18083 }]
+          env:
+            {{- include "conduit.secretEnv" (list . "CONDUIT_INTERNAL_TOKEN" "internal-token") | nindent 12 }}
+            - { name: CONDUIT_AUTH_URL, value: "http://{{ include "conduit.name" (list . "server") }}:8080" }
+            {{- include "conduit.secretEnv" (list . "CONDUIT_EMQX_API_KEY" "emqx-api-key") | nindent 12 }}
+            {{- include "conduit.secretEnv" (list . "CONDUIT_EMQX_API_SECRET" "emqx-api-secret") | nindent 12 }}
+            - { name: CONDUIT_EMQX_API_ROLE, value: {{ .Values.emqx.apiRole }} }
+            - { name: EMQX_API_KEY__BOOTSTRAP_FILE, value: /opt/emqx/data/api-key.bootstrap }
+            - { name: EMQX_DASHBOARD__DEFAULT_USERNAME, value: {{ .Values.emqx.dashboardUsername | quote }} }
+            {{- include "conduit.secretEnv" (list . "EMQX_DASHBOARD__DEFAULT_PASSWORD" "emqx-dashboard-password") | nindent 12 }}
+            - { name: EMQX_DURABLE_SESSIONS__ENABLE, value: "false" }
+            - { name: EMQX_CLUSTER__DISCOVERY_STRATEGY, value: singleton }
+            - { name: EMQX_NODE__NAME, value: "emqx@127.0.0.1" }
+            - { name: EMQX_MQTT__SHARED_SUBSCRIPTION_STRATEGY, value: round_robin }
+            - { name: EMQX_MQTT__MAX_INFLIGHT, value: {{ .Values.emqx.maxInflight | quote }} }
+            - { name: EMQX_MQTT__MAX_MQUEUE_LEN, value: {{ int .Values.emqx.maxMqueueLen | quote }} }
+            - { name: EMQX_FORCE_SHUTDOWN__MAX_HEAP_SIZE, value: {{ .Values.emqx.maxHeapSize | quote }} }
+            - { name: EMQX_FORCE_SHUTDOWN__MAX_MAILBOX_SIZE, value: {{ int .Values.emqx.maxMailboxSize | quote }} }
+            - { name: EMQX_ZONES__TRANSPORT__FORCE_SHUTDOWN__MAX_MAILBOX_SIZE, value: {{ int .Values.emqx.transportMaxMailboxSize | quote }} }
+            - { name: EMQX_ZONES__TRANSPORT__MQTT__MAX_MQUEUE_LEN, value: {{ int .Values.emqx.transportMaxMqueueLen | quote }} }
+          # 重启后先等 transport 订阅上，再放设备进来：设备重连后会立刻补发，这时没有订阅者的话 EMQX 确认后就丢弃
+          # （不带 id 的数据会丢，2026-12-25 实测）。最多等 2 分钟，transport 出问题时设备仍能连上
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - |
+                  curl -sf -o /dev/null http://127.0.0.1:18083/status || exit 1
+                  [ $(($(date +%s) - $(stat -c %Y /opt/emqx/etc/base.hocon))) -gt 120 ] && exit 0
+                  curl -s -u "$CONDUIT_EMQX_API_KEY:$CONDUIT_EMQX_API_SECRET" "http://127.0.0.1:18083/api/v5/subscriptions?share_group=conduit-transport&limit=1" | grep -q clientid
+            periodSeconds: 2
+            timeoutSeconds: 5
+            failureThreshold: 150
+          readinessProbe: { httpGet: { path: /status, port: api }, periodSeconds: 5, timeoutSeconds: 3 }
+          livenessProbe: { tcpSocket: { port: mqtt }, periodSeconds: 10, failureThreshold: 6 }
+          resources: {{- toYaml .Values.emqx.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /opt/emqx/data }
+            - { name: config, mountPath: /conduit }
+            - { name: config, mountPath: /opt/emqx/etc/conduit-acl.conf, subPath: acl.conf }
+      volumes: [{ name: config, configMap: { name: {{ include "conduit.name" $c }} } }]
+  # 卸载时保留数据卷
+  volumeClaimTemplates: {{- include "conduit.volumeClaim" .Values.emqx.storage | nindent 4 }}
+{{- end }}

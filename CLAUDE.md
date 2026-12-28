@@ -93,7 +93,7 @@
 | `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）、设备影子（按版本应用）、在线轮换密钥（解密、确认、新密钥重连、失败回退）与 OTA 升级（连上即上报版本、HTTP 下载校验、报进度、重连上报新版本）；间歇在线设备演示离线补发；演示网关（login、每 60 秒批量代报名下电表、处理经网关的指令与影子、间歇离线演示级联）；一台变压器温控器周期越限演示阈值告警 |
 | `conduit-ui` | Vue 3 + TypeScript + Element Plus + ECharts；平台页「系统管理 → 规则引擎」（布局、扩容、流与实例、设备自检）；「告警中心」「规则管理」、产品「规则」与设备「告警」标签、个人告警邮箱；产品节点类型、网关详情「子设备」标签、设备「接入方式」列与筛选；「资产」工作台、共享树形选择 `OrgTreeSelect`、设备「站点 / 资产」列与筛选，「仪表盘」列表 / 查看 / 编辑器 / 大屏（8 种组件，取数合并在 `useDashboardData`）；告警中心「指派给我」与批量指派 / 关闭、告警详情处理区与评论、菜单待处理徽标，设备列表 / 告警中心「导出 CSV」与历史「导出」弹框；「报表」列表 / 编辑对话框 / 详情（运行记录、下载、立即运行）；「开放集成 → API 密钥」（我的密钥 / 全部密钥、创建对话框与只显示一次的完整密钥、吊销、调用记录抽屉、下载 OpenAPI 文档、「接入说明」「在线文档」入口）；「开放集成 → 平台密钥」（只有平台管理员本人）；「开放集成 → 接入中心」（全部身份：快速开始、设备接入与系统接入两份文档的 markdown-it 渲染、接口文档标签以 swagger-ui 按需加载渲染开放清单文档并在线试调）；「开放集成 → 数据推送」（标签「事件推送」「数据转发」：列表、测试、推送 / 转发记录与重发）；中英文界面（vue-i18n 11.5.3，词条 `src/locales/zh-CN.ts` / `en.ts`，`src/i18n` 的 `setLocale`；顶栏与登录页语言菜单 `LanguageMenu`、个人设置语言选择，统一确认框 `confirmAction`，国际化 A） |
 | `conduit-e2e` | `-Pe2e` 端到端测试：Testcontainers + 本地 jar，2 个 server、3 个 transport，18 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、网关批量上报、规则流换主、S 翻倍、告警跨换主恰好一次、从旧单流升级）不丢数据、指令不重复执行、规则计数守恒、告警不重不漏 |
-| `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`distributed/` 三节点分布式部署、`demo/` 演示初始化脚本、`package.sh` 打包 |
+| `deploy/` | `dev/` 开发基础服务、`standalone/` 独立部署、`split/` EMQX 与应用分机、`distributed/` 三节点分布式部署、`helm/` Kubernetes 部署、`demo/` 演示初始化脚本、`package.sh` 打包 |
 
 ### 1.2 关键设计决定
 
@@ -1335,7 +1335,7 @@
 - simulator 使用 logback-classic。测试写 `target/test-logs`；e2e 只输出到控制台。
 - Docker 中共用卷 `conduit-logs`，第二个 transport 写入其 `transport-2` 子目录。
 
-**部署形态**（三种，同一代码与镜像；会话上限统一，见「transport 微批与会话监控」）
+**部署形态**（四种，同一代码与镜像；会话上限统一，见「transport 微批与会话监控」）
 
 ![Conduit 分布式部署：三台主机、VIP、EMQX 集群、Patroni 与 Redis 哨兵](docs/images/distributed-deployment.svg)
 
@@ -1344,6 +1344,7 @@
 | 独立部署（`deploy/standalone`） | 1 台 | 全部组件同机：EMQX、PostgreSQL、Redis、InfluxDB、server、两个 transport（同时工作）、web | 演示、小规模私有部署 | 已实现，已压测 |
 | 拆分部署（`deploy/split`） | 2 台 | EMQX 一台；其余全部在应用主机 | 单套环境需要更多设备连接时 | 已实现，已压测 |
 | 分布式部署（`deploy/distributed`） | 3 台 | 每台同一份编排：keepalived + HAProxy（VIP 入口）、EMQX 集群、transport、server、web、etcd + Patroni PostgreSQL、Redis + 哨兵；InfluxDB 与演示服务只在节点 1 | 高可用与水平扩展的第一步（V0.8 Compose 版） | 已实现（Compose 版），2026-12-25 故障演练通过，未测吞吐 |
+| Kubernetes 部署（`deploy/helm`） | ≥ 1 台 | 一条 `helm install`：web / server / transport 各多副本，EMQX、PostgreSQL、Redis、InfluxDB 各一份（可换外部服务） | 已有集群，或要方便地扩容、不中断升级；**不是数据高可用** | 已实现（V0.8-C），2026-12-25 两节点 k3s 演练通过，未测容量 |
 
 - 独立部署：EMQX 与后端争用同一台机器的 CPU，压力测试的拐点就在这里。
 - 拆分部署：鉴权回调变成跨机的同步调用，网络抖动会直接影响设备建连；两边的 `deploy/` 须在同一绝对路径。
@@ -1391,6 +1392,20 @@
 - Redis：一主两从、三哨兵 quorum 2，`min-replicas-to-write 1`（无可用从库时拒绝一切写入）、`appendfsync always`、复制积压 512mb、从库输出缓冲 `1gb 512mb 120`；应用经哨兵连接，`CONDUIT_BUS_REPLICA_ACKS=1`、`CONDUIT_REDIS_DEAD_PEER_TIMEOUT=10s`、连接超时 3s。Redis、哨兵、etcd 无口令无 TLS，安全依赖主机防火墙（放行清单见包 README）。
 - OTA（V0.4-C）：`CONDUIT_OTA_DOWNLOAD_BASE_URL` 应设为 VIP 上的 web 端口（`http://<VIP>:<DIST_WEB_PORT>`），任一台 server 都能从 PostgreSQL 读出固件；编排不兜底，未设置时不能升级（503 `OTA_NOT_CONFIGURED`）。
 - 状态脚本 `check.py`（只读）、静态校验 `tests/render-configs.sh`。
+
+*`deploy/helm`*（V0.8-C，`2026-12-25-conduit-v0.8c-kubernetes-design.md`；手册在其 README）
+
+![Conduit 的 Kubernetes 部署：应用多副本分散在各机器，数据服务各一份](docs/images/kubernetes-deployment.svg)
+
+- 标准 Helm 写法，在 k3s 上验证。业务代码不为它做改动。四个数据服务各一个 StatefulSet、单份；多副本以后单独做（所有者定）。
+- 口令只放在 `create-secret.sh` 建的 Secret 里，部署包只引用（`existingSecret` 必填）；四个数据服务都可 `enabled: false` 改填 `external`。
+- 几处不能改回：
+  - 除 web 外 `enableServiceLinks: false`：名为 `…-emqx` 的服务会注入 `EMQX_PORT=tcp://…` 一类变量，被 EMQX 与 transport 当成自己的配置。web 反过来靠注入的 `…_SERVER_SERVICE_HOST` 找 server，因为镜像里的 nginx 解析地址是 Docker 的。
+  - EMQX 的 `startupProbe` 等 transport 订阅上才算启动（最多 2 分钟），内部服务 `publishNotReadyAddresses`：否则设备重连后立刻补发，没有订阅者就被 EMQX 确认后丢弃，不带 `id` 的会丢（实测；Compose 部署仍有这个限制）。
+  - 分散规则带 `matchLabelKeys: [pod-template-hash]`：不带时滚动升级会把旧 Pod 算进去，新 Pod 全挤到一台。
+  - transport 的存活检查只看端口：EMQX 或 Redis 故障时健康检查也是 DOWN，重启它没有用。
+- `files/` 是 `dev/emqx` 与 `backup` 的副本（Helm 读不到包外的文件），改源文件后执行 `sync-files.sh`；`tests/render.sh` 会比较。
+- 突然断电的机器约 50 秒才被判定失联，期间约一半网页与接口请求失败；上报不丢。
 
 *容器名（`container_name`）*
 - 单实例服务不带 `-1` 后缀：`conduit-postgres`、`conduit-redis`、`conduit-influxdb`、`conduit-emqx`、`conduit-server`、`conduit-web`、`conduit-simulator`、`conduit-mailpit`、`conduit-prometheus` 等。
@@ -1548,7 +1563,8 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-25 分布式部署包的 EMQX 由 5.10.5 改为开源 5.8.9。10-19 升级到 5.10.5 的原因（transport 正常交接丢数）只出在已关闭的磁盘持久会话上：5.8.9 上 9 轮高负载正常交接共 90 万条零丢失，e2e 故障场景通过（`docs/test-reports/2026-12-25-emqx-589-handover.md`）。5.8 是旧系列，之后不再有新功能；升级 6.x 见 roadmap。
 - 2026-12-25 V0.7-C 配置导入导出：一个 JSON 文件，先预览再导入。所有者决定带上自定义角色与报表计划、项目管理员不开放；预览采用「真做一遍再撤销」，不另写一套判断，保证预览通过就能导入；有问题的项不挡其余项；不做平台内租户直接复制（跨环境仍要文件）；不加表、拓扑不变（`2026-12-25-conduit-v0.7c-config-transfer-design.md`、`docs/test-reports/2026-12-25-v0.7c-config-transfer.md`）。
 - 2026-12-25 侧栏菜单：分组可折叠并记住，「数据推送、API 密钥、平台密钥、接入中心」从系统管理拆成「开放集成」，「设备接入」与「设备控制」合并为「设备管理」；「配置导入导出」改名「配置迁移」。比较过「系统管理收成一项、页内二级导航」，因常用的「用户」要多点一次而不采用。
-- 2026-12-25 V0.8 顺序：A 自动备份与恢复 → B 监控告警 → C Kubernetes（用 k3s 实施，部署包写标准 Helm，控制台用 Headlamp）。V0.8-A：所有者接受最多丢 1 小时配置、1 天历史；整库导出而不做连续归档（多一套工具，库很小）；备份容器而不是宿主机定时任务（`2026-12-25-conduit-v0.8a-backup-restore-design.md`、`docs/test-reports/2026-12-25-v0.8a-backup-restore.md`）。
+- 2026-12-25 V0.8 顺序：A 自动备份与恢复 → C Kubernetes → B 监控告警（C 用 k3s 实施，部署包写标准 Helm，控制台用 Headlamp）。V0.8-A：所有者接受最多丢 1 小时配置、1 天历史；整库导出而不做连续归档（多一套工具，库很小）；备份容器而不是宿主机定时任务（`2026-12-25-conduit-v0.8a-backup-restore-design.md`、`docs/test-reports/2026-12-25-v0.8a-backup-restore.md`）。
+- 2026-12-25 V0.8-C Kubernetes 部署：Helm 部署包，应用多副本、数据服务单份（所有者同意；多副本要另引入每种一套的管理程序，两台机器也凑不够多数）；用 k3s 不用 kubeadm（省内存，部署包通用）；控制台 Headlamp 单独安装（`2026-12-25-conduit-v0.8c-kubernetes-design.md`、`docs/test-reports/2026-12-25-v0.8c-kubernetes.md`）。
 - 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。
 - 2026-12-23 所有者决定：国际化作为 V0.7-A 之后紧接着的独立子项目——vue-i18n（zh-CN + en）覆盖全部界面文案、后端错误信息按 `code` 翻译、建立全系统错误码目录与统一错误处理；V0.7-A 本身不引入 i18n 基础设施（`roadmap-saas.md` V0.7）。
 

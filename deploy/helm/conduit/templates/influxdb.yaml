@@ -1,0 +1,61 @@
+{{- if .Values.influxdb.enabled }}
+{{- $c := list . "influxdb" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "conduit.selector" $c | nindent 4 }}
+  ports: [{ name: http, port: 8181 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  serviceName: {{ include "conduit.name" $c }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "conduit.labels" $c | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.influxdb.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: { fsGroup: 1500 }
+      containers:
+        - name: influxdb
+          image: {{ .Values.influxdb.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # 与 deploy/dev/docker-compose.yml 相同：先把断电留下的 0 字节 WAL 移开（留着会无限重启），再由口令生成管理员令牌文件
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              case "${INFLUX_TOKEN}" in apiv3_*) ;; *) echo "influx-token must start with apiv3_" >&2; exit 1;; esac
+              umask 077
+              mkdir -p /var/lib/influxdb3/data /var/lib/influxdb3/empty-wal
+              find /var/lib/influxdb3/data -type f -path '*/wal/*' -size 0 -exec mv -v --backup=numbered -t /var/lib/influxdb3/empty-wal {} +
+              printf '{"token":"%s","name":"_admin"}' "${INFLUX_TOKEN}" > /tmp/admin-token.json
+              exec influxdb3 serve --node-id node0 --object-store file --data-dir /var/lib/influxdb3/data \
+                --admin-token-file /tmp/admin-token.json --disable-authz health,ping,metrics
+          ports: [{ name: http, containerPort: 8181 }]
+          env:
+            {{- include "conduit.secretEnv" (list . "INFLUX_TOKEN" "influx-token") | nindent 12 }}
+            - { name: INFLUXDB3_QUERY_FILE_LIMIT, value: {{ .Values.influxdb.queryFileLimit | quote }} }
+          startupProbe: { httpGet: { path: /health, port: http }, periodSeconds: 3, failureThreshold: 200 }
+          readinessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 5, timeoutSeconds: 3 }
+          livenessProbe: { tcpSocket: { port: http }, periodSeconds: 10, failureThreshold: 6 }
+          resources: {{- toYaml .Values.influxdb.resources | nindent 12 }}
+          volumeMounts: [{ name: data, mountPath: /var/lib/influxdb3 }]
+  # 卸载时保留数据卷
+  volumeClaimTemplates: {{- include "conduit.volumeClaim" .Values.influxdb.storage | nindent 4 }}
+{{- end }}

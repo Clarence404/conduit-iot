@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 700" role="img" aria-labelledby="title desc">
+  <title id="title">Conduit 的 Kubernetes 部署</title>
+  <desc id="desc">一条 Helm 命令把整套 Conduit 装进 Kubernetes 集群。设备与浏览器经任一机器的端口进入集群。web、server、transport 各有多个副本，分散在不同机器上，可以随时扩缩，升级时逐个替换；机器失联后自动在其他机器补上。EMQX、Redis、PostgreSQL、InfluxDB 各只跑一份，数据在持久卷里，所在机器坏了要等它恢复或用备份恢复；也可以分别换成外部服务。EMQX 重启后等 transport 订阅完成才接受设备连接。</desc>
+  <style>
+    :root {
+      --fg:#1a1a2e; --muted:#6b7280; --bg:#f8f9fc; --card:#ffffff; --border:#e2e8f0;
+      --p:#6366f1; --b:#0284c7; --g:#059669; --y:#d97706; --r:#dc2626;
+    }
+    :root[data-theme="dark"] {
+      --fg:#e5e7eb; --muted:#9ca3af; --bg:#1a1a2e; --card:#252540; --border:#3a3a5c;
+      --p:#818cf8; --b:#38bdf8; --g:#34d399; --y:#fbbf24; --r:#f87171;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --fg:#e5e7eb; --muted:#9ca3af; --bg:#1a1a2e; --card:#252540; --border:#3a3a5c;
+        --p:#818cf8; --b:#38bdf8; --g:#34d399; --y:#fbbf24; --r:#f87171;
+      }
+    }
+    text{font-family:system-ui,"Microsoft YaHei",sans-serif;fill:var(--fg)}
+    .bg{fill:var(--bg)} .box{fill:var(--card);stroke:var(--border);stroke-width:1.5}
+    .group{fill:none;stroke:var(--p);stroke-width:1.5;stroke-dasharray:6 4}
+    .single{fill:var(--card);stroke:var(--r);stroke-width:2}
+    .title{font-size:16px;font-weight:700} .name{font-size:15px;font-weight:600}
+    .host{font-size:14px;font-weight:700;fill:var(--p)}
+    .sub{font-size:12px;fill:var(--muted)} .label{font-size:12px;fill:var(--b)}
+    .status{font-size:13px;font-weight:600;fill:var(--y)}
+    .warn{font-size:12px;fill:var(--r)}
+    .flow{fill:none;stroke:var(--b);stroke-width:2;stroke-linejoin:round}
+    .repl{fill:none;stroke:var(--p);stroke-width:2;stroke-dasharray:6 4}
+    .repl-label{font-size:12px;fill:var(--p)}
+  </style>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="var(--b)"/></marker>
+  </defs>
+
+  <rect class="bg" width="1080" height="700"/>
+  <text class="title" x="540" y="30" text-anchor="middle">Conduit · Kubernetes 部署（Helm，图示两台机器）</text>
+  <text class="status" x="540" y="52" text-anchor="middle">状态：已实现，2026-12-25 在两节点 k3s 上演练通过；未做容量测试</text>
+  <rect class="box" x="40" y="70" width="300" height="52" rx="10"/>
+  <text class="name" x="190" y="92" text-anchor="middle">设备 / 模拟器</text>
+  <text class="sub" x="190" y="112" text-anchor="middle">MQTT · 任一机器的 30883 端口</text>
+  <rect class="box" x="740" y="70" width="300" height="52" rx="10"/>
+  <text class="name" x="890" y="92" text-anchor="middle">浏览器 / API 调用</text>
+  <text class="sub" x="890" y="112" text-anchor="middle">任一机器的 30090 端口，或域名入口</text>
+  <text class="sub" x="540" y="92" text-anchor="middle">集群把请求分给健康的副本，</text>
+  <text class="sub" x="540" y="110" text-anchor="middle">与请求从哪台机器进来无关</text>
+  <path class="flow" d="M190 122 V150 H280 V174" marker-end="url(#arrow)"/>
+  <path class="flow" d="M890 122 V150 H800 V174" marker-end="url(#arrow)"/>
+  <rect class="group" x="40" y="180" width="480" height="420" rx="12"/>
+  <text class="host" x="56" y="204">机器 A（放数据）</text>
+  <rect class="box" x="60" y="222" width="210" height="52" rx="10"/>
+  <text class="name" x="165" y="244" text-anchor="middle">conduit-web</text>
+  <text class="sub" x="165" y="264" text-anchor="middle">副本可调 · 转发到 server</text>
+  <rect class="box" x="290" y="222" width="210" height="52" rx="10"/>
+  <text class="name" x="395" y="244" text-anchor="middle">conduit-server</text>
+  <text class="sub" x="395" y="264" text-anchor="middle">副本可调 · 流水线 · 规则 · REST</text>
+  <rect class="box" x="60" y="312" width="440" height="52" rx="10"/>
+  <text class="name" x="280" y="334" text-anchor="middle">conduit-transport</text>
+  <text class="sub" x="280" y="354" text-anchor="middle">副本可调（≤ 身份数的一半）· 分摊 16 个 MQTT 身份</text>
+  <rect class="single" x="60" y="412" width="210" height="52" rx="10"/>
+  <text class="name" x="165" y="434" text-anchor="middle">EMQX</text>
+  <text class="sub" x="165" y="454" text-anchor="middle">单份 · transport 接好才放设备进来</text>
+  <rect class="single" x="290" y="412" width="210" height="52" rx="10"/>
+  <text class="name" x="395" y="434" text-anchor="middle">Redis</text>
+  <text class="sub" x="395" y="454" text-anchor="middle">单份 · 总线与最新值</text>
+  <rect class="single" x="60" y="482" width="210" height="52" rx="10"/>
+  <text class="name" x="165" y="504" text-anchor="middle">PostgreSQL</text>
+  <text class="sub" x="165" y="524" text-anchor="middle">单份 · 业务数据</text>
+  <rect class="single" x="290" y="482" width="210" height="52" rx="10"/>
+  <text class="name" x="395" y="504" text-anchor="middle">InfluxDB 3</text>
+  <text class="sub" x="395" y="524" text-anchor="middle">单份 · 历史数据</text>
+  <text class="warn" x="280" y="560" text-anchor="middle">这四个各只跑一份，数据在持久卷里</text>
+  <text class="sub" x="280" y="582" text-anchor="middle">自动备份与 InfluxDB 同机，备份卷应在另一块盘</text>
+  <rect class="group" x="560" y="180" width="480" height="240" rx="12"/>
+  <text class="host" x="576" y="204">机器 B（可以有更多台）</text>
+  <rect class="box" x="580" y="222" width="210" height="52" rx="10"/>
+  <text class="name" x="685" y="244" text-anchor="middle">conduit-web</text>
+  <text class="sub" x="685" y="264" text-anchor="middle">副本可调 · 转发到 server</text>
+  <rect class="box" x="810" y="222" width="210" height="52" rx="10"/>
+  <text class="name" x="915" y="244" text-anchor="middle">conduit-server</text>
+  <text class="sub" x="915" y="264" text-anchor="middle">副本可调 · 流水线 · 规则 · REST</text>
+  <rect class="box" x="580" y="312" width="440" height="52" rx="10"/>
+  <text class="name" x="800" y="334" text-anchor="middle">conduit-transport</text>
+  <text class="sub" x="800" y="354" text-anchor="middle">副本可调（≤ 身份数的一半）· 分摊 16 个 MQTT 身份</text>
+  <text class="sub" x="800" y="396" text-anchor="middle">本机失联约 80 秒后，应用移到其他机器</text>
+  <text class="sub" x="40" y="636">应用之间的关系与其他部署相同：EMQX → transport → Redis → server → InfluxDB / PostgreSQL。</text>
+  <text class="sub" x="40" y="656">放数据的机器坏了，业务停止到它恢复为止；要求任意一台断电都自动恢复的，用三节点分布式部署。</text>
+  <text class="sub" x="40" y="676">四个数据服务都可以关掉自带的，改用外部地址（云数据库等）。</text>
+</svg>

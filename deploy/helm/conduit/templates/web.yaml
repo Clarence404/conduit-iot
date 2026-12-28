@@ -1,0 +1,76 @@
+{{- $c := list . "web" }}
+{{- $server := include "conduit.name" (list . "server") }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+  {{- with .Values.web.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.web.service.type }}
+  selector: {{- include "conduit.selector" $c | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.web.service.port }}
+      targetPort: http
+      {{- if and .Values.web.service.nodePort (ne .Values.web.service.type "ClusterIP") }}
+      nodePort: {{ .Values.web.service.nodePort }}
+      {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  replicas: {{ .Values.web.replicas }}
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector:
+    matchLabels: {{- include "conduit.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "conduit.labels" $c | nindent 8 }}
+    spec:
+      {{- include "conduit.appPod" $c | replace "enableServiceLinks: false" "enableServiceLinks: true" | nindent 6 }}
+      containers:
+        - name: web
+          image: {{ include "conduit.image" $c }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ name: http, containerPort: 80 }]
+          env:
+            # 镜像里写的域名解析地址是 Docker 的，集群里没有；改用集群注入的 server 服务地址（固定不变），不需要解析
+            - name: CONDUIT_API_UPSTREAM
+              value: http://$({{ $server | upper | replace "-" "_" }}_SERVICE_HOST):8080
+          readinessProbe: { httpGet: { path: /, port: http }, periodSeconds: 5 }
+          livenessProbe: { tcpSocket: { port: http }, periodSeconds: 10 }
+          lifecycle: { preStop: { exec: { command: [sleep, "5"] } } }
+          resources: {{- toYaml .Values.web.resources | nindent 12 }}
+{{- with .Values.web.ingress }}
+{{- if .enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+  {{- with .annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if .tlsSecret }}
+  tls: [{ hosts: [{{ .host | quote }}], secretName: {{ .tlsSecret }} }]
+  {{- end }}
+  rules:
+    - host: {{ required "开启 web.ingress 时必须填 host" .host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: {{ include "conduit.name" $c }}, port: { name: http } } }
+{{- end }}
+{{- end }}

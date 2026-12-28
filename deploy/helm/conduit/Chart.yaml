@@ -1,0 +1,8 @@
+apiVersion: v2
+name: conduit
+description: Conduit IoT —— 设备接入、规则告警与遥测平台
+type: application
+version: 0.1.0
+# 应用镜像的缺省标签；安装时一般用 image.tag 指定具体版本
+appVersion: "0.8.0"
+kubeVersion: ">=1.27.0-0"

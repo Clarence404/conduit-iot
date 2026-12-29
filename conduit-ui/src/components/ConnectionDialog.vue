@@ -5,9 +5,10 @@
  * 打开对话框时读取；读取失败时地址用当前页面的主机名、端口按 1883 显示。
  */
 import { computed, ref, watch } from 'vue'
+import { t } from '@/i18n'
 import { getConnection } from '@/api/devices'
 import type { DeviceConnection } from '@/api/types'
-import { buildConnectionInfo } from '@/utils/connection'
+import { buildConnectionInfo, buildHttpExample } from '@/utils/connection'
 
 const props = defineProps<{ modelValue: boolean; productKey: string; deviceKey: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
@@ -16,6 +17,10 @@ const server = ref<DeviceConnection>({ host: null, port: 1883, tlsPort: null })
 const info = computed(() =>
   buildConnectionInfo(props.productKey, props.deviceKey, server.value.host ?? window.location.hostname),
 )
+
+/** HTTP 上报的地址：经网页入口转到接入服务，因此与当前页面同一地址 */
+const httpUrl = `${window.location.origin}/api/v1/device-data`
+const httpExample = computed(() => buildHttpExample(httpUrl, props.deviceKey, t('device.connection.secretPlaceholder')))
 
 watch(
   () => [props.modelValue, props.deviceKey] as const,
@@ -38,6 +43,7 @@ watch(
     width="min(640px, 92vw)"
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
+    <h4 class="way first">{{ $t('device.connection.mqtt') }}</h4>
     <el-descriptions :column="1" border>
       <el-descriptions-item :label="$t('device.connection.address')">{{ info.host }}</el-descriptions-item>
       <el-descriptions-item v-if="server.tlsPort" :label="$t('device.connection.tlsPort')">{{ server.tlsPort }}</el-descriptions-item>
@@ -52,6 +58,14 @@ watch(
     </el-descriptions>
     <p class="label">{{ $t('device.connection.payloadExample') }}</p>
     <pre class="payload">{{ info.payloadExample }}</pre>
+    <h4 class="way">{{ $t('device.connection.http') }}</h4>
+    <p class="note">{{ $t('device.connection.httpNote') }}</p>
+    <el-descriptions :column="1" border data-test="http-connection">
+      <el-descriptions-item :label="$t('device.connection.httpUrl')">POST {{ httpUrl }}</el-descriptions-item>
+      <el-descriptions-item :label="$t('device.connection.httpAuth')">{{ $t('device.connection.httpAuthValue') }}</el-descriptions-item>
+    </el-descriptions>
+    <p class="label">{{ $t('device.connection.httpExample') }}</p>
+    <pre class="payload">{{ httpExample }}</pre>
     <template #footer>
       <el-button type="primary" @click="emit('update:modelValue', false)">{{ $t('common.close') }}</el-button>
     </template>
@@ -59,6 +73,16 @@ watch(
 </template>
 
 <style scoped>
+.way {
+  margin: var(--cd-space-4) 0 var(--cd-space-2);
+}
+.way.first {
+  margin-top: 0;
+}
+.note {
+  margin: 0 0 var(--cd-space-2);
+  color: var(--cd-text-muted);
+}
 .label {
   margin: var(--cd-space-4) 0 var(--cd-space-1);
   color: var(--cd-text-muted);

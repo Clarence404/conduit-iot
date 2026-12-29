@@ -50,7 +50,7 @@
 | **5369** | EMQX 集群：节点间 RPC | 三台节点 |
 | `EMQX_NODE_DASHBOARD_PORT` 28083 | EMQX 控制台 / REST API（transport 会话监控、Prometheus） | 三台节点；管理员浏览器按需 |
 | `SERVER_NODE_PORT` 28091、`WEB_NODE_PORT` 28090 | 各节点 server、web（HAProxy 后端） | 三台节点 |
-| `TRANSPORT_NODE_PORT` 28081 | transport 的 actuator 指标（匿名） | 节点 1、2（Prometheus）与节点本机 |
+| `TRANSPORT_NODE_PORT` 28081 | 设备的 HTTP 上报（HAProxy 转来）与 transport 的 actuator 指标（匿名） | 三台节点 |
 | `PG_PORT` 15432 | PostgreSQL（server 的 JDBC、Patroni 复制） | 三台节点 |
 | `PATRONI_PORT` 18008 | Patroni REST API（健康检查、切换） | 三台节点 |
 | `ETCD_CLIENT_PORT` 12379、`ETCD_PEER_PORT` 12380 | etcd 客户端与成员互联 | 三台节点 |

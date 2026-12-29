@@ -23,12 +23,12 @@ class DemoSeedMigrationIT extends IntegrationTestBase {
             Flyway.configure().dataSource(dataSource).schemas(schema).load().migrate();
 
             assertThat(count(schema, "tenant")).isEqualTo(4);
-            // V4 的 8 个 + V25 华东电力的网关产品「配电房网关」
-            assertThat(count(schema, "product")).isEqualTo(9);
-            // V4 的 174 台 + V17 每个演示租户 1 台已退役演示设备 + V25 的 2 台网关
-            assertThat(count(schema, "device")).isEqualTo(180);
-            // V4 的 36 个 + V14 影子演示新增的 powerLimit、alarmThreshold + V38 的 5 个计算字段
-            assertThat(count(schema, "product_property")).isEqualTo(43);
+            // V4 的 8 个 + V25 华东电力的网关产品「配电房网关」 + V40 华南水务的「环境监测仪（HTTP）」
+            assertThat(count(schema, "product")).isEqualTo(10);
+            // V4 的 174 台 + V17 每个演示租户 1 台已退役演示设备 + V25 的 2 台网关 + V40 的 3 台
+            assertThat(count(schema, "device")).isEqualTo(183);
+            // V4 的 36 个 + V14 影子演示新增的 powerLimit、alarmThreshold + V38 的 5 个计算字段 + V40 的 3 个
+            assertThat(count(schema, "product_property")).isEqualTo(46);
             assertThat(count(schema, "customer")).isEqualTo(8);
             assertThat(count(schema, "project")).isEqualTo(12);
             assertThat(count(schema, "site")).isEqualTo(20);
@@ -43,7 +43,7 @@ class DemoSeedMigrationIT extends IntegrationTestBase {
             assertThat(deviceCounts(schema)).containsExactlyInAnyOrderEntriesOf(Map.of(
                     "default", 111,
                     "huadong-power", 29,
-                    "huanan-water", 21,
+                    "huanan-water", 24,
                     "xibei-energy", 19));
             assertThat(jdbc.queryForObject("select count(*) from " + schema + ".device d join " + schema
                     + ".product p on p.id=d.product_id where p.name='三相电表（演示）' "

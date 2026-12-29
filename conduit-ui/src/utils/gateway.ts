@@ -27,6 +27,11 @@ export function isOnlineViaGateway(onlineVia: string | null | undefined): boolea
   return onlineVia === 'gateway' || onlineViaGateway(onlineVia) !== null
 }
 
+/** 是否用 HTTP 上报在线（V1.1-A）：没有连接，平台不能向它下发 */
+export function isOnlineViaHttp(onlineVia: string | null | undefined): boolean {
+  return onlineVia === 'http'
+}
+
 /** 产品节点类型的名称（按当前语言） */
 export function nodeTypeLabel(nodeType: NodeType | string | null | undefined): string {
   return t(nodeType === 'GATEWAY' ? 'product.enums.nodeType.GATEWAY' : 'product.enums.nodeType.DIRECT')

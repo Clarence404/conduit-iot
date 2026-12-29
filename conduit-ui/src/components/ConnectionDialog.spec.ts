@@ -25,6 +25,9 @@ describe('ConnectionDialog', () => {
     const text = document.body.textContent ?? ''
     expect(text).toContain('conduit/pk1/dk1/up/property')
     expect(text).toContain('设备密钥（创建或重置时显示）')
+    // HTTP 上报与网页同一入口，示例里不出现真实密钥
+    expect(text).toContain(`POST ${window.location.origin}/api/v1/device-data`)
+    expect(text).toContain('curl -u "dk1:<设备密钥>"')
 
     const close = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === '关闭')
     close!.click()

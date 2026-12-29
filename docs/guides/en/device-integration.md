@@ -18,7 +18,7 @@ Once connected, every message flows along the path shown below. The MQTT PUBACK 
 
 Devices do not need to report going online or offline themselves: the platform updates the online status automatically from MQTT connect and disconnect events.
 
-Platform commands travel in the opposite direction: the platform sends the command to the device over MQTT, and the device's execution reply returns to the platform on an uplink topic; see section 6. The device shadow (desired properties) uses the same downlink path; while a device is offline the platform stores the desired values and sends them once it comes online; see section 7. Online secret rotation likewise delivers the encrypted new secret to the device over the downlink path; see section 8. For an OTA firmware upgrade, the platform sends an upgrade notification over the downlink path and the device then downloads the firmware over HTTP from the platform's web entry point; see section 9. Devices that cannot connect to MQTT themselves can be attached to a gateway, which reports in batches on their behalf and forwards commands and shadows; see section 10.
+Platform commands travel in the opposite direction: the platform sends the command to the device over MQTT, and the device's execution reply returns to the platform on an uplink topic; see section 6. The device shadow (desired properties) uses the same downlink path; while a device is offline the platform stores the desired values and sends them once it comes online; see section 7. Online secret rotation likewise delivers the encrypted new secret to the device over the downlink path; see section 8. For an OTA firmware upgrade, the platform sends an upgrade notification over the downlink path and the device then downloads the firmware over HTTP from the platform's web entry point; see section 9. Devices that cannot connect to MQTT themselves can be attached to a gateway, which reports in batches on their behalf and forwards commands and shadows; see section 10. Devices that only need to report data and cannot keep a connection open can use HTTP; see 4.4.
 
 ## 2. Preparation: products and devices
 
@@ -127,6 +127,38 @@ When a site recovers from a power or network outage, often thousands of devices 
 - **Control the backfill rate**: backfill the backlog in chronological order at no more than 1 message per second per device. Backfilled and newly collected data share the same queue of unacknowledged messages, with new data placed after the backlog.
 - **Use reliable reporting for the backlog**: every backfilled message carries an `id` and keeps its original `ts`; the local copy is deleted only after the platform acknowledgment arrives. If the platform fails to accept a message the first time during the peak, the device resends it because no acknowledgment arrives; messages without an `id` may be lost silently under overload.
 - **Do not use PUBACK to decide that backfilling is complete**: a PUBACK only shows that the endpoint has received the message. Rely on the platform acknowledgment.
+
+### 4.4 Reporting over HTTP
+
+Devices, collectors or existing systems that cannot keep an MQTT connection open can report with an HTTP request. Once received, the data is processed exactly like data reported over MQTT. **HTTP only reports data; it cannot receive commands, shadows, new secrets or firmware upgrades.** Use MQTT for devices that need those features.
+
+```bash
+curl -u '<deviceKey>:<device-secret>' "$API/api/v1/device-data" \
+  -H 'Content-Type: application/json' \
+  -d '{"id":"a-1001","ts":1760400000000,"params":{"temp":23.5,"humidity":61}}'
+```
+
+| Request | Body |
+|---|---|
+| `POST /api/v1/device-data` | One report (in the format at the start of this section, or flat JSON if the product uses it), or an array of up to 200 reports |
+| `POST /api/v1/device-data/sub-devices` | A gateway reporting for its sub-devices, using the gateway's own key and secret; the body is the batch property report of 10.4, with up to 200 entries |
+
+Authentication is HTTP Basic: the username is the deviceKey and the password is the device secret. The body may not exceed 256 KB. `Content-Encoding: gzip` is supported, and the decompressed body may not exceed 256 KB either.
+
+| Status | Meaning | What the device should do |
+|---|---|---|
+| 200 | Durably received by the platform (same meaning as the acknowledgment in 4.2). `received` is the number of reports accepted; `rejected` lists the unusable ones (index starting at 0, and the reason) | Delete the local copy; resending the reports in `rejected` would not succeed |
+| 400 | The whole body is unusable | Do not resend; fix the format |
+| 401 | The key or secret is wrong, or the device is disabled or retired | Stop reporting and check the configuration |
+| 413 | The body is too large | Split it into smaller requests |
+| 429 | Each device may send at most 10 requests per second | Wait as told by `Retry-After`, then send again |
+| 503 or timeout | The platform cannot accept data at the moment | Wait as told by `Retry-After`, then resend unchanged |
+
+- Keep the local copy until a 200 arrives, and send it together with new data as one array next time. Keep `ts` unchanged when resending; only one copy is stored for the same time.
+- Include the device's own `ts` in every report. This matters most when backfilling: without it, the time at which the platform received the data is used.
+- Content problems such as undefined properties or mismatched types still return 200, and the invalid properties are recorded as rejected data, as with MQTT.
+- The online status depends on how long the device has not reported: it goes offline after the product's "HTTP offline time" (10 minutes by default, 1 to 1440 minutes), which should be more than twice the reporting interval. If the same device also connects over MQTT, the connection takes precedence.
+- The device secret is sent with every request, so use an `https` address. After a secret reset, the old secret may still be accepted for up to about 1 minute.
 
 ## 5. Thing model
 
@@ -947,10 +979,10 @@ A PUBACK does not prove that the message has durably entered the platform. The d
 - Gateways: sub-devices must be bound on the platform (automatic registration is not supported), and multi-level gateways are not supported. Sub-devices online through a gateway do not support online secret rotation or OTA. The online / offline time of a sub-device is the time at which the platform received the event, and after a gateway reconnects, its sub-devices come back online only once the gateway sends `login`. If writing the offline event fails when a gateway is unbound or deleted (the platform's internal storage is temporarily unavailable), the sub-device may stay "online via the old gateway" until its next online / offline event or data.
 - Commands are sent only to online devices; they are not queued and cannot be cancelled. For settings that must reach offline devices, use the device shadow (section 7). To send to a group of devices, use "Batch Jobs" (with canary and rate limiting support).
 - The device shadow has one version number for the whole device; versions per property and merging of edits by several people are not supported (concurrent changes are rejected with a version conflict). Changes to desired values are only written to the log; there is no change history page.
-- TLS is not enabled and credentials are transmitted over the network in plaintext, so this is suitable only for internal networks and demo environments.
-- Disabling or retiring a device does not immediately drop its existing MQTT connection; data reported afterwards goes to the dead letters, and the next connection is rejected.
+- Whether encryption is enabled is decided by whoever deploys the platform. Without it, credentials travel in plaintext, which is suitable only for internal networks and demo environments; when it is enabled, use the encrypted port and an `https` address.
+- After a device is disabled or retired, or its secret is reset, the platform drops its existing MQTT connection, usually within 1 second. Data still reported around that moment is not stored, and the next connection is rejected.
 - Online rotation cannot be used for a leaked secret (section 8); only "Reset secret" can. After a reset or rotation completes, in rare concurrent cases (another request refills the identity cache at the very moment the cache is cleared) the old secret can still be used to connect for up to about 5 minutes; be aware of this window when revoking a leaked secret.
 - Bulk import supports only CSV (not Excel), with at most 1000 rows per import on an all-or-nothing basis, and desired values cannot be preset during import. Dynamic registration, claiming of factory identities and X.509 certificate authentication are not supported.
 - OTA supports only full-package upgrades (no delta packages) and one upgradable firmware per device (no separate firmware for individual modules). The platform does not verify signatures or manage signing keys. Selecting devices by firmware version, maintenance windows and scheduled upgrades are not supported. A lost notification is not resent automatically (the result is recorded as unknown after 2 minutes, and the upgrade can be started again). A single package is limited to 64 MiB, and scenarios in which very large numbers of devices download large files at the same time are not suitable for now (to be improved in later versions).
-- OTA downloads go through the platform's web entry point (HTTP, TLS not enabled), and the device must be able to reach the download address configured on the platform. The token only prevents unauthorized downloads and is no substitute for transport encryption; firmware integrity relies on the device verifying the SHA-256 and the signature.
-- Only MQTT is supported (directly or through a gateway); HTTP, Modbus TCP and other protocols are planned for later versions.
+- OTA downloads go through the platform's web entry point, and the device must be able to reach the download address configured on the platform. The token only prevents unauthorized downloads and is no substitute for transport encryption; firmware integrity relies on the device verifying the SHA-256 and the signature.
+- MQTT (directly or through a gateway) and HTTP reporting (4.4, reporting only) are supported; Modbus TCP and other protocols are planned for later versions.

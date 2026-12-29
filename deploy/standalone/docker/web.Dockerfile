@@ -30,5 +30,7 @@ COPY conduit-ui/nginx/conduit-tls.conf /etc/nginx/conduit/
 COPY --chmod=755 conduit-ui/nginx/15-conduit-tls.envsh /docker-entrypoint.d/
 # API 上游：缺省为同网络的 conduit-server；分布式部署改为 HAProxy VIP，如 http://192.0.2.10:8091
 ENV CONDUIT_API_UPSTREAM=http://conduit-server:8080
+# 设备 HTTP 上报的上游：同网络内全部 transport 共用的别名；分布式部署同样指向 VIP
+ENV CONDUIT_INGEST_UPSTREAM=http://conduit-ingest:8081
 ENV NGINX_ENVSUBST_FILTER=^CONDUIT_
 COPY --from=app /out/html /usr/share/nginx/html

@@ -1,4 +1,14 @@
 {{- $c := list . "transport" }}
+# 设备用 HTTP 上报的入口，由 web 转发过来
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "conduit.name" $c }}
+  labels: {{- include "conduit.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "conduit.selector" $c | nindent 4 }}
+  ports: [{ name: http, port: 8081, targetPort: http }]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -37,6 +47,8 @@ spec:
             - { name: EMQX_PORT, value: {{ include "conduit.emqxPort" . | quote }} }
             - { name: TRANSPORT_MQTT_USERNAME, value: conduit-transport }
             {{- include "conduit.secretEnv" (list . "TRANSPORT_MQTT_PASSWORD" "transport-mqtt-password") | nindent 12 }}
+            - { name: CONDUIT_SERVER_URL, value: "http://{{ include "conduit.name" (list . "server") }}:8080" }
+            {{- include "conduit.secretEnv" (list . "CONDUIT_INTERNAL_TOKEN" "internal-token") | nindent 12 }}
             - { name: TRANSPORT_POOL_SIZE, value: {{ .Values.transport.poolSize | quote }} }
             - { name: CONDUIT_TRANSPORT_MONITOR_BASE_URL, value: {{ include "conduit.emqxApi" . | quote }} }
             - { name: CONDUIT_TRANSPORT_MONITOR_HEAP_LIMIT, value: {{ .Values.emqx.maxHeapSize | quote }} }

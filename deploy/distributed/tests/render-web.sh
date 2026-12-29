@@ -15,13 +15,15 @@ CUSTOM="http://192.0.2.10:18091"
 
 # 缺省上游与过滤规则：以 Dockerfile 中的 ENV 为准
 DEFAULT="$(sed -n 's/^ENV CONDUIT_API_UPSTREAM=//p' "$ROOT/$DOCKERFILE")"
+INGEST="$(sed -n 's/^ENV CONDUIT_INGEST_UPSTREAM=//p' "$ROOT/$DOCKERFILE")"
 FILTER="$(sed -n 's/^ENV NGINX_ENVSUBST_FILTER=//p' "$ROOT/$DOCKERFILE")"
 [ -n "$DEFAULT" ] || { echo "FAIL: $DOCKERFILE 未设置 ENV CONDUIT_API_UPSTREAM" >&2; exit 1; }
+[ -n "$INGEST" ] || { echo "FAIL: $DOCKERFILE 未设置 ENV CONDUIT_INGEST_UPSTREAM" >&2; exit 1; }
 [ -n "$FILTER" ] || { echo "FAIL: $DOCKERFILE 未设置 ENV NGINX_ENVSUBST_FILTER" >&2; exit 1; }
 
 # 渲染并 nginx -t，输出渲染后的配置
 render() {
-  docker run --rm -v "$ROOT:/repo:ro" -e CONDUIT_API_UPSTREAM="$1" -e NGINX_ENVSUBST_FILTER="$FILTER" \
+  docker run --rm -v "$ROOT:/repo:ro" -e CONDUIT_API_UPSTREAM="$1" -e CONDUIT_INGEST_UPSTREAM="$INGEST" -e NGINX_ENVSUBST_FILTER="$FILTER" \
     --entrypoint sh "$IMAGE" -c '
       mkdir -p /etc/nginx/templates
       cp /repo/conduit-ui/nginx/*.template /etc/nginx/templates/
@@ -40,6 +42,8 @@ for case in default custom; do
   if [ "$case" = default ]; then up="$DEFAULT"; else up="$CUSTOM"; fi
   out="$(render "$up")"
   check "$case" "$out" "set \$upstream $up;"
+  check "$case" "$out" 'location /api/v1/device-data {'
+  check "$case" "$out" "set \$upstream $INGEST;"
   check "$case" "$out" 'proxy_set_header Host $host;'
   check "$case" "$out" 'proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;'
   check "$case" "$out" 'resolver 127.0.0.11'

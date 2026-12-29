@@ -126,6 +126,8 @@ const ITEM_REASONS: Record<string, string> = lazyLabels(
     'PACKAGE_DELETED',
     // V0.4-D 经网关的子设备不支持轮换密钥与升级固件
     'SUB_DEVICE_VIA_GATEWAY',
+    // V1.1-A 用 HTTP 上报的设备没有连接，不能下发
+    'DEVICE_HTTP_ONLY',
   ],
   'batch.reason',
 )

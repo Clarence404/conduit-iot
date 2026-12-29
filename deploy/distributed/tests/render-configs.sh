@@ -142,6 +142,7 @@ check(e.get("EMQX_HOST") == addr and e.get("EMQX_PORT") == "21884", "transport �
 check(e.get("CONDUIT_TRANSPORT_MONITOR_BASE_URL") == f"http://{addr}:28083", "transport 会话监控指本机 dashboard")
 check(e.get("TRANSPORT_POOL_SIZE") == "16", "K 缺省 16")
 check(env("conduit-web").get("CONDUIT_API_UPSTREAM") == f"http://{vip}:8091", "web 上游为 VIP API 端口")
+check(env("conduit-web").get("CONDUIT_INGEST_UPSTREAM") == f"http://{vip}:8091", "HTTP 上报经 VIP")
 check(ports("conduit-web") == [(addr, "28090", 80)], "web 发布到 NODE_ADDR:28090")
 caps = set(svcs.get("keepalived", {}).get("cap_add", []))
 check({"NET_ADMIN", "NET_BROADCAST", "NET_RAW"} <= caps, "keepalived cap_add")

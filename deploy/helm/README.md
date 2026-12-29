@@ -69,6 +69,7 @@ helm rollback conduit -n conduit
 - **升级前先备份**：`kubectl -n conduit exec deploy/conduit-backup -- backup now`。
 - 服务逐个替换，不中断。每个版本的特别注意事项（先升哪个、能否回退）见 [`../standalone/UPGRADING.md`](../standalone/UPGRADING.md)，同样适用。数据库改动不会随回退撤销。
 - 只换应用版本时，数据库、Redis、时序库和 EMQX 不会重启。从 2026-12-28 之前的版本升上来的那一次会重启它们，网页和接口会中断一两分钟。
+- 开着演示数据时，升级完再重启一次模拟器：`kubectl -n conduit rollout restart deploy/conduit-simulator`。它可能先于新 server 启动，读到旧的物模型。
 - 改了 `../dev/emqx`、`../backup` 或 `../monitoring` 的文件后，执行 `bash sync-files.sh` 再升级。
 
 ## 备份与恢复

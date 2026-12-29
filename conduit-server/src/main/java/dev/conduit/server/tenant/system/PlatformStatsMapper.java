@@ -40,6 +40,11 @@ public interface PlatformStatsMapper {
     @Select("select tenant_id, count(*) as n from product group by tenant_id")
     List<TenantCount> productCounts();
 
+    /** 设备数超过 min 的租户，设备多的在前，最多 max 个。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("select tenant_id, count(*) as n from device group by tenant_id having count(*) > #{min} order by n desc limit #{max}")
+    List<TenantCount> largeTenants(@Param("min") long min, @Param("max") int max);
+
     /** 全平台设备及其租户。 */
     @InterceptorIgnore(tenantLine = "true")
     @Select("select tenant_id, device_key, status from device")

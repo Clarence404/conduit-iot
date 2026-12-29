@@ -6,6 +6,7 @@ import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -17,19 +18,24 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
- * 首页统计的共用快照。逐台读在线状态的开销与设备数成正比，几万台时一次要几秒，不能每次打开页面都读一遍。
+ * 设备统计的共用快照（首页、产品列表、资产页、平台总览、租户列表）。逐台读在线状态的开销与设备数成正比，几万台时一次要几秒，不能每次打开页面都读一遍。
  *
- * <p>同一份数据第一次使用时读取，同时到来的请求等同一次结果；之后只要 30 分钟内有人用过，就每 30 秒在后台重读，
- * 页面直接拿现成的。因此首页上的数字最多晚约一分钟。没人看时不读。
+ * <p>同一份数据只有第一次要等，同时到来的请求等同一次结果；之后一律直接给现成的，旧了就在后台重读。
+ * 30 分钟内有人用过的每 30 秒重读，数字最多晚约一分钟；没人用的改为每 5 分钟重读，只保留最近用过的
+ * {@value #KEEP_IDLE} 份，免得内存与读取量随大租户的数量无限增长。
  * 快照不分使用者，<b>按可见范围过滤由调用方做</b>。各 server 实例各有一份。
  */
 @Component
 public class Snapshots implements DisposableBean {
 
     static final long REFRESH_MILLIS = 30_000;
+    /** 取用时比这更旧就在后台重读，本次仍给旧的，不让人等。 */
+    static final long STALE_MILLIS = 90_000;
     /** 后台重读连续失败时，超过这么久的旧数据不再给出，改为当场读取。 */
-    static final long MAX_AGE_MILLIS = 90_000;
+    static final long MAX_AGE_MILLIS = 900_000;
     static final long IDLE_MILLIS = 1_800_000;
+    static final long IDLE_REFRESH_MILLIS = 300_000;
+    static final int KEEP_IDLE = 20;
     /** 读取超过这么久就记日志，提示首次打开会慢。 */
     private static final long SLOW_MILLIS = 1_000;
     private static final Logger log = LoggerFactory.getLogger(Snapshots.class);
@@ -61,7 +67,7 @@ public class Snapshots implements DisposableBean {
     }
 
     /**
-     * 取一份快照，没有或太旧时等待读取。
+     * 取一份快照，没有时等待读取；旧了先给旧的，同时在后台重读。
      *
      * @param loader 读取方式；在单独的线程上执行，没有请求的租户与授权上下文，须自己设置
      */
@@ -71,6 +77,9 @@ public class Snapshots implements DisposableBean {
         long now = clock.millis();
         e.usedAt = now;
         if (e.loadedAt != Long.MIN_VALUE && now - e.loadedAt <= MAX_AGE_MILLIS) {
+            if (now - e.loadedAt > STALE_MILLIS) {
+                load(e);
+            }
             return (T) e.value;
         }
         try {
@@ -88,7 +97,7 @@ public class Snapshots implements DisposableBean {
         Entry e = entries.computeIfAbsent(key, k -> new Entry(k, loader));
         long now = clock.millis();
         e.usedAt = now;
-        if (e.loadedAt == Long.MIN_VALUE || now - e.loadedAt > MAX_AGE_MILLIS) {
+        if (e.loadedAt == Long.MIN_VALUE || now - e.loadedAt > STALE_MILLIS) {
             load(e);
         }
     }
@@ -120,17 +129,31 @@ public class Snapshots implements DisposableBean {
         return value;
     }
 
-    /** 重读还有人用的，丢掉没人用的。 */
+    /** 重读：有人用的每次都读，没人用的隔久些读；没人用的超出保留份数时丢掉最久没用的。 */
     void refresh() {
         long now = clock.millis();
-        entries.values().removeIf(e -> now - e.usedAt > IDLE_MILLIS);
+        entries.values().stream().filter(e -> idle(e, now)).sorted(Comparator.comparingLong((Entry e) -> e.usedAt).reversed())
+                .skip(KEEP_IDLE).toList().forEach(e -> entries.remove(e.key, e));
         for (Entry e : entries.values()) {
+            synchronized (e) {
+                // 首次读取还没完成时不再读一遍，否则两次同时读几万台，第一次打开更慢
+                if (e.loading != null || e.loadedAt == Long.MIN_VALUE) {
+                    continue;
+                }
+            }
+            if (idle(e, now) && now - e.loadedAt < IDLE_REFRESH_MILLIS) {
+                continue;
+            }
             try {
-                read(e);
-            } catch (RuntimeException ex) {
-                log.warn("Home snapshot refresh failed, keeping the previous one: {}", ex.toString());
+                load(e).join();
+            } catch (CompletionException ex) {
+                log.warn("Home snapshot refresh failed, keeping the previous one: {}", String.valueOf(ex.getCause()));
             }
         }
+    }
+
+    private static boolean idle(Entry e, long now) {
+        return now - e.usedAt > IDLE_MILLIS;
     }
 
     @Override

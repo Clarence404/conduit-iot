@@ -8,19 +8,25 @@ import dev.conduit.server.tenant.system.PlatformStatsMapper.TenantCount;
 import dev.conduit.server.tenant.system.PlatformStatsMapper.TenantDevice;
 import dev.conduit.server.platform.TenantStats.Snapshot;
 import dev.conduit.server.platform.TenantStats.TenantCounts;
+import dev.conduit.server.overview.Snapshots;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
 
+import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -30,7 +36,13 @@ class TenantStatsTest {
     private final AppUserMapper users = mock(AppUserMapper.class);
     private final PlatformStatsMapper statsMapper = mock(PlatformStatsMapper.class);
     private final PresenceStore presence = mock(PresenceStore.class);
-    private final TenantStats stats = new TenantStats(users, statsMapper, presence);
+    private final Snapshots snapshots = new Snapshots(Clock.systemUTC());
+    private final TenantStats stats = new TenantStats(users, statsMapper, presence, snapshots);
+
+    @AfterEach
+    void close() {
+        snapshots.destroy();
+    }
 
     private static AppUser user(long tenantId, String role) {
         AppUser u = new AppUser();
@@ -63,6 +75,21 @@ class TenantStatsTest {
         assertThat(s.productCount()).isEqualTo(3);
         assertThat(s.deviceCount()).isEqualTo(3);
         assertThat(s.onlineCount()).isEqualTo(1);
+    }
+
+    /** 全平台设备很多时在线数共用一次读取，设备数仍实时，已删除的设备不再计入在线。 */
+    @Test
+    void manyDevicesShareOnePresenceReadWhileCountsStayLive() {
+        when(users.selectList(any())).thenReturn(List.of());
+        when(statsMapper.productCounts()).thenReturn(List.of());
+        List<TenantDevice> many = new ArrayList<>(IntStream.range(0, 2_000).mapToObj(i -> new TenantDevice(1, "k" + i, "ENABLED")).toList());
+        when(statsMapper.devices()).thenReturn(many);
+        when(presence.getAll(anyList())).thenReturn(Map.of("k0", new Presence(true, 1, ""), "k5", new Presence(true, 1, "")));
+        assertThat(stats.snapshot().of(1)).isEqualTo(new TenantCounts(0, 0, 0, 2_000, 2_000, 2));
+
+        when(statsMapper.devices()).thenReturn(many.subList(1, 2_000));
+        assertThat(stats.snapshot().of(1)).isEqualTo(new TenantCounts(0, 0, 0, 1_999, 1_999, 1));
+        verify(presence, times(1)).getAll(anyList());
     }
 
     @Test

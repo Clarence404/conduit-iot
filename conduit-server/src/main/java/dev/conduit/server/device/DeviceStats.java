@@ -4,13 +4,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import dev.conduit.server.device.DeviceMapper.ProductStatusCount;
 import dev.conduit.server.organization.OrganizationScope;
 import dev.conduit.server.presence.Presence;
-import dev.conduit.server.presence.PresenceStore;
+import dev.conduit.server.overview.TenantDevices;
 import dev.conduit.server.web.ApiException;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -24,36 +21,35 @@ import java.util.Set;
 
 /**
  * 按产品统计设备数、启用数与在线数：设备数与启用数来自 PostgreSQL 分组计数（租户拦截器过滤），
- * 在线数来自 Redis 在线状态（一次管道批量读取）。Redis 不可用时在线数为 null，其余照常。
- * 供产品列表/详情的「设备（在线/总数）」与首页总览使用。本期把统计范围内的设备全部读出，设备到万级时改为增量计数（见 backlog）。
+ * 在线数来自 Redis 在线状态。Redis 不可用时在线数为 null，其余照常。
+ * 供产品列表/详情的「设备（在线/总数）」使用。设备数始终实时；设备很多时在线数取自共用快照（{@link TenantDevices#states}），
+ * 最多晚约一分钟，不在每次请求时逐台读。
  * <p>V0.6-A 另有按组织范围的统计 {@link #scope}（{@code GET /api/v1/device-stats}），范围内设备数超过
  * {@code conduit.device-stats.max-devices}（缺省 20 万，只供测试调小）时拒绝。
  */
 @Component
 public class DeviceStats {
 
-    private static final Logger log = LoggerFactory.getLogger(DeviceStats.class);
-
     /** 范围设备统计的设备数上限缺省值。 */
     static final int DEFAULT_MAX_DEVICES = 200_000;
 
     private final DeviceMapper devices;
-    private final PresenceStore presence;
+    private final TenantDevices shared;
     private final int maxDevices;
 
     /** 单元测试用：范围统计上限取缺省值。 */
-    public DeviceStats(DeviceMapper devices, PresenceStore presence) {
-        this(devices, presence, DEFAULT_MAX_DEVICES);
+    public DeviceStats(DeviceMapper devices, TenantDevices shared) {
+        this(devices, shared, DEFAULT_MAX_DEVICES);
     }
 
     @Autowired
-    public DeviceStats(DeviceMapper devices, PresenceStore presence,
+    public DeviceStats(DeviceMapper devices, TenantDevices shared,
                        @Value("${conduit.device-stats.max-devices:200000}") int maxDevices) {
         if (maxDevices <= 0) {
             throw new IllegalArgumentException("conduit.device-stats.max-devices 必须为正数");
         }
         this.devices = devices;
-        this.presence = presence;
+        this.shared = shared;
         this.maxDevices = maxDevices;
     }
 
@@ -72,7 +68,7 @@ public class DeviceStats {
 
     /**
      * 按组织范围统计调用者可见的设备（设备由租户与范围拦截器按当前请求的权限码过滤，组织范围再收窄到项目 / 站点 / 资产）。
-     * 先 {@code selectCount} 判上限，再只取 {@code (device_key, status)}；在线数只读启用设备的 Redis 在线状态（一次 pipeline）。
+     * 先 {@code selectCount} 判上限，再只取 {@code (device_key, status)}；在线数只算启用设备。
      *
      * @param scope 由 {@code OrganizationScopeResolver} 解析的范围；null 表示调用者可见的全租户
      * @throws ApiException 400 {@code SCOPE_TOO_LARGE}：范围内设备数超过上限
@@ -110,17 +106,13 @@ public class DeviceStats {
                 online == null ? null : enabled - online);
     }
 
-    /** 启用设备中在线的台数；没有启用设备时为 0（不访问 Redis）；Redis 不可用时记告警并返回 null。 */
+    /** 启用设备中在线的台数；没有启用设备时为 0（不访问 Redis）；Redis 不可用时返回 null。 */
     private Integer countOnline(List<String> enabledKeys) {
         if (enabledKeys.isEmpty()) {
             return 0;
         }
-        try {
-            return (int) presence.getAll(enabledKeys).values().stream().filter(Presence::online).count();
-        } catch (DataAccessException e) {
-            log.warn("Presence store unavailable, scoped online counts omitted: {}", e.toString());
-            return null;
-        }
+        Map<String, Presence> states = shared.states(enabledKeys);
+        return states == null ? null : (int) enabledKeys.stream().filter(k -> online(states, k)).count();
     }
 
     /**
@@ -207,24 +199,27 @@ public class DeviceStats {
     }
 
     /**
-     * 读取在线设备集合。没有设备时直接返回空集合（不访问 Redis）；Redis 不可用时记录告警并返回 null。
+     * 读取在线设备集合。没有设备时直接返回空集合（不访问 Redis）；Redis 不可用时返回 null。
      */
     private Set<String> onlineKeys(List<Device> brief) {
         if (brief.isEmpty()) {
             return Set.of();
         }
-        try {
-            Map<String, Presence> states = presence.getAll(brief.stream().map(Device::getDeviceKey).toList());
-            Set<String> online = new HashSet<>();
-            states.forEach((deviceKey, p) -> {
-                if (p.online()) {
-                    online.add(deviceKey);
-                }
-            });
-            return online;
-        } catch (DataAccessException e) {
-            log.warn("Presence store unavailable, online counts omitted", e);
+        Map<String, Presence> states = shared.states(brief.stream().map(Device::getDeviceKey).toList());
+        if (states == null) {
             return null;
         }
+        Set<String> online = new HashSet<>();
+        for (Device d : brief) {
+            if (online(states, d.getDeviceKey())) {
+                online.add(d.getDeviceKey());
+            }
+        }
+        return online;
+    }
+
+    private static boolean online(Map<String, Presence> states, String deviceKey) {
+        Presence p = states.get(deviceKey);
+        return p != null && p.online();
     }
 }

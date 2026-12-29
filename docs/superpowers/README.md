@@ -104,4 +104,4 @@
 | 12-28 | V0.8-B：监控告警 | [设计](specs/2026-12-28-conduit-v0.8b-monitoring-alerts-design.md) | — | 已实施 | [报告](../test-reports/2026-12-28-v0.8b-monitoring-alerts.md) |
 | 12-28 | 历史数据小时汇总（长时间范围查询提速） | [设计](specs/2026-12-28-conduit-history-rollup-design.md) | — | 已实施 | [第一步](../test-reports/2026-12-28-history-query-speed.md) · [小时汇总](../test-reports/2026-12-28-history-rollup.md) |
 | 12-28 | 首页改版 | [设计](specs/2026-12-28-conduit-home-overview-design.md) | — | 已实施 | [home-overview](../test-reports/2026-12-28-home-overview.md) |
-| 12-29 | V0.5-C：计算字段、群通知与告警升级 | [设计](specs/2026-12-29-conduit-v0.5c-computed-fields-notify-design.md) | [计划](plans/2026-12-29-conduit-v0.5c-computed-fields-notify.md) | 计算字段已实施；群通知不做 | [报告](../test-reports/2026-12-29-v0.5c-computed-fields.md) |
+| 12-29 | V0.5-C：计算字段、群通知与告警升级 | [设计](specs/2026-12-29-conduit-v0.5c-computed-fields-notify-design.md) | [计划](plans/2026-12-29-conduit-v0.5c-computed-fields-notify.md) | 计算字段已实施；群通知与告警升级不做 | [报告](../test-reports/2026-12-29-v0.5c-computed-fields.md) |

@@ -7,6 +7,8 @@ import dev.conduit.server.auth.Roles;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.tenant.system.PlatformStatsMapper.TenantCount;
 import dev.conduit.server.tenant.system.PlatformStatsMapper.TenantDevice;
+import dev.conduit.server.overview.Snapshots;
+import dev.conduit.server.overview.TenantDevices;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
 import dev.conduit.server.tenant.TenantContext;
@@ -21,11 +23,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 按租户统计用户数、租户管理员数、产品数、设备数与在线设备数（跨租户，供平台概况与租户列表使用）。
- * 用户、产品、设备来自 PostgreSQL，在线状态来自 Redis（一次管道批量读取）；Redis 不可用时在线数为 null，其余照常。
- * 本期读出全平台设备再统计，开销为 O(设备数)，规模变大时改增量计数（见 backlog）。
+ * 用户、产品、设备来自 PostgreSQL，在线状态来自 Redis；Redis 不可用时在线数为 null，其余照常。
+ * 用户、产品与设备数始终实时；全平台设备很多时在线设备取自共用快照（{@link Snapshots}），最多晚约一分钟。
  */
 @Component
 public class TenantStats {
@@ -35,11 +38,14 @@ public class TenantStats {
     private final AppUserMapper users;
     private final PlatformStatsMapper statsMapper;
     private final PresenceStore presence;
+    private final Snapshots snapshots;
 
-    public TenantStats(AppUserMapper users, PlatformStatsMapper statsMapper, PresenceStore presence) {
+    public TenantStats(AppUserMapper users, PlatformStatsMapper statsMapper, PresenceStore presence,
+                       Snapshots snapshots) {
         this.users = users;
         this.statsMapper = statsMapper;
         this.presence = presence;
+        this.snapshots = snapshots;
     }
 
     /**
@@ -136,6 +142,23 @@ public class TenantStats {
         if (devices.isEmpty()) {
             return Set.of();
         }
+        if (devices.size() <= TenantDevices.REAL_TIME_LIMIT) {
+            return readOnline(devices);
+        }
+        Set<String> online = snapshots.get("platform-online", () -> new Online(
+                readOnline(TenantContext.callAsSystem("platform-online", statsMapper::devices)))).keys();
+        if (online == null) {
+            return null;
+        }
+        // 快照里可能有刚删除的设备，只数现有的
+        return devices.stream().map(TenantDevice::deviceKey).filter(online::contains).collect(Collectors.toSet());
+    }
+
+    /** 全平台在线设备；keys 为 null 表示读不到。 */
+    private record Online(Set<String> keys) {
+    }
+
+    private Set<String> readOnline(List<TenantDevice> devices) {
         try {
             Map<String, Presence> states = presence.getAll(devices.stream().map(TenantDevice::deviceKey).toList());
             Set<String> online = new HashSet<>();

@@ -85,14 +85,33 @@ class SnapshotsTest {
         snapshots.refresh();
         assertThat(get()).isEqualTo(2);
 
+        // 旧了先给旧的，同时在后台重读
+        now.addAndGet(Snapshots.STALE_MILLIS + 1);
+        assertThat(get()).isEqualTo(2);
+        org.awaitility.Awaitility.await().until(() -> get() == 3);
+
         // 后台一直没读成功，太旧了就当场读
         now.addAndGet(Snapshots.MAX_AGE_MILLIS + 1);
-        assertThat(get()).isEqualTo(3);
+        assertThat(get()).isEqualTo(4);
+    }
 
-        // 没人用了就不再读
+    /** 没人用时隔久些重读，回来的人直接拿到数据；只保留最近用过的几份。 */
+    @Test
+    void idleEntriesAreRefreshedLessOftenAndOnlyTheLatestAreKept() {
+        for (int i = 0; i < Snapshots.KEEP_IDLE + 1; i++) {
+            now.incrementAndGet();
+            snapshots.get("t" + i, loads::incrementAndGet);
+        }
+        int first = Snapshots.KEEP_IDLE + 1;
         now.addAndGet(Snapshots.IDLE_MILLIS + 1);
         snapshots.refresh();
-        assertThat(loads).hasValue(3);
+        assertThat(loads).hasValue(first + Snapshots.KEEP_IDLE);
+        now.addAndGet(Snapshots.IDLE_REFRESH_MILLIS - 1);
+        snapshots.refresh();
+        assertThat(loads).hasValue(first + Snapshots.KEEP_IDLE);
+        now.addAndGet(1);
+        snapshots.refresh();
+        assertThat(loads).hasValue(first + 2 * Snapshots.KEEP_IDLE);
     }
 
     @Test

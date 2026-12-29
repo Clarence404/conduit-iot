@@ -26,7 +26,7 @@ public class TenantDevices {
     private static final Logger log = LoggerFactory.getLogger(TenantDevices.class);
 
     /** 可见设备不超过这么多时每次实时读，超过才用共用快照。 */
-    static final int REAL_TIME_LIMIT = 1_000;
+    public static final int REAL_TIME_LIMIT = 1_000;
 
     private final DeviceMapper devices;
     private final PresenceStore presence;
@@ -58,6 +58,26 @@ public class TenantDevices {
     void warm(long tenant) {
         if (TenantContext.callAs(tenant, () -> devices.selectCount(null)) > REAL_TIME_LIMIT) {
             snapshots.warm(key(tenant), loader(tenant));
+        }
+    }
+
+    /**
+     * 一批设备的在线状态：不多时现读，很多时取共用快照（最多晚约一分钟）。快照含整个租户，
+     * 调用方只能按自己已查出的设备取用。
+     *
+     * @param deviceKeys 当前租户中已按可见范围查出的设备
+     * @return 键为设备 Key；Redis 不可用时为 null
+     */
+    public Map<String, Presence> states(List<String> deviceKeys) {
+        if (deviceKeys.size() > REAL_TIME_LIMIT) {
+            long tenant = TenantContext.require();
+            return snapshots.get(key(tenant), loader(tenant)).states();
+        }
+        try {
+            return presence.getAll(deviceKeys);
+        } catch (DataAccessException e) {
+            log.warn("Presence store unavailable, online counts omitted: {}", e.toString());
+            return null;
         }
     }
 

@@ -4,12 +4,18 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import dev.conduit.server.device.DeviceMapper.ProductStatusCount;
 import dev.conduit.server.device.DeviceStats.ProductCounts;
 import dev.conduit.server.device.DeviceStats.Snapshot;
+import dev.conduit.server.overview.Snapshots;
+import dev.conduit.server.overview.TenantDevices;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
+import dev.conduit.server.telemetry.LatestValueStore;
+import dev.conduit.server.tenant.TenantContext;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.springframework.data.redis.RedisConnectionFailureException;
 
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
@@ -20,6 +26,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -28,7 +35,14 @@ class DeviceStatsTest {
 
     private final DeviceMapper devices = mock(DeviceMapper.class);
     private final PresenceStore presence = mock(PresenceStore.class);
-    private final DeviceStats stats = new DeviceStats(devices, presence);
+    private final Snapshots snapshots = new Snapshots(Clock.systemUTC());
+    private final DeviceStats stats = new DeviceStats(devices,
+            new TenantDevices(devices, presence, mock(LatestValueStore.class), snapshots));
+
+    @AfterEach
+    void close() {
+        snapshots.destroy();
+    }
 
     private static Device device(long productId, String deviceKey) {
         Device d = new Device();
@@ -56,7 +70,14 @@ class DeviceStatsTest {
         when(devices.selectList(ArgumentMatchers.<Wrapper<Device>>any())).thenReturn(many);
         when(presence.getAll(anyList())).thenReturn(Map.of("k7", new Presence(true, 1, "")));
 
-        assertThat(stats.scope(null)).isEqualTo(new DeviceStats.DeviceStatsView(50_001, 50_001, 0, 0, 1, 50_000));
+        for (int i = 0; i < 3; i++) {
+            assertThat(TenantContext.callAs(7L, () -> stats.scope(null)))
+                    .isEqualTo(new DeviceStats.DeviceStatsView(50_001, 50_001, 0, 0, 1, 50_000));
+        }
+        // 产品列表、设备统计共用一次读取
+        when(devices.selectBrief(isNull())).thenReturn(many);
+        assertThat(TenantContext.callAs(7L, () -> stats.snapshot(null)).onlineCount()).isEqualTo(1);
+        verify(presence, times(1)).getAll(anyList());
     }
 
     @Test

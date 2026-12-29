@@ -130,7 +130,7 @@ class ConfigTransferIT extends IntegrationTestBase {
         ok(sourceAdmin, "POST", "/products/" + productKey + "/properties",
                 "{\"identifier\":\"tempF\",\"name\":\"华氏温度\",\"dataType\":\"DOUBLE\",\"decimals\":1,\"expression\":\"temp * 1.8 + 32\"}");
         ObjectNode file = export(sourceAdmin, "");
-        assertThat(file.path("version").asInt()).isEqualTo(3);
+        assertThat(file.path("version").asInt()).isEqualTo(4);
         apply(targetAdmin, file, "KEEP", preview(targetAdmin, file, "KEEP"));
         assertThat(export(targetAdmin, "").toString()).contains("\"expression\":\"temp * 1.8 + 32\"");
         assertThat(actions(preview(targetAdmin, file, "OVERWRITE")).values()).containsOnly("UNCHANGED");
@@ -140,6 +140,18 @@ class ConfigTransferIT extends IntegrationTestBase {
         assertThat(old.toString()).doesNotContain("expression");
         apply(targetAdmin, old, "OVERWRITE", preview(targetAdmin, old, "OVERWRITE"));
         assertThat(export(targetAdmin, "").toString()).contains("\"expression\":\"temp * 1.8 + 32\"");
+    }
+
+    /** Modbus 点表（V1.1-B）随产品迁移，目标里多出来的测点保留。 */
+    @Test
+    void carriesModbusPoints() throws Exception {
+        ok(sourceAdmin, "PUT", "/products/" + productKey + "/modbus-points",
+                "{\"points\":[{\"property\":\"temp\",\"area\":\"HOLDING_REGISTER\",\"address\":7,\"dataType\":\"INT16\",\"scale\":0.10}]}");
+        ObjectNode file = export(sourceAdmin, "");
+        assertThat(file.toString()).contains("\"modbusPoints\":[{\"property\":\"temp\"");
+        apply(targetAdmin, file, "KEEP", preview(targetAdmin, file, "KEEP"));
+        assertThat(export(targetAdmin, "").toString()).contains("\"address\":7,\"dataType\":\"INT16\",\"scale\":0.1}");
+        assertThat(actions(preview(targetAdmin, file, "OVERWRITE")).values()).containsOnly("UNCHANGED");
     }
 
     /** 有问题的项与依赖它的项不导入，其余照常。 */
@@ -205,7 +217,7 @@ class ConfigTransferIT extends IntegrationTestBase {
                 409, "CONFIG_PREVIEW_STALE");
         assertThat(count("product", target)).isZero();
         expect(call(targetAdmin, "POST", "/config-import", body(file, "KEEP").toString()), 400, "INVALID_REQUEST");
-        ObjectNode newer = file.deepCopy().put("version", 4).put("futureField", 1);
+        ObjectNode newer = file.deepCopy().put("version", 5).put("futureField", 1);
         expect(call(targetAdmin, "POST", "/config-import/preview", body(newer, "KEEP").toString()), 400, "CONFIG_VERSION_UNSUPPORTED");
         expect(call(targetAdmin, "POST", "/config-import/preview", body(file.deepCopy().put("prodcts", 1), "KEEP").toString()), 400, "UNKNOWN_FIELD");
         expect(call(targetAdmin, "POST", "/config-import/preview", "{\"file\":{\"a\":1}}"), 400, "CONFIG_FILE_INVALID");

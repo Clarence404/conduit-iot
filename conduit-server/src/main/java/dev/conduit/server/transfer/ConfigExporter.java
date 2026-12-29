@@ -1,5 +1,10 @@
 package dev.conduit.server.transfer;
 
+import dev.conduit.server.collector.CollectorDtos.PointSpec;
+import dev.conduit.server.collector.CollectorService;
+import dev.conduit.server.collector.ModbusPoint;
+import dev.conduit.server.collector.ModbusPointMapper;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import dev.conduit.server.alarm.AlarmRuleEntity;
 import dev.conduit.server.alarm.AlarmRuleMapper;
@@ -71,11 +76,14 @@ class ConfigExporter {
     private final TenantMapper tenants;
     private final Clock clock;
 
+    private final ModbusPointMapper modbusPoints;
+
     ConfigExporter(CustomerMapper customers, ProjectMapper projects, SiteMapper sites, AssetMapper assets,
                    AuthorizationService authorization, ProductMapper products, ProductPropertyMapper properties,
-                   ServiceDefinitionMapper services, AlarmRuleMapper rules, DashboardMapper dashboards,
+                   ServiceDefinitionMapper services, ModbusPointMapper modbusPoints, AlarmRuleMapper rules, DashboardMapper dashboards,
                    ReportScheduleMapper reports, TenantMapper tenants, Clock clock) {
         this.customers = customers;
+        this.modbusPoints = modbusPoints;
         this.projects = projects;
         this.sites = sites;
         this.assets = assets;
@@ -167,9 +175,14 @@ class ConfigExporter {
                         .in(ServiceDefinition::getProductId, ids).orderByAsc(ServiceDefinition::getId)).stream()
                 .collect(Collectors.groupingBy(ServiceDefinition::getProductId,
                         Collectors.mapping(ServiceRequest::of, Collectors.toList())));
+        // 没有点表的产品不写这一项
+        Map<Long, List<PointSpec>> points = modbusPoints.selectList(new LambdaQueryWrapper<ModbusPoint>()
+                        .in(ModbusPoint::getProductId, ids).orderByAsc(ModbusPoint::getId)).stream()
+                .collect(Collectors.groupingBy(ModbusPoint::getProductId,
+                        Collectors.mapping(CollectorService::spec, Collectors.toList())));
         return rows.stream().map(p -> new ProductItem(p.getProductKey(), p.getName(), p.getDescription(),
                 p.getCodec(), p.getNodeType(), p.getHttpOfflineMinutes(), props.getOrDefault(p.getId(), List.of()),
-                svcs.getOrDefault(p.getId(), List.of()))).toList();
+                svcs.getOrDefault(p.getId(), List.of()), points.get(p.getId()))).toList();
     }
 
     private List<RuleItem> ruleItems(List<Product> productRows, Map<Long, String> projectCodes,

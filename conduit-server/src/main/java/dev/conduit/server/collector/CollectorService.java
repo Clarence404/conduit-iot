@@ -94,14 +94,7 @@ public class CollectorService {
     /** 整份替换点表。 */
     public List<PointSpec> replacePoints(String productKey, List<PointSpec> request) {
         Product product = productService.require(productKey);
-        List<PointSpec> specs = tx.execute(status -> {
-            // 同一产品的修改排队，否则两个人同时保存会混在一起
-            products.lockById(product.getId());
-            List<PointSpec> checked = ModbusRules.points(request, modelOf(product.getId()));
-            points.delete(new LambdaQueryWrapper<ModbusPoint>().eq(ModbusPoint::getProductId, product.getId()));
-            checked.forEach(s -> points.insert(entity(product.getId(), s)));
-            return checked;
-        });
+        List<PointSpec> specs = storePoints(product, request);
         List<Long> gateways = AuthorizationContext.unscoped(() -> devices.selectList(new LambdaQueryWrapper<Device>()
                 .select(Device::getGatewayDeviceId).eq(Device::getProductId, product.getId())
                 .isNotNull(Device::getGatewayDeviceId).groupBy(Device::getGatewayDeviceId))).stream()
@@ -110,6 +103,29 @@ public class CollectorService {
             notifyChanged(AuthorizationContext.unscoped(() -> devices.selectBatchIds(gateways)));
         }
         return specs;
+    }
+
+    /**
+     * 只存不通知：配置迁移在自己的大事务里调用，提交后采集程序最迟 1 分钟自己发现。文件里没有的测点保留。
+     */
+    public void mergePoints(String productKey, List<PointSpec> request) {
+        Product product = productService.require(productKey);
+        java.util.Set<String> given = request.stream().filter(Objects::nonNull).map(PointSpec::property)
+                .collect(Collectors.toSet());
+        List<PointSpec> all = new ArrayList<>(points(productKey).stream().filter(p -> !given.contains(p.property())).toList());
+        all.addAll(request);
+        storePoints(product, all);
+    }
+
+    private List<PointSpec> storePoints(Product product, List<PointSpec> request) {
+        return tx.execute(status -> {
+            // 同一产品的修改排队，否则两个人同时保存会混在一起
+            products.lockById(product.getId());
+            List<PointSpec> checked = ModbusRules.points(request, modelOf(product.getId()));
+            points.delete(new LambdaQueryWrapper<ModbusPoint>().eq(ModbusPoint::getProductId, product.getId()));
+            checked.forEach(s -> points.insert(entity(product.getId(), s)));
+            return checked;
+        });
     }
 
     private List<ModbusPoint> pointsOf(long productId) {
@@ -136,9 +152,14 @@ public class CollectorService {
         return p;
     }
 
-    private static PointSpec spec(ModbusPoint p) {
+    /** 存库的一行转成接口的样子；倍率去掉末尾的 0，免得 0.10 与 0.1 被当成不同。 */
+    public static PointSpec spec(ModbusPoint p) {
         return new PointSpec(p.getProperty(), p.getArea(), p.getAddress(), p.getDataType(), p.getByteOrder(),
-                p.getBitIndex(), p.getScale(), p.getOffsetValue());
+                p.getBitIndex(), plain(p.getScale()), plain(p.getOffsetValue()));
+    }
+
+    private static java.math.BigDecimal plain(java.math.BigDecimal v) {
+        return v == null ? null : new java.math.BigDecimal(v.stripTrailingZeros().toPlainString());
     }
 
     // ---- 地址与运行情况

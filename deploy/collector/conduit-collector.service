@@ -1,0 +1,15 @@
+# Linux 开机自启：把程序放在 /opt/conduit-collector，本文件复制到 /etc/systemd/system/，再执行
+#   systemctl daemon-reload && systemctl enable --now conduit-collector
+[Unit]
+Description=Conduit IoT collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/bin/sh /opt/conduit-collector/start.sh
+WorkingDirectory=/opt/conduit-collector
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

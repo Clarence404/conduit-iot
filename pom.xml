@@ -32,6 +32,7 @@
     <module>conduit-transport</module>
     <module>conduit-server</module>
     <module>conduit-simulator</module>
+    <module>conduit-collector</module>
   </modules>
 
   <properties>

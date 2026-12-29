@@ -994,7 +994,7 @@
 
 **首页**（2026-12-28 改版，`2026-12-28-conduit-home-overview-design.md`；包 `dev.conduit.server.overview`）
 - 租户首页另取 `/overview/status`（告警、需要关注的设备、站点）与 `/overview/activity`（近 24 小时上报、近 7 天告警）；平台首页取 `/platform/overview/status`。没有权限的块返回 null，由界面隐藏。
-- **设备与在线状态取自共用快照 `Snapshots` / `TenantDevices`**：首次读取，之后有人看才每 30 秒后台重读，数字最多晚约一分钟。快照是整个租户的，取用时必须按可见范围过滤。新增首页统计一律走它，不得每次请求逐台读 Redis。
+- **设备与在线状态取自共用快照 `Snapshots` / `TenantDevices`**：可见设备不超过 1,000 台时每次实时读；更多时首次读取，登录、续期与进出租户时提前在后台读，之后 30 分钟内有人看才每 30 秒重读，数字最多晚约一分钟。逐台读 Redis hash 一律用 `RedisHashes.read`（每批 500 台一次脚本调用）。快照是整个租户的，取用时必须按可见范围过滤。新增首页统计一律走它，不得每次请求逐台读 Redis。
 - 上报条数 `conduit:stats:uplink:{tenantId}:{小时}`（保留 3 天）由流水线在确认后按批累加，是近似数，不能用于计费；`…:since` 之前的小时为 null，不是 0。计数失败不影响入库。
 - 首页的「天」固定按北京时间。界面不出现「死信」「TPS」，用「异常数据」「入库速度」。
 
@@ -1019,7 +1019,7 @@
 - 组织树 `GET /api/v1/organization/tree`：调用者可见的项目 → 站点 → 资产一次返回，节点带 `deviceCount`（含后代）与 `directDeviceCount`；计数只查 PostgreSQL（一次分组），只计有 `device.read` 的设备，含停用与退役。
 - 可见节点超过 `conduit.organization.tree-max-nodes`（2000）返回 400 `TREE_TOO_LARGE`，界面退回搜索模式。
 - 只绑定站点的用户看到所属项目的占位节点（`accessible:false`，只有编码与名称、无计数）；界面灰显、不可选，从不把它的编码当筛选参数。
-- 设备统计 `GET /api/v1/device-stats`（不放在 `/devices/` 下：`stats` 是合法 deviceKey）：范围参数同设备列表，返回 total / enabled / disabled / retired / online / offline；在线数按设备读 Redis（O(设备数)），Redis 不可用时 online / offline 为 null；范围超过 `conduit.device-stats.max-devices`（20000）400 `SCOPE_TOO_LARGE`。
+- 设备统计 `GET /api/v1/device-stats`（不放在 `/devices/` 下：`stats` 是合法 deviceKey）：范围参数同设备列表，返回 total / enabled / disabled / retired / online / offline；在线数按设备分批读 Redis（O(设备数)），Redis 不可用时 online / offline 为 null；范围超过 `conduit.device-stats.max-devices`（200000）400 `SCOPE_TOO_LARGE`。
 - 两个上限是只供测试调小的内部属性，不进部署包 `.env`。
 - 告警列表 `GET /api/v1/alarms` 同样接受范围参数，按告警设备的**当前**归属过滤。
 - 批量调整归属 `POST /api/v1/devices/assignment/batch` `{deviceKeys, siteCode, assetCode?}`：去重后 1～200 台（`TOO_MANY_DEVICES`），全有或全无，按设备 id 升序 `for update`；有设备不存在 / 无权 / 已退役时 400 `ASSIGNMENT_INVALID` 带 `errors`；死锁或锁等待超时 409 `ASSIGNMENT_CONFLICT`；请求体严格读取（`UNKNOWN_FIELD`）。

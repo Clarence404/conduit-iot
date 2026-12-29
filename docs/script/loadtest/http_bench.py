@@ -3,6 +3,7 @@
 
 只用标准库的 asyncio。缺省每条请求新建连接（真实设备多半如此），--keep-alive 改为复用连接、测接收端本身的上限。
 没收到 200 的按同样的 ts 重发，最多 --retries 次，与接入说明对设备的要求一致。
+与大量 MQTT 连接同时压时从另一台机器发：Windows 上已有 2.5 万条连接时新建连接很慢，量到的是发压端的时延。
 
     python http_bench.py --base http://<平台地址> --devices 5000 --interval 10 --seconds 600 --offset 40000
 """

@@ -1409,7 +1409,7 @@
 - server 与 transport 启用 Lettuce 连接池（`commons-pool2`，server 16、transport 8）：带 BLOCK 的 `XREADGROUP` 用专用连接，无池时每次新建、关闭一条 Redis 连接。
 - Java 服务一律带 `-XX:+ExitOnOutOfMemoryError`：OOM 后进程状态不可信，直接退出，由 `restart: unless-stopped`（模拟器为 `on-failure`）拉起。
 - `BUILD_FROM=prebuilt|source` 选择预编译产物或源码构建。
-- web 镜像的 API 上游由 `CONDUIT_API_UPSTREAM` 经 nginx 官方 templates 机制渲染（`conduit-ui/nginx.conf.template`，`NGINX_ENVSUBST_FILTER=^CONDUIT_`），缺省 `http://conduit-server:8080`；分布式部署指向 VIP。
+- web 镜像的 API 上游由 `CONDUIT_API_UPSTREAM` 经 nginx 官方 templates 机制渲染（`conduit-ui/nginx/`，两种入口共用 `locations.inc.template`，新增路径只改这一处，`NGINX_ENVSUBST_FILTER=^CONDUIT_`），缺省 `http://conduit-server:8080`；分布式部署指向 VIP。
 - Docker 宿主机无外网时：开发机执行 `deploy/package.sh`，从干净检出编译，打包为 `target/conduit-standalone-<短提交>.tar.gz`。
 
 *`deploy/split`*
@@ -1451,6 +1451,14 @@
 *EMQX 运行参数*
 - `ulimits.nofile` 1048576：Docker 默认 1024 时，约 1,000 台设备即 `emfile` 崩溃。
 - 关闭磁盘持久会话；`singleton` 发现策略，节点名固定为 `emqx@127.0.0.1`，因此控制台改过的密码会恢复为 `.env` 中的值。
+
+*加密接入*（V0.8-D，2026-12-29；手册在各部署包 README「加密接入」）
+- **缺省关闭，正式环境必须打开**（所有者定）。Compose 叠加 `docker-compose.tls.yml`（`.env` 设 `TLS_DIR` 与 `COMPOSE_FILE`）：EMQX 用自带的 `ssl:default`（8883），web 容器另听 443；分布式在 HAProxy 上解密，后面是明文；Kubernetes 填 `emqx.tlsSecret` 与 `web.ingress.tlsSecret`。明文 1883 缺省保留，`MQTT_PLAIN_BIND=127.0.0.1` 关掉。
+- 打开后明文网页 308 跳到 https，**固件下载路径不跳**（设备手里可能是之前发的 http 地址）；`CONDUIT_AUTH_COOKIE_SECURE` 随之为 true，走 http 时不能为 true，否则登录后马上掉线。
+- 只覆盖设备到平台、浏览器到平台；EMQX 回调 server、各数据服务之间仍是明文，靠可信内网。
+- `CertificateMonitor` 每小时连 `CONDUIT_TLS_CHECK_ENDPOINTS` 取**正在使用**的证书到期时间，14 天内到期告警 `CertificateExpiring`；不读证书文件，因为文件换了服务可能没重新加载。
+- 界面「连接参数」取自 `GET /devices/{key}/connection`（部署变量 `MQTT_PUBLIC_HOST` / `MQTT_PUBLIC_PORT` / `MQTT_TLS_PORT`），前端不再在构建时写死端口。
+- **访问 EMQX 管理接口只用 HTTP/1.1**（`EmqxRest`）：Java 客户端缺省先请求升级到 HTTP/2，EMQX 对带正文的请求直接重置连接（实测）。
 
 *自动备份*（V0.8-A，`2026-12-25-conduit-v0.8a-backup-restore-design.md`；`deploy/backup/`，手册在其 README）
 - 三种部署都有 `backup` 服务（`postgres:16.8` 镜像 + 只读挂载的脚本）：PostgreSQL 每小时 `pg_dump`（`data_forward_batch` 只备结构），InfluxDB 每天复制数据目录、没变的文件硬链接；Redis 与 `.env` 不备份。只有完整写完并检查过的才改成正式名字，新备份成功后才删旧的。保留按天算、每天至少一份，不能只按份数：手动备份几次就会挤掉前几天的（2026-12-28 实测）。
@@ -1610,6 +1618,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-28 V0.8-B 监控告警：Prometheus 判断、Alertmanager 发邮件，四种部署缺省开启。不用 Grafana 自带告警（规则不能自动测试、看板要常开），不由 server 自己检查（它停了就没有通知）；演示先发到演示收件箱（所有者同意）（`2026-12-28-conduit-v0.8b-monitoring-alerts-design.md`、`docs/test-reports/2026-12-28-v0.8b-monitoring-alerts.md`）。
 - 2026-12-28 首页与平台首页改版：只给总数看不出问题，改为先说哪里不正常、先处理什么。上报条数在入库时计数，不从时序库数（会读一整天全部设备的文件）；5 万台时逐台读状态要 3 秒，改用共用快照；不改 `/overview` 与 `/platform/overview`，外部系统可能在用（`2026-12-28-conduit-home-overview-design.md`、`docs/test-reports/2026-12-28-home-overview.md`）。
 - 2026-12-29 V0.5-C 计算字段：入库时按公式算好与原始测点一起存，不在查询时算（曲线、告警、导出、转发、汇总每处都要实现）；所有者决定群通知不做，客户经事件推送自行接入；告警升级（没人处理时邮件通知下一个人）也不做（`2026-12-29-conduit-v0.5c-computed-fields-notify-design.md`、`docs/test-reports/2026-12-29-v0.5c-computed-fields.md`）。
+- 2026-12-29 V0.8-D 稳固性：加密接入、断开停用设备、在线状态与 EMQX 核对、清理无用消费者。所有者同意加密缺省关闭、transport 的 EMQX 密钥改为管理员角色（同时从 Prometheus 去掉）；断开经下行流交给 transport，server 不持有 EMQX 凭据；在线状态不用「多久没数据就算离线」，因为上报间隔各不相同（`2026-12-29-conduit-v0.8d-hardening-design.md`、`docs/test-reports/2026-12-29-v0.8d-hardening.md`）。
 - 2026-12-28 历史数据小时汇总：7 天、30 天曲线提速。汇总与标记放时序库（不放 PostgreSQL：恢复备份要一起回去，且量大会撑大整库备份），补传登记放 Redis；不换收费版时序库、不靠加大缓存（`2026-12-28-conduit-history-rollup-design.md`、`docs/test-reports/2026-12-28-history-rollup.md`）。
 - 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。
 - 2026-12-23 所有者决定：国际化作为 V0.7-A 之后紧接着的独立子项目——vue-i18n（zh-CN + en）覆盖全部界面文案、后端错误信息按 `code` 翻译、建立全系统错误码目录与统一错误处理；V0.7-A 本身不引入 i18n 基础设施（`roadmap-saas.md` V0.7）。

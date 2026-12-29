@@ -4,6 +4,8 @@ import dev.conduit.common.bus.Delivery;
 import dev.conduit.common.bus.MessageBus;
 import dev.conduit.common.command.CommandDispatch;
 import dev.conduit.common.message.MessageType;
+import dev.conduit.server.collector.CollectorMessage;
+import dev.conduit.server.collector.CollectorUplinkHandler;
 import dev.conduit.common.message.RawMessage;
 import dev.conduit.common.message.UplinkVia;
 import dev.conduit.server.command.CommandReplyParser;
@@ -128,6 +130,7 @@ public class PipelineProcessor {
     private final java.util.concurrent.atomic.AtomicBoolean cascadeFailing =
             new java.util.concurrent.atomic.AtomicBoolean();
 
+    private CollectorUplinkHandler collectors;
     private final MessageBus bus;
     private final PipelineProperties props;
     private final TelemetryIngestor ingestor;
@@ -175,6 +178,12 @@ public class PipelineProcessor {
         this(bus, props, ingestor, presenceHandler, presence, commands, shadows, credentials, otaProgress, otaInforms,
                 meters,
                 Backoff.unlimited(Duration.ofSeconds(1), Duration.ofSeconds(30)), System::currentTimeMillis, cascade);
+    }
+
+    /** 注入采集程序报文的处理（V1.1-B）；测试直接构造时没有。 */
+    @Autowired
+    void setCollectors(CollectorUplinkHandler collectors) {
+        this.collectors = collectors;
     }
 
     /** 注入上报条数统计（首页用）；测试直接构造时没有。 */
@@ -325,7 +334,7 @@ public class PipelineProcessor {
                         }
                     }
                     // 指令、影子、凭据确认与 OTA 消息先收集，等本批属性写库并 ACK 之后再处理（见 processCommands）
-                    case COMMAND_REPLY, COMMAND_DISPATCH, SHADOW, CREDENTIAL_ACK, OTA ->
+                    case COMMAND_REPLY, COMMAND_DISPATCH, SHADOW, CREDENTIAL_ACK, OTA, COLLECTOR ->
                             commandMessages.add(new PendingCommand(delivery, message));
                     case EVENT -> dead(delivery, DeadReason.UNSUPPORTED_TYPE);
                     // 兜底：以后给 MessageType 加了类型却忘了在这里处理时进死信、不静默丢弃（信封里本版本不认识的类型名在解析时就进 MALFORMED_ENVELOPE）
@@ -483,6 +492,10 @@ public class PipelineProcessor {
                         continue;
                     }
                     type = "ota_progress";
+                } else if (message.type() == MessageType.COLLECTOR) {
+                    DeviceIdentity identity = commandIdentity(message, identities);
+                    collectors.handle(identity.tenantId(), identity.deviceKey(), CollectorMessage.parse(message.payload()));
+                    type = "collector";
                 } else {
                     handleDispatch(message, identities);
                     type = "command_dispatch";
@@ -571,6 +584,8 @@ public class PipelineProcessor {
             CredentialAckParser.parse(message.payload());
         } else if (message.type() == MessageType.OTA) {
             OtaMessageParser.parse(message.payload());
+        } else if (message.type() == MessageType.COLLECTOR) {
+            CollectorMessage.parse(message.payload());
         } else {
             parseDispatch(message);
         }

@@ -129,6 +129,7 @@ public final class Collector implements AutoCloseable {
             case "down/collector" -> {
                 switch (root.path("method").asText()) {
                     case "config" -> received(root);
+                    case "changed" -> requestConfig();
                     case "read" -> testRead(root);
                     default -> log.debug("Ignoring collector method {}", root.path("method").asText());
                 }

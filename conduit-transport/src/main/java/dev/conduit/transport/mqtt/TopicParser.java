@@ -23,7 +23,7 @@ public final class TopicParser {
     }
 
     /**
-     * conduit/{productKey}/{deviceKey}/up/{property|event|reply|shadow|credential|ota}；reply 为设备对下行指令的回执，
+     * conduit/{productKey}/{deviceKey}/up/{property|event|reply|shadow|credential|ota|collector}；reply 为设备对下行指令的回执，
      * shadow 为影子上报，credential 为凭据轮换确认。另有 6 段的网关 topic，见 {@link #parseGatewayTopic}。
      */
     private static Optional<ParsedTopic> parseDeviceTopic(String topic) {
@@ -42,6 +42,7 @@ public final class TopicParser {
             case "shadow" -> MessageType.SHADOW;
             case "credential" -> MessageType.CREDENTIAL_ACK;
             case "ota" -> MessageType.OTA;
+            case "collector" -> MessageType.COLLECTOR;
             default -> null;
         };
         return Optional.ofNullable(type).map(t -> new ParsedTopic(p[1], p[2], t));

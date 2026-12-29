@@ -30,7 +30,7 @@ public final class CollectorApplication {
     private static final Logger log = LoggerFactory.getLogger(CollectorApplication.class);
     /** 补传时两批之间的间隔：每秒最多约 4,000 条，不让恢复的那一刻冲击平台。 */
     private static final long SEND_PAUSE_MILLIS = 50;
-    private static final long CONFIG_CHECK_MILLIS = TimeUnit.MINUTES.toMillis(5);
+    private static final long CONFIG_CHECK_MILLIS = TimeUnit.MINUTES.toMillis(1);
     private static final long STATUS_MILLIS = TimeUnit.MINUTES.toMillis(1);
 
     private CollectorApplication() {

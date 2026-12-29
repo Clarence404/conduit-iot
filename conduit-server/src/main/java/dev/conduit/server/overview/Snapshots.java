@@ -125,6 +125,12 @@ public class Snapshots implements DisposableBean {
         long now = clock.millis();
         entries.values().removeIf(e -> now - e.usedAt > IDLE_MILLIS);
         for (Entry e : entries.values()) {
+            synchronized (e) {
+                // 首次读取还没完成时不再读一遍，否则两次同时读几万台，第一次打开更慢
+                if (e.loading != null || e.loadedAt == Long.MIN_VALUE) {
+                    continue;
+                }
+            }
             try {
                 read(e);
             } catch (RuntimeException ex) {

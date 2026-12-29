@@ -54,6 +54,29 @@ class SnapshotsTest {
         assertThat(calls).allSatisfy(c -> assertThat(c.join()).isEqualTo(1));
     }
 
+    /** 首次读取进行中，后台重读不再读同一份。 */
+    @Test
+    void refreshSkipsAnEntryThatIsStillLoading() {
+        CountDownLatch gate = new CountDownLatch(1);
+        snapshots.warm("slow", () -> {
+            int n = loads.incrementAndGet();
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+            return n;
+        });
+        CompletableFuture<Void> refresh = CompletableFuture.runAsync(snapshots::refresh);
+        try {
+            assertThat(refresh).succeedsWithin(java.time.Duration.ofSeconds(5));
+        } finally {
+            gate.countDown();
+        }
+        assertThat(snapshots.<Integer>get("slow", loads::incrementAndGet)).isEqualTo(1);
+        assertThat(loads).hasValue(1);
+    }
+
     @Test
     void servesTheCachedValueAndRefreshesWhileInUse() {
         assertThat(get()).isEqualTo(1);

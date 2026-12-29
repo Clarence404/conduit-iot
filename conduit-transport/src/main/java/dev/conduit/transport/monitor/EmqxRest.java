@@ -23,8 +23,9 @@ public final class EmqxRest {
     public static RestClient client(SessionMonitorProperties props) {
         String credentials = Base64.getEncoder().encodeToString(
                 (props.apiKey() + ":" + props.apiSecret()).getBytes(StandardCharsets.UTF_8));
+        // 只用 HTTP/1.1：缺省会先请求升级到 HTTP/2，EMQX 对带正文的请求直接重置连接（5.10.5 实测）
         JdkClientHttpRequestFactory http = new JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(TIMEOUT).build());
+                HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(TIMEOUT).build());
         http.setReadTimeout(TIMEOUT);
         return RestClient.builder()
                 .requestFactory(http)

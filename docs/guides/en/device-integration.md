@@ -151,7 +151,7 @@ Authentication is HTTP Basic: the username is the deviceKey and the password is 
 | 400 | The whole body is unusable | Do not resend; fix the format |
 | 401 | The key or secret is wrong, or the device is disabled or retired | Stop reporting and check the configuration |
 | 413 | The body is too large | Split it into smaller requests |
-| 429 | Each device may send at most 10 requests per second | Wait as told by `Retry-After`, then send again |
+| 429 | Too fast: requests beyond 10 per second from the same device may be refused | Wait as told by `Retry-After`, then send again |
 | 503 or timeout | The platform cannot accept data at the moment | Wait as told by `Retry-After`, then resend unchanged |
 
 - Keep the local copy until a 200 arrives, and send it together with new data as one array next time. Keep `ts` unchanged when resending; only one copy is stored for the same time.

@@ -31,8 +31,8 @@
     <module>conduit-common</module>
     <module>conduit-transport</module>
     <module>conduit-server</module>
-    <module>conduit-simulator</module>
     <module>conduit-collector</module>
+    <module>conduit-simulator</module>
   </modules>
 
   <properties>

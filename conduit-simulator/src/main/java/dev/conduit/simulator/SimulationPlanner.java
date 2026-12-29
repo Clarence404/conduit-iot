@@ -29,12 +29,13 @@ public final class SimulationPlanner {
      * @param devices  各自直连的设备
      * @param gateways 网关（名下子设备由网关代报）
      * @param http     用 HTTP 上报的设备
+     * @param collectors 运行 Modbus 采集程序的网关
      */
     public record SimulationPlan(List<SimulatedDevice> devices, List<SimulatedGateway> gateways,
-                                 List<SimulatedDevice> http) {
+                                 List<SimulatedDevice> http, List<DeviceCredentials> collectors) {
 
         /** 什么也不模拟。 */
-        static final SimulationPlan EMPTY = new SimulationPlan(List.of(), List.of(), List.of());
+        static final SimulationPlan EMPTY = new SimulationPlan(List.of(), List.of(), List.of(), List.of());
     }
 
     /**
@@ -113,7 +114,10 @@ public final class SimulationPlanner {
                     product.devices().size(), product.productName(), product.productKey(), product.tenantCode(),
                     product.format().codec());
         }
-        return new SimulationPlan(devices, gateways(discovery.gateways(), config, zone), http);
+        List<DeviceCredentials> collectors = discovery.gateways().stream()
+                .filter(g -> ModbusDemo.PRODUCT.equals(g.productName())).map(TenantDiscovery.DiscoveredGateway::credentials).toList();
+        return new SimulationPlan(devices, gateways(discovery.gateways().stream()
+                .filter(g -> !ModbusDemo.PRODUCT.equals(g.productName())).toList(), config, zone), http, collectors);
     }
 
     /**

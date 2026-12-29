@@ -49,7 +49,8 @@ public final class CollectorApplication {
         run(settings);
     }
 
-    static void run(CollectorSettings s) throws Exception {
+    /** 按设置运行，不返回；线程被中断时结束。 */
+    public static void run(CollectorSettings s) throws Exception {
         String prefix = "conduit/" + s.productKey() + "/" + s.deviceKey() + "/";
         AtomicReference<Mqtt5AsyncClient> client = new AtomicReference<>();
         Uplink uplink = (suffix, payload) -> {

@@ -14,6 +14,12 @@
   <name>Conduit IoT :: Simulator</name>
 
   <dependencies>
+    <!-- 演示 Modbus 采集时直接运行真正的采集程序 -->
+    <dependency>
+      <groupId>dev.conduit</groupId>
+      <artifactId>conduit-collector</artifactId>
+      <version>${project.version}</version>
+    </dependency>
     <dependency>
       <groupId>com.hivemq</groupId>
       <artifactId>hivemq-mqtt-client</artifactId>

@@ -872,6 +872,21 @@ while True:
 
 The demo tenant East China Power has the gateway product "Distribution room gateway" and 2 gateways, each with several three-phase meters bound to it. The demo device simulator runs the gateways using the protocol in this section, and one of them goes offline for 2 minutes in every 10: during that time all of its meters are offline, and they come back online after the gateway reconnects and sends `login`. View the bindings and online status on the "Sub-devices" tab of the gateway details, view the "Via gateway" label and the continuous charts in the meter details, and send `selfTest` to a meter connected through a gateway to see the gateway reply.
 
+### 10.11 Reading Modbus devices with the platform's collector
+
+When meters or PLCs only speak Modbus, you do not have to write your own gateway: run the collector provided by the platform on site. It connects to the platform as a gateway, reads the devices at regular intervals and reports the data.
+
+1. Create a gateway product and a gateway device, and bind the devices to be collected as its sub-devices (10.1).
+2. In the "Point table" of the product the devices belong to, enter the register area, address (starting at 0; holding register 0 is 40001 in most manuals), data type, byte order and scale of each property, or import them from a CSV file.
+3. On the "Collection" tab of the gateway details, enter the IP, port, unit ID and reading interval of each device.
+4. Run the collector on site as described under "Installation" on the same page. Once "Collector online" appears, click "Test read" and compare the raw bytes with the converted values.
+
+- Changes to the point table or addresses take effect within about 1 minute, without a site visit.
+- Modbus TCP and RTU passed through a serial device server are supported. The collector only reads; it does not write registers.
+- While the platform is unreachable, the data is stored on site, up to 7 days or 1 GB, and sent afterwards.
+- A device counts as offline only after 3 failed reads in a row. A property that cannot be read has no data; it is never reported as 0.
+- Run only one collector per gateway, with at most 200 devices.
+
 ## 11. Integration examples
 
 **Command line (mosquitto_pub)**
@@ -985,4 +1000,4 @@ A PUBACK does not prove that the message has durably entered the platform. The d
 - Bulk import supports only CSV (not Excel), with at most 1000 rows per import on an all-or-nothing basis, and desired values cannot be preset during import. Dynamic registration, claiming of factory identities and X.509 certificate authentication are not supported.
 - OTA supports only full-package upgrades (no delta packages) and one upgradable firmware per device (no separate firmware for individual modules). The platform does not verify signatures or manage signing keys. Selecting devices by firmware version, maintenance windows and scheduled upgrades are not supported. A lost notification is not resent automatically (the result is recorded as unknown after 2 minutes, and the upgrade can be started again). A single package is limited to 64 MiB, and scenarios in which very large numbers of devices download large files at the same time are not suitable for now (to be improved in later versions).
 - OTA downloads go through the platform's web entry point, and the device must be able to reach the download address configured on the platform. The token only prevents unauthorized downloads and is no substitute for transport encryption; firmware integrity relies on the device verifying the SHA-256 and the signature.
-- MQTT (directly or through a gateway) and HTTP reporting (4.4, reporting only) are supported; Modbus TCP and other protocols are planned for later versions.
+- MQTT (directly or through a gateway) and HTTP reporting (4.4, reporting only) are supported; devices that only speak Modbus are read by the on-site collector (10.11, read-only). OPC UA and other protocols are planned for later versions.

@@ -1,0 +1,16 @@
+# 打开加密后（CONDUIT_HTTPS_PORT 非空），明文请求跳转到加密地址；两种情况不跳：
+#   固件下载：设备手里的地址可能是之前发的 http，跳转后不认证书的设备会升级失败
+#   前面还有一层已经解过密（HAProxy、Ingress）的请求，它们带 X-Forwarded-Proto: https
+map "$http_x_forwarded_proto $uri" $conduit_to_https {
+    "~^https "                     0;
+    "~ /api/v1/ota/download/"      0;
+    default                        ${CONDUIT_HTTPS_REDIRECT};
+}
+
+server {
+    listen 80;
+    if ($conduit_to_https) {
+        return 308 https://$host${CONDUIT_HTTPS_SUFFIX}$request_uri;
+    }
+    include /etc/nginx/conf.d/locations.inc;
+}

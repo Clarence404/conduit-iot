@@ -181,6 +181,9 @@ services:
       CONDUIT_PLATFORM_ADMIN_USERNAME: ${CONDUIT_PLATFORM_ADMIN_USERNAME:-sysadmin}
       CONDUIT_PLATFORM_ADMIN_PASSWORD: ${CONDUIT_PLATFORM_ADMIN_PASSWORD:-}
       CONDUIT_JWT_SECRET: ${CONDUIT_JWT_SECRET:?CONDUIT_JWT_SECRET is required}
+      # 界面「连接参数」显示的地址与端口：地址空则用网页的主机名；端口设为空表示不提供（关掉明文口时）
+      CONDUIT_MQTT_PUBLIC_HOST: ${MQTT_PUBLIC_HOST:-}
+      CONDUIT_MQTT_PUBLIC_PORT: ${MQTT_PUBLIC_PORT-${MQTT_PORT:-1883}}
       SPRING_MAIL_HOST: ${SMTP_HOST:-mailpit}
       SPRING_MAIL_PORT: ${SMTP_PORT:-1025}
       SPRING_MAIL_USERNAME: ${SMTP_USERNAME:-}
@@ -300,7 +303,6 @@ services:
       dockerfile: deploy/standalone/docker/web.Dockerfile
       args:
         BUILD_FROM: ${BUILD_FROM:-prebuilt}
-        VITE_MQTT_PORT: ${MQTT_PORT:-1883}
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${WEB_PORT:-8090}:80"
     depends_on:

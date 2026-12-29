@@ -583,6 +583,8 @@ const zhCN = {
       title: '连接参数',
       address: '地址',
       port: '端口',
+      plainPort: '端口（不加密）',
+      tlsPort: '端口（加密 TLS）',
       passwordHint: '设备密钥（创建或重置时显示）',
       publishTopic: '上报 topic',
       payloadExample: 'payload 示例',

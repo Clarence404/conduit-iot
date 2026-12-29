@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# web 镜像 nginx 模板渲染检查：用 nginx 官方镜像的 envsubst 入口脚本渲染 conduit-ui/nginx.conf.template，
+# web 镜像 nginx 模板渲染检查：用 nginx 官方镜像的 envsubst 入口脚本渲染 conduit-ui/nginx/ 下的模板，
 # 分别验证「缺省上游」（取自 web.Dockerfile 的 ENV，应与原固定配置一致）与「自定义上游」，并对结果执行 nginx -t。
 # 用法：deploy/distributed/tests/render-web.sh（使用当前 docker 指向的守护进程，不接受主机参数）
 # 说明：上游用变量 + resolver 运行时解析，nginx -t 不解析主机名，所以无需网络或 --add-host。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-TEMPLATE="conduit-ui/nginx.conf.template"
+TEMPLATE="conduit-ui/nginx/locations.inc.template"
 DOCKERFILE="deploy/standalone/docker/web.Dockerfile"
 IMAGE="nginx:1.27.4-alpine"
 CUSTOM="http://192.0.2.10:18091"
@@ -24,10 +24,11 @@ render() {
   docker run --rm -v "$ROOT:/repo:ro" -e CONDUIT_API_UPSTREAM="$1" -e NGINX_ENVSUBST_FILTER="$FILTER" \
     --entrypoint sh "$IMAGE" -c '
       mkdir -p /etc/nginx/templates
-      cp /repo/'"$TEMPLATE"' /etc/nginx/templates/default.conf.template
+      cp /repo/conduit-ui/nginx/*.template /etc/nginx/templates/
+      . /repo/conduit-ui/nginx/15-conduit-tls.envsh
       /docker-entrypoint.d/20-envsubst-on-templates.sh >/dev/null
       nginx -t >&2
-      cat /etc/nginx/conf.d/default.conf'
+      cat /etc/nginx/conf.d/locations.inc'
 }
 
 fail=0

@@ -17,8 +17,10 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -98,5 +100,16 @@ class DeviceDisconnectIT extends IntegrationTestBase {
         mvc.perform(post("/api/v1/platform/tenants/{c}/enable", tenantCode(tenant))
                 .header(HttpHeaders.AUTHORIZATION, sys)).andExpect(status().is2xxSuccessful());
         assertThat(requested()).isEmpty();
+    }
+
+    /** 连接参数取自部署配置：缺省只有明文端口，地址由前端取当前主机名；设备不存在 404。 */
+    @Test
+    void connectionParametersComeFromDeploymentSettings() throws Exception {
+        TestDevice d = createDevice(defaultTenantId(), "ENABLED");
+        mvc.perform(get("/api/v1/devices/{dk}/connection", d.deviceKey()).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"host\":null,\"port\":1883,\"tlsPort\":null}", true));
+        mvc.perform(get("/api/v1/devices/{dk}/connection", unique("ghost")).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isNotFound());
     }
 }

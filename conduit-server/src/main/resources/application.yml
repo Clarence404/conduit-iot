@@ -69,7 +69,8 @@ conduit:
     jwt-secret: ${CONDUIT_JWT_SECRET:}
     access-ttl: 15m
     refresh-ttl: 7d
-    cookie-secure: false
+    # 网页走 https 时必须为 true；走 http 时为 true 会登录后马上掉线
+    cookie-secure: ${CONDUIT_AUTH_COOKIE_SECURE:false}
   internal:
     token: ${CONDUIT_INTERNAL_TOKEN:}
     transport-username: ${TRANSPORT_MQTT_USERNAME:conduit-transport}
@@ -139,6 +140,14 @@ conduit:
   forward:
     # 每个转发最多占用的空间（压缩后，待发与失败合计），超出时丢弃最早的；数据库磁盘按「转发数 × 上限」预留
     max-backlog: ${CONDUIT_FORWARD_MAX_BACKLOG:1GB}
+  # 设备连接参数（V0.8-D），显示在设备详情的「连接参数」。host 为空时用浏览器正在访问的主机名；端口为空表示不提供
+  mqtt:
+    public-host: ${CONDUIT_MQTT_PUBLIC_HOST:}
+    public-port: ${CONDUIT_MQTT_PUBLIC_PORT:1883}
+    public-tls-port: ${CONDUIT_MQTT_PUBLIC_TLS_PORT:}
+  # 每小时从这些地址（主机:端口，逗号分隔）取正在使用的证书，导出到期时间供监控告警；空表示不检查
+  tls:
+    check-endpoints: ${CONDUIT_TLS_CHECK_ENDPOINTS:}
   # OTA 固件升级（V0.4-C spec 4.3）：时长与数值任一项非正时启动失败。
   ota:
     # 设备能访问的 web 入口（如 http://<主机>:8090，分布式部署为 VIP），下载地址为它 + /api/v1/ota/download/<升级 id>。

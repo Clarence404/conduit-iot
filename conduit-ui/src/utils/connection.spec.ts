@@ -7,7 +7,6 @@ describe('buildConnectionInfo', () => {
 
     expect(info).toMatchObject({
       host: 'broker.local',
-      port: 1883,
       clientId: 'dk1',
       username: 'dk1',
       topic: 'conduit/pk1/dk1/up/property',

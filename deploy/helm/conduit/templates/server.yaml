@@ -59,6 +59,17 @@ spec:
             - { name: CONDUIT_AUTHORIZATION_MODE, value: {{ .Values.server.authorizationMode | quote }} }
             - { name: CONDUIT_NOTIFICATION_PUBLIC_URL, value: {{ .Values.server.publicUrl | quote }} }
             - { name: CONDUIT_OTA_DOWNLOAD_BASE_URL, value: {{ .Values.server.otaDownloadBaseUrl | quote }} }
+            {{- if and .Values.web.ingress.enabled .Values.web.ingress.tlsSecret }}
+            - { name: CONDUIT_AUTH_COOKIE_SECURE, value: "true" }
+            {{- end }}
+            {{- if .Values.emqx.enabled }}
+            {{- $ports := .Values.emqx.service }}{{ $node := ne $ports.type "ClusterIP" }}
+            - { name: CONDUIT_MQTT_PUBLIC_PORT, value: {{ and $node $ports.nodePort | default 1883 | int | quote }} }
+            {{- if .Values.emqx.tlsSecret }}
+            - { name: CONDUIT_MQTT_PUBLIC_TLS_PORT, value: {{ and $node $ports.tlsNodePort | default 8883 | int | quote }} }
+            - { name: CONDUIT_TLS_CHECK_ENDPOINTS, value: "{{ include "conduit.name" (list . "emqx") }}:8883" }
+            {{- end }}
+            {{- end }}
             - { name: CONDUIT_API_TENANT_RATE_LIMIT, value: {{ .Values.server.apiTenantRateLimit | quote }} }
             - { name: CONDUIT_PUSH_ALLOWED_NETWORKS, value: {{ .Values.server.pushAllowedNetworks | quote }} }
             - { name: CONDUIT_FORWARD_MAX_BACKLOG, value: {{ .Values.server.forwardMaxBacklog | quote }} }

@@ -583,6 +583,8 @@ const en: MessageSchema = {
       title: 'Connection parameters',
       address: 'Host',
       port: 'Port',
+      plainPort: 'Port (unencrypted)',
+      tlsPort: 'Port (TLS)',
       passwordHint: 'Device secret (shown only on creation or reset)',
       publishTopic: 'Publish topic',
       payloadExample: 'Payload example',

@@ -1,0 +1,17 @@
+# 打开加密接入（V0.8-D）。用法：把证书 tls.crt、私钥 tls.key 放进 TLS_DIR，在 .env 里加
+#   TLS_DIR=/opt/conduit-tls
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml
+# 然后 docker compose up -d。证书要求、换证书、关闭明文口见 ../README.md「加密接入」
+services:
+  emqx:
+    environment:
+      EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__CERTFILE: /certs/tls.crt
+      EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__KEYFILE: /certs/tls.key
+    volumes:
+      - ${TLS_DIR:?TLS_DIR is required}:/certs:ro
+    ports: !override
+      # 设备都换成加密端口后，把 MQTT_PLAIN_BIND 设为 127.0.0.1，外部就连不上明文口了
+      - "${MQTT_PLAIN_BIND:-${BIND_ADDR:-127.0.0.1}}:${MQTT_PORT:-1883}:1883"
+      - "${BIND_ADDR:-127.0.0.1}:${MQTT_TLS_PORT:-8883}:8883"
+      - "${BIND_ADDR:-127.0.0.1}:${MQTT_INTERNAL_PORT:-1884}:1884"
+      - "${BIND_ADDR:-127.0.0.1}:${EMQX_DASHBOARD_PORT:-18083}:18083"

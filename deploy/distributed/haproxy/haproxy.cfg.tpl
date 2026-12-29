@@ -28,7 +28,7 @@ frontend stats
 # ───────────── 设备 MQTT（TCP）→ 三个 EMQX 的设备监听器 tcp:default ─────────────
 frontend mqtt
     mode tcp
-    bind 0.0.0.0:__DIST_MQTT_PORT__
+    bind __MQTT_PLAIN_BIND__:__DIST_MQTT_PORT__
     option tcplog
     option clitcpka
     # MQTT 连接长期空闲是常态：空闲上限须大于设备 keepalive 的 1.5 倍（设备 keepalive 须小于 10 分钟）
@@ -96,7 +96,9 @@ backend web
     timeout server 60s
     # CSV 导出（V0.6-B）：nginx 等 server 首字节最长 300 秒，这一跳同样放宽（见 backend api）
     http-request set-timeout server 300s if { path_reg ^/api/v1/(device-exports|alarms/export|telemetry/history/export|config-import|config-import/preview)$ }
-    option httpchk GET /
+    option httpchk
+    # 打开加密后 web 会把明文请求跳转走，检查时声明已解密，免得被当成失效
+    http-check send meth GET uri / hdr X-Forwarded-Proto https
     http-check expect status 200
     default-server inter 2s fall 2 rise 2
     server web1 __NODE1_ADDR__:__WEB_NODE_PORT__ check

@@ -59,14 +59,16 @@ The first line of the CSV is the header (case-insensitive): `name` (required, at
 | Parameter | Value |
 |---|---|
 | Address | Platform address (provided by the platform admin) |
-| Port | 1883 by default; use the port provided by the platform admin (TLS is not enabled) |
+| Port | Use the port provided by the platform admin. The default is 8883 with encryption (TLS 1.2 or later) and 1883 without. If the platform offers the encrypted port, use it; otherwise the device secret crosses the network in plain text |
 | Protocol | MQTT 3.1.1 or 5 |
 | clientId | deviceKey |
 | Username | deviceKey (must be identical to the clientId) |
 | Password | deviceSecret |
 | Recommended keepalive | 60 seconds |
 
-The "Connection parameters" card on the device details page shows the same information and can be copied as is.
+"Connection parameters" on the device details page shows the same information and can be copied as is. When you use the encrypted port, the device must trust the authority that issued the platform certificate and check that the address in the certificate matches the one it connects to.
+
+When a device is disabled, retired, deleted or has its secret reset, the platform closes its connection immediately and refuses later connections.
 
 **Permissions**: a device can publish only to its own uplink topics `conduit/+/{deviceKey}/up/#` and subscribe only to its own downlink topics `conduit/+/{deviceKey}/down/#`. Publishing to another device's topics is rejected.
 

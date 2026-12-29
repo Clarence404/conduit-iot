@@ -26,6 +26,14 @@ spec:
       {{- if and .Values.emqx.service.nodePort (ne .Values.emqx.service.type "ClusterIP") }}
       nodePort: {{ .Values.emqx.service.nodePort }}
       {{- end }}
+    {{- if .Values.emqx.tlsSecret }}
+    - name: mqtts
+      port: 8883
+      targetPort: mqtts
+      {{- if and .Values.emqx.service.tlsNodePort (ne .Values.emqx.service.type "ClusterIP") }}
+      nodePort: {{ .Values.emqx.service.tlsNodePort }}
+      {{- end }}
+    {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -36,7 +44,7 @@ spec:
   # transport 要在 EMQX 就绪之前连上（见 startupProbe）
   publishNotReadyAddresses: true
   selector: {{- include "conduit.selector" $c | nindent 4 }}
-  ports: [{ name: internal, port: 1884 }, { name: api, port: 18083 }]
+  ports: [{ name: internal, port: 1884 }, { name: api, port: 18083 }{{ if .Values.emqx.tlsSecret }}, { name: mqtts, port: 8883 }{{ end }}]
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -78,7 +86,7 @@ spec:
               sed -e "s|__EMQX_API_KEY__|$(esc "${CONDUIT_EMQX_API_KEY}")|" -e "s|__EMQX_API_SECRET__|$(esc "${CONDUIT_EMQX_API_SECRET}")|" \
                 -e "s|__EMQX_API_ROLE__|${CONDUIT_EMQX_API_ROLE}|" /conduit/api-key.bootstrap.tpl > /opt/emqx/data/api-key.bootstrap
               exec /usr/bin/docker-entrypoint.sh /opt/emqx/bin/emqx foreground
-          ports: [{ name: mqtt, containerPort: 1883 }, { name: internal, containerPort: 1884 }, { name: api, containerPort: 18083 }]
+          ports: [{ name: mqtt, containerPort: 1883 }, { name: internal, containerPort: 1884 }, { name: api, containerPort: 18083 }{{ if .Values.emqx.tlsSecret }}, { name: mqtts, containerPort: 8883 }{{ end }}]
           env:
             {{- include "conduit.secretEnv" (list . "CONDUIT_INTERNAL_TOKEN" "internal-token") | nindent 12 }}
             - { name: CONDUIT_AUTH_URL, value: "http://{{ include "conduit.name" (list . "server") }}:8080" }
@@ -88,6 +96,10 @@ spec:
             - { name: EMQX_API_KEY__BOOTSTRAP_FILE, value: /opt/emqx/data/api-key.bootstrap }
             - { name: EMQX_DASHBOARD__DEFAULT_USERNAME, value: {{ .Values.emqx.dashboardUsername | quote }} }
             {{- include "conduit.secretEnv" (list . "EMQX_DASHBOARD__DEFAULT_PASSWORD" "emqx-dashboard-password") | nindent 12 }}
+            {{- if .Values.emqx.tlsSecret }}
+            - { name: EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__CERTFILE, value: /certs/tls.crt }
+            - { name: EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__KEYFILE, value: /certs/tls.key }
+            {{- end }}
             - { name: EMQX_DURABLE_SESSIONS__ENABLE, value: "false" }
             - { name: EMQX_CLUSTER__DISCOVERY_STRATEGY, value: singleton }
             - { name: EMQX_NODE__NAME, value: "emqx@127.0.0.1" }
@@ -119,7 +131,14 @@ spec:
             - { name: data, mountPath: /opt/emqx/data }
             - { name: config, mountPath: /conduit }
             - { name: config, mountPath: /opt/emqx/etc/conduit-acl.conf, subPath: acl.conf }
-      volumes: [{ name: config, configMap: { name: {{ include "conduit.name" $c }} } }]
+            {{- if .Values.emqx.tlsSecret }}
+            - { name: certs, mountPath: /certs, readOnly: true }
+            {{- end }}
+      volumes:
+        - { name: config, configMap: { name: {{ include "conduit.name" $c }} } }
+        {{- with .Values.emqx.tlsSecret }}
+        - { name: certs, secret: { secretName: {{ . }}, defaultMode: 0440 } }
+        {{- end }}
   # 卸载时保留数据卷
   volumeClaimTemplates: {{- include "conduit.volumeClaim" .Values.emqx.storage | nindent 4 }}
 {{- end }}

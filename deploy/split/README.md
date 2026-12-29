@@ -104,6 +104,32 @@ Redis 中的值不是正整数（写错）时 transport 记 ERROR 并保持当�
 
 在应用主机上随部署启用，数据库每小时、历史数据每天；EMQX 主机没有需要备份的数据。正式环境必须把 `BACKUP_DIR` 指到另一块盘；查看、恢复见 [`../backup/README.md`](../backup/README.md)。
 
+## 加密接入
+
+默认不加密：设备密钥、登录密码、API 密钥在网络上都是明文。**正式环境必须打开**，只在可信内网里演示时可以不开。
+
+两台主机都要做，证书各放各的（地址不同时证书也不同）：
+
+1. 把证书 `tls.crt` 和私钥 `tls.key` 放进一个目录，例如 `/opt/conduit-tls`。
+2. 在 `.env` 里加两行：
+
+   ```
+   TLS_DIR=/opt/conduit-tls
+   COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml
+   ```
+
+3. 执行 `docker compose up -d`。端口缺省 443 与 8883，要改就设 `WEB_TLS_PORT`（应用主机）、`MQTT_TLS_PORT`（两台要一致）。
+
+打开后，设备连 EMQX 主机的 8883 端口，网页和接口用 `https://`，原来的网页地址会自动跳转。明文的 1883 端口仍然能用，已有的设备不用马上改。
+
+- **证书**：`tls.crt` 里先放站点证书、再放中间证书；证书里的域名或 IP 要与设备、浏览器填的地址一致。没有正式证书时可以用自己签的，但设备和浏览器都要先信任它。
+- **私钥权限**：EMQX 以用户 1000 运行，要让它读得到：`chown 1000 tls.key && chmod 400 tls.key`。
+- **固件升级**：把 `CONDUIT_OTA_DOWNLOAD_BASE_URL` 改成 `https://` 地址。明文的下载地址不跳转，已经发给设备的照常能用。
+- **关掉明文口**：设备都换到加密端口后，设 `MQTT_PLAIN_BIND=127.0.0.1` 与 `MQTT_PUBLIC_PORT=`（留空，界面不再显示明文端口），再执行一次 `docker compose up -d`。前一项设在 EMQX 主机，后一项设在应用主机。
+- **换证书**：覆盖 `TLS_DIR` 里的两个文件。EMQX 几分钟内用上，网页 6 小时内用上，急用时 `docker exec conduit-web nginx -s reload`。
+- **到期提醒**：14 天内到期时发告警邮件。
+- **没有覆盖的**：加密只管设备到平台、浏览器到平台这两段。EMQX 主机回调应用主机时带着设备密钥，仍是明文，两台必须在同一个可信内网里。
+
 ## OTA 固件升级配置
 
 - **`CONDUIT_OTA_DOWNLOAD_BASE_URL`** 是写进升级通知的下载地址前缀，必须是**设备能访问到的 web 入口**（如 `http://<主机>:8090`），下载地址为它 + `/api/v1/ota/download/<升级 id>`。拆分部署中 web 入口在**应用主机**，不是 EMQX 主机：设备要能访问应用主机的 web 端口。**部署包不兜底**：未设置时发起升级返回 503 `OTA_NOT_CONFIGURED`，批量升级在创建与预览时同样返回 503（不建任务）；若任务创建后去掉了该配置，之后开始的设备记 FAILED(`OTA_NOT_CONFIGURED`)。演示模拟器在容器内经 `http://conduit-web` 下载，但发起升级同样需要设置此值。

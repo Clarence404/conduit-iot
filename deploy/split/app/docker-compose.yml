@@ -39,6 +39,9 @@ services:
   # API 端口（API_PORT，默认 8091）必须能被 EMQX 主机访问：EMQX 每次设备连接都同步回调这里鉴权
   conduit-server:
     extends: { <<: *standalone, service: conduit-server }
+    environment:
+      # 设备连的是 EMQX 主机，不是网页所在的这台
+      CONDUIT_MQTT_PUBLIC_HOST: ${MQTT_PUBLIC_HOST:-${EMQX_REMOTE_HOST:?EMQX_REMOTE_HOST is required}}
     depends_on:
       postgres:
         condition: service_healthy

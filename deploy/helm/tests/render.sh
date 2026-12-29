@@ -14,6 +14,7 @@ r external --set postgresql.enabled=false,postgresql.external.host=pg.example --
 r nomon --set monitoring.enabled=false
 r newtag --set image.tag=another
 r single --set server.replicas=1,transport.replicas=1,web.replicas=1
+r tls --set emqx.tlsSecret=conduit-tls
 r ingress --set web.service.type=ClusterIP,web.ingress.enabled=true,web.ingress.host=c.example,web.ingress.tlsSecret=tls
 $HELM template prod conduit --set existingSecret=s > "$T/renamed.yaml" && ok "渲染：换发布名" || bad "渲染：换发布名"
 fails "没填口令 Secret 时说明怎么办" create-secret.sh

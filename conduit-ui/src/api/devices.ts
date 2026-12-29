@@ -8,7 +8,7 @@
 import { http } from './client'
 import type { DeviceFilterParams } from '@/utils/deviceFilters'
 import type { ScopeParams } from '@/utils/orgScope'
-import type { AssignBatchRequest, AssignBatchResult, DeviceAssignmentView, DeviceCreated, DeviceStatus, DeviceView, LatestView, PageView, SecretView } from './types'
+import type { AssignBatchRequest, AssignBatchResult, DeviceAssignmentView, DeviceConnection, DeviceCreated, DeviceStatus, DeviceView, LatestView, PageView, SecretView } from './types'
 
 /**
  * 设备列表查询参数：分页 + 筛选（productKey、keyword、online、status、reported、createdFrom 含、createdTo 不含，均为可选）
@@ -55,4 +55,9 @@ export const deviceApi = {
         ...(b.assetCode ? { assetCode: b.assetCode } : {}),
       })
       .then((r) => r.data),
+}
+
+/** 设备的 MQTT 连接参数：地址与端口由部署方配置。 */
+export async function getConnection(deviceKey: string): Promise<DeviceConnection> {
+  return (await http.get<DeviceConnection>(`/devices/${encodeURIComponent(deviceKey)}/connection`)).data
 }

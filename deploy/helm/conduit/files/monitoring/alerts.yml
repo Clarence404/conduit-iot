@@ -227,6 +227,19 @@ groups:
           check_zh: '备份容器是否在运行；手动执行一次备份看结果。'
           check_en: 'Check that the backup container is running and run one backup by hand.'
 
+      # 指标由 server 每小时连一次自己的加密入口取得；没有打开加密时没有这个指标
+      - alert: CertificateExpiring
+        expr: min by (endpoint) (conduit_tls_certificate_expires) - time() < 14 * 86400
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          title_zh: '证书快到期：{{ $labels.endpoint }}'
+          title_en: 'Certificate expiring: {{ $labels.endpoint }}'
+          impact_zh: '还有 {{ $value | humanizeDuration }} 到期。到期后设备和浏览器会拒绝连接。'
+          impact_en: 'It expires in {{ $value | humanizeDuration }}. After that devices and browsers refuse to connect.'
+          check_zh: '换上新的证书文件；已经换过的，说明服务还没有重新加载，重启对应的容器。'
+          check_en: 'Replace the certificate files. If they were already replaced, the service has not reloaded them: restart its container.'
+
       - alert: DiskLow
         expr: |
           100 * node_filesystem_avail_bytes{fstype=~"ext[234]|xfs|btrfs|zfs|nfs.*"} / node_filesystem_size_bytes < 15

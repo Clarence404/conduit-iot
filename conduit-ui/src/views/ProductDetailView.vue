@@ -329,7 +329,12 @@ onMounted(() => {
                 <el-table-column prop="identifier" :label="$t('product.property.identifier')" width="160" />
                 <el-table-column prop="name" :label="$t('common.name')" min-width="140" />
                 <el-table-column :label="$t('product.property.dataTypeColumn')" width="100">
-                  <template #default="{ row }">{{ dataTypeLabel(row.dataType) }}</template>
+                  <template #default="{ row }">
+                    <el-tooltip v-if="row.expression" :content="row.expression" placement="top">
+                      <el-tag size="small" disable-transitions data-test="computed-tag">{{ $t('product.formula.tag') }}</el-tag>
+                    </el-tooltip>
+                    <template v-else>{{ dataTypeLabel(row.dataType) }}</template>
+                  </template>
                 </el-table-column>
                 <el-table-column :label="$t('product.property.unit')" width="90">
                   <template #default="{ row }">{{ row.unit ?? '—' }}</template>
@@ -434,7 +439,7 @@ onMounted(() => {
       </el-tabs>
     </div>
 
-    <PropertyDialog v-model="dialogVisible" :product-key="productKey" :property="editing" @saved="onPropertiesChanged" />
+    <PropertyDialog v-model="dialogVisible" :product-key="productKey" :property="editing" :properties="properties" @saved="onPropertiesChanged" />
     <ThingModelImportDialog v-model="importVisible" :product-key="productKey" @imported="onPropertiesChanged" />
   </div>
 </template>

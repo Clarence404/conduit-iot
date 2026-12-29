@@ -27,8 +27,8 @@ class DemoSeedMigrationIT extends IntegrationTestBase {
             assertThat(count(schema, "product")).isEqualTo(9);
             // V4 的 174 台 + V17 每个演示租户 1 台已退役演示设备 + V25 的 2 台网关
             assertThat(count(schema, "device")).isEqualTo(180);
-            // V4 的 36 个 + V14 影子演示新增的 powerLimit、alarmThreshold
-            assertThat(count(schema, "product_property")).isEqualTo(38);
+            // V4 的 36 个 + V14 影子演示新增的 powerLimit、alarmThreshold + V38 的 5 个计算字段
+            assertThat(count(schema, "product_property")).isEqualTo(43);
             assertThat(count(schema, "customer")).isEqualTo(8);
             assertThat(count(schema, "project")).isEqualTo(12);
             assertThat(count(schema, "site")).isEqualTo(20);

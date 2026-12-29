@@ -1,6 +1,7 @@
 package dev.conduit.server.pipeline;
 
 import dev.conduit.server.thingmodel.DataType;
+import dev.conduit.server.thingmodel.ProductProperty;
 import dev.conduit.server.thingmodel.PropertySpec;
 import org.junit.jupiter.api.Test;
 
@@ -33,6 +34,54 @@ class FieldValidatorTest {
     private static Object check(PropertySpec spec, Object value) {
         FieldValidation r = FieldValidator.validate(Map.of(spec.identifier(), spec), values(spec.identifier(), value));
         return r.rejected().isEmpty() ? r.accepted().get(spec.identifier()) : r.rejected().getFirst().reason();
+    }
+
+    private static Map<String, PropertySpec> model(PropertySpec... specs) {
+        Map<String, PropertySpec> model = new LinkedHashMap<>();
+        for (PropertySpec s : specs) {
+            model.put(s.identifier(), s);
+        }
+        return model;
+    }
+
+    private static PropertySpec computed(String id, String formula, Double min, Double max) {
+        ProductProperty p = new ProductProperty();
+        p.setIdentifier(id);
+        p.setDataType(DataType.DOUBLE);
+        p.setExpression(formula);
+        p.setDecimals(1);
+        p.setMinValue(min);
+        p.setMaxValue(max);
+        return PropertySpec.of(p);
+    }
+
+    /** 计算字段并入同一条数据，结果为 Double；与定义顺序无关，整数、布尔、枚举都能参与。 */
+    @Test
+    void computedPropertiesAreAddedFromTheSameMessage() {
+        Map<String, PropertySpec> model = model(computed("total", "Ia + Ib + if(on, 1, 0) + st", null, null),
+                spec("Ia", DataType.DOUBLE), spec("Ib", DataType.INT), spec("on", DataType.BOOL), spec("st", DataType.ENUM, null, null, Map.of(2L, "x")));
+        FieldValidation r = FieldValidator.validate(model, values("Ia", 1.25, "Ib", 3L, "on", true, "st", 2L));
+        assertThat(r.rejected()).isEmpty();
+        assertThat(r.accepted()).containsEntry("total", 7.3).hasSize(5);
+    }
+
+    /** 缺测点、测点被剔除、除以 0、超出范围：都没有结果，其他测点照常。 */
+    @Test
+    void computedPropertiesAreAbsentWhenTheyCannotBeComputed() {
+        Map<String, PropertySpec> model = model(spec("a", DataType.DOUBLE, 0.0, 100.0, Map.of()), spec("b", DataType.DOUBLE),
+                computed("ratio", "a / b", null, 10.0));
+        assertThat(FieldValidator.validate(model, values("a", 5.0)).accepted()).containsOnlyKeys("a");
+        assertThat(FieldValidator.validate(model, values("a", 500.0, "b", 2.0)).accepted()).containsOnlyKeys("b");
+        assertThat(FieldValidator.validate(model, values("a", 5.0, "b", 0.0)).accepted()).containsOnlyKeys("a", "b");
+        assertThat(FieldValidator.validate(model, values("a", 50.0, "b", 1.0)).accepted()).containsOnlyKeys("a", "b");
+        assertThat(FieldValidator.validate(model, values("a", 5.0, "b", 2.0)).accepted()).containsEntry("ratio", 2.5);
+    }
+
+    @Test
+    void valuesReportedForComputedPropertiesAreIgnored() {
+        FieldValidation r = FieldValidator.validate(model(spec("a", DataType.DOUBLE), computed("twice", "a * 2", null, null)), values("a", 2.0, "twice", 99.0));
+        assertThat(r.accepted()).containsEntry("twice", 4.0);
+        assertThat(r.rejected()).extracting(RejectedField::reason).containsExactly(RejectReason.COMPUTED);
     }
 
     @Test

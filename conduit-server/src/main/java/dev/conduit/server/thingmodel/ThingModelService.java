@@ -65,6 +65,7 @@ public class ThingModelService {
                 throw ApiException.conflict("TOO_MANY_PROPERTIES", "perProduct", PropertyRules.MAX_PROPERTIES);
             }
             ProductProperty row = newRow(product.getId(), request);
+            requireFormulas(product.getId(), row);
             properties.insert(row);
             return properties.selectById(row.getId());
         });
@@ -74,35 +75,55 @@ public class ThingModelService {
 
     /**
      * 修改属性。标识取路径参数；属性不存在抛 404，数据类型与现有不同抛 409，字段不合法抛 400。可清空的字段（单位、范围、说明等）传 null 即清空；
-     * {@code writable}（可写，V0.4-A2 设备影子）例外：传 null 保持原值。成功后清除物模型缓存。
+     * {@code writable}（可写，V0.4-A2 设备影子）与 {@code expression}（公式，V0.5-C）例外：传 null 保持原值。
+     * 来源（设备上报 / 计算得出）不能改，抛 409：已有历史是另一种来源的数据。成功后清除物模型缓存。
      */
     public PropertyView update(String productKey, String identifier, PropertyRequest request) {
         Product product = products.require(productKey);
-        ProductProperty row = requireRow(product.getId(), identifier);
-        PropertyRequest effective = request.withIdentifier(identifier);
-        DataType requested = PropertyRules.parseType(effective.dataType());
-        if (requested != null && requested != row.getDataType()) {
-            throw ApiException.conflict("PROPERTY_TYPE_IMMUTABLE");
-        }
-        requireValid(effective);
-        PropertyRules.apply(effective, row);
-        row.setUpdatedAt(OffsetDateTime.now(clock));
-        properties.updateById(row);
+        ProductProperty updated = tx.execute(status -> {
+            productMapper.lockById(product.getId());
+            ProductProperty row = requireRow(product.getId(), identifier);
+            PropertyRequest effective = request.withIdentifier(identifier);
+            DataType requested = PropertyRules.parseType(effective.dataType());
+            if (requested != null && requested != row.getDataType()) {
+                throw ApiException.conflict("PROPERTY_TYPE_IMMUTABLE");
+            }
+            if (effective.expression() != null && row.getExpression() == null) {
+                throw ApiException.conflict("PROPERTY_SOURCE_IMMUTABLE");
+            }
+            requireValid(effective);
+            boolean computed = row.getExpression() != null;
+            PropertyRules.apply(effective, row);
+            if (computed) {
+                requireFormulas(product.getId(), row);
+            }
+            row.setUpdatedAt(OffsetDateTime.now(clock));
+            properties.updateById(row);
+            return properties.selectById(row.getId());
+        });
         cache.evict(productKey);
-        return PropertyView.of(properties.selectById(row.getId()));
+        return PropertyView.of(updated);
     }
 
     /**
-     * 删除属性；不存在抛 404。成功后清除物模型缓存。
+     * 删除属性；不存在抛 404，被计算字段用到抛 409。成功后清除物模型缓存。
      */
     public void delete(String productKey, String identifier) {
         Product product = products.require(productKey);
-        properties.deleteById(requireRow(product.getId(), identifier).getId());
+        tx.executeWithoutResult(status -> {
+            productMapper.lockById(product.getId());
+            ProductProperty row = requireRow(product.getId(), identifier);
+            List<String> users = FormulaRules.usedBy(identifier, model(product.getId()));
+            if (!users.isEmpty()) {
+                throw ApiException.conflict("PROPERTY_IN_FORMULA", null, users);
+            }
+            properties.deleteById(row.getId());
+        });
         cache.evict(productKey);
     }
 
     /**
-     * 导出产品的全部属性（仅 10 个可编辑字段，含 {@code writable}，不含时间戳），可直接再导入。
+     * 导出产品的全部属性（仅 11 个可编辑字段，含 {@code writable} 与公式，不含时间戳），可直接再导入。
      */
     public ThingModelDocument export(String productKey) {
         return new ThingModelDocument(rows(products.require(productKey).getId()).stream()
@@ -123,9 +144,9 @@ public class ThingModelService {
             productMapper.lockById(product.getId());
             Map<String, ProductProperty> existing = new LinkedHashMap<>();
             rows(product.getId()).forEach(r -> existing.put(r.getIdentifier(), r));
-            Map<String, DataType> existingTypes = new LinkedHashMap<>();
-            existing.forEach((id, r) -> existingTypes.put(id, r.getDataType()));
-            List<ItemError> errors = ThingModelImport.validate(document.properties(), existingTypes, mode);
+            Map<String, FormulaRules.Item> current = new LinkedHashMap<>();
+            existing.forEach((id, r) -> current.put(id, FormulaRules.Item.of(r)));
+            List<ItemError> errors = ThingModelImport.validate(document.properties(), current, mode);
             if (!errors.isEmpty()) {
                 throw new ItemErrorsException("THING_MODEL_IMPORT_INVALID", null, new Object[] {errors.size()}, errors);
             }
@@ -151,6 +172,39 @@ public class ThingModelService {
         });
         cache.evict(productKey);
         return result.stream().map(PropertyView::of).toList();
+    }
+
+    /** 产品现有属性的类型与公式。 */
+    private Map<String, FormulaRules.Item> model(long productId) {
+        Map<String, FormulaRules.Item> result = new LinkedHashMap<>();
+        rows(productId).forEach(r -> result.put(r.getIdentifier(), FormulaRules.Item.of(r)));
+        return result;
+    }
+
+    /** 按产品现有的物模型校验一个还没保存的公式，返回解析结果；有错抛 400。 */
+    Formula checkFormula(long productId, String expression) {
+        List<ItemError> errors = expression == null || expression.isBlank()
+                ? List.of(new ItemError(null, PropertyRules.message("formulaIncomplete")))
+                // 空标识不会与任何属性相同，只检查这一个公式
+                : FormulaRules.checkOne("", new FormulaRules.Item(DataType.DOUBLE, expression.trim()), model(productId)).stream()
+                        .map(m -> new ItemError(null, m)).toList();
+        if (!errors.isEmpty()) {
+            throw ApiException.badRequestJoined("INVALID_PROPERTY", errors.stream().map(ItemError::message).toList());
+        }
+        return Formula.stored(expression.trim());
+    }
+
+    /** 加入或替换这一项后校验全部公式，有错抛 400。调用方已锁住产品行。 */
+    private void requireFormulas(long productId, ProductProperty changed) {
+        if (changed.getExpression() == null) {
+            return;
+        }
+        Map<String, FormulaRules.Item> model = model(productId);
+        model.put(changed.getIdentifier(), FormulaRules.Item.of(changed));
+        List<ItemError> errors = FormulaRules.check(model);
+        if (!errors.isEmpty()) {
+            throw ApiException.badRequestJoined("INVALID_PROPERTY", errors.stream().map(ItemError::message).toList());
+        }
     }
 
     /**

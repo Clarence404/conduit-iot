@@ -63,6 +63,10 @@ public final class FieldValidator {
                 rejected.add(new RejectedField(name, value, RejectReason.UNDEFINED));
                 return;
             }
+            if (spec.formula() != null) {
+                rejected.add(new RejectedField(name, value, RejectReason.COMPUTED));
+                return;
+            }
             Outcome outcome = check(spec, value);
             if (outcome.reason() == null) {
                 accepted.put(name, outcome.value());
@@ -70,7 +74,23 @@ public final class FieldValidator {
                 rejected.add(new RejectedField(name, value, outcome.reason()));
             }
         });
+        compute(model, accepted);
         return new FieldValidation(accepted, rejected);
+    }
+
+    /**
+     * 按公式算出计算字段并入结果（V0.5-C）。入库与规则运行时都经过这里，两边得到的值相同。
+     * 用到的测点没报或没通过校验、除以 0、超出范围时没有结果，不影响其他测点。计算字段互不引用，与顺序无关。
+     */
+    private static void compute(Map<String, PropertySpec> model, Map<String, Object> accepted) {
+        for (PropertySpec spec : model.values()) {
+            if (spec.formula() != null) {
+                Double value = spec.formula().evaluate(accepted, spec.decimals());
+                if (value != null && inRange(spec, value)) {
+                    accepted.put(spec.identifier(), value);
+                }
+            }
+        }
     }
 
     /** 单个测点的校验结果：reason 为 null 表示通过，value 为转换后的写入值。 */

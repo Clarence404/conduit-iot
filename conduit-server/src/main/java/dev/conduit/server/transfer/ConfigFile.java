@@ -21,7 +21,8 @@ public record ConfigFile(String format, Integer version, String exportedAt, Sour
                          List<ReportItem> reportSchedules) {
 
     public static final String FORMAT = "conduit-config";
-    public static final int VERSION = 1;
+    /** 2：产品属性带计算字段的公式（V0.5-C）。 */
+    public static final int VERSION = 2;
 
     /** 来源租户的名称，只供人看。 */
     public record Source(String tenant) {

@@ -176,8 +176,6 @@ services:
     environment:
       # 鉴权回调经 VIP → HAProxy → 三个 server：本机 server 挂了不影响鉴权
       CONDUIT_AUTH_URL: http://${VIP:?VIP is required}:${DIST_API_PORT:-8091}
-      # 开源版 5.8 的 API 密钥只有管理员角色；换用有许可的 5.9+ 时可在 .env 设为 viewer
-      CONDUIT_EMQX_API_ROLE: ${EMQX_API_KEY_ROLE:-administrator}
       EMQX_NODE__NAME: emqx@${NODE_ADDR:?NODE_ADDR is required}
       EMQX_NODE__COOKIE: ${EMQX_NODE_COOKIE:?EMQX_NODE_COOKIE is required}
       EMQX_CLUSTER__DISCOVERY_STRATEGY: static

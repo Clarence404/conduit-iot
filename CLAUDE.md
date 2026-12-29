@@ -87,7 +87,7 @@
 
 | 模块 | 职责 |
 |---|---|
-| `conduit-common` | `MessageBus` 接口与 Redis Streams 实现（按设备分流写入、多流读取与按流确认）、槽哈希 `BusSlots`、总线布局 `BusLayout` / `BusLayoutHolder`、租约配额 `Shares`、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子 / 凭据 / OTA 四种条目，可带完整 topic `fullTopic`）与发送报告 `CommandDispatch`；设备 Key 规则 `DeviceKeyRules`（server 与 transport 共用）、网关报文死信 `recordRawDead` |
+| `conduit-common` | `MessageBus` 接口与 Redis Streams 实现（按设备分流写入、多流读取与按流确认）、槽哈希 `BusSlots`、总线布局 `BusLayout` / `BusLayoutHolder`、租约配额 `Shares`、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子 / 凭据 / OTA / 断开五种条目，可带完整 topic `fullTopic`）与发送报告 `CommandDispatch`；设备 Key 规则 `DeviceKeyRules`（server 与 transport 共用）、网关报文死信 `recordRawDead` |
 | `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批、按布局分流写入总线，每 2 秒刷新布局并登记已切换；拆分网关批量报文 `up/sub/*`（每台子设备一条、整组写入后 PUBACK 与回执 `down/sub/ack`，坏报文进死信 `INVALID_GATEWAY_BATCH`）；消费下行流、经已连接的身份发布设备指令（条目带 `fullTopic` 时照它发布）、影子文档、加密的新密钥（`down/credential`）与升级通知（`down/ota`），识别轮换确认 `up/credential` 与固件版本 / 升级进度 `up/ota`；经 EMQX REST API 监控本实例持有的会话；不做业务解析 |
 | `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；网关与子设备（节点类型、绑定接口与导入、流水线与规则运行时的绑定校验、在线来源 `via`、网关掉线级联、指令与影子经网关路由）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口）；规则与告警（规则接口与规则缓存、三个告警处理器、效果键恰好一次写库、告警查询与确认、清理任务、邮件发件箱发送与合并、收件人计算、用户告警邮箱）；资产工作台与仪表盘（组织树、设备与告警的范围筛选、批量调整归属、多设备最新值、范围设备统计、仪表盘增删改查与布局校验，范围判断经 `ScopeAccess`）；告警处理（指派与候选人、评论、手工关闭与重新打开、指派邮件，`AlarmWorkflowService`）与 CSV 导出（设备、告警、单设备历史，`export` 包）；报表计划（计划增删改查与启停、立即运行、定时入队、按负责人权限生成三类 CSV 报表、附件邮件发送与重试、运行文件下载，`report` 包）；开放 API（密钥创建 / 吊销 / 列表与调用记录接口、密钥认证过滤器 `ApiKeyAuthFilter` 与开放清单 `OpenApiCatalog`、Redis 每秒限流、调用审计异步写入与保留清理、按清单过滤的 OpenAPI 文档，`apikey` 包）；平台密钥（`PlatformApiCatalog` 登记表、`PlatformApiKeyAuthenticator`、管理接口与平台接口文档，同在 `apikey` 包）；事件推送（管理接口、出站地址检查、签名、发送器与上下线处理器，`webhook` 包）；数据转发（随规则运行时存档取数、待发批次、HTTP / Kafka / MQTT 发送器与管理接口，`forward` 包）；错误目录与本地化（`web` 包：`ApiException` 码 + 目录键 + 参数、`ErrorMessages` 按 `Accept-Language` 从 `i18n/messages_*.properties` 生成 `detail`、`GlobalExceptionHandler`、过滤器层共用的 `ProblemWriter`、`ConduitLocaleResolver`、逐行说明 `LocalizedMessage`，国际化 A） |
 | `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）、设备影子（按版本应用）、在线轮换密钥（解密、确认、新密钥重连、失败回退）与 OTA 升级（连上即上报版本、HTTP 下载校验、报进度、重连上报新版本）；间歇在线设备演示离线补发；演示网关（login、每 60 秒批量代报名下电表、处理经网关的指令与影子、间歇离线演示级联）；一台变压器温控器周期越限演示阈值告警 |
@@ -109,9 +109,9 @@
 *跨租户访问*
 - 跨租户 Mapper 只能放在 `dev.conduit.server.tenant.system` 包，并标注 `@InterceptorIgnore`；其他包不得使用该注解，写全名也不行（`InterceptorIgnoreArchitectureTest`）。
 - 调用必须经 `TenantContext.callAsSystem(purpose, …)`，每次进入记一行 INFO。
-- 唯一例外：周期性维护任务用 `callAsSystemQuietly`，进入只记 DEBUG，确有改动时由调用方记一行 INFO。目前只有十一处使用：指令超时清扫（每 2 秒一轮，`command-sweep`）、影子重发清扫（每 10 秒一轮，`shadow-sweep`）、批量任务执行器的认领 / 续租 / 保留期清理（每 2 秒与每 10 秒，`batch-claim` / `batch-heartbeat` / `batch-retention`）、密钥轮换过期清扫（每 10 秒一轮，`credential-sweep`）、OTA 升级超时清扫（每 10 秒一轮，`ota-sweep`）、告警规则缓存的版本轮询与重载（每 5 秒，`alarm-rule-cache`）、告警发件箱认领与发送（每 2 秒，`alarm-notify`）、告警清理与保留期删除（每 60 秒，`alarm-reconcile`）、报表计划的入队 / 运行认领（生成与发送）/ 保留期清理（每 30 秒 / 每 5 秒 / 每天，`report-schedule`）、事件推送的认领与发送（每 2 秒，`webhook-dispatch`）、数据转发的筛选条件读取与认领、发送（每 5 秒 / 每 2 秒，`forward-dispatch`）；请求路径与一次性管理操作不得使用。单个批量任务的执行、单条报表运行的生成与发送在各自租户的上下文中进行，不进入系统模式。
+- 唯一例外：周期性维护任务用 `callAsSystemQuietly`，进入只记 DEBUG，确有改动时由调用方记一行 INFO。目前只有十二处使用：指令超时清扫（每 2 秒一轮，`command-sweep`）、影子重发清扫（每 10 秒一轮，`shadow-sweep`）、批量任务执行器的认领 / 续租 / 保留期清理（每 2 秒与每 10 秒，`batch-claim` / `batch-heartbeat` / `batch-retention`）、密钥轮换过期清扫（每 10 秒一轮，`credential-sweep`）、OTA 升级超时清扫（每 10 秒一轮，`ota-sweep`）、告警规则缓存的版本轮询与重载（每 5 秒，`alarm-rule-cache`）、告警发件箱认领与发送（每 2 秒，`alarm-notify`）、告警清理与保留期删除（每 60 秒，`alarm-reconcile`）、报表计划的入队 / 运行认领（生成与发送）/ 保留期清理（每 30 秒 / 每 5 秒 / 每天，`report-schedule`）、事件推送的认领与发送（每 2 秒，`webhook-dispatch`）、数据转发的筛选条件读取与认领、发送（每 5 秒 / 每 2 秒，`forward-dispatch`）、在线状态核对（每 5 分钟，`presence-reconcile`）；请求路径与一次性管理操作不得使用。单个批量任务的执行、单条报表运行的生成与发送在各自租户的上下文中进行，不进入系统模式。
 - 鉴权时的待生效密钥提升走普通的 `callAsSystem("credential-promote")`（每次进入一行 INFO，每次轮换通常只一次）；批量导入预览的跨租户 Key 占用检查为 `callAsSystem("device-import-key-check")`；OTA 固件下载按升级 id 查升级与租户为 `callAsSystem("ota-download")`（属于请求路径，每次下载请求一行 INFO，不得用 quiet 变体）；网关掉线级联查子设备为 `callAsSystem("gateway-cascade")`（只在确有网关断开时，每批一行 INFO）；子设备经网关下发时身份缓存未命中回源为 `callAsSystem("downlink-route")`（每次一行 INFO）。两者都不用 quiet 变体（V0.4-D）。
-- 认证 / 审计例外（V0.7-A）：API 密钥校验（按 keyId join 用户与租户）、最后使用时间更新、调用审计的批量写入与保留清理直接用 `JdbcTemplate`（显式带 `tenant_id`），不经租户拦截器、不进入系统模式、不记每次 INFO，与 `UserSessionRegistry` 的会话校验同属认证阶段的平台级读写；`callAsSystemQuietly` 使用者仍是上面十一处。密钥列表与调用记录查询在请求租户上下文中经 MyBatis（受租户过滤）。
+- 认证 / 审计例外（V0.7-A）：API 密钥校验（按 keyId join 用户与租户）、最后使用时间更新、调用审计的批量写入与保留清理直接用 `JdbcTemplate`（显式带 `tenant_id`），不经租户拦截器、不进入系统模式、不记每次 INFO，与 `UserSessionRegistry` 的会话校验同属认证阶段的平台级读写；`callAsSystemQuietly` 使用者仍是上面十二处。密钥列表与调用记录查询在请求租户上下文中经 MyBatis（受租户过滤）。
 - 一个事务只服务一个租户；已绑定租户的事务不得切换租户或进入系统模式。
 
 *Redis / InfluxDB 访问*
@@ -131,7 +131,7 @@
 - 多个 server 同时首次启动时，默认租户、租户管理员、平台管理员的插入撞上唯一约束（`DuplicateKeyException`）改为重新读取并记一行 INFO，不再启动失败（2026-12-03）。
 - 默认租户 `default` 不能停用或删除。删除租户要求先没有产品和设备，用户随之删除。
 - 不能删除、禁用自己或修改自己的角色；本租户最后一个启用的管理员受保护（在租户行锁内检查）。
-- 停用租户时清该租户设备的身份缓存；之后 MQTT 鉴权拒绝该租户设备，已连接设备的上报进死信 `TENANT_DISABLED`。
+- 停用租户时，**事务提交后**清该租户设备的身份缓存并断开它们（提交前清，设备此刻重连会按旧状态回填）；之后 MQTT 鉴权拒绝该租户设备，还没断开的上报进死信 `TENANT_DISABLED`。
 
 **会话与令牌**（V0.2-C + V0.3-B3）
 
@@ -407,6 +407,7 @@
 *消费者*
 - `PipelineWorker` 启动 `conduit.pipeline.workers` 条（默认 4）虚拟线程，每条是消费组中的一个消费者（`consumer-序号`）。
 - 一次 `XREADGROUP` 带当前与上一 epoch 的全部流键，每流 `COUNT = ceil(批大小 / 当前 S)`；每条流首次读或认领时补建消费组（`MKSTREAM`）；`XAUTOCLAIM` 逐流轮转；`Delivery` 带所在流，按流分组确认；死信记录加 `stream` 字段。
+- 每次重启都换消费者名，旧的由 `StreamConsumerCleaner` 每小时清理：只删没有未确认消息、且 1 小时没有读取的，判断与删除在同一段 Lua 里（`XGROUP DELCONSUMER` 会连未确认消息一起删）。
 - 下游都不依赖顺序：最新值按测点比较 ts，InfluxDB 按（序列, ts）幂等，在线状态有 `since` 守护。
 
 *批与 WAL*
@@ -472,6 +473,16 @@
 - 数据永远不推进 `since`：无记录 → 置在线；已在线 → 只刷新 lastSeen、不改 `via`；已离线 → 仅当 `ts > since + 10 秒` 才复活。置在线或复活时 `via` 取数据的来源。
 - `source=data` 产生的记录，其 `since` 不可信，EMQX 事件总是生效。
 - 上线事件不带 IP 时保留原 IP。
+
+*核对*（V0.8-D，2026-12-29；`PresenceReconciler`、transport 的 `ConnectedDevicesSampler`、common 的 `ConnectedDevices`）
+- 持有 0 号身份的 transport 每 5 分钟分页取 EMQX 上连着的 clientId，写 Redis `conduit:mqtt:connected:{时刻}`；任何一页失败或有节点不在运行，这一轮作废。一台 server（Redis 锁）与启用设备的在线状态比较。
+- **连续两轮都相反才改**；状态在上一轮之后变过、还在上报数据、经网关接入的都不改成离线。改正是往上行流写一条普通的上下线消息（时刻 = 最新一轮开始 − 10 秒），离线告警与事件推送随之一起改正，且不会覆盖之后真正发生的上下线。
+- 改正条数计 `conduit.presence.reconciled{to}`；一轮超过 5% 记 WARN。
+
+**断开设备**（V0.8-D，2026-12-29）
+- 停用、退役、删除、重置密钥、停用租户后，`DeviceDisconnector` 往下行流写 `DISCONNECT` 条目（每条最多 500 个 Key，5 分钟过期），transport 调 EMQX 批量断开接口。**必须在提交与清身份缓存之后调用**，否则设备重连时按旧状态放行。尽力而为，失败只记日志。
+- transport 用单独的线程调管理接口：接口不可用时每次要等到超时，不能拖住设备指令。以 `conduit` 开头的 Key 一律不断开。
+- EMQX 的 API 密钥因此是**管理员角色**（只读角色返回 403），能改 EMQX 配置，**只交给 transport**；Prometheus 抓 EMQX 指标不需要密钥，不要再给它。角色由启动时的 bootstrap 文件更新，改后重启 EMQX 即生效。
 
 **演示数据**
 - Flyway V4：4 租户 / 8 产品 / 174 设备 / 36 属性。按 code 与名称复用，升级不重复。种子设备的密钥是不可用的占位哈希，由模拟器重置。
@@ -834,7 +845,7 @@
 *退役*
 - `POST /api/v1/devices/{deviceKey}/retire`（`device.manage`）：任何非 RETIRED 状态可退役，已退役 409 `DEVICE_RETIRED`。同一事务锁设备行，`status = RETIRED`、当前密钥哈希改为不可匹配的占位值、清待生效列、进行中的轮换 CANCELLED(`RETIRED`)、写 `retired_at` / `retired_by_name`；提交后清身份缓存与在线状态，记一行 INFO。
 - 不可逆：`PUT /devices/{key}` 改状态、重置密钥、指令、影子写入、轮换对退役设备一律 409 `DEVICE_RETIRED`（退役先于停用判断）；批量任务预检 SKIPPED(`DEVICE_RETIRED`)，圈选只取 ENABLED。读接口不受影响；设备列表 `status` 筛选增加 `RETIRED`。
-- 不踢在线会话（server 不持有 EMQX 管理接口）：之后的上报按停用设备进死信 `DEVICE_DISABLED`，下一次连接被拒（`device_retired`）。
+- 随后断开它的 MQTT 连接（见「断开设备」）；没能断开时，之后的上报按停用设备进死信 `DEVICE_DISABLED`，下一次连接被拒（`device_retired`）。
 - 退役设备仍可删除（否则会永久挡住删除产品与租户），Key 写入保留表。首页总览 `DeviceStats` 未改：退役设备计入设备总数，不计入启用数。
 
 *批量轮换*（A3 第三种类型 `ROTATE_SECRET`）
@@ -859,7 +870,7 @@
 - 在线轮换不能用于已泄露的密钥（持有旧密钥的人也能解出新密钥并抢先提升），只能重置密钥（立即吊销、线下交付）。
 - 提升或重置后，若另一个请求恰好在清缓存的同一时刻回填身份缓存，旧密钥最长可在一个缓存 TTL（5 分钟）内仍被接受；窗口极窄、需并发未命中，与原有重置密钥的模式相同。
 - 平台不保存新密钥明文，不自动重发；下发失败直接作废（503），网络抖动时需重新发起。设备保存新密钥后又丢失，只能等轮换过期或人工取消，期间旧密钥仍可用。
-- 退役不踢在线会话；单台新建设备时名称含 NUL 等控制字符返回通用 409（数据库拒绝存储，国际化 A 起带 `code` = `CONFLICT`「操作与现有数据冲突」，没有专门的码；导入已按行错误拒绝），记入 `docs/backlog.md`。
+- 单台新建设备时名称含 NUL 等控制字符返回通用 409（数据库拒绝存储，国际化 A 起带 `code` = `CONFLICT`「操作与现有数据冲突」，没有专门的码；导入已按行错误拒绝），记入 `docs/backlog.md`。
 - V17 的批量轮换示例任务 `finished_at` 为迁移时刻减 2 天，与 V15 的示例任务一样约 88 天后被保留期清理，不会重建。
 
 *演示*
@@ -1411,7 +1422,7 @@
 - 项目名 `conduit-dist`，三台同一份编排，`.env` 只有本节点三项（`NODE_ID` / `NODE_ADDR` / `NODE_PRIORITY`）不同；节点 1 加 `--profile node1` 运行 InfluxDB、Mailpit、模拟器、看板。
 - 基础组件用 host 网络（etcd、Patroni PostgreSQL、Redis、哨兵、EMQX、HAProxy、keepalived），应用三件用桥接网络；server / transport / web extends standalone，EMQX extends dev（会话上限与 zone `transport` 原样继承）。
 - 入口：keepalived VRRP 单播争 VIP（抢占模式，高优先级节点恢复后抢回 VIP），HAProxy 把 MQTT（leastconn）、Web、API 分发到三台；server 健康检查用 `/actuator/health/liveness`（不含 Redis 与数据库）。EMQX 鉴权回调与 web 的 API 上游都经 VIP。
-- EMQX：静态发现三节点，节点名 `emqx@<节点地址>`；集群端口 4370（Erlang 分布式）与 5369（RPC）固定，只能对三台开放。**EMQX 5.9 起没有商业许可不能组集群**（节点报 `SINGLE_NODE_LICENSE` 退出，2026-12-25 实测；因此本包缺省用开源的 `emqx/emqx:5.8.9`（2026-12-25 所有者决定），其他部署包仍为 5.10.5，不要改成一致。5.8 的 API 密钥只有管理员角色，由 `EMQX_API_KEY_ROLE`（缺省 `administrator`）给出，其他部署包固定 `viewer`。
+- EMQX：静态发现三节点，节点名 `emqx@<节点地址>`；集群端口 4370（Erlang 分布式）与 5369（RPC）固定，只能对三台开放。**EMQX 5.9 起没有商业许可不能组集群**（节点报 `SINGLE_NODE_LICENSE` 退出，2026-12-25 实测；因此本包缺省用开源的 `emqx/emqx:5.8.9`（2026-12-25 所有者决定），其他部署包仍为 5.10.5，不要改成一致。四种部署的 API 密钥都是管理员角色，见「断开设备」。
 - EMQX 断电相关两项只在分布式部署设置，不得改回：`dist_net_ticktime` 15 秒（缺省 2 分钟才发现断电）；共享订阅分发 `local`（`round_robin` 会把约四分之一的上报分给已断电节点的残留订阅，不带 `id` 的持续丢失）。
 - PostgreSQL：Patroni 4.1.5 + etcd 3.5，同步复制（非 strict）；pg_rewind 沿用超级用户，`remove_data_directory_on_rewind_failure` / `_on_diverged_timelines` 开启，旧主库恢复后自动 rewind 或重新克隆加入。应用用 JDBC 多主机地址 `targetServerType=primary`，并带 `connectTimeout=3&socketTimeout=60&tcpKeepAlive=true`（`socketTimeout` 也作用于启动时的 Flyway，大迁移前需临时调大）。
 - Redis：一主两从、三哨兵 quorum 2，`min-replicas-to-write 1`（无可用从库时拒绝一切写入）、`appendfsync always`、复制积压 512mb、从库输出缓冲 `1gb 512mb 120`；应用经哨兵连接，`CONDUIT_BUS_REPLICA_ACKS=1`、`CONDUIT_REDIS_DEAD_PEER_TIMEOUT=10s`、连接超时 3s。Redis、哨兵、etcd 无口令无 TLS，安全依赖主机防火墙（放行清单见包 README）。

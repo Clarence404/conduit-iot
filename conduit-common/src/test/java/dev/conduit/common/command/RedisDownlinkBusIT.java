@@ -1,5 +1,6 @@
 package dev.conduit.common.command;
 
+import dev.conduit.common.bus.StreamConsumers;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -146,5 +147,42 @@ class RedisDownlinkBusIT {
         }
         Long len = redis.opsForStream().size(KEY);
         assertThat(len).isNotNull().isLessThan(500);
+    }
+
+    /** 断开请求按 500 个一条切开，读回后设备 Key 完整；平台自己的 conduit 开头的 Key 被剔除。 */
+    @Test
+    void disconnectRequestsRoundTripInChunks() {
+        List<String> keys = new java.util.ArrayList<>(java.util.stream.IntStream.range(0, 501)
+                .mapToObj(i -> "dev-" + i).toList());
+        keys.add("Conduit-transport");
+        DisconnectRequest.toCommands("k-1", keys, 99L).forEach(bus::publish);
+
+        List<DownlinkDelivery> got = bus.read(GROUP, "a", 10, Duration.ofMillis(200));
+
+        assertThat(got).hasSize(2).allSatisfy(d ->
+                assertThat(d.command().kind()).isEqualTo(DownlinkCommand.Kind.DISCONNECT));
+        assertThat(got.stream().flatMap(d -> DisconnectRequest.deviceKeys(d.command()).stream()))
+                .containsExactlyElementsOf(keys.subList(0, 501));
+    }
+
+    /** 只删空闲且没有未确认消息的消费者：名下还有消息的不能删，刚读过的不删。 */
+    @Test
+    void deletesOnlyIdleConsumersWithoutPendingMessages() throws Exception {
+        bus.publish(cmd("c-1"));
+        bus.read(GROUP, "has-pending", 10, Duration.ofMillis(10));
+        bus.publish(cmd("c-2"));
+        List<DownlinkDelivery> done = bus.read(GROUP, "finished", 10, Duration.ofMillis(10));
+        bus.ack(GROUP, done.stream().map(DownlinkDelivery::id).toList());
+        Thread.sleep(300);
+        bus.publish(cmd("c-3"));
+        List<DownlinkDelivery> recent = bus.read(GROUP, "active", 10, Duration.ofMillis(10));
+        bus.ack(GROUP, recent.stream().map(DownlinkDelivery::id).toList());
+
+        assertThat(StreamConsumers.deleteIdle(redis, KEY, Duration.ofMillis(250))).isEqualTo(1);
+
+        assertThat(redis.opsForStream().consumers(KEY, GROUP).stream().map(c -> c.consumerName()))
+                .containsExactlyInAnyOrder("has-pending", "active");
+        assertThat(redis.opsForStream().pending(KEY, GROUP).getTotalPendingMessages()).isEqualTo(1);
+        assertThat(StreamConsumers.deleteIdle(redis, "no-such-stream", Duration.ZERO)).isZero();
     }
 }

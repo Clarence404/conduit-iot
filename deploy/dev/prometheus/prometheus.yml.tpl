@@ -1,5 +1,5 @@
 # Prometheus 抓取配置模板（只读挂载到容器内，启动时由 docker-compose 中 prometheus 的启动命令渲染）。
-# 占位符 __EMQX_API_KEY__ / __EMQX_API_SECRET__ / __CONDUIT_INTERNAL_TOKEN__ 渲染为 .env 中的只读 API key 与内部令牌，渲染结果只存在于容器内 /tmp。
+# 占位符 __CONDUIT_INTERNAL_TOKEN__ 渲染为 .env 中的内部令牌（EMQX 的指标地址不需要密钥），渲染结果只存在于容器内 /tmp。
 # 容器名即主机名（同一 compose 网络）。开发环境包（deploy/dev）里应用跑在 IDE 中，conduit-transport 等目标会显示 DOWN，属正常。
 global:
   scrape_interval: 15s
@@ -34,12 +34,9 @@ scrape_configs:
       - targets: ["conduit-transport-2:8081"]
         labels: { instance: conduit-transport-2 }
 
-  # EMQX 5 自带。该端点在 5.10.5 上是否强制鉴权未能实际验证，这里无论是否需要都带上只读 API key 做 basic auth（不需要时被忽略）。
+  # EMQX 自带的指标地址，缺省不需要密钥（5.8.9、5.10.5 实测）。不要在这里带管理接口的密钥：它是管理员角色
   - job_name: emqx
     metrics_path: /api/v5/prometheus/stats
-    basic_auth:
-      username: "__EMQX_API_KEY__"
-      password: "__EMQX_API_SECRET__"
     static_configs:
       # 默认是同一 compose 网络内的 emqx；拆分部署（EMQX 在另一台主机）时由 EMQX_METRICS_TARGET 指向那台主机
       - targets: ["__EMQX_METRICS_TARGET__"]

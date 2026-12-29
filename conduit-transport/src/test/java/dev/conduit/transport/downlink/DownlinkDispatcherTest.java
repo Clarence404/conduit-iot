@@ -737,4 +737,74 @@ class DownlinkDispatcherTest {
         assertThat(up.published).extracting(m -> m.attributes().get("commandId")).containsExactly("c-1", "c-2");
         assertThat(up.published).allSatisfy(m -> assertThat(m.type()).isEqualTo(MessageType.COMMAND_DISPATCH));
     }
+
+    private DownlinkDispatcher withKicker(DeviceKicker kicker) {
+        dispatcher = new DownlinkDispatcher(bus, up, () -> List.copyOf(connected), "inst-1", PROPS,
+                Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC), Duration.ofMillis(200), kicker);
+        return dispatcher;
+    }
+
+    private static DownlinkDelivery disconnect(String id, long expiresAt) {
+        return new DownlinkDelivery(id, dev.conduit.common.command.DisconnectRequest
+                .toCommands("k", List.of("dk1", "dk2"), expiresAt).getFirst(), 1);
+    }
+
+    /** 断开条目：不发布消息、不写发送报告，断开成功后才 ack。 */
+    @Test
+    void disconnectEntryKicksDevicesThenAcks() {
+        FakeAdapter a = adapter(DispatchOutcome.SENT);
+        List<String> kicked = new CopyOnWriteArrayList<>();
+        bus.toRead.add(disconnect("1-0", NOW + 1000));
+
+        withKicker(kicked::addAll).pollOnce();
+
+        await().untilAsserted(() -> assertThat(bus.acked).containsExactly("1-0"));
+        assertThat(kicked).containsExactly("dk1", "dk2");
+        assertThat(a.calls).isEmpty();
+        assertThat(up.published).isEmpty();
+    }
+
+    /** 管理接口失败时不 ack 留给重试，且不耽误同批的设备指令。 */
+    @Test
+    void failedDisconnectStaysPendingAndDoesNotDelayCommands() throws Exception {
+        adapter(DispatchOutcome.SENT);
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var finished = new java.util.concurrent.CountDownLatch(1);
+        bus.toRead.add(disconnect("1-0", NOW + 1000));
+        bus.toRead.add(delivery("2-0", "c-1", NOW + 9_500, 1));
+
+        withKicker(keys -> {
+            entered.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            finished.countDown();
+            throw new IllegalStateException("EMQX down");
+        }).pollOnce();
+
+        assertThat(entered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(bus.acked).containsExactly("2-0"); // 断开还卡着，指令已经发出
+        release.countDown();
+        assertThat(finished.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        await().untilAsserted(() -> assertThat(logs.list).anySatisfy(e ->
+                assertThat(e.getFormattedMessage()).contains("Disconnecting 2 device(s) failed")));
+        assertThat(bus.acked).containsExactly("2-0");
+    }
+
+    /** 过期的断开请求放弃；没有配置管理接口时直接确认，条目不会一直堆着。 */
+    @Test
+    void expiredOrUnsupportedDisconnectIsAckedWithoutKicking() {
+        adapter(DispatchOutcome.SENT);
+        List<String> kicked = new CopyOnWriteArrayList<>();
+        bus.toRead.add(disconnect("1-0", NOW));
+        withKicker(kicked::addAll).pollOnce();
+        bus.toRead.add(disconnect("2-0", NOW + 1000));
+        withKicker(null).pollOnce();
+
+        assertThat(bus.acked).containsExactly("1-0", "2-0");
+        assertThat(kicked).isEmpty();
+    }
 }

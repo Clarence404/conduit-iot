@@ -11,6 +11,7 @@ import dev.conduit.server.auth.PasswordPolicy;
 import dev.conduit.server.auth.Roles;
 import dev.conduit.server.auth.SessionService;
 import dev.conduit.server.auth.UsernamePolicy;
+import dev.conduit.server.device.DeviceDisconnector;
 import dev.conduit.server.device.DeviceIdentityCache;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.organization.OrganizationProvisioner;
@@ -34,6 +35,8 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -63,13 +66,14 @@ public class TenantAdminService {
     private final OrganizationProvisioner organizations;
     private final PasswordEncoder encoder;
     private final Clock clock;
+    private final DeviceDisconnector disconnector;
     @org.springframework.beans.factory.annotation.Autowired
     private dev.conduit.server.auth.UserSessionRegistry sessionRegistry;
 
     public TenantAdminService(TenantMapper tenants, AppUserMapper users, ProductMapper products, DeviceMapper devices,
                               PlatformStatsMapper statsMapper, TenantStats stats, DeviceIdentityCache identityCache,
                               SessionService sessions, OrganizationProvisioner organizations,
-                              PasswordEncoder encoder, Clock clock) {
+                              PasswordEncoder encoder, Clock clock, DeviceDisconnector disconnector) {
         this.tenants = tenants;
         this.users = users;
         this.products = products;
@@ -81,6 +85,7 @@ public class TenantAdminService {
         this.organizations = organizations;
         this.encoder = encoder;
         this.clock = clock;
+        this.disconnector = disconnector;
     }
 
     /**
@@ -178,7 +183,7 @@ public class TenantAdminService {
                 .set(Tenant::getStatus, status)
                 .set(Tenant::getUpdatedAt, OffsetDateTime.now(clock)));
         if (!status.equals(tenant.getStatus())) sessionRegistry.bumpTenantUsers(tenant.getId());
-        evictIdentities(tenant);
+        afterCommit(() -> releaseDevices(tenant, Tenant.DISABLED.equals(status)));
         log.info("Set status of tenant {} to {}", code, status);
         return view(require(code), stats.snapshot());
     }
@@ -270,14 +275,34 @@ public class TenantAdminService {
         return tenant;
     }
 
-    /** 清除租户全部设备的身份缓存；Redis 不可用时只记 WARN（缓存 5 分钟后自然过期）。 */
-    private void evictIdentities(Tenant tenant) {
+    /**
+     * 事务提交后执行；没有事务时立即执行。身份缓存必须在提交后才清：提交前清掉的话，设备此刻重连会按旧状态回填缓存，
+     * 停用后仍被放行最长一个缓存周期。
+     */
+    private static void afterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
+    }
+
+    /** 清除租户全部设备的身份缓存，停用时另断开它们；Redis 不可用时只记 WARN（缓存 5 分钟后自然过期）。 */
+    private void releaseDevices(Tenant tenant, boolean disconnect) {
         List<String> deviceKeys = TenantContext.callAsSystem("tenant-device-keys",
                 () -> statsMapper.deviceKeysOf(tenant.getId()));
         try {
             identityCache.evictAll(deviceKeys);
         } catch (DataAccessException e) {
             log.warn("Failed to evict device identities of tenant {}", tenant.getCode(), e);
+        }
+        if (disconnect) {
+            disconnector.disconnect(deviceKeys, "tenant disabled");
         }
     }
 

@@ -84,7 +84,7 @@ spec:
             - { name: CONDUIT_AUTH_URL, value: "http://{{ include "conduit.name" (list . "server") }}:8080" }
             {{- include "conduit.secretEnv" (list . "CONDUIT_EMQX_API_KEY" "emqx-api-key") | nindent 12 }}
             {{- include "conduit.secretEnv" (list . "CONDUIT_EMQX_API_SECRET" "emqx-api-secret") | nindent 12 }}
-            - { name: CONDUIT_EMQX_API_ROLE, value: {{ .Values.emqx.apiRole }} }
+            - { name: CONDUIT_EMQX_API_ROLE, value: administrator }
             - { name: EMQX_API_KEY__BOOTSTRAP_FILE, value: /opt/emqx/data/api-key.bootstrap }
             - { name: EMQX_DASHBOARD__DEFAULT_USERNAME, value: {{ .Values.emqx.dashboardUsername | quote }} }
             {{- include "conduit.secretEnv" (list . "EMQX_DASHBOARD__DEFAULT_PASSWORD" "emqx-dashboard-password") | nindent 12 }}

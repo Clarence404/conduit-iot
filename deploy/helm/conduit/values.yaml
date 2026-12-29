@@ -98,7 +98,6 @@ emqx:
     nodePort: 30883             # 设备接入端口
     annotations: {}
   dashboardUsername: admin
-  apiRole: viewer              # 5.8 只支持 administrator
   # 会话上限：窗口、队列、信箱的关系见 CLAUDE.md「transport 微批与会话监控」，不要单独调大
   maxInflight: 512
   maxMqueueLen: 50000

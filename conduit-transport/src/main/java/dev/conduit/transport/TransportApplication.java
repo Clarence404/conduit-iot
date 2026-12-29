@@ -1,5 +1,8 @@
 package dev.conduit.transport;
 
+import dev.conduit.transport.monitor.EmqxRest;
+import dev.conduit.transport.monitor.ConnectedDevicesSampler;
+import dev.conduit.common.presence.ConnectedDevices;
 import dev.conduit.common.bus.BusLayoutHolder;
 import dev.conduit.common.bus.MessageBusProperties;
 import dev.conduit.common.bus.MessageBus;
@@ -13,6 +16,7 @@ import dev.conduit.transport.allocation.IdentityLeaseStore;
 import dev.conduit.transport.allocation.RedisIdentityLeaseStore;
 import dev.conduit.transport.downlink.DownlinkDispatcher;
 import dev.conduit.transport.downlink.DownlinkProperties;
+import dev.conduit.transport.downlink.EmqxDeviceKicker;
 import dev.conduit.transport.monitor.EmqxNodeClient;
 import dev.conduit.transport.monitor.EmqxSessionClient;
 import dev.conduit.transport.monitor.NodeMemoryMonitor;
@@ -124,9 +128,10 @@ public class TransportApplication {
     @Bean
     @ConditionalOnProperty(prefix = "conduit.transport.downlink", name = "enabled", havingValue = "true", matchIfMissing = true)
     DownlinkDispatcher downlinkDispatcher(DownlinkBus downlinkBus, MessageBus bus, IdentityAllocator allocator,
-                                          DownlinkProperties props) {
+                                          DownlinkProperties props, SessionMonitorProperties monitor) {
+        // 断开停用的设备要用 EMQX 管理接口，与会话监控同一份地址与密钥；监控关闭（本地开发）时没有密钥，不断开
         return new DownlinkDispatcher(downlinkBus, bus, allocator::connectedAdapters, allocator.instanceId(), props,
-                Clock.systemUTC());
+                Clock.systemUTC(), monitor.enabled() ? new EmqxDeviceKicker(monitor) : null);
     }
 
     /**
@@ -155,6 +160,21 @@ public class TransportApplication {
         long millis = props.interval().toMillis();
         scheduler.scheduleWithFixedDelay(() -> pollOnce(allocator, mqtt, monitor), millis, millis,
                 TimeUnit.MILLISECONDS);
+        return scheduler;
+    }
+
+    /** 每 5 分钟取一次 EMQX 上连着的设备，供 server 核对在线状态；只由持有 0 号身份的实例执行（V0.8-D）。 */
+    @Bean(destroyMethod = "shutdownNow")
+    @ConditionalOnProperty(prefix = "conduit.transport.monitor", name = "enabled", havingValue = "true", matchIfMissing = true)
+    ScheduledExecutorService connectedDevicesScheduler(SessionMonitorProperties props, StringRedisTemplate redis,
+                                                       IdentityAllocator allocator) {
+        ConnectedDevicesSampler sampler = new ConnectedDevicesSampler(EmqxRest.client(props),
+                new ConnectedDevices(redis), () -> allocator.held().contains(0), Clock.systemUTC());
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(
+                Thread.ofPlatform().name("connected-devices").daemon().factory());
+        // 先等一分钟：刚启动时身份还没分配完
+        scheduler.scheduleWithFixedDelay(sampler::run, 60, ConnectedDevicesSampler.INTERVAL.toSeconds(),
+                TimeUnit.SECONDS);
         return scheduler;
     }
 

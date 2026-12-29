@@ -71,8 +71,8 @@
 
 缺省用 Apache 2.0 的开源版 `emqx/emqx:5.8.9`。**5.9 及以上版本没有商业许可不能组成集群**：节点一加入就报 `SINGLE_NODE_LICENSE` 并退出、反复重启（2026-12-25 演练实测）。
 
-- 5.8 的 API 密钥只有管理员角色，`EMQX_API_KEY_ROLE` 因此缺省为 `administrator`；这对密钥能修改 EMQX 配置，只交给 transport 与 Prometheus。
-- 已购买商业许可、想用 5.9+ 时：在三台配置许可证，改 `EMQX_IMAGE`，并把 `EMQX_API_KEY_ROLE` 设为 `viewer`。
+- EMQX 的 API 密钥是管理员角色，能修改 EMQX 配置，只交给 transport：断开停用的设备需要它。
+- 已购买商业许可、想用 5.9+ 时：在三台配置许可证，改 `EMQX_IMAGE`。
 
 正常交接与故障场景在 5.8.9 上的验证见仓库 `docs/test-reports/2026-12-25-emqx-589-handover.md`。
 

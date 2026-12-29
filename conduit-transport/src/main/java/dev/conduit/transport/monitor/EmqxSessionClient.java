@@ -1,13 +1,8 @@
 package dev.conduit.transport.monitor;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
-import java.net.http.HttpClient;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.util.Base64;
 import java.util.function.Supplier;
 
 /**
@@ -17,26 +12,13 @@ import java.util.function.Supplier;
  */
 public class EmqxSessionClient implements Supplier<SessionSnapshot> {
 
-    /** 连接与读超时。 */
-    static final Duration TIMEOUT = Duration.ofSeconds(5);
-
     private final RestClient client;
     private final String clientId;
 
     /** 按配置构造客户端；Basic 认证头只在此处拼装一次，不落日志。 */
     public EmqxSessionClient(SessionMonitorProperties props, String clientId) {
         this.clientId = clientId;
-        String credentials = Base64.getEncoder().encodeToString(
-                (props.apiKey() + ":" + props.apiSecret()).getBytes(StandardCharsets.UTF_8));
-        // 必须设超时：会话楔死时 REST 可能挂起，无超时会让单线程轮询永久阻塞、监控自己哑掉
-        JdkClientHttpRequestFactory http = new JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(TIMEOUT).build());
-        http.setReadTimeout(TIMEOUT);
-        this.client = RestClient.builder()
-                .requestFactory(http)
-                .baseUrl(props.baseUrl())
-                .defaultHeader("Authorization", "Basic " + credentials)
-                .build();
+        this.client = EmqxRest.client(props);
     }
 
     /** 采样一次；HTTP 错误与解析失败都以异常抛出，由 SessionMonitor 转为 pollFailed。 */

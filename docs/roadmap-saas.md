@@ -274,7 +274,7 @@ V0.4-D 明确**不做**（2026-12-14 定稿时决定，需要时另写 spec）�
   | 顺序 | 协议 | 做法 |
   |---|---|---|
   | 1 | HTTP 上报（已实施） | [设计](superpowers/specs/2026-12-29-conduit-v1.1a-http-uplink-design.md)；由 transport 接收，可一次多条，写入总线后才回复成功；只上报，不下发 |
-  | 2 | Modbus | 现场采集程序，读出后作为网关经 MQTT 上报，断网时本地缓存；先做网口（Modbus TCP），串口设备经串口服务器接入 |
+  | 2 | Modbus | [设计](superpowers/specs/2026-12-29-conduit-v1.1b-modbus-collector-design.md)；现场采集程序，读出后作为网关经 MQTT 上报，断网时本地缓存；先做网口（Modbus TCP），串口设备经串口服务器接入 |
   | 3 | OPC UA | 同一个采集程序多一种读取方式 |
   | 4 | CoAP、LwM2M、MQTT-SN | 用 EMQX 自带的协议网关（现有 5.10.5 已带，未启用；分布式部署的 5.8.9 要先确认） |
   | 5 | 私有 TCP | 要有具体设备的报文格式才能定，没有时只留接口 |

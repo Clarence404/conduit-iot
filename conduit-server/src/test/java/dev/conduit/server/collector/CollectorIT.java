@@ -196,8 +196,8 @@ class CollectorIT extends IntegrationTestBase {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("NOT_A_SUB_DEVICE"));
         call(get("/api/v1/devices/" + meter.deviceKey() + "/collector"), null).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("NOT_A_GATEWAY"));
-        long dead = redis.opsForStream().size("conduit:stream:dead");
+        long dead = redis.opsForStream().size("test:dead");
         send(gateway, "{\"method\":\"other\"}");
-        assertThat(redis.opsForStream().size("conduit:stream:dead")).isEqualTo(dead + 1);
+        assertThat(redis.opsForStream().size("test:dead")).isEqualTo(dead + 1);
     }
 }

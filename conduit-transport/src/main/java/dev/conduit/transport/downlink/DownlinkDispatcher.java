@@ -3,6 +3,7 @@ package dev.conduit.transport.downlink;
 import dev.conduit.common.bus.MessageBus;
 import dev.conduit.common.command.CommandDispatch.Outcome;
 import dev.conduit.common.command.CommandDispatch;
+import dev.conduit.common.command.DisconnectRequest;
 import dev.conduit.common.command.DownlinkBus;
 import dev.conduit.common.command.DownlinkCommand;
 import dev.conduit.common.command.DownlinkDelivery;
@@ -16,8 +17,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
@@ -41,6 +47,9 @@ import java.util.function.Supplier;
  *       （影子靠设备上线或 server 重发补齐，不追踪投递结果）；发布异常或无 PUBACK 仍不 ack，留给认领重试。</li>
  *   <li>凭据条目（kind=CREDENTIAL）：处理同影子条目；payload 是密文，日志只记种类与条目 id。</li>
  *   <li>OTA 条目（kind=OTA）：处理同影子条目；payload 含一次性下载令牌，日志只记种类与条目 id。</li>
+ *   <li>断开条目（kind=DISCONNECT，V0.8-D）：不发布消息，交给单独的线程调 {@link DeviceKicker}，成功后才 ack；
+ *       失败不 ack，由认领重试到过期为止。单独一条线程是因为 EMQX 管理接口不可用时每次要等到超时，不能拖住设备指令。
+ *       没有配置管理接口（kicker 为 null）时直接 ack。</li>
  * </ul>
  *
  * <p>线程：独立的单个平台守护线程 {@code transport-downlink}，与合批提交器、分配器线程不共享锁，下发不拖慢上行。
@@ -79,20 +88,36 @@ public class DownlinkDispatcher implements SmartLifecycle {
     private boolean publishFailing;
     private boolean busFailing;
 
+    /** 断开设备的实现，为 null 表示没有配置 EMQX 管理接口。 */
+    private final DeviceKicker kicker;
+    /** 断开条目的专用线程，按到达顺序执行；随分发器启停。 */
+    private volatile ExecutorService kickExecutor;
+    /** 已交给专用线程、还没有结果的条目：排队超过 claimIdle 时会被自己认领回来，不重复提交。 */
+    private final Set<String> kicking = ConcurrentHashMap.newKeySet();
+    private volatile boolean kickFailing;
+
     /**
      * @param bus      下行总线
      * @param upBus    上行总线，写下发结果
      * @param adapters 本实例当前已连接的适配器快照（生产为 {@link IdentityAllocator#connectedAdapters}）
      * @param consumer 消费者名，即 transport 的 instanceId
+     * @param kicker   断开设备的实现；没有配置 EMQX 管理接口时为 null
      */
     public DownlinkDispatcher(DownlinkBus bus, MessageBus upBus, Supplier<List<ProtocolAdapter>> adapters,
-                              String consumer, DownlinkProperties props, Clock clock) {
-        this(bus, upBus, adapters, consumer, props, clock, PUBLISH_TIMEOUT);
+                              String consumer, DownlinkProperties props, Clock clock, DeviceKicker kicker) {
+        this(bus, upBus, adapters, consumer, props, clock, PUBLISH_TIMEOUT, kicker);
     }
 
     /** 测试用：可缩短发布等待时间。 */
     DownlinkDispatcher(DownlinkBus bus, MessageBus upBus, Supplier<List<ProtocolAdapter>> adapters,
                        String consumer, DownlinkProperties props, Clock clock, Duration publishTimeout) {
+        this(bus, upBus, adapters, consumer, props, clock, publishTimeout, null);
+    }
+
+    /** 测试用：同上，另指定断开设备的实现。 */
+    DownlinkDispatcher(DownlinkBus bus, MessageBus upBus, Supplier<List<ProtocolAdapter>> adapters,
+                       String consumer, DownlinkProperties props, Clock clock, Duration publishTimeout,
+                       DeviceKicker kicker) {
         this.bus = bus;
         this.upBus = upBus;
         this.adapters = adapters;
@@ -100,6 +125,7 @@ public class DownlinkDispatcher implements SmartLifecycle {
         this.props = props;
         this.clock = clock;
         this.publishTimeout = publishTimeout;
+        this.kicker = kicker;
     }
 
     /** 启动分发线程，重复调用无效果。 */
@@ -122,6 +148,11 @@ public class DownlinkDispatcher implements SmartLifecycle {
     public synchronized void stop() {
         stopping = true;
         running = false;
+        ExecutorService kicks = kickExecutor;
+        kickExecutor = null;
+        if (kicks != null) {
+            kicks.shutdownNow(); // 没执行的条目未 ack，由其他实例认领
+        }
         Thread t = thread;
         thread = null;
         if (t == null) {
@@ -258,6 +289,10 @@ public class DownlinkDispatcher implements SmartLifecycle {
     private void handle(DownlinkDelivery d) {
         DownlinkCommand c = d.command();
         long now = clock.millis();
+        if (c.kind() == DownlinkCommand.Kind.DISCONNECT) {
+            disconnect(d, now);
+            return;
+        }
         Outcome outcome;
         String reason;
         long at = now;
@@ -294,6 +329,61 @@ public class DownlinkDispatcher implements SmartLifecycle {
         bus.ack(props.group(), List.of(d.id()));
         log.debug("Downlink {} {} to device {}: {}{} (entry {}, delivery {})", kind(c), c.commandId(), c.deviceKey(),
                 outcome, reason == null ? "" : "/" + reason, d.id(), d.deliveryCount());
+    }
+
+    /**
+     * 断开条目：过期或没有配置管理接口时直接 ack，否则交给专用线程。断不开的后果只是设备暂时还连着，
+     * 它的上报仍会被 server 拒收，所以过期后放弃即可。
+     */
+    private void disconnect(DownlinkDelivery d, long now) {
+        List<String> keys = DisconnectRequest.deviceKeys(d.command());
+        if (kicker == null || keys.isEmpty() || d.command().expiresAt() <= now) {
+            if (kicker != null && !keys.isEmpty()) {
+                log.warn("Giving up disconnecting {} device(s), request {} expired", keys.size(), d.command().commandId());
+            }
+            bus.ack(props.group(), List.of(d.id()));
+            return;
+        }
+        if (!kicking.add(d.id())) {
+            return;
+        }
+        try {
+            kicks().execute(() -> kick(d, keys));
+        } catch (RuntimeException e) {
+            kicking.remove(d.id());
+            throw e;
+        }
+    }
+
+    private synchronized ExecutorService kicks() {
+        if (stopping) {
+            throw new RejectedExecutionException("dispatcher is stopping");
+        }
+        if (kickExecutor == null) {
+            kickExecutor = Executors.newSingleThreadExecutor(
+                    Thread.ofPlatform().name("transport-kick").daemon().factory());
+        }
+        return kickExecutor;
+    }
+
+    /** 专用线程上执行一条：成功后 ack；失败首次 WARN、之后 DEBUG，条目留给认领重试。 */
+    private void kick(DownlinkDelivery d, List<String> keys) {
+        try {
+            kicker.kick(keys);
+            bus.ack(props.group(), List.of(d.id()));
+            kickFailing = false;
+            log.info("Disconnected {} device(s) no longer allowed, request {}", keys.size(), d.command().commandId());
+        } catch (RuntimeException e) {
+            if (!stopping && !kickFailing) {
+                kickFailing = true;
+                log.warn("Disconnecting {} device(s) failed, will retry until the request expires: {}", keys.size(),
+                        describe(e));
+            } else {
+                log.debug("Disconnecting {} device(s) failed again: {}", keys.size(), describe(e));
+            }
+        } finally {
+            kicking.remove(d.id());
+        }
     }
 
     /**
@@ -360,6 +450,7 @@ public class DownlinkDispatcher implements SmartLifecycle {
             case SHADOW -> "shadow";
             case CREDENTIAL -> "credential";
             case OTA -> "ota";
+            case DISCONNECT -> "disconnect";
             default -> "command";
         };
     }

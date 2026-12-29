@@ -45,9 +45,32 @@ docker compose up -d --build
 - 浏览器打开 `http://<docker-host>:8090`（`WEB_PORT`），用 `CONDUIT_ADMIN_USERNAME` / `CONDUIT_ADMIN_PASSWORD` 登录；平台管理员用 `CONDUIT_PLATFORM_ADMIN_USERNAME` / `CONDUIT_PLATFORM_ADMIN_PASSWORD`。
 - 升级：先删除旧的 `deploy/standalone/artifacts/`，再把新包解压到同一目录（`.env` 不在包内，会保留），然后 `docker compose up -d --build`。**升级前先看 [`UPGRADING.md`](UPGRADING.md)**：跨越其中任一版本时，按那里的顺序与额外步骤执行。
 - 更换 InfluxDB token：token 在首次启动时写入库中，之后要改需 `docker compose down`、`docker volume rm conduit_influx3-data`（会丢失时序数据）再启动。
-- 预编译前端里「连接信息」显示的 MQTT 端口在打包时确定（`VITE_MQTT_PORT`，默认 1883）；宿主机 `MQTT_PORT` 不是 1883 时，打包前设置 `VITE_MQTT_PORT`。
 - **自动备份**：随部署启用，数据库每小时、历史数据每天。正式环境必须把 `BACKUP_DIR` 指到另一块盘；查看、恢复见 [`../backup/README.md`](../backup/README.md)。
 - 日志在命名卷 `conduit_conduit-logs`（第二个 transport 在其 `transport-2` 子目录）。
+
+## 加密接入
+
+默认不加密：设备密钥、登录密码、API 密钥在网络上都是明文。**正式环境必须打开**，只在可信内网里演示时可以不开。
+
+1. 把证书 `tls.crt` 和私钥 `tls.key` 放进一个目录，例如 `/opt/conduit-tls`。
+2. 在 `.env` 里加两行：
+
+   ```
+   TLS_DIR=/opt/conduit-tls
+   COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml
+   ```
+
+3. 执行 `docker compose up -d`。端口缺省 443 与 8883，要改就设 `WEB_TLS_PORT`、`MQTT_TLS_PORT`。
+
+打开后，设备连 8883 端口，网页和接口用 `https://`，原来的网页地址会自动跳转。明文的 1883 端口仍然能用，已有的设备不用马上改。
+
+- **证书**：`tls.crt` 里先放站点证书、再放中间证书；证书里的域名或 IP 要与设备、浏览器填的地址一致。没有正式证书时可以用自己签的，但设备和浏览器都要先信任它。
+- **私钥权限**：EMQX 以用户 1000 运行，要让它读得到：`chown 1000 tls.key && chmod 400 tls.key`。
+- **固件升级**：把 `CONDUIT_OTA_DOWNLOAD_BASE_URL` 改成 `https://` 地址。明文的下载地址不跳转，已经发给设备的照常能用。
+- **关掉明文口**：设备都换到加密端口后，设 `MQTT_PLAIN_BIND=127.0.0.1` 与 `MQTT_PUBLIC_PORT=`（留空，界面不再显示明文端口），再执行一次 `docker compose up -d`。
+- **换证书**：覆盖 `TLS_DIR` 里的两个文件。EMQX 几分钟内用上，网页 6 小时内用上，急用时 `docker exec conduit-web nginx -s reload`。
+- **到期提醒**：14 天内到期时发告警邮件。
+- **没有覆盖的**：加密只管设备到平台、浏览器到平台这两段。平台内部各服务之间仍是明文。
 
 ## OTA 固件升级配置
 

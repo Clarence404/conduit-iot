@@ -1,0 +1,26 @@
+# 打开加密接入（V0.8-D）。用法：把证书 tls.crt、私钥 tls.key 放进 TLS_DIR，在 .env 里加
+#   TLS_DIR=/opt/conduit-tls
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml
+# 然后 docker compose up -d。证书要求、换证书、关闭明文口见 README.md「加密接入」
+# 三台都要做，证书相同；在 HAProxy 上解密，之后到各服务是明文，走三台之间的内网
+services:
+  haproxy:
+    entrypoint: ["/bin/sh", "/conduit/haproxy-tls.sh"]
+    command: []
+    environment:
+      DIST_MQTT_TLS_PORT: ${DIST_MQTT_TLS_PORT:-8883}
+      DIST_WEB_TLS_PORT: ${DIST_WEB_TLS_PORT:-443}
+    volumes:
+      - ${TLS_DIR:?TLS_DIR is required}:/certs:ro
+      - ./haproxy/haproxy-tls.cfg.tpl:/conduit/haproxy-tls.cfg.tpl:ro
+      - ./haproxy/haproxy-tls.sh:/conduit/haproxy-tls.sh:ro
+
+  conduit-server:
+    environment:
+      CONDUIT_AUTH_COOKIE_SECURE: "true"
+      CONDUIT_MQTT_PUBLIC_TLS_PORT: ${DIST_MQTT_TLS_PORT:-8883}
+      CONDUIT_TLS_CHECK_ENDPOINTS: ${VIP:?VIP is required}:${DIST_MQTT_TLS_PORT:-8883},${VIP}:${DIST_WEB_TLS_PORT:-443}
+
+  conduit-web:
+    environment:
+      CONDUIT_HTTPS_PORT: ${DIST_WEB_TLS_PORT:-443}

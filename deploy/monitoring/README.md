@@ -135,6 +135,10 @@ EMQX 里排队满了，说明 conduit-transport 取得不够快或停了。看�
 
 备份容器从没成功过，或者监控读不到备份结果。先看 `docker exec conduit-backup backup list` 有没有备份；有的话，检查 `BACKUP_DIR` 下的 `status` 目录是否挂给了 `conduit-node-exporter`。
 
+### CertificateExpiring 证书快到期（注意）
+
+加密入口正在用的证书 14 天内到期。把新的 `tls.crt`、`tls.key` 放进 `TLS_DIR` 覆盖旧的：网页 6 小时内自动用上，EMQX 几分钟内用上，分布式部署要重启 `haproxy` 容器。已经换过还在告警，重启告警里写的那个服务。平台每小时检查一次，换完后最多一小时恢复。
+
 ### DiskLow 磁盘快满（注意）
 
 `df -h` 看是哪块盘，再找占空间的目录。常见的是旧镜像（`docker image prune` 前先看清楚会删什么）、日志、备份。

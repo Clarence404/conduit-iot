@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 打包独立部署包（开发机执行，Git Bash 或 Linux）：从当前提交（HEAD）的干净检出编译后端 jar 与前端，
-# 放进检出中的 deploy/standalone/artifacts/，再把 deploy/（含产物，不含 .env）、根 .dockerignore 与 conduit-ui/nginx.conf.template
+# 放进检出中的 deploy/standalone/artifacts/，再把 deploy/（含产物，不含 .env）、根 .dockerignore 与 conduit-ui/nginx
 # 打成 target/conduit-standalone-<短提交>.tar.gz。包复制到 Linux 上解压后，按 deploy/standalone/README.md 以 BUILD_FROM=prebuilt 启动，
 # 宿主机不需要外网。
 #
@@ -8,7 +8,6 @@
 # 运行时配置必须保持未跟踪；.dockerignore 还会从 Docker 构建上下文排除它们。
 #
 # 用法（仓库内任意目录）：deploy/package.sh
-# 环境变量：VITE_MQTT_PORT  前端「连接信息」中显示的 MQTT 端口（默认 1883，打包时固定进前端）
 # 需要：git、tar、JDK 21 上的 mvn、Node.js 22 / npm。
 set -euo pipefail
 
@@ -16,7 +15,6 @@ ROOT=$(git rev-parse --show-toplevel)
 SHA=$(git -C "$ROOT" rev-parse --short HEAD)
 OUT_DIR="$ROOT/target"
 OUT="$OUT_DIR/conduit-standalone-$SHA.tar.gz"
-MQTT_PORT=${VITE_MQTT_PORT:-1883}
 
 if ! mvn -v 2>/dev/null | grep -q "Java version: 21"; then
   echo "mvn 需要运行在 JDK 21 上（设置 JAVA_HOME 指向 JDK 21）" >&2
@@ -53,8 +51,8 @@ done
 echo "==> 构建后端 jar"
 (cd "$SRC" && mvn -B -q -DskipTests package)
 
-echo "==> 构建前端（VITE_MQTT_PORT=$MQTT_PORT）"
-(cd "$SRC/conduit-ui" && npm ci --no-audit --no-fund --loglevel=error && VITE_MQTT_PORT=$MQTT_PORT npm run build)
+echo "==> 构建前端"
+(cd "$SRC/conduit-ui" && npm ci --no-audit --no-fund --loglevel=error && npm run build)
 
 echo "==> 复制产物到 deploy/standalone/artifacts/"
 ART="$SRC/deploy/standalone/artifacts"
@@ -67,6 +65,6 @@ cp -r "$SRC/conduit-ui/dist/." "$ART/ui/"
 mkdir -p "$OUT_DIR"
 # 经标准输出写包：Git Bash 的 GNU tar 会把 -f C:/... 中的盘符当成远程主机名
 # 先写临时文件再改名，打包失败时不留下看似完整的包；属主记为 0，避免 Linux 上解压出 Windows 的 uid
-(cd "$SRC" && tar --owner=0 --group=0 --numeric-owner -czf - deploy .dockerignore conduit-ui/nginx.conf.template) > "$OUT.tmp"
+(cd "$SRC" && tar --owner=0 --group=0 --numeric-owner -czf - deploy .dockerignore conduit-ui/nginx) > "$OUT.tmp"
 mv "$OUT.tmp" "$OUT"
 echo "==> 已生成 $OUT"

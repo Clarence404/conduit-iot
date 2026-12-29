@@ -1000,3 +1000,10 @@ export interface BatchItemView {
   startedAt: string | null
   finishedAt: string | null
 }
+
+/** 设备的 MQTT 连接参数。host 为 null 表示与网页同一主机；端口为 null 表示部署方没有提供该方式。 */
+export interface DeviceConnection {
+  host: string | null
+  port: number | null
+  tlsPort: number | null
+}

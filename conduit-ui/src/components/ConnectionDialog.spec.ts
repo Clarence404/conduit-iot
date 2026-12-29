@@ -1,10 +1,17 @@
 /** ConnectionDialog 组件测试：显示 clientId、username 与上报 topic，「关闭」更新 v-model */
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import ConnectionDialog from './ConnectionDialog.vue'
 import { setLocale } from '@/i18n'
 import { settle } from '@/test/viewTestUtils'
+import { getConnection } from '@/api/devices'
+
+vi.mock('@/api/devices', () => ({ getConnection: vi.fn() }))
+
+beforeEach(() => {
+  vi.mocked(getConnection).mockResolvedValue({ host: null, port: 1883, tlsPort: null })
+})
 
 describe('ConnectionDialog', () => {
   it('shows the MQTT parameters of the device and closes', async () => {
@@ -23,6 +30,32 @@ describe('ConnectionDialog', () => {
     close!.click()
     expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
     wrapper.unmount()
+  })
+
+  /** 地址与端口以服务端为准：打开加密后两个端口都标明，关掉明文口后不再显示它。 */
+  it('shows the host and ports the server provides', async () => {
+    const show = async () => {
+      const wrapper = mount(ConnectionDialog, {
+        props: { modelValue: true, productKey: 'pk1', deviceKey: 'dk1' },
+        global: { plugins: [ElementPlus] },
+        attachTo: document.body,
+      })
+      await settle()
+      const text = document.body.textContent ?? ''
+      wrapper.unmount()
+      return text
+    }
+    vi.mocked(getConnection).mockResolvedValue({ host: 'mqtt.example', port: 1884, tlsPort: 8883 })
+    const both = await show()
+    expect(both).toContain('mqtt.example')
+    expect(both).toContain('端口（加密 TLS）8883')
+    expect(both).toContain('端口（不加密）1884')
+
+    vi.mocked(getConnection).mockResolvedValue({ host: null, port: null, tlsPort: 8883 })
+    expect(await show()).not.toContain('不加密')
+
+    vi.mocked(getConnection).mockRejectedValue(new Error('down'))
+    expect(await show()).toContain('端口1883')
   })
 
   it('renders the dialog in English', async () => {

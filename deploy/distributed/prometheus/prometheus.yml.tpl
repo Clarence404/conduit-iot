@@ -1,7 +1,7 @@
 # Prometheus 抓取配置模板（分布式部署包，只在节点 1 运行；只读挂载，启动时由 compose 中 prometheus 服务的入口渲染到容器内 /tmp）。
 # 与 deploy/dev/prometheus/prometheus.yml.tpl 的区别：server、transport、EMQX、Redis 各抓三个节点（经节点地址与发布的端口），
-# 而不是同一 compose 网络内的单个容器。占位符 __CONDUIT_EMQX_API_KEY__ / __CONDUIT_EMQX_API_SECRET__ / __CONDUIT_INTERNAL_TOKEN__
-# 渲染为 .env 中的只读 API key 与内部令牌，渲染结果只存在于容器内 /tmp。
+# 而不是同一 compose 网络内的单个容器。占位符 __CONDUIT_INTERNAL_TOKEN__
+# 渲染为 .env 中的内部令牌，渲染结果只存在于容器内 /tmp。
 global:
   scrape_interval: 15s
   scrape_timeout: 10s
@@ -42,9 +42,6 @@ scrape_configs:
   # EMQX 三个节点各自的统计（集群内各节点数据不同，逐个抓取）
   - job_name: emqx
     metrics_path: /api/v5/prometheus/stats
-    basic_auth:
-      username: "__CONDUIT_EMQX_API_KEY__"
-      password: "__CONDUIT_EMQX_API_SECRET__"
     static_configs:
       - targets: ["__NODE1_ADDR__:__EMQX_NODE_DASHBOARD_PORT__", "__NODE2_ADDR__:__EMQX_NODE_DASHBOARD_PORT__", "__NODE3_ADDR__:__EMQX_NODE_DASHBOARD_PORT__"]
 

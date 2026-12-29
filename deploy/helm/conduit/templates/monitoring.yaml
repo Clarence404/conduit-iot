@@ -40,8 +40,6 @@ data: {{- (.Files.Glob "files/monitoring/*").AsConfig | nindent 2 }}
         metrics_path: {{ .path }}
         {{- if eq .job "conduit-server" }}
         http_headers: { X-Conduit-Internal-Token: { files: [/conduit/secrets/internal-token] } }
-        {{- else if eq .job "emqx" }}
-        basic_auth: { username_file: /conduit/secrets/emqx-api-key, password_file: /conduit/secrets/emqx-api-secret }
         {{- end }}
         kubernetes_sd_configs: [{ role: pod, namespaces: { names: [{{ $.Release.Namespace }}] } }]
         relabel_configs:
@@ -173,7 +171,7 @@ spec:
           secret:
             secretName: {{ include "conduit.secret" . }}
             defaultMode: 0440
-            items: [{ key: internal-token, path: internal-token }, { key: emqx-api-key, path: emqx-api-key }, { key: emqx-api-secret, path: emqx-api-secret }]
+            items: [{ key: internal-token, path: internal-token }]
         - { name: data, emptyDir: {} }
 ---
 # 每台机器一个：是否在线、磁盘、内存。走集群内部网络，不占机器端口，也不用另开防火墙

@@ -132,10 +132,11 @@ services:
       CONDUIT_INTERNAL_TOKEN: ${CONDUIT_INTERNAL_TOKEN:?CONDUIT_INTERNAL_TOKEN is required}
       # 鉴权回调地址（必填）：开发时为开发机上 server 的地址 http://<dev-host>:8080；独立部署包固定为 http://conduit-server:8080
       CONDUIT_AUTH_URL: ${CONDUIT_AUTH_URL:?CONDUIT_AUTH_URL is required}
-      # transport 读取会话指标用的只读 API key（EMQX 5 的 REST API 不接受控制台账号密码），经 bootstrap 文件下发
+      # transport 读取会话指标、断开停用设备用的 API key（EMQX 5 的 REST API 不接受控制台账号密码），经 bootstrap 文件下发
       EMQX_API_KEY__BOOTSTRAP_FILE: /opt/emqx/data/api-key.bootstrap
-      # 只读角色；分布式部署用的开源版 5.8 不支持 viewer，由它覆盖为 administrator
-      CONDUIT_EMQX_API_ROLE: viewer
+      # 管理员角色：断开设备的接口拒绝只读密钥（403）。它能改 EMQX 配置，因此只交给 transport。
+      # 每次启动都按这里的角色更新已有密钥，不用清数据卷
+      CONDUIT_EMQX_API_ROLE: administrator
       CONDUIT_EMQX_API_KEY: ${CONDUIT_EMQX_API_KEY:?CONDUIT_EMQX_API_KEY is required}
       CONDUIT_EMQX_API_SECRET: ${CONDUIT_EMQX_API_SECRET:?CONDUIT_EMQX_API_SECRET is required}
       EMQX_DASHBOARD__DEFAULT_USERNAME: ${EMQX_DASHBOARD_USERNAME:-admin}
@@ -203,14 +204,12 @@ services:
     container_name: conduit-prometheus
     profiles: ["metrics"]
     image: prom/prometheus:v3.5.0
-    # 抓取配置里含 EMQX API key，所以像 emqx 一样启动时由模板渲染到容器内 /tmp，不把凭据写进挂载的文件
+    # 抓取配置里含内部令牌，所以像 emqx 一样启动时由模板渲染到容器内 /tmp，不把凭据写进挂载的文件
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
         esc() { printf '%s' "$$1" | sed 's/[&|\\]/\\&/g'; };
-        sed -e "s|__EMQX_API_KEY__|$$(esc "$${CONDUIT_EMQX_API_KEY}")|"
-        -e "s|__EMQX_API_SECRET__|$$(esc "$${CONDUIT_EMQX_API_SECRET}")|"
-        -e "s|__CONDUIT_INTERNAL_TOKEN__|$$(esc "$${CONDUIT_INTERNAL_TOKEN}")|"
+        sed -e "s|__CONDUIT_INTERNAL_TOKEN__|$$(esc "$${CONDUIT_INTERNAL_TOKEN}")|"
         -e "s|__EMQX_METRICS_TARGET__|$$(esc "$${EMQX_METRICS_TARGET}")|"
         -e "s|__EXTRA_NODE_TARGETS__|$$(esc "$${EXTRA_NODE_TARGETS}")|"
         -e "s|__NODE_NAME__|$$(esc "$${NODE_NAME}")|"
@@ -218,8 +217,6 @@ services:
         && exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus
         --storage.tsdb.retention.time=$${PROMETHEUS_RETENTION} --storage.tsdb.retention.size=$${PROMETHEUS_RETENTION_SIZE}
     environment:
-      CONDUIT_EMQX_API_KEY: ${CONDUIT_EMQX_API_KEY:-}
-      CONDUIT_EMQX_API_SECRET: ${CONDUIT_EMQX_API_SECRET:-}
       # 抓取 conduit-server 的 /internal/metrics 用，与 EMQX 鉴权回调同一个内部令牌
       CONDUIT_INTERNAL_TOKEN: ${CONDUIT_INTERNAL_TOKEN:-}
       # EMQX 指标地址（host:port）。拆分部署时 EMQX 在另一台主机，见 deploy/split

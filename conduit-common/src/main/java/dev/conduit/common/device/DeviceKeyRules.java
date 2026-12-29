@@ -15,7 +15,7 @@ public final class DeviceKeyRules {
     /** 自定义 Key 的格式。 */
     private static final Pattern FORMAT = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_.-]{3,31}$");
     /** 平台保留前缀（transport 的 clientId 以它开头）。 */
-    private static final String RESERVED_PREFIX = "conduit";
+    public static final String RESERVED_PREFIX = "conduit";
 
     private DeviceKeyRules() {
     }

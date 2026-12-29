@@ -1,0 +1,20 @@
+# 打开加密接入（V0.8-D）。用法：把证书 tls.crt、私钥 tls.key 放进 TLS_DIR，在 .env 里加
+#   TLS_DIR=/opt/conduit-tls
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml
+# 然后 docker compose up -d。证书要求、换证书、关闭明文口见 ../README.md「加密接入」
+services:
+  conduit-server:
+    environment:
+      # 登录 Cookie 只经加密连接发送
+      CONDUIT_AUTH_COOKIE_SECURE: "true"
+      CONDUIT_MQTT_PUBLIC_TLS_PORT: ${MQTT_TLS_PORT:-8883}
+      # 从这两个地址取正在使用的证书，14 天内到期时告警
+      CONDUIT_TLS_CHECK_ENDPOINTS: ${EMQX_REMOTE_HOST:?EMQX_REMOTE_HOST is required}:${MQTT_TLS_PORT:-8883},conduit-web:443
+
+  conduit-web:
+    environment:
+      CONDUIT_HTTPS_PORT: ${WEB_TLS_PORT:-443}
+    volumes:
+      - ${TLS_DIR:?TLS_DIR is required}:/certs:ro
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${WEB_TLS_PORT:-443}:443"

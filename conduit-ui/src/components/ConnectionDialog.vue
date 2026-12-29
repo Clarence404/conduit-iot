@@ -1,16 +1,34 @@
 <script setup lang="ts">
 /**
  * 连接参数对话框（设备信息卡的「连接参数」）：设备接入 MQTT 所需的地址、端口、clientId、username、上报 topic 与 payload 示例。
- * 密码是设备密钥，只在创建或重置时显示，这里不出现。地址取当前页面的主机名，端口可由构建时 VITE_MQTT_PORT 覆盖（默认 1883）。
+ * 密码是设备密钥，只在创建或重置时显示，这里不出现。地址与端口由服务端给出（部署方可能改过端口、打开加密或关掉明文口），
+ * 打开对话框时读取；读取失败时地址用当前页面的主机名、端口按 1883 显示。
  */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { getConnection } from '@/api/devices'
+import type { DeviceConnection } from '@/api/types'
 import { buildConnectionInfo } from '@/utils/connection'
 
 const props = defineProps<{ modelValue: boolean; productKey: string; deviceKey: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
-const mqttPort = Number(import.meta.env.VITE_MQTT_PORT) || 1883
-const info = computed(() => buildConnectionInfo(props.productKey, props.deviceKey, window.location.hostname, mqttPort))
+const server = ref<DeviceConnection>({ host: null, port: 1883, tlsPort: null })
+const info = computed(() =>
+  buildConnectionInfo(props.productKey, props.deviceKey, server.value.host ?? window.location.hostname),
+)
+
+watch(
+  () => [props.modelValue, props.deviceKey] as const,
+  async ([open, deviceKey]) => {
+    if (!open) return
+    try {
+      server.value = await getConnection(deviceKey)
+    } catch {
+      // 保留缺省值：其余参数仍然有用，不因此挡住对话框
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -22,7 +40,11 @@ const info = computed(() => buildConnectionInfo(props.productKey, props.deviceKe
   >
     <el-descriptions :column="1" border>
       <el-descriptions-item :label="$t('device.connection.address')">{{ info.host }}</el-descriptions-item>
-      <el-descriptions-item :label="$t('device.connection.port')">{{ info.port }}</el-descriptions-item>
+      <el-descriptions-item v-if="server.tlsPort" :label="$t('device.connection.tlsPort')">{{ server.tlsPort }}</el-descriptions-item>
+      <el-descriptions-item
+        v-if="server.port"
+        :label="server.tlsPort ? $t('device.connection.plainPort') : $t('device.connection.port')"
+      >{{ server.port }}</el-descriptions-item>
       <el-descriptions-item label="clientId">{{ info.clientId }}</el-descriptions-item>
       <el-descriptions-item label="username">{{ info.username }}</el-descriptions-item>
       <el-descriptions-item label="password">{{ $t('device.connection.passwordHint') }}</el-descriptions-item>

@@ -3,7 +3,6 @@
 /** 设备接入 MQTT 所需的连接参数，用于设备详情页展示。 */
 export interface ConnectionInfo {
   host: string
-  port: number
   clientId: string
   username: string
   topic: string
@@ -14,13 +13,11 @@ export interface ConnectionInfo {
  * 生成设备的 MQTT 连接参数与上报示例。
  * clientId 与 username 都是设备 Key，密码是设备密钥（不在此处出现）；
  * 上报 topic 为 conduit/{productKey}/{deviceKey}/up/property，payload 为 {ts, params}。
- * @param host MQTT 地址（页面用当前访问的主机名）
- * @param port MQTT 端口，默认 1883
+ * @param host MQTT 地址
  */
-export function buildConnectionInfo(productKey: string, deviceKey: string, host: string, port = 1883): ConnectionInfo {
+export function buildConnectionInfo(productKey: string, deviceKey: string, host: string): ConnectionInfo {
   return {
     host,
-    port,
     clientId: deviceKey,
     username: deviceKey,
     topic: `conduit/${productKey}/${deviceKey}/up/property`,

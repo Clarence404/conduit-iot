@@ -96,9 +96,10 @@ emqx:
   service:
     type: NodePort
     nodePort: 30883             # 设备接入端口
+    tlsNodePort: 30884          # 加密的设备接入端口，填了 tlsSecret 才有
     annotations: {}
+  tlsSecret: ""                 # 存放证书的 Secret（kubectl create secret tls），填了就多开一个加密端口 8883
   dashboardUsername: admin
-  apiRole: viewer              # 5.8 只支持 administrator
   # 会话上限：窗口、队列、信箱的关系见 CLAUDE.md「transport 微批与会话监控」，不要单独调大
   maxInflight: 512
   maxMqueueLen: 50000

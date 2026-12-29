@@ -71,8 +71,8 @@
 
 缺省用 Apache 2.0 的开源版 `emqx/emqx:5.8.9`。**5.9 及以上版本没有商业许可不能组成集群**：节点一加入就报 `SINGLE_NODE_LICENSE` 并退出、反复重启（2026-12-25 演练实测）。
 
-- 5.8 的 API 密钥只有管理员角色，`EMQX_API_KEY_ROLE` 因此缺省为 `administrator`；这对密钥能修改 EMQX 配置，只交给 transport 与 Prometheus。
-- 已购买商业许可、想用 5.9+ 时：在三台配置许可证，改 `EMQX_IMAGE`，并把 `EMQX_API_KEY_ROLE` 设为 `viewer`。
+- EMQX 的 API 密钥是管理员角色，能修改 EMQX 配置，只交给 transport：断开停用的设备需要它。
+- 已购买商业许可、想用 5.9+ 时：在三台配置许可证，改 `EMQX_IMAGE`。
 
 正常交接与故障场景在 5.8.9 上的验证见仓库 `docs/test-reports/2026-12-25-emqx-589-handover.md`。
 
@@ -278,6 +278,32 @@ keepalived 为抢占模式（失败降优先级与 `nopreempt` 不能同时生�
 **配置渲染**
 - 所有配置模板只读挂载，容器启动时渲染。Redis 与哨兵的配置以 `--keep` 渲染到数据卷，之后**修改 `.env` 中的地址或端口不会生效**，要删除数据卷中的 `redis.conf` / `sentinel.conf`（或整个卷，仅限重新初始化）后重启。
 - 首次初始化 PostgreSQL 时由 `post_bootstrap` 创建应用用户与库，之后再改 `POSTGRES_USER` / `POSTGRES_DB` / `POSTGRES_PASSWORD` 不生效。
+
+### 加密接入
+
+默认不加密：设备密钥、登录密码、API 密钥在网络上都是明文。**正式环境必须打开**，只在可信内网里演示时可以不开。
+
+三台都要做，证书相同：
+
+1. 把证书 `tls.crt` 和私钥 `tls.key` 放进一个目录，例如 `/opt/conduit-tls`。
+2. 在 `.env` 里加两行：
+
+   ```
+   TLS_DIR=/opt/conduit-tls
+   COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml
+   ```
+
+3. 执行 `docker compose up -d`。端口缺省 443 与 8883，要改就设 `DIST_WEB_TLS_PORT`、`DIST_MQTT_TLS_PORT`。
+
+打开后，设备连 VIP 的 8883 端口，网页和接口用 `https://`，原来的网页地址会自动跳转。明文的 1883 端口仍然能用，已有的设备不用马上改。
+
+- **证书**：`tls.crt` 里先放站点证书、再放中间证书；证书里的域名或 IP 要与设备、浏览器填的地址一致。没有正式证书时可以用自己签的，但设备和浏览器都要先信任它。
+- **私钥权限**：HAProxy 以用户 99 运行，要让它读得到：`chown 99 tls.key && chmod 400 tls.key`。
+- **固件升级**：把 `CONDUIT_OTA_DOWNLOAD_BASE_URL` 改成 `https://` 地址。明文的下载地址不跳转，已经发给设备的照常能用。
+- **关掉明文口**：设备都换到加密端口后，设 `MQTT_PLAIN_BIND=127.0.0.1` 与 `MQTT_PUBLIC_PORT=`（留空，界面不再显示明文端口），再执行一次 `docker compose up -d`。
+- **换证书**：覆盖 `TLS_DIR` 里的两个文件。之后三台依次执行 `docker compose restart haproxy`，该台上的设备会重连。
+- **到期提醒**：14 天内到期时发告警邮件。
+- **没有覆盖的**：加密只管设备到平台、浏览器到平台这两段。在 HAProxy 上解密，之后到各服务是明文，走三台之间的内网。
 
 ## 7. 吞吐对比与并存
 

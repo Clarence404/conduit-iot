@@ -77,6 +77,8 @@ CASES = [
     ('BackupStale', '2 小时前备过', {'conduit_backup_last_success_timestamp_seconds{kind="db"}': '0+0x900'}, '2h', []),
     ('BackupMissing', '从来没有备份', {}, '3h5m', [dict(job='backup')]),
     ('BackupMissing', '有备份', {'conduit_backup_last_success_timestamp_seconds{kind="db"}': '0+0x900'}, '3h5m', []),
+    ('CertificateExpiring', '还有 13 天', {'conduit_tls_certificate_expires{endpoint="web:443",instance="s"}': f'{13 * 86400}+0x80'}, '12m', [dict(endpoint='web:443')]),
+    ('CertificateExpiring', '还有 20 天', {'conduit_tls_certificate_expires{endpoint="web:443",instance="s"}': f'{20 * 86400}+0x80'}, '12m', []),
     ('DiskLow', '剩 14 %', fs(14), '12m', [dict(instance='a', mountpoint='/', fstype='xfs')]),
     ('DiskLow', '剩 18 %', fs(18), '12m', []),
     ('DiskLow', '只读盘不算', fs(0, ro=1), '12m', []),
@@ -87,7 +89,7 @@ CASES = [
     ('MemoryLow', '剩 20 %', {'node_memory_MemAvailable_bytes{instance="a"}': '20+0x60', 'node_memory_MemTotal_bytes{instance="a"}': '100+0x60'}, '12m', []),
     ('Watchdog', '一直触发', {}, '1m', [{}]),
 ]
-SEV = {'ReplicaMissing': WARN, 'BacklogHigh': WARN, 'DeadLettersHigh': WARN, 'PushAbnormal': WARN, 'RollupStale': WARN, 'DiskLow': WARN, 'MemoryLow': WARN, 'Watchdog': 'none'}
+SEV = {'ReplicaMissing': WARN, 'BacklogHigh': WARN, 'DeadLettersHigh': WARN, 'PushAbnormal': WARN, 'RollupStale': WARN, 'DiskLow': WARN, 'CertificateExpiring': WARN, 'MemoryLow': WARN, 'Watchdog': 'none'}
 
 tests = []
 for rule, name, series, at, want in CASES:

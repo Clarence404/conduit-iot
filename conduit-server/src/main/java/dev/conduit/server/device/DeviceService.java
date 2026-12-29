@@ -82,6 +82,7 @@ public class DeviceService {
     private final TransactionTemplate tx;
     private final DeviceScopeCache scopeCache;
     private final AssetMapper assets;
+    private final DeviceDisconnector disconnector;
 
     public DeviceService(DeviceMapper devices, ProductMapper products, ProductService productService,
                          KeyGenerator keys, SecretHasher hasher, DeviceIdentityCache identityCache,
@@ -89,7 +90,8 @@ public class DeviceService {
                          SiteMapper sites, OrganizationService organizations, DeviceKeyPolicy keyPolicy,
                          DeviceKeyTombstoneMapper tombstones, ActiveRotations activeRotations,
                          ActiveUpgrades activeUpgrades, ApplicationEventPublisher events,
-                         TransactionTemplate tx, DeviceScopeCache scopeCache, AssetMapper assets) {
+                         TransactionTemplate tx, DeviceScopeCache scopeCache, AssetMapper assets,
+                         DeviceDisconnector disconnector) {
         this.devices = devices;
         this.products = products;
         this.productService = productService;
@@ -109,6 +111,7 @@ public class DeviceService {
         this.tx = tx;
         this.scopeCache = scopeCache;
         this.assets = assets;
+        this.disconnector = disconnector;
     }
 
     /**
@@ -374,6 +377,9 @@ public class DeviceService {
             // 告警定时器按映射缓存里的设备状态判断是否开告警：停用 / 启用后本实例立即生效（V0.5-B）
             scopeCache.invalidate(deviceKey);
         }
+        if (Device.DISABLED.equals(request.status())) {
+            disconnector.disconnect(List.of(deviceKey), "device disabled");
+        }
         releaseChildrenPresence(d.getTenantId(), deviceKey, children, "disabled");
         return toViews(List.of(require(deviceKey))).getFirst();
     }
@@ -483,6 +489,8 @@ public class DeviceService {
                     .set(Device::getUpdatedAt, now));
         });
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
+        // 旧密钥建立的连接不再可信，断开后要用新密钥重连
+        disconnector.disconnect(List.of(deviceKey), "secret reset");
         return new SecretView(deviceKey, secret);
     }
 
@@ -493,7 +501,7 @@ public class DeviceService {
     /**
      * 退役设备（不可逆）：事务内锁行，已退役 409 DEVICE_RETIRED；{@code status = RETIRED}、当前哈希与盐改为占位值、
      * 结束进行中的轮换（CANCELLED / RETIRED，清待生效列）与进行中的固件升级（CANCELLED / RETIRED）、写 retired_at 与 retired_by_name。提交后清身份缓存与在线状态
-     * （尽力而为），记一行 INFO（设备、操作人）。已连接的 MQTT 会话不会被踢下线，之后的上报进死信 DEVICE_DISABLED，下一次连接被拒。
+     * （尽力而为），断开它的 MQTT 连接，记一行 INFO（设备、操作人）。没能断开时上报进死信 DEVICE_DISABLED，下一次连接被拒。
      * 退役网关设备时另为其子设备写来源为该网关的下线（见 {@link #releaseChildrenPresence}）。
      */
     public DeviceView retire(AuthPrincipal actor, String deviceKey) {
@@ -517,6 +525,7 @@ public class DeviceService {
         });
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
         bestEffort(deviceKey, "presence", () -> presence.delete(deviceKey));
+        disconnector.disconnect(List.of(deviceKey), "device retired");
         scopeCache.invalidate(deviceKey);
         log.info("Device retired: deviceKey={}, operator={}", deviceKey, actor == null ? null : actor.username());
         releaseChildrenPresence(d.getTenantId(), deviceKey, children, "retired");
@@ -548,6 +557,7 @@ public class DeviceService {
         }
         scopeCache.invalidate(deviceKey);
         bestEffort(deviceKey, "auth", () -> identityCache.evict(deviceKey));
+        disconnector.disconnect(List.of(deviceKey), "device deleted");
         bestEffort(deviceKey, "latest", () -> latest.delete(deviceKey));
         bestEffort(deviceKey, "presence", () -> presence.delete(deviceKey));
     }

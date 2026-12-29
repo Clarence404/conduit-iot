@@ -1,12 +1,8 @@
 package dev.conduit.transport.monitor;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
-import java.net.http.HttpClient;
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.Locale;
 import java.util.function.Supplier;
 
@@ -22,17 +18,7 @@ public class EmqxNodeClient implements Supplier<NodeMemory> {
 
     /** 按会话监控的同一组配置（地址、API key）构造。 */
     public EmqxNodeClient(SessionMonitorProperties props) {
-        String credentials = Base64.getEncoder().encodeToString(
-                (props.apiKey() + ":" + props.apiSecret()).getBytes(StandardCharsets.UTF_8));
-        // 必须设超时：EMQX 过载时 REST 可能挂起，无超时会让单线程轮询永久阻塞
-        JdkClientHttpRequestFactory http = new JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(EmqxSessionClient.TIMEOUT).build());
-        http.setReadTimeout(EmqxSessionClient.TIMEOUT);
-        this.client = RestClient.builder()
-                .requestFactory(http)
-                .baseUrl(props.baseUrl())
-                .defaultHeader("Authorization", "Basic " + credentials)
-                .build();
+        this.client = EmqxRest.client(props);
     }
 
     /**

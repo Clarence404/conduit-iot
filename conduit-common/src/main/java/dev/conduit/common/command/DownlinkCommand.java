@@ -14,7 +14,8 @@ import java.util.Objects;
  * @param kind       条目种类：{@link Kind#COMMAND} 设备指令（transport 回写发送报告）；
  *                   {@link Kind#SHADOW} 影子下发（尽力投递，不写发送报告）；
  *                   {@link Kind#CREDENTIAL} 凭据轮换下发（同影子，payload 为密文）；
- *                   {@link Kind#OTA} 固件升级通知（同影子，payload 含令牌，禁止写日志）
+ *                   {@link Kind#OTA} 固件升级通知（同影子，payload 含令牌，禁止写日志）；
+ *                   {@link Kind#DISCONNECT} 断开一批设备的 MQTT 连接（不发布消息，见 {@link DisconnectRequest}）
  * @param fullTopic  完整 MQTT topic（V0.4-D），可空：非空时 transport 原样发布到它（如经网关下发的
  *                   {@code conduit/{gwPk}/{gwDk}/down/sub/service}）；为空时按 {@code topic} 后缀与本设备拼出（旧条目都为空）。
  *                   productKey / deviceKey 仍是目标设备（子设备）的，发送报告按它们与 commandId 回写
@@ -31,7 +32,9 @@ public record DownlinkCommand(String commandId, String productKey, String device
         /** 设备凭据轮换下发（payload 为密文，禁止写日志）；transport 处理方式同 SHADOW，不写发送报告。 */
         CREDENTIAL,
         /** 固件升级通知（payload 含一次性下载令牌，禁止写日志）；transport 处理方式同 SHADOW，不写发送报告。 */
-        OTA
+        OTA,
+        /** 断开一批设备的 MQTT 连接（V0.8-D）：不发布消息，transport 调 EMQX 的管理接口，见 {@link DisconnectRequest}。 */
+        DISCONNECT
     }
 
     /** 7 参构造：没有完整 topic（按后缀拼出，直连设备）。 */

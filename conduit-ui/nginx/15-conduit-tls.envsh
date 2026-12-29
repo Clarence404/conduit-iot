@@ -1,0 +1,16 @@
+# 由 nginx 官方入口脚本在渲染模板之前执行（.envsh 会被 source，导出的变量模板可用）。
+#   CONDUIT_HTTPS_PORT  对外的加密端口；空表示不加密，行为与没有这个脚本时相同
+#   /certs/tls.crt、/certs/tls.key  证书；没有时本容器只听 80，由前面的 HAProxy 或 Ingress 解密
+CONDUIT_HTTPS_REDIRECT=0
+CONDUIT_HTTPS_SUFFIX=
+rm -f /etc/nginx/conf.d/conduit-tls.conf
+if [ -n "${CONDUIT_HTTPS_PORT:-}" ]; then
+  CONDUIT_HTTPS_REDIRECT=1
+  [ "$CONDUIT_HTTPS_PORT" = 443 ] || CONDUIT_HTTPS_SUFFIX=":$CONDUIT_HTTPS_PORT"
+fi
+if [ -e /certs/tls.crt ]; then
+  cp /etc/nginx/conduit/conduit-tls.conf /etc/nginx/conf.d/conduit-tls.conf
+  # 换证书后最多 6 小时自动用上；急用时 docker exec conduit-web nginx -s reload
+  ( while sleep 21600; do nginx -s reload; done ) >/dev/null 2>&1 &
+fi
+export CONDUIT_HTTPS_REDIRECT CONDUIT_HTTPS_SUFFIX

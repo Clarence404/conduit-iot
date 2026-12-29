@@ -27,7 +27,7 @@ import java.util.Set;
  * 在线数来自 Redis 在线状态（一次管道批量读取）。Redis 不可用时在线数为 null，其余照常。
  * 供产品列表/详情的「设备（在线/总数）」与首页总览使用。本期把统计范围内的设备全部读出，设备到万级时改为增量计数（见 backlog）。
  * <p>V0.6-A 另有按组织范围的统计 {@link #scope}（{@code GET /api/v1/device-stats}），范围内设备数超过
- * {@code conduit.device-stats.max-devices}（缺省 2 万，只供测试调小）时拒绝。
+ * {@code conduit.device-stats.max-devices}（缺省 20 万，只供测试调小）时拒绝。
  */
 @Component
 public class DeviceStats {
@@ -35,7 +35,7 @@ public class DeviceStats {
     private static final Logger log = LoggerFactory.getLogger(DeviceStats.class);
 
     /** 范围设备统计的设备数上限缺省值。 */
-    static final int DEFAULT_MAX_DEVICES = 20_000;
+    static final int DEFAULT_MAX_DEVICES = 200_000;
 
     private final DeviceMapper devices;
     private final PresenceStore presence;
@@ -48,7 +48,7 @@ public class DeviceStats {
 
     @Autowired
     public DeviceStats(DeviceMapper devices, PresenceStore presence,
-                       @Value("${conduit.device-stats.max-devices:20000}") int maxDevices) {
+                       @Value("${conduit.device-stats.max-devices:200000}") int maxDevices) {
         if (maxDevices <= 0) {
             throw new IllegalArgumentException("conduit.device-stats.max-devices 必须为正数");
         }

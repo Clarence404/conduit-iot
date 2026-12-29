@@ -7,6 +7,7 @@ import org.springframework.data.redis.connection.ReturnType;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import dev.conduit.common.redis.LuaScripts;
+import dev.conduit.common.redis.RedisHashes;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
@@ -181,18 +182,12 @@ public class LatestValueStore {
         if (deviceKeys.isEmpty()) {
             return Map.of();
         }
-        byte[] lastField = LAST_FIELD.getBytes(StandardCharsets.UTF_8);
-        List<Object> values = redis.executePipelined((RedisCallback<Object>) connection -> {
-            for (String dk : deviceKeys) {
-                connection.hashCommands().hGet(key(dk).getBytes(StandardCharsets.UTF_8), lastField);
-            }
-            return null;
-        });
+        List<String[]> rows = RedisHashes.read(redis, deviceKeys.stream().map(LatestValueStore::key).toList(), LAST_FIELD);
         Map<String, Long> result = new LinkedHashMap<>();
         for (int i = 0; i < deviceKeys.size(); i++) {
-            Object value = values.get(i);
+            String value = rows.get(i)[0];
             if (value != null) {
-                result.put(deviceKeys.get(i), Long.parseLong((String) value));
+                result.put(deviceKeys.get(i), Long.parseLong(value));
             }
         }
         return result;

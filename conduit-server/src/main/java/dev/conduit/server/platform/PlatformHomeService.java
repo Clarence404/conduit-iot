@@ -44,6 +44,7 @@ import java.util.stream.Collectors;
 @Service
 public class PlatformHomeService {
 
+    private static final String KEY = "platform-status";
     static final int LIST_LIMIT = 5;
     static final int TENANT_LIMIT = 8;
     /** 离线设备达到这个比例才算需要关注：少量离线是常态。 */
@@ -78,7 +79,12 @@ public class PlatformHomeService {
 
     /** 平台首页的状态，最多约一分钟前的数据。 */
     public PlatformStatus status() {
-        return snapshots.get("platform-status", this::load);
+        return snapshots.get(KEY, this::load);
+    }
+
+    /** 提前在后台读取。 */
+    public void warm() {
+        snapshots.warm(KEY, this::load);
     }
 
     private PlatformStatus load() {

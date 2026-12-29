@@ -1,10 +1,14 @@
 package dev.conduit.server.presence;
 
 import dev.conduit.server.support.IntegrationTestBase;
+import dev.conduit.server.telemetry.LatestValueStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -12,6 +16,8 @@ class PresenceStoreIT extends IntegrationTestBase {
 
     @Autowired
     PresenceStore store;
+    @Autowired
+    LatestValueStore latest;
 
     @Test
     void appliesNewerEventsAndIgnoresStaleOnes() {
@@ -40,6 +46,38 @@ class PresenceStoreIT extends IntegrationTestBase {
         store.apply(a, true, 1000, "ip");
 
         assertThat(store.getAll(List.of(a, b))).containsOnlyKeys(a);
+    }
+
+    /** 分批读取：跨批次时仍一一对应，不存在的不出现；旧记录没有 clientIp、via 时用缺省值；最后上报时间同样。 */
+    @Test
+    void readsManyDevicesInBatches() {
+        String prefix = unique("many");
+        List<String> keys = IntStream.range(0, 1_203).mapToObj(i -> prefix + "-" + i).toList();
+        for (int i = 0; i < keys.size(); i++) {
+            if (i % 7 != 0) {
+                store.apply(keys.get(i), i % 2 == 0, 1_000 + i, "10.0.0." + i % 250, i % 3 == 0 ? "gateway:gw" : "direct");
+                latest.update(keys.get(i), 5_000 + i, Map.of("t", 1.5));
+            }
+        }
+        redis.opsForHash().putAll(PresenceStore.key(keys.get(0)), Map.of("online", "true", "since", "42"));
+
+        Map<String, Presence> states = store.getAll(keys);
+        Map<String, Long> reported = latest.lastReportTimes(keys);
+
+        assertThat(states.get(keys.get(0))).isEqualTo(new Presence(true, 42, "", "direct"));
+        for (int i = 1; i < keys.size(); i++) {
+            String key = keys.get(i);
+            if (i % 7 == 0) {
+                assertThat(states).doesNotContainKey(key);
+                assertThat(reported).doesNotContainKey(key);
+            } else {
+                assertThat(states.get(key)).isEqualTo(store.get(key).orElseThrow());
+                assertThat(states.get(key).since()).isEqualTo(1_000 + i);
+                assertThat(reported.get(key)).isEqualTo(5_000L + i);
+            }
+        }
+        assertThat(states.keySet()).startsWith(keys.get(0), keys.get(1), keys.get(2));
+        redis.delete(keys.stream().flatMap(k -> Stream.of(PresenceStore.key(k), LatestValueStore.key(k))).toList());
     }
 
     @Test

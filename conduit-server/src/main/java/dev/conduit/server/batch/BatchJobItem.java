@@ -36,6 +36,8 @@ public class BatchJobItem {
     public static final String REASON_DEVICE_DISABLED = "DEVICE_DISABLED";
     /** 原因码：ROTATE_SECRET / UPGRADE_FIRMWARE 的设备当前经网关在线，本期不支持经网关轮换密钥与升级固件（V0.4-D）。 */
     public static final String REASON_SUB_DEVICE_VIA_GATEWAY = "SUB_DEVICE_VIA_GATEWAY";
+    /** 设备只用 HTTP 上报，不能下发（V1.1-A）。 */
+    public static final String REASON_DEVICE_HTTP_ONLY = "DEVICE_HTTP_ONLY";
 
     @TableId(type = IdType.AUTO)
     private Long id;

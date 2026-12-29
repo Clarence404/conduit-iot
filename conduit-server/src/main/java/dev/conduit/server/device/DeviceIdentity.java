@@ -18,16 +18,29 @@ import org.apache.ibatis.annotations.AutomapConstructor;
  * @param pendingRotationId 待生效密钥所属的轮换 id，提升时据此在库中复核
  * @param gatewayDeviceId   所属网关的设备 id（V0.4-D），直连设备为 null；server 逐条校验经网关上报的子设备绑定关系时使用，
  *                         绑定变化提交后清缓存；V0.4-D 之前写入的缓存条目没有该字段，读出为 null
+ * @param httpOfflineMinutes 用 HTTP 上报时多久没有上报算离线（产品设置，V1.1-A）；旧缓存条目为 null，按缺省 10 分钟。
+ *                         产品改了设置后最长一个缓存周期（5 分钟）生效
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record DeviceIdentity(Long deviceId, String deviceKey, long tenantId, String status,
                              String secretVerifier, String secretSalt, String productKey, String tenantStatus,
                              String pendingVerifier, String pendingSalt, String pendingRotationId,
-                             Long gatewayDeviceId) {
+                             Long gatewayDeviceId, Integer httpOfflineMinutes) {
+
+    /** 产品没有设置时，多久没有 HTTP 上报算离线。 */
+    public static final int DEFAULT_HTTP_OFFLINE_MINUTES = 10;
 
     /** 规范构造器；MyBatis 按列名映射到它（类里有多个构造器时必须标注）。 */
     @AutomapConstructor
     public DeviceIdentity {
+    }
+
+    /** V1.1-A 之前的 12 参构造（HTTP 离线时长取缺省值）。 */
+    public DeviceIdentity(Long deviceId, String deviceKey, long tenantId, String status,
+                          String secretVerifier, String secretSalt, String productKey, String tenantStatus,
+                          String pendingVerifier, String pendingSalt, String pendingRotationId, Long gatewayDeviceId) {
+        this(deviceId, deviceKey, tenantId, status, secretVerifier, secretSalt, productKey, tenantStatus,
+                pendingVerifier, pendingSalt, pendingRotationId, gatewayDeviceId, null);
     }
 
     /** V0.4-D 之前的 11 参构造（不带网关 id，直连）。 */
@@ -35,7 +48,7 @@ public record DeviceIdentity(Long deviceId, String deviceKey, long tenantId, Str
                           String secretVerifier, String secretSalt, String productKey, String tenantStatus,
                           String pendingVerifier, String pendingSalt, String pendingRotationId) {
         this(deviceId, deviceKey, tenantId, status, secretVerifier, secretSalt, productKey, tenantStatus,
-                pendingVerifier, pendingSalt, pendingRotationId, null);
+                pendingVerifier, pendingSalt, pendingRotationId, null, null);
     }
 
     /**
@@ -44,7 +57,12 @@ public record DeviceIdentity(Long deviceId, String deviceKey, long tenantId, Str
     public DeviceIdentity(String deviceKey, long tenantId, String status, String secretVerifier, String secretSalt,
                           String productKey, String tenantStatus) {
         this(null, deviceKey, tenantId, status, secretVerifier, secretSalt, productKey, tenantStatus,
-                null, null, null, null);
+                null, null, null, null, null);
+    }
+
+    /** 用 HTTP 上报时，多少毫秒没有新的上报算离线。 */
+    public long httpOfflineMillis() {
+        return 60_000L * (httpOfflineMinutes == null ? DEFAULT_HTTP_OFFLINE_MINUTES : httpOfflineMinutes);
     }
 
     /**

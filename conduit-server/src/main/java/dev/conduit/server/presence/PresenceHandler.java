@@ -1,5 +1,6 @@
 package dev.conduit.server.presence;
 
+import dev.conduit.common.message.UplinkVia;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.common.message.MessageType;
@@ -54,7 +55,8 @@ public class PresenceHandler {
         // 是否真正写入由 PresenceStore 记录（DEBUG）；这里只在 TRACE 留解析出的事件细节
         log.trace("Presence event parsed: deviceKey={} online={} eventTime={} clientIp={}", message.deviceKey(),
                 online, eventTime, clientIp);
-        store.apply(message.deviceKey(), online, eventTime, clientIp, PresenceStore.VIA_DIRECT);
+        store.apply(message.deviceKey(), online, eventTime, clientIp,
+                UplinkVia.isHttp(message) ? PresenceStore.VIA_HTTP : PresenceStore.VIA_DIRECT);
         return eventTime;
     }
 

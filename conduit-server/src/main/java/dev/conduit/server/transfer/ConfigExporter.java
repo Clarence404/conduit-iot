@@ -168,7 +168,7 @@ class ConfigExporter {
                 .collect(Collectors.groupingBy(ServiceDefinition::getProductId,
                         Collectors.mapping(ServiceRequest::of, Collectors.toList())));
         return rows.stream().map(p -> new ProductItem(p.getProductKey(), p.getName(), p.getDescription(),
-                p.getCodec(), p.getNodeType(), props.getOrDefault(p.getId(), List.of()),
+                p.getCodec(), p.getNodeType(), p.getHttpOfflineMinutes(), props.getOrDefault(p.getId(), List.of()),
                 svcs.getOrDefault(p.getId(), List.of()))).toList();
     }
 

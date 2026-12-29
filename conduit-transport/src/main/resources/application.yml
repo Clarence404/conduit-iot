@@ -84,6 +84,16 @@ conduit:
       # 须明显大于单次发布等待 PUBACK 的 10 秒，否则发布还在等待时条目就被别的实例认领重发
       claim-idle: 30s
 
+    # HTTP 上报（V1.1-A）：设备经网页入口提交，入口只把 /api/v1/device-data 转到这里
+    http:
+      enabled: ${TRANSPORT_HTTP_ENABLED:true}
+      # 校验设备密钥用的 server 地址与内部令牌（与 EMQX 鉴权回调同一个令牌）
+      server-url: ${CONDUIT_SERVER_URL:http://localhost:8080}
+      internal-token: ${CONDUIT_INTERNAL_TOKEN:}
+      # 同时处理的请求数、每台设备每秒的请求数
+      max-concurrent: 256
+      max-per-second: 10
+
     # 经 EMQX REST API 观察自己的会话：丢弃、队列水位、会话进程内存与投递停滞。
     # 2026-10-28 定位的楔死故障中所有既有信号都是绿的，这里是唯一能发现它的地方。
     monitor:

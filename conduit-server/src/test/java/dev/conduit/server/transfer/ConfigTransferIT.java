@@ -130,7 +130,7 @@ class ConfigTransferIT extends IntegrationTestBase {
         ok(sourceAdmin, "POST", "/products/" + productKey + "/properties",
                 "{\"identifier\":\"tempF\",\"name\":\"华氏温度\",\"dataType\":\"DOUBLE\",\"decimals\":1,\"expression\":\"temp * 1.8 + 32\"}");
         ObjectNode file = export(sourceAdmin, "");
-        assertThat(file.path("version").asInt()).isEqualTo(2);
+        assertThat(file.path("version").asInt()).isEqualTo(3);
         apply(targetAdmin, file, "KEEP", preview(targetAdmin, file, "KEEP"));
         assertThat(export(targetAdmin, "").toString()).contains("\"expression\":\"temp * 1.8 + 32\"");
         assertThat(actions(preview(targetAdmin, file, "OVERWRITE")).values()).containsOnly("UNCHANGED");
@@ -205,7 +205,7 @@ class ConfigTransferIT extends IntegrationTestBase {
                 409, "CONFIG_PREVIEW_STALE");
         assertThat(count("product", target)).isZero();
         expect(call(targetAdmin, "POST", "/config-import", body(file, "KEEP").toString()), 400, "INVALID_REQUEST");
-        ObjectNode newer = file.deepCopy().put("version", 3).put("futureField", 1);
+        ObjectNode newer = file.deepCopy().put("version", 4).put("futureField", 1);
         expect(call(targetAdmin, "POST", "/config-import/preview", body(newer, "KEEP").toString()), 400, "CONFIG_VERSION_UNSUPPORTED");
         expect(call(targetAdmin, "POST", "/config-import/preview", body(file.deepCopy().put("prodcts", 1), "KEEP").toString()), 400, "UNKNOWN_FIELD");
         expect(call(targetAdmin, "POST", "/config-import/preview", "{\"file\":{\"a\":1}}"), 400, "CONFIG_FILE_INVALID");

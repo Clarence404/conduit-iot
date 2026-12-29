@@ -5,6 +5,7 @@ import dev.conduit.common.bus.MessageBus;
 import dev.conduit.common.command.CommandDispatch;
 import dev.conduit.common.message.MessageType;
 import dev.conduit.common.message.RawMessage;
+import dev.conduit.common.message.UplinkVia;
 import dev.conduit.server.command.CommandReplyParser;
 import dev.conduit.server.command.CommandStatusUpdater;
 import dev.conduit.server.credential.CredentialAckHandler;
@@ -24,6 +25,7 @@ import dev.conduit.server.pipeline.codec.DecoderRegistry;
 import dev.conduit.server.overview.UplinkStats;
 import dev.conduit.server.presence.PresenceHandler;
 import dev.conduit.server.presence.PresenceStore;
+import dev.conduit.server.presence.PresenceStore.DataSeen;
 import dev.conduit.server.shadow.ShadowMessage;
 import dev.conduit.server.shadow.ShadowMessageParser;
 import dev.conduit.server.shadow.ShadowUplinkHandler;
@@ -94,9 +96,14 @@ public class PipelineProcessor {
     /**
      * 已通过解码与校验、等待批量写库的属性消息：原投递、处理结果与数据来源。
      *
-     * @param via 在线状态的来源：直连为 {@link PresenceStore#VIA_DIRECT}，经网关为 {@code gateway:{gwDk}}
+     * @param seen    写回在线状态用的接收时间与来源
+     * @param gateway HTTP 代报时网关自己的一次，否则为 null
      */
-    private record PendingProperty(Delivery delivery, Prepared prepared, String via) {
+    private record PendingProperty(Delivery delivery, Prepared prepared, DataSeen seen, GatewaySeen gateway) {
+    }
+
+    /** 用 HTTP 代报的网关自己也算上报过一次（V1.1-A）；其他情况为 null。 */
+    private record GatewaySeen(String deviceKey, DataSeen seen) {
     }
 
     /** 等本批属性写库并 ACK 之后再处理的指令、影子、凭据确认与 OTA 消息（COMMAND_REPLY / COMMAND_DISPATCH / SHADOW / CREDENTIAL_ACK / OTA）。 */
@@ -299,7 +306,7 @@ public class PipelineProcessor {
                 switch (message.type()) {
                     case PROPERTY -> properties.add(new PendingProperty(delivery,
                             backoff.run("lookup", () -> prepareProperty(delivery, message, known, verifiedGateways)),
-                            via(message)));
+                            seen(message, message.deviceKey(), known), gatewaySeen(message, known)));
                     case PRESENCE_CONNECTED, PRESENCE_DISCONNECTED -> {
                         log.debug("Presence message {}: deviceKey={} type={}", delivery.id(), message.deviceKey(),
                                 message.type());
@@ -910,7 +917,30 @@ public class PipelineProcessor {
         return message.type() == MessageType.PRESENCE_CONNECTED || message.type() == MessageType.PRESENCE_DISCONNECTED;
     }
 
-    /** 属性数据的在线来源：带 gateway 属性为 {@code gateway:{gwDk}}，否则 direct。 */
+    private static DataSeen later(DataSeen earlier, DataSeen later) {
+        return later.ts() >= earlier.ts() ? later : earlier;
+    }
+
+    /** 一条属性数据对设备在线状态的影响；HTTP 上报另按产品设置算出离线时刻（V1.1-A）。 */
+    private static DataSeen seen(RawMessage message, String deviceKey, Map<String, DeviceIdentity> known) {
+        long at = message.receivedAt();
+        if (!UplinkVia.isHttp(message)) {
+            return new DataSeen(at, via(message));
+        }
+        DeviceIdentity identity = known == null ? null : known.get(deviceKey);
+        long offlineAfter = identity != null ? identity.httpOfflineMillis()
+                : 60_000L * DeviceIdentity.DEFAULT_HTTP_OFFLINE_MINUTES;
+        return new DataSeen(at, PresenceStore.VIA_HTTP, at + offlineAfter);
+    }
+
+    /** 网关用 HTTP 代报时，网关没有连接，只能靠这次请求知道它还在。 */
+    private static GatewaySeen gatewaySeen(RawMessage message, Map<String, DeviceIdentity> known) {
+        String gatewayKey = GatewayBinding.gatewayKey(message);
+        return gatewayKey == null || !UplinkVia.isHttp(message) ? null
+                : new GatewaySeen(gatewayKey, seen(message, gatewayKey, known));
+    }
+
+    /** 有连接的属性数据的在线来源：带 gateway 属性为 {@code gateway:{gwDk}}，否则 direct。 */
     private static String via(RawMessage message) {
         String gatewayKey = GatewayBinding.gatewayKey(message);
         return gatewayKey == null ? PresenceStore.VIA_DIRECT : PresenceStore.viaGateway(gatewayKey);
@@ -969,8 +999,10 @@ public class PipelineProcessor {
                 long receivedAt = item.delivery().message().receivedAt();
                 recordIngestLatency(receivedAt);
                 // 同一设备本批出现多次：取 receivedAt 最大的一条的来源；相同时取批内靠后的（同一设备可能经直连与网关两种来源）
-                reportedAt.merge(p.deviceKey(), new PresenceStore.DataSeen(receivedAt, item.via()),
-                        (earlier, later) -> later.ts() >= earlier.ts() ? later : earlier);
+                reportedAt.merge(p.deviceKey(), item.seen(), PipelineProcessor::later);
+                if (item.gateway() != null) {
+                    reportedAt.merge(item.gateway().deviceKey(), item.gateway().seen(), PipelineProcessor::later);
+                }
             } catch (ProcessingAbortedException e) {
                 throw e;
             } catch (RuntimeException e) {

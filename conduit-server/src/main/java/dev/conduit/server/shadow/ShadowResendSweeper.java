@@ -163,7 +163,7 @@ public class ShadowResendSweeper {
                 due++;
                 cursor = row.deviceId();
                 Presence p = states.get(row.deviceKey());
-                if (p == null || !p.online()) {
+                if (p == null || !p.reachable()) {
                     continue;
                 }
                 online++;

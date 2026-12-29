@@ -133,6 +133,7 @@ public class BatchJobRound {
             "SERVICE_NOT_FOUND", "DEVICE_RETIRED", "DEVICE_DISABLED", "DEVICE_OFFLINE", "TOO_MANY_PENDING",
             "COMMAND_DISPATCH_UNCERTAIN", "TOO_MANY_PROPERTIES", "PROPERTY_NOT_WRITABLE", "SHADOW_TOO_LARGE",
             "SHADOW_VERSION_CONFLICT", "SHADOW_EMPTY", "CREDENTIAL_DISPATCH_FAILED", "SUB_DEVICE_VIA_GATEWAY",
+            "DEVICE_HTTP_ONLY",
             "ROTATION_STATE_CONFLICT", "ALREADY_AT_VERSION", "OTA_DISPATCH_FAILED", "INVALID_REQUEST",
             "OTA_NOT_CONFIGURED", "PACKAGE_NOT_FOUND", "UPGRADE_STATE_CONFLICT", "UNKNOWN_FIELD", "INVALID_PAYLOAD");
 
@@ -540,6 +541,15 @@ public class BatchJobRound {
                     offline.add(item.getId());
                     continue;
                 }
+                if (online != null && online.get(item.getDeviceKey()).viaHttp()) {
+                    // 只用 HTTP 上报的设备没有连接，等多久都发不下去：直接结束，占一个名额、不耗令牌
+                    if (slots > 0) {
+                        finishPending(job, owner, item,
+                                new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_HTTP_ONLY));
+                        slots--;
+                    }
+                    continue;
+                }
                 if (online != null && !job.getType().supportsGatewayRoute()
                         && DownlinkRouter.onlineViaGateway(Optional.ofNullable(online.get(item.getDeviceKey())))) {
                     // 经网关在线的子设备不支持轮换密钥 / 升级固件：与预检结论一样直接结束，占一个名额、不耗令牌
@@ -896,6 +906,9 @@ public class BatchJobRound {
         if (BatchJobItem.REASON_SUB_DEVICE_VIA_GATEWAY.equals(code)) {
             // 预检之后设备改为经网关在线：轮换 / 升级的单台逻辑返回 409 同码
             return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_SUB_DEVICE_VIA_GATEWAY);
+        }
+        if (BatchJobItem.REASON_DEVICE_HTTP_ONLY.equals(code)) {
+            return new Verdict(BatchItemState.SKIPPED, BatchJobItem.REASON_DEVICE_HTTP_ONLY);
         }
         if (REASON_SERVICE_NOT_FOUND.equals(code)) {
             return new Verdict(BatchItemState.FAILED, REASON_SERVICE_NOT_FOUND);

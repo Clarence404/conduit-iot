@@ -42,7 +42,7 @@ public final class GatewayBatchSplitter {
     private static final int MAX_ID_LENGTH = 128;
 
     /** 保留数字原文精度：浮点读成 BigDecimal 且不去尾零，写回时 220.10 仍是 220.10。 */
-    private static final ObjectMapper JSON = JsonMapper.builder()
+    public static final ObjectMapper JSON = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .configure(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES, false)

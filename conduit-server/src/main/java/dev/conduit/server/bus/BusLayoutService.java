@@ -211,6 +211,11 @@ public class BusLayoutService implements SmartLifecycle {
         return store.sealedAt(epoch).isPresent();
     }
 
+    /** 入库还没读到的消息总数（各流最近一次采样之和，每 10 秒更新）；还没有采样时为 0。 */
+    public double backlog() {
+        return lagValues.values().stream().filter(v -> !v.isNaN()).mapToDouble(Double::doubleValue).sum();
+    }
+
     /**
      * 记录旧 epoch 封口后的迟到条目：累加计数与 {@code conduit.rules.runtime.late_epoch{stream}}，WARN 每 10 分钟最多一条。
      *

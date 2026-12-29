@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.conduit.common.message.MessageType;
 import dev.conduit.common.message.RawMessage;
+import dev.conduit.common.message.UplinkVia;
 import dev.conduit.common.message.RawMessageCodec;
 import dev.conduit.server.device.DeviceIdentity;
 import dev.conduit.server.pipeline.DeadReason;
@@ -136,7 +137,8 @@ public class RuntimeDecoder {
             return skip(id, m.deviceKey(), SkipReason.DEVICE_DISABLED);
         }
         String gw = GatewayBinding.gatewayKey(m);
-        String via = gw == null ? PresenceStore.VIA_DIRECT : PresenceStore.viaGateway(gw);
+        String via = UplinkVia.isHttp(m) ? PresenceStore.VIA_HTTP
+                : gw == null ? PresenceStore.VIA_DIRECT : PresenceStore.viaGateway(gw);
         if (m.type() == MessageType.PROPERTY) {
             try {
                 TelemetryIngestor.Prepared p = ingestor.prepare(id, m, IngestSource.RULES, identity);

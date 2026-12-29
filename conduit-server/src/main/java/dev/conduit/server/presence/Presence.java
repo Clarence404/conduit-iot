@@ -17,4 +17,14 @@ public record Presence(boolean online, long since, String clientIp, String via) 
     public Presence(boolean online, long since, String clientIp) {
         this(online, since, clientIp, PresenceStore.VIA_DIRECT);
     }
+
+    /** 能否下发：在线，且不是只用 HTTP 上报的设备（它没有连接，平台找不到它）。 */
+    public boolean reachable() {
+        return online && !viaHttp();
+    }
+
+    /** 是否用 HTTP 上报。 */
+    public boolean viaHttp() {
+        return PresenceStore.VIA_HTTP.equals(via);
+    }
 }

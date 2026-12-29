@@ -47,4 +47,30 @@ public class MqttAuthController {
         }
         return Map.of("result", "allow", "is_superuser", decision.superuser());
     }
+
+    /**
+     * transport 收到 HTTP 上报时校验设备密钥（V1.1-A），规则与 MQTT 连接相同，另返回产品 Key。
+     * transport 自己的账号不能用来上报。
+     */
+    @PostMapping("/internal/device/auth")
+    public Map<String, Object> authenticateDevice(
+            @RequestHeader(value = "X-Conduit-Internal-Token", required = false) String token,
+            @RequestBody DeviceAuthRequest request) {
+        if (token == null || props.token() == null || props.token().isBlank()
+                || !MqttAuthService.constantEquals(token, props.token())) {
+            throw ApiException.unauthorized("INVALID_INTERNAL_TOKEN");
+        }
+        return service.authenticateDevice(request.deviceKey(), request.secret())
+                .<Map<String, Object>>map(productKey -> Map.of("result", "allow", "productKey", productKey))
+                .orElse(Map.of("result", "deny"));
+    }
+
+    /** 设备密钥校验请求；不得写日志。 */
+    public record DeviceAuthRequest(String deviceKey, String secret) {
+
+        @Override
+        public String toString() {
+            return "DeviceAuthRequest[deviceKey=" + deviceKey + "]";
+        }
+    }
 }

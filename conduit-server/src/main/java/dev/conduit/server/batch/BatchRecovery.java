@@ -206,7 +206,7 @@ public class BatchRecovery {
 
     private boolean online(String deviceKey) {
         try {
-            return presence.get(deviceKey).map(Presence::online).orElse(false);
+            return presence.get(deviceKey).map(Presence::reachable).orElse(false);
         } catch (RuntimeException e) {
             log.debug("Presence unavailable for {}, treating as offline", deviceKey);
             return false;

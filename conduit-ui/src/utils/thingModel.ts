@@ -72,6 +72,10 @@ export interface PropertyForm extends ConstraintForm {
   description: string
   /** 可写：开启后可在设备「影子」标签设置期望值 */
   writable: boolean
+  /** 计算得出（由平台按公式算）；false 为设备上报。建好后不能改 */
+  computed: boolean
+  /** 公式，仅 computed 使用 */
+  expression: string
 }
 
 /** 新增属性时的空表单，默认类型为浮点数。 */
@@ -87,6 +91,8 @@ export function emptyForm(): PropertyForm {
     enumItems: [],
     description: '',
     writable: false,
+    computed: false,
+    expression: '',
   }
 }
 
@@ -100,6 +106,8 @@ export function formFromProperty(p: PropertyView): PropertyForm {
     ...constraintForm(p.dataType, p.unit, p.minValue, p.maxValue, p.decimals, p.enumItems),
     description: p.description ?? '',
     writable: p.writable,
+    computed: !!p.expression,
+    expression: p.expression ?? '',
   }
 }
 
@@ -181,6 +189,9 @@ function constraintForm(
 
 /** 表单转请求：隐藏的字段一律为 null；格式错误抛出 Error（message 可直接提示用户） */
 export function toPropertyRequest(f: PropertyForm): PropertyRequest {
+  if (f.computed && !f.expression.trim()) {
+    throw new Error(t('product.formula.required'))
+  }
   const c = parseConstraints(f)
   return {
     identifier: f.identifier.trim(),
@@ -192,7 +203,9 @@ export function toPropertyRequest(f: PropertyForm): PropertyRequest {
     decimals: c.decimals,
     enumItems: c.enumItems,
     description: blankToNull(f.description),
-    writable: f.writable,
+    // 计算字段固定为浮点数、不可下发；设备上报的不带公式
+    writable: f.computed ? false : f.writable,
+    ...(f.computed ? { expression: f.expression.trim() } : {}),
   }
 }
 

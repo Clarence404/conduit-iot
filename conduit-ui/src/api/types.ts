@@ -95,6 +95,22 @@ export interface PropertyRequest {
   description: string | null
   /** 是否可写（设备影子可设置期望值）；省略时新增为 false、修改与导入合并保持原值 */
   writable?: boolean
+  /** 计算字段的公式；null 或省略为设备上报（修改与导入合并时省略保持原值） */
+  expression?: string | null
+}
+
+/** 计算字段试算请求：用这台设备最近一次上报的值算一遍 */
+export interface FormulaPreviewRequest {
+  expression: string
+  decimals: number | null
+  deviceKey: string
+}
+
+/** 试算结果；value 为 null 表示这次上报算不出（缺测点、除以 0），ts 为 null 表示设备还没报过这些测点 */
+export interface FormulaPreview {
+  value: number | null
+  ts: number | null
+  inputs: { identifier: string; value: number | boolean | null }[]
 }
 
 export interface PropertyView extends PropertyRequest {

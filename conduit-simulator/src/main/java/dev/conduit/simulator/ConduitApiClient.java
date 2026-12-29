@@ -258,6 +258,9 @@ public class ConduitApiClient implements AutoCloseable {
         JsonNode list = send("GET", "/api/v1/products/" + encode(productKey) + "/properties", null, 200);
         List<PropertyDef> defs = new ArrayList<>();
         for (JsonNode p : list) {
+            if (p.hasNonNull("expression")) {
+                continue; // 计算字段由平台算出，设备不上报
+            }
             List<PropertyDef.EnumOption> items = new ArrayList<>();
             p.path("enumItems").forEach(e -> items.add(
                     new PropertyDef.EnumOption(e.get("value").asLong(), e.path("label").asText(""))));

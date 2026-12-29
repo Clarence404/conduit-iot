@@ -4,7 +4,7 @@
  */
 
 import { http } from './client'
-import type { ImportMode, PropertyRequest, PropertyView, ThingModelDocument } from './types'
+import type { FormulaPreview, FormulaPreviewRequest, ImportMode, PropertyRequest, PropertyView, ThingModelDocument } from './types'
 
 const base = (productKey: string) => `/api/v1/products/${encodeURIComponent(productKey)}`
 const property = (productKey: string, identifier: string) =>
@@ -19,6 +19,9 @@ export const thingModelApi = {
     http.put<PropertyView>(property(productKey, identifier), req).then((r) => r.data),
   remove: (productKey: string, identifier: string) =>
     http.delete(property(productKey, identifier)).then(() => undefined),
+  /** 计算字段试算，不保存 */
+  previewFormula: (productKey: string, req: FormulaPreviewRequest) =>
+    http.post<FormulaPreview>(`${base(productKey)}/formula-preview`, req).then((r) => r.data),
   exportModel: (productKey: string) =>
     http.get<ThingModelDocument>(`${base(productKey)}/thing-model`).then((r) => r.data),
   /** document 为用户选择的文件内容，原样提交，由服务端整体校验 */

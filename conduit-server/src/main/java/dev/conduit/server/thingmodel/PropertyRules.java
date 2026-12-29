@@ -73,6 +73,9 @@ final class PropertyRules {
         if (r.description() != null && r.description().length() > MAX_DESCRIPTION) {
             errors.add(message("descriptionTooLong"));
         }
+        if (r.expression() != null && Boolean.TRUE.equals(r.writable())) {
+            errors.add(message("computedNotWritable"));
+        }
         errors.addAll(checkConstraints(type, r.minValue(), r.maxValue(), r.decimals(), r.enumItems()));
         return errors;
     }
@@ -162,6 +165,9 @@ final class PropertyRules {
                 ? r.enumItems().stream().map(i -> new EnumItem(integerValue(i.value()), i.label().trim())).toList()
                 : null);
         target.setDescription(blankToNull(r.description()));
+        if (r.expression() != null) {
+            target.setExpression(r.expression().trim());
+        }
         if (r.writable() != null) {
             target.setWritable(r.writable());
         } else if (target.getWritable() == null) {

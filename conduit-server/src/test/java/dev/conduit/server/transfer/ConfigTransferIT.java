@@ -124,6 +124,24 @@ class ConfigTransferIT extends IntegrationTestBase {
         assertThat(ok(targetAdmin, "GET", "/alarm-rules", null).path("items").path(0).path("propertyMissing").asBoolean()).isFalse();
     }
 
+    /** 计算字段（V0.5-C）随产品迁移；没有公式的版本 1 文件仍能读，不会清掉目标里的公式。 */
+    @Test
+    void carriesComputedPropertiesAndReadsVersionOne() throws Exception {
+        ok(sourceAdmin, "POST", "/products/" + productKey + "/properties",
+                "{\"identifier\":\"tempF\",\"name\":\"华氏温度\",\"dataType\":\"DOUBLE\",\"decimals\":1,\"expression\":\"temp * 1.8 + 32\"}");
+        ObjectNode file = export(sourceAdmin, "");
+        assertThat(file.path("version").asInt()).isEqualTo(2);
+        apply(targetAdmin, file, "KEEP", preview(targetAdmin, file, "KEEP"));
+        assertThat(export(targetAdmin, "").toString()).contains("\"expression\":\"temp * 1.8 + 32\"");
+        assertThat(actions(preview(targetAdmin, file, "OVERWRITE")).values()).containsOnly("UNCHANGED");
+
+        ObjectNode old = (ObjectNode) json.readTree(file.toString().replace(",\"expression\":\"temp * 1.8 + 32\"", "").replace(",\"expression\":null", ""));
+        old.put("version", 1);
+        assertThat(old.toString()).doesNotContain("expression");
+        apply(targetAdmin, old, "OVERWRITE", preview(targetAdmin, old, "OVERWRITE"));
+        assertThat(export(targetAdmin, "").toString()).contains("\"expression\":\"temp * 1.8 + 32\"");
+    }
+
     /** 有问题的项与依赖它的项不导入，其余照常。 */
     @Test
     void problemsDoNotBlockTheRest() throws Exception {
@@ -187,7 +205,7 @@ class ConfigTransferIT extends IntegrationTestBase {
                 409, "CONFIG_PREVIEW_STALE");
         assertThat(count("product", target)).isZero();
         expect(call(targetAdmin, "POST", "/config-import", body(file, "KEEP").toString()), 400, "INVALID_REQUEST");
-        ObjectNode newer = file.deepCopy().put("version", 2).put("futureField", 1);
+        ObjectNode newer = file.deepCopy().put("version", 3).put("futureField", 1);
         expect(call(targetAdmin, "POST", "/config-import/preview", body(newer, "KEEP").toString()), 400, "CONFIG_VERSION_UNSUPPORTED");
         expect(call(targetAdmin, "POST", "/config-import/preview", body(file.deepCopy().put("prodcts", 1), "KEEP").toString()), 400, "UNKNOWN_FIELD");
         expect(call(targetAdmin, "POST", "/config-import/preview", "{\"file\":{\"a\":1}}"), 400, "CONFIG_FILE_INVALID");

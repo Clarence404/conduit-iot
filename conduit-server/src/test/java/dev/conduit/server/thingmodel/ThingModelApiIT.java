@@ -1,6 +1,8 @@
 package dev.conduit.server.thingmodel;
 
 import com.jayway.jsonpath.JsonPath;
+import org.springframework.beans.factory.annotation.Autowired;
+import dev.conduit.server.telemetry.LatestValueStore;
 import dev.conduit.server.support.IntegrationTestBase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +29,9 @@ class ThingModelApiIT extends IntegrationTestBase {
             {"identifier":"mode","name":"模式","dataType":"TEXT","description":"运行模式"}""";
 
     String auth;
+
+    @Autowired
+    LatestValueStore latest;
 
     @BeforeEach
     void login() throws Exception {
@@ -192,7 +197,7 @@ class ThingModelApiIT extends IntegrationTestBase {
         assertThat(JsonPath.<Integer>read(exported, "$.properties.length()")).isEqualTo(3);
         assertThat(JsonPath.<java.util.Map<String, Object>>read(exported, "$.properties[0]"))
                 .containsOnlyKeys("identifier", "name", "dataType", "unit", "minValue", "maxValue", "decimals",
-                        "enumItems", "description", "writable");
+                        "enumItems", "description", "writable", "expression");
 
         String b = createProduct();
         importModel(b, "replace", exported).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(3));
@@ -279,5 +284,66 @@ class ThingModelApiIT extends IntegrationTestBase {
                     .andExpect(jsonPath("$.code").value("INVALID_PROPERTY"))
                     .andExpect(jsonPath("$.detail").value(expected[1]));
         }
+    }
+
+    private static String computed(String id, String expression) {
+        return "{\"identifier\":\"" + id + "\",\"name\":\"计算\",\"dataType\":\"DOUBLE\",\"decimals\":1,\"expression\":\"" + expression + "\"}";
+    }
+
+    /** 计算字段（V0.5-C）：新增、改公式、来源不能改、被引用的不能删、导出再导入。 */
+    @Test
+    void computedPropertyLifecycle() throws Exception {
+        String pk = createProduct();
+        postProperty(pk, UA).andExpect(status().isCreated()).andExpect(jsonPath("$.expression").doesNotExist());
+        postProperty(pk, MODE).andExpect(status().isCreated());
+        postProperty(pk, computed("twice", "Ua * 2")).andExpect(status().isCreated()).andExpect(jsonPath("$.expression").value("Ua * 2"));
+
+        postProperty(pk, computed("bad", "Ua ** 2")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_PROPERTY")).andExpect(jsonPath("$.detail").value("公式第 5 个字符「*」有误"));
+        postProperty(pk, computed("bad", "twice + mode + gone")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("公式不能引用计算字段：twice；公式不能使用文本测点：mode；公式用到的测点不存在：gone"));
+        postProperty(pk, computed("bad", "Ua").replace("DOUBLE", "INT")).andExpect(status().isBadRequest());
+        postProperty(pk, computed("bad", "Ua").replace("\"decimals\":1", "\"writable\":true")).andExpect(status().isBadRequest());
+
+        putProperty(pk, "twice", computed("twice", "Ua * 3")).andExpect(status().isOk()).andExpect(jsonPath("$.expression").value("Ua * 3"));
+        // 不带公式的旧调用方保持原公式
+        putProperty(pk, "twice", "{\"name\":\"三倍\",\"dataType\":\"DOUBLE\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("三倍")).andExpect(jsonPath("$.expression").value("Ua * 3"));
+        putProperty(pk, "Ua", computed("Ua", "1 + twice")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROPERTY_SOURCE_IMMUTABLE"));
+        mvc.perform(delete("/api/v1/products/{pk}/properties/Ua", pk).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROPERTY_IN_FORMULA"))
+                .andExpect(jsonPath("$.detail").value("属性正被计算字段使用，不能删除：twice"));
+
+        String other = createProduct();
+        importModel(other, "replace", export(pk)).andExpect(status().isOk()).andExpect(jsonPath("$[2].expression").value("Ua * 3"));
+        mvc.perform(delete("/api/v1/products/{pk}/properties/twice", pk).header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/v1/products/{pk}/properties/Ua", pk).header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isNoContent());
+    }
+
+    private ResultActions preview(String pk, String expression, String deviceKey) throws Exception {
+        return mvc.perform(post("/api/v1/products/{pk}/formula-preview", pk).header(HttpHeaders.AUTHORIZATION, auth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"expression\":\"" + expression + "\",\"decimals\":1,\"deviceKey\":\"" + deviceKey + "\"}"));
+    }
+
+    /** 试算只用同一次上报的值，时刻更早的按没报处理；别的产品的设备查不到。 */
+    @Test
+    void previewUsesTheLatestReportOnly() throws Exception {
+        String pk = createProduct();
+        postProperty(pk, UA).andExpect(status().isCreated());
+        postProperty(pk, UA.replace("Ua", "Ub")).andExpect(status().isCreated());
+        String dk = JsonPath.read(mvc.perform(post("/api/v1/devices").header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"productKey\":\"" + pk + "\",\"name\":\"试算设备\"}")).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.device.deviceKey");
+
+        preview(pk, "Ua + Ub", dk).andExpect(status().isOk()).andExpect(jsonPath("$.ts").doesNotExist()).andExpect(jsonPath("$.value").doesNotExist());
+        latest.update(dk, 1000L, java.util.Map.of("Ua", 1.5, "Ub", 2.0));
+        preview(pk, "(Ua + Ub) / 2", dk).andExpect(status().isOk()).andExpect(jsonPath("$.value").value(1.8)).andExpect(jsonPath("$.inputs[1].value").value(2.0));
+        latest.update(dk, 2000L, java.util.Map.of("Ua", 3.0));
+        preview(pk, "Ua + Ub", dk).andExpect(status().isOk()).andExpect(jsonPath("$.ts").value(2000)).andExpect(jsonPath("$.value").doesNotExist())
+                .andExpect(jsonPath("$.inputs[1].value").doesNotExist());
+        preview(pk, "Ua +", dk).andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value("公式不完整"));
+        preview(createProduct(), "Ua", dk).andExpect(status().isBadRequest());
+        preview(pk, "Ua", "no-such-device").andExpect(status().isNotFound());
     }
 }

@@ -1,5 +1,7 @@
 package dev.conduit.server.thingmodel;
 
+import dev.conduit.server.thingmodel.FormulaPreviewService.PreviewRequest;
+import dev.conduit.server.thingmodel.FormulaPreviewService.PreviewView;
 import dev.conduit.server.thingmodel.ThingModelDtos.PropertyRequest;
 import dev.conduit.server.thingmodel.ThingModelDtos.PropertyView;
 import dev.conduit.server.thingmodel.ThingModelDtos.ThingModelDocument;
@@ -27,9 +29,11 @@ import java.util.List;
 public class ThingModelController {
 
     private final ThingModelService service;
+    private final FormulaPreviewService previews;
 
-    public ThingModelController(ThingModelService service) {
+    public ThingModelController(ThingModelService service, FormulaPreviewService previews) {
         this.service = service;
+        this.previews = previews;
     }
 
     /**
@@ -65,6 +69,12 @@ public class ThingModelController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable String productKey, @PathVariable String identifier) {
         service.delete(productKey, identifier);
+    }
+
+    /** 计算字段试算：用一台设备最近一次上报的值算一遍，不保存。 */
+    @PostMapping("/formula-preview")
+    public PreviewView preview(@PathVariable String productKey, @RequestBody PreviewRequest request) {
+        return previews.preview(productKey, request);
     }
 
     /**

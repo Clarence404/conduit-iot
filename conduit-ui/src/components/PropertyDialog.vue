@@ -2,7 +2,7 @@
 /**
  * 物模型属性的新增/编辑对话框。
  * property 为 null 时新增，否则编辑（此时标识与数据类型不可改）。v-model 控制显隐，每次打开都重置表单；
- * 保存成功后关闭并触发 saved 事件，由父组件刷新列表。单位、范围、小数位与枚举项由 ConstraintFields 编辑（与服务参数共用）。
+ * 保存成功后关闭并触发 saved 事件，由父组件刷新列表。来源选「计算得出」时填公式并可试算（FormulaField），类型固定为浮点数。单位、范围、小数位与枚举项由 ConstraintFields 编辑（与服务参数共用）。
  */
 
 import { computed, ref, watch } from 'vue'
@@ -11,6 +11,7 @@ import { thingModelApi } from '@/api/thingModel'
 import { problemMessage } from '@/api/errors'
 import type { PropertyRequest, PropertyView } from '@/api/types'
 import ConstraintFields from './ConstraintFields.vue'
+import FormulaField from './FormulaField.vue'
 import {
   dataTypeOptions,
   intEnumHint,
@@ -22,7 +23,15 @@ import {
 } from '@/utils/thingModel'
 import { t } from '@/i18n'
 
-const props = defineProps<{ productKey: string; property: PropertyView | null }>()
+const props = withDefaults(
+  defineProps<{
+    productKey: string
+    property: PropertyView | null
+    /** 产品现有的属性，供公式选用 */
+    properties?: PropertyView[]
+  }>(),
+  { properties: () => [] },
+)
 const visible = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ saved: [] }>()
 
@@ -37,6 +46,14 @@ watch(visible, (open) => {
     form.value = props.property ? formFromProperty(props.property) : emptyForm()
   }
 })
+
+/** 切换来源：计算字段只能是浮点数、不可写 */
+function onSourceChange() {
+  if (form.value.computed) {
+    form.value.dataType = 'DOUBLE'
+    form.value.writable = false
+  }
+}
 
 /**
  * 校验并保存：先把表单转成请求体（格式错误只做提示、不发请求），再按新增/编辑调用接口。
@@ -78,7 +95,22 @@ async function save() {
       <el-form-item :label="$t('common.name')" required>
         <el-input v-model="form.name" maxlength="64" />
       </el-form-item>
-      <el-form-item :label="$t('product.property.dataType')" required>
+      <el-form-item :label="$t('product.formula.source')">
+        <el-radio-group v-model="form.computed" :disabled="editing" data-test="source" @change="onSourceChange">
+          <el-radio :value="false">{{ $t('product.formula.reported') }}</el-radio>
+          <el-radio :value="true">{{ $t('product.formula.computed') }}</el-radio>
+        </el-radio-group>
+      </el-form-item>
+      <FormulaField
+        v-if="form.computed"
+        v-model="form.expression"
+        :product-key="productKey"
+        :identifier="form.identifier"
+        :properties="properties"
+        :decimals="form.decimals"
+        :editing="editing"
+      />
+      <el-form-item v-else :label="$t('product.property.dataType')" required>
         <el-select v-model="form.dataType" :disabled="editing">
           <el-option v-for="o in dataTypeOptions()" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
@@ -92,7 +124,7 @@ async function save() {
         class="hint"
       />
       <ConstraintFields v-model="form" />
-      <el-form-item :label="$t('product.property.writable')">
+      <el-form-item v-if="!form.computed" :label="$t('product.property.writable')">
         <el-switch v-model="form.writable" data-test="writable-switch" />
         <span class="cd-muted writable-hint">{{ $t('product.property.writableHint') }}</span>
       </el-form-item>

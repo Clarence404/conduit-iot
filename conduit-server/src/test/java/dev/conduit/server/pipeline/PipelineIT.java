@@ -317,6 +317,27 @@ class PipelineIT extends IntegrationTestBase {
         assertThat(((Number) latest.get(device.deviceKey()).get(field).value()).longValue()).isEqualTo(42L);
     }
 
+    /** 计算字段（V0.5-C）与原始测点写进同一条数据，类型为浮点；设备自己报的同名值不采用；缺测点时只少这一个字段。 */
+    @Test
+    void computedPropertyIsStoredWithTheSameMessage() {
+        String a = unique("ca");
+        String total = unique("ct");
+        defineProperty(device.productKey(), a, "DOUBLE", null, null);
+        defineProperty(device.productKey(), "b" + a, "INT", null, null);
+        defineProperty(device.productKey(), total, "DOUBLE", null, null);
+        jdbc.update("update product_property set expression = ?, decimals = 1 where identifier = ?", a + " + b" + a, total);
+        publish(device.productKey(), device.deviceKey(), MessageType.PROPERTY,
+                "{\"ts\":%d,\"params\":{\"%s\":1.26,\"b%s\":2,\"%s\":99}}".formatted(now, a, a, total));
+        publish(device.productKey(), device.deviceKey(), MessageType.PROPERTY, "{\"ts\":%d,\"params\":{\"%s\":5}}".formatted(now + 1000, a));
+
+        runner.pollOnce();
+
+        awaitCount(influx, device.deviceKey(), a, 2);
+        awaitCount(influx, device.deviceKey(), total, 1);
+        assertThat(fieldType(influx, total)).isEqualTo("Float64");
+        assertThat(latest.get(device.deviceKey())).containsEntry(total, new LatestValue(3.3, now)).containsEntry(a, new LatestValue(5.0, now + 1000));
+    }
+
     @Test
     void unknownCodecDeadLettersWholeMessage() {
         setCodec(device.productKey(), "no-such-codec");

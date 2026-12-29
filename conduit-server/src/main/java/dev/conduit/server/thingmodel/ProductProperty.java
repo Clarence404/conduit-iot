@@ -35,6 +35,8 @@ public class ProductProperty {
     private String description;
     /** 是否允许设置期望值并下发给设备（设备影子）；缺省 false。 */
     private Boolean writable;
+    /** 计算字段的公式（V0.5-C）；null 为设备上报的属性。建好后来源不能改，公式可以改。 */
+    private String expression;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

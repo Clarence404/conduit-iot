@@ -6,16 +6,20 @@
  * 范围变化时自动重新加载；refresh 供工作台每 30 秒刷新与调整归属后调用。先发后到的旧响应丢弃。
  */
 import { ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { deviceStatsApi } from '@/api/deviceStats'
 import { listAlarms } from '@/api/alarms'
+import { problemCode, problemMessage } from '@/api/errors'
 import type { DeviceStatsView } from '@/api/types'
 import type { ScopeParams } from '@/utils/orgScope'
 import { createRequestSeq } from '@/utils/requestSeq'
 
 const props = defineProps<{ scope: ScopeParams; showAlarms: boolean }>()
+const { t } = useI18n()
 
 const stats = ref<DeviceStatsView | null>(null)
-const statsFailed = ref(false)
+/** 设备统计取不到时的说明；null 为正常 */
+const statsError = ref<string | null>(null)
 const alarms = ref<number | null>(null)
 const statsSeq = createRequestSeq()
 const alarmSeq = createRequestSeq()
@@ -32,11 +36,12 @@ async function loadStats(): Promise<void> {
     const v = await deviceStatsApi.get({ ...props.scope })
     if (!statsSeq.isLatest(id)) return
     stats.value = v
-    statsFailed.value = false
-  } catch {
+    statsError.value = null
+  } catch (e) {
     if (!statsSeq.isLatest(id)) return
     stats.value = null
-    statsFailed.value = true
+    // 设备太多时重试没有用，直接说明原因
+    statsError.value = problemCode(e) === 'SCOPE_TOO_LARGE' ? problemMessage(e) : t('assets.overview.statsFailed')
   }
 }
 
@@ -92,7 +97,7 @@ defineExpose({ refresh })
       <span class="node-overview__value" :class="{ 'is-alarm': (alarms ?? 0) > 0 }">{{ text(alarms) }}</span>
       <span class="node-overview__foot">{{ $t('assets.overview.alarmsFoot') }}</span>
     </div>
-    <p v-if="statsFailed" class="node-overview__failed">{{ $t('assets.overview.statsFailed') }}</p>
+    <p v-if="statsError" class="node-overview__failed">{{ statsError }}</p>
   </div>
 </template>
 

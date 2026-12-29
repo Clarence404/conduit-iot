@@ -41,6 +41,17 @@ describe('NodeOverview', () => {
     expect(wrapper.text()).toContain('设备统计加载失败')
   })
 
+  it('shows the reason instead of promising a retry when the scope has too many devices', async () => {
+    const detail = '范围内设备超过 200000 台，请缩小范围'
+    vi.mocked(deviceStatsApi.get).mockRejectedValue(
+      Object.assign(new Error('x'), { isAxiosError: true, response: { status: 400, data: { code: 'SCOPE_TOO_LARGE', detail } } }),
+    )
+    const wrapper = mount(NodeOverview, { props: { scope: { siteCode: 's1' }, showAlarms: true }, global: { plugins: [ElementPlus] } })
+    await settle()
+    expect(wrapper.text()).toContain(detail)
+    expect(wrapper.text()).not.toContain('稍后自动重试')
+  })
+
   it('does not request alarms when the alarm card is hidden', async () => {
     const wrapper = mount(NodeOverview, { props: { scope: { projectCode: 'p1' }, showAlarms: false }, global: { plugins: [ElementPlus] } })
     await settle()

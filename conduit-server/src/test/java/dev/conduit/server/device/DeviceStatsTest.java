@@ -1,17 +1,21 @@
 package dev.conduit.server.device;
 
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import dev.conduit.server.device.DeviceMapper.ProductStatusCount;
 import dev.conduit.server.device.DeviceStats.ProductCounts;
 import dev.conduit.server.device.DeviceStats.Snapshot;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.springframework.data.redis.RedisConnectionFailureException;
 
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
@@ -42,6 +46,17 @@ class DeviceStatsTest {
                 new ProductStatusCount(2, "ENABLED", 1)));
         when(devices.selectBrief(isNull())).thenReturn(List.of(
                 device(1, "a"), device(1, "b"), device(1, "c"), device(2, "d")));
+    }
+
+    /** 一个站点 5 万台时照常统计（曾因上限 2 万台被拒绝，资产页显示加载失败）。 */
+    @Test
+    void scopeWithFiftyThousandDevicesIsCounted() {
+        List<Device> many = IntStream.range(0, 50_001).mapToObj(i -> device(1, "k" + i)).toList();
+        when(devices.selectCount(any())).thenReturn(50_001L);
+        when(devices.selectList(ArgumentMatchers.<Wrapper<Device>>any())).thenReturn(many);
+        when(presence.getAll(anyList())).thenReturn(Map.of("k7", new Presence(true, 1, "")));
+
+        assertThat(stats.scope(null)).isEqualTo(new DeviceStats.DeviceStatsView(50_001, 50_001, 0, 0, 1, 50_000));
     }
 
     @Test

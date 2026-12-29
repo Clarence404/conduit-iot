@@ -190,6 +190,11 @@
 **物模型与解码**
 - 属性类型：DOUBLE / INT / BOOL / TEXT / ENUM。逐测点校验，不合格测点剔除并记 `FIELD_REJECTED`。
 - 没有物模型的产品：数值一律按浮点处理。
+- **计算字段**（V0.5-C，2026-12-29，`2026-12-29-conduit-v0.5c-computed-fields-notify-design.md`）：属性带 `expression` 即由平台计算（V37，类型固定 DOUBLE、不可写）。在 `FieldValidator` 校验后计算并入同一条数据，入库、规则运行时与重放同一段代码，**不得在别处另算**。
+  - 只用同一条上报的测点；缺一个、除以 0、非有限、超出上下限都没有结果，不补旧值、不当 0。设备自己报的同名值剔除（`COMPUTED`）。
+  - 公式由 `Formula` 解析（四则、括号、比较、`abs min max avg sqrt round if`），没有循环，最长 500 字符、嵌套 50 层；不引入脚本引擎。每产品 20 个，不能引用计算字段与文本测点。
+  - 来源建好后不能改（409 `PROPERTY_SOURCE_IMMUTABLE`），被引用的属性不能删（409 `PROPERTY_IN_FORMULA`）；`PUT` 与导入省略 `expression` 保持原值。改公式不重算历史，遥测重放按当前公式算。
+  - 试算 `POST /products/{pk}/formula-preview`；模拟器必须跳过计算字段。
 - 物模型缓存 60 秒，编辑后在事务提交后失效。
 - 解码器 SPI `PayloadDecoder`（`standard-json`、`flat-json`），按产品选择，名称重复则启动失败。
 
@@ -478,6 +483,7 @@
 - Flyway V23：演示租户三条告警规则（阈值持续、离线超时、按日累计）与演示用户邮箱（见「规则与告警」）；V22 只含表结构。
 - Flyway V25：华东电力运维的网关产品「配电房网关」、2 台网关与 16 台经网关的三相电表（另 4 台直连）（见「网关与子设备」）；演示产品数因此为 9、设备数 180；V24 只含表结构。
 - Flyway V27：4 个演示租户各一个「运行总览」看板，西北新能源另有站点范围的「光伏电站大屏」（见「仪表盘」）；V26 只含表结构，不移动任何设备。
+- Flyway V38：两种三相电表与光伏逆变器共 5 个计算字段（演示属性数因此为 43）；V37 只含表结构。
 - Flyway V30：3 个演示租户各一条报表计划（华东「每日告警汇总」、西北「光伏逆变器周报」、华南「每日设备状态」），一律以停用、`NO_OWNER` 创建（见「报表计划」）；V29 只含表结构。
 
 **模拟器**
@@ -1271,7 +1277,7 @@
 
 **配置迁移**（V0.7-C，2026-12-25 由「配置导入导出」改名，界面与文档一律用新名、接口路径不变；`2026-12-25-conduit-v0.7c-config-transfer-design.md`；包 `dev.conduit.server.transfer`；接口说明 `docs/guides/zh/open-api.md` 第 13 节）
 - 「系统管理 → 配置迁移」（`/config-transfer`），接口 `GET /api/v1/config-export`、`POST /api/v1/config-import/preview`、`POST /api/v1/config-import`；权限点 `config.transfer`（租户级，项目管理员不开放，所有者定），另须有所选内容各自的权限。API 密钥可用、但不能带角色（防扩权），只读密钥可导出与预览。
-- 一个 JSON 文件（`conduit-config`，版本 1）：组织、自定义角色、产品（含物模型与服务）、告警规则、仪表盘、报表计划；对象之间只用编码、产品 Key、名称引用，**不含设备、用户、密钥、邮箱与收件人**。新增可配置的业务对象时考虑是否加进来；改结构要加大版本并能读旧版本。
+- 一个 JSON 文件（`conduit-config`，版本 2，能读版本 1）：组织、自定义角色、产品（含物模型与服务）、告警规则、仪表盘、报表计划；对象之间只用编码、产品 Key、名称引用，**不含设备、用户、密钥、邮箱与收件人**。新增可配置的业务对象时考虑是否加进来；改结构要加大版本并能读旧版本。
 - **预览与导入是同一段代码**：一个租户事务里真做一遍，每项一个保存点，预览最后撤销；导入须带预览的摘要，不同则 409 `CONFIG_PREVIEW_STALE`。逐项调用业务服务，不直接写表。保存点退回后要清 MyBatis 一级缓存；事务内物模型经 `ThingModelCache.withLookup` 直读，提交后再清缓存。
 - 只新建和更新、从不删除。对应方式：编码；产品先 Key 后名称；规则按产品 + 名称；仪表盘与报表按名称。产品 Key 全平台唯一，被占用时生成新的并替换规则、仪表盘、报表里的引用。
 - 新规则缺省停用、新报表一律停用；覆盖时保留目标里的启停状态、告警邮箱与收件人。
@@ -1592,6 +1598,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-25 V0.8-C Kubernetes 部署：Helm 部署包，应用多副本、数据服务单份（所有者同意；多副本要另引入每种一套的管理程序，两台机器也凑不够多数）；用 k3s 不用 kubeadm（省内存，部署包通用）；控制台 Headlamp 单独安装（`2026-12-25-conduit-v0.8c-kubernetes-design.md`、`docs/test-reports/2026-12-25-v0.8c-kubernetes.md`）。
 - 2026-12-28 V0.8-B 监控告警：Prometheus 判断、Alertmanager 发邮件，四种部署缺省开启。不用 Grafana 自带告警（规则不能自动测试、看板要常开），不由 server 自己检查（它停了就没有通知）；演示先发到演示收件箱（所有者同意）（`2026-12-28-conduit-v0.8b-monitoring-alerts-design.md`、`docs/test-reports/2026-12-28-v0.8b-monitoring-alerts.md`）。
 - 2026-12-28 首页与平台首页改版：只给总数看不出问题，改为先说哪里不正常、先处理什么。上报条数在入库时计数，不从时序库数（会读一整天全部设备的文件）；5 万台时逐台读状态要 3 秒，改用共用快照；不改 `/overview` 与 `/platform/overview`，外部系统可能在用（`2026-12-28-conduit-home-overview-design.md`、`docs/test-reports/2026-12-28-home-overview.md`）。
+- 2026-12-29 V0.5-C 计算字段：入库时按公式算好与原始测点一起存，不在查询时算（曲线、告警、导出、转发、汇总每处都要实现）；所有者决定群通知不做，客户经事件推送自行接入（`2026-12-29-conduit-v0.5c-computed-fields-notify-design.md`、`docs/test-reports/2026-12-29-v0.5c-computed-fields.md`）。
 - 2026-12-28 历史数据小时汇总：7 天、30 天曲线提速。汇总与标记放时序库（不放 PostgreSQL：恢复备份要一起回去，且量大会撑大整库备份），补传登记放 Redis；不换收费版时序库、不靠加大缓存（`2026-12-28-conduit-history-rollup-design.md`、`docs/test-reports/2026-12-28-history-rollup.md`）。
 - 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。
 - 2026-12-23 所有者决定：国际化作为 V0.7-A 之后紧接着的独立子项目——vue-i18n（zh-CN + en）覆盖全部界面文案、后端错误信息按 `code` 翻译、建立全系统错误码目录与统一错误处理；V0.7-A 本身不引入 i18n 基础设施（`roadmap-saas.md` V0.7）。

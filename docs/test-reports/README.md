@@ -46,6 +46,7 @@
 | 2026-12-25 | [V0.8-C Kubernetes 部署](2026-12-25-v0.8c-kubernetes.md) |
 | 2026-12-28 | [V0.8-B 监控告警](2026-12-28-v0.8b-monitoring-alerts.md) |
 | 2026-12-28 | [首页与平台首页改版](2026-12-28-home-overview.md) |
+| 2026-12-29 | [V0.5-C 计算字段](2026-12-29-v0.5c-computed-fields.md) |
 
 ## 压测与性能
 

@@ -191,7 +191,7 @@ onMounted(() => {
             <template #default="{ row }">
               <span v-if="row.email">{{ row.email }}</span>
               <span v-else class="cd-muted">{{ $t('userAdmin.notFilled') }}</span>
-              <el-tag v-if="row.email && row.alarmEmailEnabled === false" type="info" size="small" disable-transitions class="flag">{{ $t('userAdmin.alarmEmailOff') }}</el-tag>
+              <div v-if="row.email && row.alarmEmailEnabled === false" class="cd-muted">{{ $t('userAdmin.alarmEmailOff') }}</div>
             </template>
           </el-table-column>
           <el-table-column :label="$t('userAdmin.compatRole')" width="140">
@@ -199,10 +199,15 @@ onMounted(() => {
               <el-tag :type="row.role === 'TENANT_ADMIN' ? 'primary' : 'info'" size="small">{{ roleLabel(row.role) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('common.status')" width="200">
+          <el-table-column :label="$t('common.status')" width="100">
             <template #default="{ row }">
               <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">{{ statusLabel(row.status) }}</el-tag>
-              <el-tag v-if="row.mustChangePassword" type="warning" size="small" class="flag">{{ $t('userAdmin.pendingPassword') }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('userAdmin.passwordColumn')" width="140">
+            <template #default="{ row }">
+              <el-tag v-if="row.mustChangePassword" type="warning" size="small">{{ $t('userAdmin.pendingPassword') }}</el-tag>
+              <template v-else>{{ $t('userAdmin.passwordSet') }}</template>
             </template>
           </el-table-column>
           <el-table-column :label="$t('common.createdAt')" width="180">
@@ -267,8 +272,5 @@ onMounted(() => {
 <style scoped>
 .filter-select {
   width: 130px;
-}
-.flag {
-  margin-left: var(--cd-space-1);
 }
 </style>

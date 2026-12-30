@@ -15,7 +15,7 @@ import {
   alarmErrorMessage,
   codePointLength,
   handleSummary,
-  recoverReasonText,
+  manuallyClosed, recoverReasonText,
   userLabel,
 } from './alarm'
 import { setLocale } from '@/i18n'
@@ -62,6 +62,12 @@ describe('utils/alarm', () => {
       }),
     ).toBe('成功 1 条，无变化 1 条，跳过 3 条（已关闭 2 条、被指派人对该设备无权限 1 条）')
     expect(handleSummary({ changed: [], unchanged: [], skipped: [{ id: 9, reason: 'WHATEVER' }] })).toBe('成功 0 条，跳过 1 条（WHATEVER 1 条）')
+  })
+
+  it('counts an alarm as manually closed only while it is closed by someone', () => {
+    expect(manuallyClosed({ state: 'CLOSED', closedByName: '管理员' })).toBe(true)
+    expect(manuallyClosed({ state: 'CLOSED', closedByName: null })).toBe(false)
+    expect(manuallyClosed({ state: 'UNACKED', closedByName: '管理员' })).toBe(false)
   })
 
   it('shows MANUAL as 手工关闭 and other reasons as they are', () => {

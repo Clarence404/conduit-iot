@@ -7,7 +7,7 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { listAlarms, type AlarmRuleType, type AlarmView } from '@/api/alarms'
-import { RULE_TYPE_LABELS } from '@/utils/alarm'
+import { manuallyClosed, RULE_TYPE_LABELS } from '@/utils/alarm'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { useTable } from '@/composables/useTable'
 import { createVisiblePoller } from '@/composables/usePolling'
@@ -39,8 +39,11 @@ onBeforeUnmount(() => poller.dispose())
         <el-table-column :label="$t('alarm.column.severity')" width="80">
           <template #default="{ row }"><AlarmSeverityTag :severity="row.severity" /></template>
         </el-table-column>
-        <el-table-column :label="$t('common.status')" :width="locale === 'en' ? 200 : 110">
-          <template #default="{ row }"><AlarmStateTag :state="row.state" :closed-by-name="row.closedByName" /></template>
+        <el-table-column :label="$t('common.status')" :width="locale === 'en' ? 130 : 100">
+          <template #default="{ row }"><AlarmStateTag :state="row.state" /></template>
+        </el-table-column>
+        <el-table-column :label="$t('alarm.manualClose')" :width="locale === 'en' ? 140 : 90">
+          <template #default="{ row }"><span data-test="manual-cell">{{ manuallyClosed(row) ? $t('common.yes') : '—' }}</span></template>
         </el-table-column>
         <el-table-column :label="$t('alarm.column.rule')" min-width="150">
           <template #default="{ row }">

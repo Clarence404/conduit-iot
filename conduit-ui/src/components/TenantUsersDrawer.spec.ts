@@ -60,7 +60,7 @@ describe('TenantUsersDrawer', () => {
     expect(text).toContain('租户管理员')
     expect(text).toContain('只读用户')
     expect(text).toContain('禁用')
-    expect(text).toContain('待改密码')
+    expect(text).toContain('待修改')
     wrapper.unmount()
   })
 

@@ -5,7 +5,7 @@
  */
 import type { Component } from 'vue'
 import { ChatLineSquare, CircleCheck, Lock, RefreshLeft, User, UserFilled, WarningFilled, InfoFilled } from '@element-plus/icons-vue'
-import type { AlarmEventView, AlarmNotificationView, AlarmRuleType, AlarmStateFilter, HandleResult, UserRef } from '@/api/alarms'
+import type { AlarmEventView, AlarmNotificationView, AlarmRuleType, AlarmStateFilter, AlarmView, HandleResult, UserRef } from '@/api/alarms'
 import { problemMessage } from '@/api/errors'
 import { t } from '@/i18n'
 import { lazyLabels } from '@/i18n/lazyLabels'
@@ -141,4 +141,12 @@ export function alarmErrorMessage(error: unknown): string {
 export function userLabel(user: UserRef | null | undefined): string {
   if (!user) return '—'
   return user.displayName ? t('common.named', { name: user.displayName, identifier: user.username }) : user.username
+}
+
+/**
+ * 是不是手工关闭的：已关闭且有关闭人。不看 recoverReason：从待确认手工关闭的告警恢复原因不是 MANUAL；
+ * 重新打开会清空 closedByName 而 recoverReason 仍为 MANUAL。
+ */
+export function manuallyClosed(alarm: Pick<AlarmView, 'state' | 'closedByName'>): boolean {
+  return alarm.state === 'CLOSED' && alarm.closedByName != null
 }

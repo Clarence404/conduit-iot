@@ -69,7 +69,7 @@ public final class SimulatorApplication {
                  HttpFleet http = new HttpFleet(config.httpUrl(), config.maxPending())) {
                 gateways.start(plan.gateways());
                 http.start(plan.http());
-                ModbusDemo.start(plan.collectors(), config.mqttHost(), config.mqttPort());
+                CollectorDemo.start(plan.collectors(), config.mqttHost(), config.mqttPort());
                 new DeviceSimulator(config.mqttHost(), config.mqttPort(), config.interval(), config.messagesPerDevice(),
                         DeviceSimulator.DEFAULT_COMPLETION_TIMEOUT, format, true, config.ackTimeout(),
                         config.maxPending()).withOta(config.firmwareVersion(), config.otaUrlBase()).runDevices(devices);

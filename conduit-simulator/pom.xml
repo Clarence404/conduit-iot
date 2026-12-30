@@ -20,6 +20,11 @@
       <artifactId>conduit-collector</artifactId>
       <version>${project.version}</version>
     </dependency>
+    <!-- 演示 OPC UA 采集的模拟服务器 -->
+    <dependency>
+      <groupId>org.eclipse.milo</groupId>
+      <artifactId>milo-sdk-server</artifactId>
+    </dependency>
     <dependency>
       <groupId>com.hivemq</groupId>
       <artifactId>hivemq-mqtt-client</artifactId>

@@ -887,6 +887,31 @@ When meters or PLCs only speak Modbus, you do not have to write your own gateway
 - A device counts as offline only after 3 failed reads in a row. A property that cannot be read has no data; it is never reported as 0.
 - Run only one collector per gateway, with at most 200 devices.
 
+### 10.12 Reading OPC UA servers with the platform's collector
+
+When a PLC, SCADA system or gateway software has an OPC UA server, the same collector reads it. There is no need to look up register addresses: you can browse the variables and pick them. Modbus and OPC UA devices can be mixed under one gateway.
+
+1. Enable the OPC UA server on the PLC or SCADA system (some models need an extra license), and create a separate **read-only account** for the collector, or allow anonymous access.
+2. On the "Collection" tab of the gateway details, choose "Add connection", enter `opc.tcp://address:4840` and click "Test connection". The first time, the server certificate is shown; check it and click "Trust this certificate".
+3. If the page says that the server does not trust the certificate of the collector yet, trust it on the PLC (the certificate file is `opcua/collector.der` in the data directory of the collector), test again, and save once it succeeds.
+4. For password login, enter only the account name (such as `plc1`) on the page. The password goes into `collector.properties` of the collector; restart the collector after changing it:
+
+   ```properties
+   COLLECTOR_OPCUA_PLC1_USERNAME=reader
+   COLLECTOR_OPCUA_PLC1_PASSWORD=<password>
+   ```
+
+5. In the "Point table" of the product, choose "OPC UA" and then "Browse", select variables and map them to properties. Replace the device name in the nodes (such as `Pump01`) with `{id}`, so that devices of the same model share the table.
+6. On the "Collection" tab, choose the connection of each device, enter its device identifier (what replaces `{id}`) and the reading interval, run a "Test read", and save.
+
+- Values are read at a fixed interval, so brief changes between two reads are not seen. The data time is the moment of reading; the time a variable last changed is shown only in the test read.
+- Values that the server marks as "bad" or "uncertain" count as no data. They are not reported as 0 and the old value is not reused; the page shows the reason.
+- Numbers, switches and text are supported. For arrays and structures, select the individual members. The collector only reads; it does not write values or call methods.
+- The default is "Sign and encrypt". Password login is not possible without encryption.
+- If the server certificate changes, reading stops until you confirm that it is the same device and trust it again.
+- A product uses only one collection method; a gateway can have at most 20 connections.
+- For older systems that only have OPC DA (Classic), convert to OPC UA with gateway software first.
+
 ## 11. Integration examples
 
 **Command line (mosquitto_pub)**
@@ -1000,4 +1025,4 @@ A PUBACK does not prove that the message has durably entered the platform. The d
 - Bulk import supports only CSV (not Excel), with at most 1000 rows per import on an all-or-nothing basis, and desired values cannot be preset during import. Dynamic registration, claiming of factory identities and X.509 certificate authentication are not supported.
 - OTA supports only full-package upgrades (no delta packages) and one upgradable firmware per device (no separate firmware for individual modules). The platform does not verify signatures or manage signing keys. Selecting devices by firmware version, maintenance windows and scheduled upgrades are not supported. A lost notification is not resent automatically (the result is recorded as unknown after 2 minutes, and the upgrade can be started again). A single package is limited to 64 MiB, and scenarios in which very large numbers of devices download large files at the same time are not suitable for now (to be improved in later versions).
 - OTA downloads go through the platform's web entry point, and the device must be able to reach the download address configured on the platform. The token only prevents unauthorized downloads and is no substitute for transport encryption; firmware integrity relies on the device verifying the SHA-256 and the signature.
-- MQTT (directly or through a gateway) and HTTP reporting (4.4, reporting only) are supported; devices that only speak Modbus are read by the on-site collector (10.11, read-only). OPC UA and other protocols are planned for later versions.
+- MQTT (directly or through a gateway) and HTTP reporting (4.4, reporting only) are supported; devices that only speak Modbus and OPC UA servers are read by the on-site collector (10.11 and 10.12, read-only). CoAP and other protocols are planned for later versions.

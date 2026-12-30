@@ -48,7 +48,7 @@
   <text class="sub" x="594" y="156" text-anchor="end">test scope</text>
   <rect class="box" x="550" y="276" width="210" height="66" rx="10"/>
   <text class="name" x="655" y="302" text-anchor="middle">conduit-collector</text>
-  <text class="sub" x="655" y="325" text-anchor="middle">现场 Modbus 采集程序</text>
+  <text class="sub" x="655" y="325" text-anchor="middle">现场采集程序</text>
   <line class="flow" x1="655" y1="250" x2="655" y2="270" marker-end="url(#arrow)"/>
   <text class="sub" x="670" y="264">演示时直接运行</text>
 </svg>

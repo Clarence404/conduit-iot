@@ -33,7 +33,7 @@ Flyway V7 为四个演示租户补齐客户、项目、站点与资产：共 8 �
 
 另有一个后台组件 **③ 规则运行时**（V0.5-A），作为旁路读同一份上行数据，不在入库路径上；V0.5-B 的告警处理器就运行在其中。告警邮件由 server 内的发件箱发送器异步发出，同样不在入库路径上。
 
-设备数据从不直连 server，所以 server 重启或变慢不会堵住 EMQX；新增协议也只需在 transport 侧加适配器。不方便用 MQTT 的设备可以用 HTTP 上报（V1.1-A）：网页入口把这一个路径转给 transport，写入总线后才回复成功；只上报、不能下发。只会 Modbus 的电表、PLC 由装在现场的采集程序读取（V1.1-B），它以网关的身份上报，点表与地址在平台上配置。完整接入流程见[设备接入指南](docs/guides/zh/device-integration.md)。
+设备数据从不直连 server，所以 server 重启或变慢不会堵住 EMQX；新增协议也只需在 transport 侧加适配器。不方便用 MQTT 的设备可以用 HTTP 上报（V1.1-A）：网页入口把这一个路径转给 transport，写入总线后才回复成功；只上报、不能下发。只会 Modbus 的电表、PLC（V1.1-B）与 OPC UA 服务器（V1.1-C）由装在现场的采集程序读取，它以网关的身份上报，点表与地址在平台上配置。完整接入流程见[设备接入指南](docs/guides/zh/device-integration.md)。
 
 **下行链路（设备指令，V0.4-A1）**：REST 接口校验权限、在线状态与参数后，在事务内写指令记录（PENDING），提交后写 Redis 下行流 `conduit:stream:down`。各 transport 实例以消费组 `conduit-transport-down` 读取（本实例没有已连接的身份时不读），经自己已连接的身份以 QoS 1 发布到 `conduit/{productKey}/{deviceKey}/down/service`，带 MQTT 5 消息过期间隔；发送结果（已发送 / 无订阅者 / 发送前已过期）作为发送报告写回上行流后才确认下行条目，实例宕机后未确认的条目空闲 30 秒由其他实例认领重发（此时无订阅者或已过期只报结果未知，不判「未下发」），设备按指令 `id` 去重。设备回执发到 `up/reply`，与发送报告一起沿上行链路回到流水线更新指令状态（在同批属性写库之后处理；PostgreSQL 故障时等认领重投，不阻塞遥测入库）。下发用独立线程，不拖慢上行。
 
@@ -145,7 +145,7 @@ conduit/
 │   ├── overview/                    首页总览接口：按租户统计设备、在线与最近 1 小时死信
 │   ├── security/  bootstrap/        密钥生成与哈希；启动时创建默认租户、租户管理员与平台管理员
 │   └── config/  web/                框架配置；统一错误响应、分页
-├── conduit-collector/               现场的 Modbus 采集程序：读取电表、PLC，以网关身份上报（安装包见 deploy/collector/）
+├── conduit-collector/               现场的采集程序：用 Modbus、OPC UA 读取电表、PLC、SCADA，以网关身份上报（安装包见 deploy/collector/）
 ├── conduit-simulator/               dev.conduit.simulator：演示产品 + 各租户的物模型产品，按周期上报，响应平台指令、设备影子、在线轮换密钥与 OTA 升级（真实下载、校验、断点续传、新版本重连），演示间歇在线与周期越限（告警演示）；演示网关批量代报名下电表
 ├── conduit-e2e/                     端到端测试（-Pe2e 时才参与构建）：临时环境中 2 个 server、3 个 transport 的 18 个场景（故障、扩缩容、调大 K、指令往返、在线轮换、OTA 升级、网关批量上报、规则运行时换主 / 扩容 / 升级、告警跨换主恰好一次）
 ├── conduit-ui/                      Vue 3 + TypeScript + Element Plus（独立 npm 工程）

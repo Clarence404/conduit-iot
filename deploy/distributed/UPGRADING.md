@@ -4,6 +4,15 @@
 
 这里只写分布式部署特有的步骤。没有列出的版本（如历史数据小时汇总、运维告警、自动备份），以及各版本的完整说明，见 [`../standalone/UPGRADING.md`](../standalone/UPGRADING.md)。文中的 spec 在仓库 `docs/superpowers/specs/`，离线包里没有。
 
+## 升级到 OPC UA 采集（V1.1-C，2026-12-30）
+
+**先升级 server，再升级 web 与模拟器**，transport 不变（须已是 V1.1-B）。Flyway V43 加连接、点表与设备设置三张表，V44 给演示租户加 4 台经 OPC UA 采集的水泵。
+
+- 现场的采集程序也要换成新版才能读 OPC UA：停掉它，用新包里的 `conduit-collector.jar` 替换旧的再启动，`collector.properties` 与 `data` 目录保留。没换的照常采集 Modbus，页面上会提示版本太旧。
+- 「配置迁移」导出的文件版本升为 5（带 OPC UA 点表），旧版本读不了；旧文件仍能导入。
+
+**回滚**：换回旧版即可。OPC UA 的设备停止采集并变为离线，Modbus 不受影响；三张表留在库中，再次升级后继续使用。
+
 ## 升级到 Modbus 采集（V1.1-B，2026-12-29）
 
 **先升级 transport，再升级 server，最后升级 web 与模拟器**：旧 transport 不认识发给采集程序的新条目，会记一条错误并跳过。Flyway V41 加点表与采集地址两张表，V42 给演示租户加 1 台采集网关与 4 台模拟 Modbus 电表。

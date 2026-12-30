@@ -38,6 +38,7 @@ import CommandPanel from '@/components/CommandPanel.vue'
 import ShadowPanel from '@/components/ShadowPanel.vue'
 import CredentialPanel from '@/components/CredentialPanel.vue'
 import DeviceFirmwarePanel from '@/components/DeviceFirmwarePanel.vue'
+import CollectorPanel from '@/components/collector/CollectorPanel.vue'
 import SubDevicesPanel from '@/components/device/SubDevicesPanel.vue'
 import DeviceAlarmsPanel from '@/components/device/DeviceAlarmsPanel.vue'
 import RetireDeviceDialog from '@/components/RetireDeviceDialog.vue'
@@ -74,7 +75,7 @@ const activeTab = computed<DeviceTab>({
   // 没有告警查看权限时 ?tab=alarms 回到默认标签（该标签页不渲染，否则没有激活项）
   get: () => {
     const tab = deviceTabFromQuery(route.query.tab)
-    if (tab === 'subdevices' && modelReady.value && !isGateway.value) return 'latest'
+    if ((tab === 'subdevices' || tab === 'collector') && modelReady.value && !isGateway.value) return 'latest'
     return tab === 'alarms' && !canReadAlarm.value ? 'latest' : tab
   },
   set: (tab) => {
@@ -366,6 +367,9 @@ usePolling(loadLatest, 5000)
         </el-tab-pane>
         <el-tab-pane v-if="isGateway" :label="$t('deviceDetail.tabs.subdevices')" name="subdevices">
           <SubDevicesPanel v-if="activeTab === 'subdevices'" :device="device" :can-manage="canWrite" />
+        </el-tab-pane>
+        <el-tab-pane v-if="isGateway" :label="$t('deviceDetail.tabs.collector')" name="collector">
+          <CollectorPanel v-if="activeTab === 'collector'" :device="device" :can-manage="canWrite" />
         </el-tab-pane>
         <el-tab-pane :label="$t('deviceDetail.tabs.firmware')" name="firmware">
           <DeviceFirmwarePanel

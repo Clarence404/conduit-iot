@@ -451,6 +451,7 @@ public class DownlinkDispatcher implements SmartLifecycle {
             case CREDENTIAL -> "credential";
             case OTA -> "ota";
             case DISCONNECT -> "disconnect";
+            case COLLECTOR -> "collector";
             default -> "command";
         };
     }

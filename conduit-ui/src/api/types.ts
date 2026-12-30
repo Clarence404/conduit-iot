@@ -56,6 +56,8 @@ export interface ProductView {
   description: string | null
   codec: string
   nodeType: NodeType
+  /** 用 HTTP 上报的设备多久没有上报算离线（分钟，V1.1-A） */
+  httpOfflineMinutes: number
   propertyCount: number
   deviceCount: number
   onlineCount: number | null
@@ -69,6 +71,8 @@ export interface SaveProductRequest {
   codec?: string
   /** 节点类型；新建缺省 DIRECT，修改时不传则保持不变，已有设备的产品改变返回 409 NODE_TYPE_LOCKED */
   nodeType?: NodeType
+  /** 用 HTTP 上报的设备多久没有上报算离线（分钟，1～1440）；新建缺省 10，修改时不传则保持不变 */
+  httpOfflineMinutes?: number
 }
 
 export interface CodecView {

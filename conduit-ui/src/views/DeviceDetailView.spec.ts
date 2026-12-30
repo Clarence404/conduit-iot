@@ -90,7 +90,7 @@ describe('DeviceDetailView', () => {
       productKey: 'pk1',
       name: '三相电表（演示）',
       description: null,
-      codec: 'standard-json', nodeType: 'DIRECT',
+      codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10,
       propertyCount: 8,
       deviceCount: 100,
       onlineCount: 100,
@@ -474,7 +474,7 @@ describe('DeviceDetailView', () => {
 
   it('shows the 子设备 tab for a gateway device and mounts the panel with the write permission', async () => {
     vi.mocked(productApi.get).mockResolvedValue({
-      productKey: 'pk1', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY',
+      productKey: 'pk1', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY', httpOfflineMinutes: 10,
       propertyCount: 0, deviceCount: 1, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z',
     })
     const { wrapper } = await mountAt('/devices/dk1?tab=subdevices')

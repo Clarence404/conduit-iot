@@ -219,6 +219,7 @@ services:
       DIST_API_PORT: ${DIST_API_PORT:-8091}
       EMQX_NODE_MQTT_PORT: ${EMQX_NODE_MQTT_PORT:-21883}
       SERVER_NODE_PORT: ${SERVER_NODE_PORT:-28091}
+      TRANSPORT_NODE_PORT: ${TRANSPORT_NODE_PORT:-28081}
       WEB_NODE_PORT: ${WEB_NODE_PORT:-28090}
       HAPROXY_MAXCONN: ${HAPROXY_MAXCONN:-200000}
       # 状态页只绑 127.0.0.1（host 网络下即本机回环），不对外开放
@@ -329,9 +330,11 @@ services:
       SPRING_DATA_REDIS_CONNECT_TIMEOUT: ${REDIS_CONNECT_TIMEOUT:-3s}
       EMQX_HOST: ${NODE_ADDR}
       EMQX_PORT: ${EMQX_NODE_INTERNAL_PORT:-21884}
+      # 校验 HTTP 上报的设备密钥：经 VIP，任一台 server 都可以
+      CONDUIT_SERVER_URL: http://${VIP:?VIP is required}:${DIST_API_PORT:-8091}
       # 会话监控走本机 EMQX 的 REST API（集群 API 在任一节点上都能查到本实例持有的会话）
       CONDUIT_TRANSPORT_MONITOR_BASE_URL: http://${NODE_ADDR}:${EMQX_NODE_DASHBOARD_PORT:-28083}
-    # 发布 actuator 端口到本机节点地址，供节点 1 的 Prometheus 抓取（与独立部署一样匿名，只在受信网络内开放）
+    # 发布到本机节点地址：HAProxy 转发设备的 HTTP 上报，Prometheus 抓取指标（actuator 匿名，只在受信网络内开放）
     ports:
       - "${NODE_ADDR}:${TRANSPORT_NODE_PORT:-28081}:8081"
     depends_on: !override
@@ -350,6 +353,8 @@ services:
     environment:
       # /api/ 经 VIP → HAProxy → 三个 server
       CONDUIT_API_UPSTREAM: http://${VIP:?VIP is required}:${DIST_API_PORT:-8091}
+      # 设备的 HTTP 上报经同一入口，由 HAProxy 分给三个 transport
+      CONDUIT_INGEST_UPSTREAM: http://${VIP}:${DIST_API_PORT:-8091}
     ports: !override
       - "${NODE_ADDR:?NODE_ADDR is required}:${WEB_NODE_PORT:-28090}:80"
     depends_on: !reset []
@@ -406,6 +411,7 @@ services:
       CONDUIT_API_URL: http://${VIP:?VIP is required}:${DIST_API_PORT:-8091}
       MQTT_HOST: ${VIP}
       MQTT_PORT: ${DIST_MQTT_PORT:-1883}
+      SIM_HTTP_URL: http://${VIP}:${DIST_API_PORT:-8091}
     depends_on: !override
       conduit-server:
         condition: service_healthy

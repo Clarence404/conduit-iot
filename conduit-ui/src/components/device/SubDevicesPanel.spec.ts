@@ -66,7 +66,7 @@ describe('SubDevicesPanel', () => {
     vi.mocked(gatewayApi.list).mockResolvedValue({ items: [dev(), dev({ deviceKey: 'm2', name: '1号楼 电表02', online: false, onlineVia: null, lastReportAt: null })], total: 2, page: 1, size: 10 })
     vi.mocked(gatewayApi.unbind).mockResolvedValue({ unbound: 1 })
     vi.mocked(productApi.list).mockResolvedValue({
-      items: [{ productKey: 'pk-meter', name: '三相电表', description: null, codec: 'standard-json', nodeType: 'DIRECT', propertyCount: 1, deviceCount: 2, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' }],
+      items: [{ productKey: 'pk-meter', name: '三相电表', description: null, codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10, propertyCount: 1, deviceCount: 2, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' }],
       total: 1, page: 1, size: 100,
     })
   })

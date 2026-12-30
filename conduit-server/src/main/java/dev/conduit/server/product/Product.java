@@ -30,6 +30,8 @@ public class Product {
     private String codec;
     /** 节点类型（V0.4-D）：DIRECT 直连设备（缺省）或 GATEWAY 网关；有设备后不可修改。 */
     private String nodeType;
+    /** 用 HTTP 上报的设备多久没有上报算离线（分钟，V1.1-A），缺省 10。 */
+    private Integer httpOfflineMinutes;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

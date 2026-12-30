@@ -444,7 +444,8 @@ public class ShadowService {
     }
 
     private boolean online(String deviceKey) {
-        return presence.get(deviceKey).map(Presence::online).orElse(false);
+        // 只用 HTTP 上报的设备收不到下发，按离线处理：期望值保存着，等它用 MQTT 连上再下发
+        return presence.get(deviceKey).map(Presence::reachable).orElse(false);
     }
 
     private Map<String, PropertySpec> model(String productKey) {

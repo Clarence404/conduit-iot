@@ -50,8 +50,8 @@ describe('BindSubDevicesDialog', () => {
     document.body.innerHTML = ''
     vi.mocked(productApi.list).mockResolvedValue({
       items: [
-        { productKey: 'pk-meter', name: '三相电表', description: null, codec: 'standard-json', nodeType: 'DIRECT', propertyCount: 1, deviceCount: 3, onlineCount: 0, createdAt: '2026-10-01T00:00:00Z' },
-        { productKey: 'pk-gw', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY', propertyCount: 0, deviceCount: 1, onlineCount: 0, createdAt: '2026-10-01T00:00:00Z' },
+        { productKey: 'pk-meter', name: '三相电表', description: null, codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10, propertyCount: 1, deviceCount: 3, onlineCount: 0, createdAt: '2026-10-01T00:00:00Z' },
+        { productKey: 'pk-gw', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY', httpOfflineMinutes: 10, propertyCount: 0, deviceCount: 1, onlineCount: 0, createdAt: '2026-10-01T00:00:00Z' },
       ],
       total: 2, page: 1, size: 100,
     })

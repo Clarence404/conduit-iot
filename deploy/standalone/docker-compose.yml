@@ -263,6 +263,9 @@ services:
       TRANSPORT_CLIENT_ID: ${TRANSPORT_CLIENT_ID:-conduit-transport}
       TRANSPORT_MQTT_USERNAME: ${TRANSPORT_MQTT_USERNAME:-conduit-transport}
       TRANSPORT_MQTT_PASSWORD: ${TRANSPORT_MQTT_PASSWORD}
+      # 设备用 HTTP 上报时，向 server 校验设备密钥
+      CONDUIT_SERVER_URL: http://conduit-server:8080
+      CONDUIT_INTERNAL_TOKEN: ${CONDUIT_INTERNAL_TOKEN}
       CONDUIT_LOG_DIR: /var/log/conduit
       # 会话监控：经 EMQX REST API 观察自己的会话；同一密钥也用来断开停用的设备
       # 攒批写入总线：batch-size 不得大于 EMQX 的 EMQX_MAX_INFLIGHT，且窗口应为批的若干倍（默认 512/64）
@@ -278,6 +281,10 @@ services:
       CONDUIT_TRANSPORT_MONITOR_API_SECRET: ${CONDUIT_EMQX_API_SECRET:?CONDUIT_EMQX_API_SECRET is required}
     volumes:
       - conduit-logs:/var/log/conduit
+    # 两个实例共用的名字：web 按它把设备的 HTTP 上报分给全部 transport
+    networks:
+      default:
+        aliases: [conduit-ingest]
     depends_on:
       redis:
         condition: service_healthy
@@ -328,6 +335,8 @@ services:
       CONDUIT_ADMIN_USERNAME: ${CONDUIT_ADMIN_USERNAME:-admin}
       CONDUIT_ADMIN_PASSWORD: ${CONDUIT_ADMIN_PASSWORD}
       MQTT_HOST: emqx
+      # 演示「环境监测仪（HTTP）」用 HTTP 上报
+      SIM_HTTP_URL: http://conduit-ingest:8081
       SIM_DEVICE_COUNT: ${SIM_DEVICE_COUNT:-100}
       SIM_INTERVAL_MS: ${SIM_INTERVAL_MS:-10000}
       SIM_PAYLOAD_FORMAT: ${SIM_PAYLOAD_FORMAT:-standard}

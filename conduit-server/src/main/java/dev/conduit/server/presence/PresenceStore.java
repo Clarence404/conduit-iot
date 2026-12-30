@@ -1,5 +1,9 @@
 package dev.conduit.server.presence;
 
+import dev.conduit.common.message.UplinkVia;
+import org.springframework.data.redis.core.ZSetOperations;
+import java.util.HashSet;
+import java.util.Set;
 import dev.conduit.common.redis.LuaScripts;
 import dev.conduit.common.redis.RedisHashes;
 import org.slf4j.Logger;
@@ -47,6 +51,12 @@ public class PresenceStore {
     /** 在线来源：设备自己连 MQTT。 */
     public static final String VIA_DIRECT = "direct";
 
+    /** 在线来源：设备用 HTTP 上报（V1.1-A）。没有连接，超过产品设置的时间没有上报即离线，不能下发。 */
+    public static final String VIA_HTTP = UplinkVia.HTTP;
+
+    /** HTTP 设备的离线时刻（zset：成员为设备 Key，分值为毫秒），每次上报推后，到期由 {@link HttpPresenceSweeper} 处理。 */
+    static final String HTTP_DEADLINES = "conduit:presence:http";
+
     /** 在线来源：经网关（网关 deviceKey 为 gwDk）。 */
     public static String viaGateway(String gwDk) {
         return VIA_GATEWAY_PREFIX + gwDk;
@@ -69,9 +79,15 @@ public class PresenceStore {
      * 一台设备在一批数据里的最新接收时间与来源。
      *
      * @param ts  数据接收时间（毫秒，transport 时钟）
-     * @param via 数据来源：{@link #VIA_DIRECT} 或 {@link #viaGateway}
+     * @param via 数据来源：{@link #VIA_DIRECT}、{@link #viaGateway} 或 {@link #VIA_HTTP}
+     * @param offlineAt 到这时还没有新的上报就算离线（毫秒），只用于 HTTP；其他来源为 0
      */
-    public record DataSeen(long ts, String via) {
+    public record DataSeen(long ts, String via, long offlineAt) {
+
+        /** 有连接的来源，离线由断开事件判断。 */
+        public DataSeen(long ts, String via) {
+            this(ts, via, 0);
+        }
     }
 
     /** 文本型脚本源（见 {@link LuaScripts}）：批量路径按设备逐条取 SHA1，不能每次回 jar 检查资源。 */
@@ -143,6 +159,8 @@ public class PresenceStore {
         // 这笔开销与批大小无关、只与设备数有关，是流水线每批固定成本的主要来源之一。
         // pipeline 内无法按 NOSCRIPT 回退到 EVAL，所以先在 pipeline 外加载（幂等）。
         redis.execute((RedisCallback<String>) c -> c.scriptingCommands().scriptLoad(SCRIPT_BYTES));
+        // 先记离线时刻、再置在线：中途失败时宁可多核对一次，也不能留下一台永远在线的
+        recordHttpDeadlines(lastSeenByDevice);
         List<Object> results = redis.executePipelined((RedisCallback<Object>) connection -> {
             lastSeenByDevice.forEach((dk, seen) -> connection.scriptingCommands().evalSha(SCRIPT_SHA1,
                     ReturnType.INTEGER, 1,
@@ -153,6 +171,18 @@ public class PresenceStore {
             return null;
         });
         logDataBatch(lastSeenByDevice, results);
+    }
+
+    private void recordHttpDeadlines(Map<String, DataSeen> lastSeenByDevice) {
+        Set<ZSetOperations.TypedTuple<String>> deadlines = new HashSet<>();
+        lastSeenByDevice.forEach((dk, seen) -> {
+            if (seen.offlineAt() > 0) {
+                deadlines.add(ZSetOperations.TypedTuple.of(dk, (double) seen.offlineAt()));
+            }
+        });
+        if (!deadlines.isEmpty()) {
+            redis.opsForZSet().add(HTTP_DEADLINES, deadlines);
+        }
     }
 
     /**

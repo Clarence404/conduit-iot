@@ -44,6 +44,7 @@ import PropertyDialog from '@/components/PropertyDialog.vue'
 import ThingModelImportDialog from '@/components/ThingModelImportDialog.vue'
 import ServiceListPanel from '@/components/ServiceListPanel.vue'
 import FirmwarePackagesPanel from '@/components/FirmwarePackagesPanel.vue'
+import PointTablePanel from '@/components/collector/PointTablePanel.vue'
 import ProductRulesPanel from '@/components/product/ProductRulesPanel.vue'
 
 const props = defineProps<{ productKey: string }>()
@@ -66,6 +67,8 @@ const activeTab = computed<ProductTab>({
   // 没有告警查看权限时 ?tab=rules 回到默认标签（该标签页不渲染，否则没有激活项）
   get: () => {
     const tab = tabFromQuery(route.query.tab)
+    // 网关产品不经 Modbus 采集，没有「采集点表」
+    if (tab === 'points' && product.value?.nodeType === 'GATEWAY') return 'basic'
     return tab === 'rules' && !canReadAlarm.value ? 'basic' : tab
   },
   set: (tab) => {
@@ -382,6 +385,10 @@ onMounted(() => {
               <ServiceListPanel v-if="modelTab === 'services'" :product-key="productKey" :can-write="canWrite" />
             </el-tab-pane>
           </el-tabs>
+        </el-tab-pane>
+
+        <el-tab-pane v-if="product?.nodeType !== 'GATEWAY'" :label="$t('product.detail.tabPoints')" name="points">
+          <PointTablePanel v-if="activeTab === 'points'" :product-key="productKey" :properties="properties" :can-write="canWrite" />
         </el-tab-pane>
 
         <el-tab-pane :label="$t('product.detail.tabDevices')" name="devices">

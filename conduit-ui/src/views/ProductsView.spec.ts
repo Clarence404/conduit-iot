@@ -19,7 +19,7 @@ function product(patch: Partial<ProductView> = {}): ProductView {
     productKey: 'pk1',
     name: '三相电表（演示）',
     description: null,
-    codec: 'standard-json', nodeType: 'DIRECT',
+    codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10,
     propertyCount: 7,
     deviceCount: 3,
     onlineCount: 2,
@@ -153,6 +153,24 @@ describe('ProductsView', () => {
 
     const tags = wrapper.findAll('[data-test="node-type"]').map((t) => t.text())
     expect(tags).toEqual(['网关', '直连设备'])
+    wrapper.unmount()
+  })
+
+  it('sends the HTTP offline time, defaulting to 10 minutes', async () => {
+    vi.mocked(productApi.create).mockResolvedValue(product())
+    const { wrapper } = await mountView()
+    const vm = wrapper.vm as unknown as { openCreate: () => void; form: { name: string; httpOfflineMinutes: number }; save: () => Promise<void> }
+
+    vm.openCreate()
+    vm.form.name = '水位计'
+    await vm.save()
+    expect(productApi.create).toHaveBeenLastCalledWith(expect.objectContaining({ httpOfflineMinutes: 10 }))
+
+    vm.openCreate()
+    vm.form.name = '水位计'
+    vm.form.httpOfflineMinutes = 60
+    await vm.save()
+    expect(productApi.create).toHaveBeenLastCalledWith(expect.objectContaining({ httpOfflineMinutes: 60 }))
     wrapper.unmount()
   })
 

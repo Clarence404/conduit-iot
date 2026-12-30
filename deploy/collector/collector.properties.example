@@ -1,0 +1,14 @@
+# 平台网关详情「采集」→「安装说明」里有填好的内容，复制过来，补上网关的密钥，另存为 collector.properties
+COLLECTOR_MQTT_HOST=platform.example.com
+COLLECTOR_MQTT_PORT=1883
+# 平台打开了加密接入时改为 true，端口一般是 8883；用自签证书时再填 CA 文件
+COLLECTOR_MQTT_TLS=false
+#COLLECTOR_MQTT_CA_FILE=ca.crt
+COLLECTOR_PRODUCT_KEY=
+COLLECTOR_DEVICE_KEY=
+COLLECTOR_DEVICE_SECRET=
+
+# 没发出去的数据放在哪、最多占多少（MB）、最多留几天
+#COLLECTOR_DATA_DIR=data
+#COLLECTOR_MAX_DATA_MB=1024
+#COLLECTOR_MAX_DATA_DAYS=7

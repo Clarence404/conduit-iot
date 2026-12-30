@@ -46,6 +46,21 @@ location ~ ^/api/v1/(device-exports|alarms/export|telemetry/history/export)$ {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 }
 
+# 设备用 HTTP 上报（V1.1-A）：交给 transport，不经 server。CONDUIT_INGEST_UPSTREAM 的名字解析出全部 transport，
+# 一个连不上或回 503 时换下一个（数据按设备与时间覆盖，重复提交没有影响）
+location /api/v1/device-data {
+    # 每次上报一行访问日志，量大而没有用；失败仍记在错误日志里
+    access_log off;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 20s;
+    proxy_next_upstream error timeout http_503 non_idempotent;
+    proxy_next_upstream_tries 2;
+    set $upstream ${CONDUIT_INGEST_UPSTREAM};
+    proxy_pass $upstream;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+
 location /api/ {
     set $upstream ${CONDUIT_API_UPSTREAM};
     proxy_pass $upstream;

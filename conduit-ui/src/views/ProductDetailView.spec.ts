@@ -50,7 +50,7 @@ function product(patch: Partial<ProductView> = {}): ProductView {
     productKey: 'pk1',
     name: '三相电表（演示）',
     description: '原描述',
-    codec: 'standard-json', nodeType: 'DIRECT',
+    codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10,
     propertyCount: 12,
     deviceCount: 5,
     onlineCount: 4,

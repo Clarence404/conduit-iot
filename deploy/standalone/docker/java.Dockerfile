@@ -1,4 +1,4 @@
-# Java 应用镜像（conduit-server、conduit-transport、conduit-simulator 共用），构建上下文为仓库根目录。
+# Java 应用镜像（conduit-server、conduit-transport、conduit-simulator、conduit-collector 共用），构建上下文为仓库根目录。
 # 构建参数：
 #   BUILD_FROM  产物来源：prebuilt（默认，复制 deploy/standalone/artifacts/ 中打好的 jar）或 source（在镜像内用 Maven 从源码编译，需联网）
 #   MODULE      Maven 模块目录，例如 conduit-server（source 用）
@@ -22,6 +22,7 @@ COPY conduit-common conduit-common
 COPY conduit-transport conduit-transport
 COPY conduit-server conduit-server
 COPY conduit-simulator conduit-simulator
+COPY conduit-collector conduit-collector
 COPY docs/examples docs/examples
 # 只构建所需模块及其依赖；不激活 e2e 等 profile，测试由开发机负责
 RUN mvn -B -q -DskipTests package -pl ${MODULE} -am \

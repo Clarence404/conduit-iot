@@ -71,6 +71,7 @@ public class ProductService {
         p.setDescription(request.description());
         p.setCodec(requireCodec(request.codec() == null ? StandardJsonDecoder.NAME : request.codec()));
         p.setNodeType(request.nodeType() == null ? Product.DIRECT : request.nodeType());
+        p.setHttpOfflineMinutes(request.httpOfflineMinutes());
         products.insert(p);
         return ProductView.of(products.selectById(p.getId()), 0, NO_DEVICES);
     }
@@ -113,6 +114,9 @@ public class ProductService {
                 throw ApiException.conflict("NODE_TYPE_LOCKED");
             }
             p.setNodeType(request.nodeType());
+        }
+        if (request.httpOfflineMinutes() != null) {
+            p.setHttpOfflineMinutes(request.httpOfflineMinutes());
         }
         p.setUpdatedAt(OffsetDateTime.now(clock));
         products.updateById(p);

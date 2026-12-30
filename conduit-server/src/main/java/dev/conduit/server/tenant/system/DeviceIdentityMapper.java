@@ -25,7 +25,7 @@ public interface DeviceIdentityMapper {
                    d.secret_salt, p.product_key, t.status as tenant_status,
                    encode(sha256(convert_to(d.pending_secret_hash, 'UTF8')), 'hex') as pending_verifier,
                    d.pending_secret_salt as pending_salt, d.pending_rotation_id,
-                   d.gateway_device_id
+                   d.gateway_device_id, p.http_offline_minutes
             from device d
             join product p on p.id = d.product_id
             join tenant t on t.id = d.tenant_id
@@ -45,7 +45,7 @@ public interface DeviceIdentityMapper {
                    d.secret_salt, p.product_key, t.status as tenant_status,
                    encode(sha256(convert_to(d.pending_secret_hash, 'UTF8')), 'hex') as pending_verifier,
                    d.pending_secret_salt as pending_salt, d.pending_rotation_id,
-                   d.gateway_device_id
+                   d.gateway_device_id, p.http_offline_minutes
             from device d
             join product p on p.id = d.product_id
             join tenant t on t.id = d.tenant_id

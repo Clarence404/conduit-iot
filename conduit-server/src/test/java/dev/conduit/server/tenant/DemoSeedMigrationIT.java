@@ -23,27 +23,28 @@ class DemoSeedMigrationIT extends IntegrationTestBase {
             Flyway.configure().dataSource(dataSource).schemas(schema).load().migrate();
 
             assertThat(count(schema, "tenant")).isEqualTo(4);
-            // V4 的 8 个 + V25 华东电力的网关产品「配电房网关」
-            assertThat(count(schema, "product")).isEqualTo(9);
-            // V4 的 174 台 + V17 每个演示租户 1 台已退役演示设备 + V25 的 2 台网关
-            assertThat(count(schema, "device")).isEqualTo(180);
-            // V4 的 36 个 + V14 影子演示新增的 powerLimit、alarmThreshold + V38 的 5 个计算字段
-            assertThat(count(schema, "product_property")).isEqualTo(43);
+            // V4 的 8 个 + V25 华东电力的网关产品「配电房网关」 + V40 华南水务的「环境监测仪（HTTP）」
+            // + V42 华东电力的 Modbus 采集网关与电表
+            assertThat(count(schema, "product")).isEqualTo(12);
+            // V4 的 174 台 + V17 每个演示租户 1 台已退役演示设备 + V25 的 2 台网关 + V40 的 3 台 + V42 的 1 台网关、4 台电表
+            assertThat(count(schema, "device")).isEqualTo(188);
+            // V4 的 36 个 + V14 影子演示新增的 powerLimit、alarmThreshold + V38 的 5 个计算字段 + V40 的 3 个 + V42 的 5 个
+            assertThat(count(schema, "product_property")).isEqualTo(51);
             assertThat(count(schema, "customer")).isEqualTo(8);
             assertThat(count(schema, "project")).isEqualTo(12);
             assertThat(count(schema, "site")).isEqualTo(20);
             assertThat(count(schema, "asset")).isEqualTo(48);
             assertThat(jdbc.queryForObject("select count(*) from " + schema
                     + ".device where asset_id is not null", Integer.class)).isEqualTo(174);
-            // V25：华东电力 20 台三相电表中的 16 台绑到两台演示网关（各 8 台），其余 4 台直连
+            // V25：华东电力 20 台三相电表中的 16 台绑到两台演示网关（各 8 台），其余 4 台直连；V42 的 4 台 Modbus 电表
             assertThat(jdbc.queryForObject("select count(*) from " + schema
-                    + ".device where gateway_device_id is not null", Integer.class)).isEqualTo(16);
+                    + ".device where gateway_device_id is not null", Integer.class)).isEqualTo(20);
             assertThat(jdbc.queryForObject("select count(*) from " + schema
                     + ".asset where parent_id is not null", Integer.class)).isEqualTo(32);
             assertThat(deviceCounts(schema)).containsExactlyInAnyOrderEntriesOf(Map.of(
                     "default", 111,
-                    "huadong-power", 29,
-                    "huanan-water", 21,
+                    "huadong-power", 34,
+                    "huanan-water", 24,
                     "xibei-energy", 19));
             assertThat(jdbc.queryForObject("select count(*) from " + schema + ".device d join " + schema
                     + ".product p on p.id=d.product_id where p.name='三相电表（演示）' "

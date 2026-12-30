@@ -53,6 +53,7 @@ check(svc['conduit-emqx']['spec'].get('publishNotReadyAddresses') is True, 'tran
 check('publishNotReadyAddresses' not in svc['conduit-emqx-mqtt']['spec'], '设备要等 EMQX 就绪')
 check('appendfsync' in ' '.join(p['conduit-redis']['spec']['template']['spec']['containers'][0]['args']) , 'Redis 每次刷盘')
 check(env(p['conduit-web'])['CONDUIT_API_UPSTREAM']['value'] == 'http://$(CONDUIT_SERVER_SERVICE_HOST):8080', '网页转发到 server 服务')
+check(env(p['conduit-web'])['CONDUIT_INGEST_UPSTREAM']['value'] == 'http://$(CONDUIT_TRANSPORT_SERVICE_HOST):8081' and 'conduit-transport' in svc, '设备的 HTTP 上报转发到 transport 服务')
 rn = pods(load('renamed')); check(env(rn['prod-conduit-web'])['CONDUIT_API_UPSTREAM']['value'] == 'http://$(PROD_CONDUIT_SERVER_SERVICE_HOST):8080', '换发布名后仍指向自己的 server')
 b = p['conduit-backup']['spec']['template']['spec']; claim = [v['persistentVolumeClaim']['claimName'] for v in b['volumes'] if v['name'] == 'influx'][0]
 check(claim == 'data-conduit-influxdb-0', '备份读的是时序库的数据卷')

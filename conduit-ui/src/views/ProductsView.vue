@@ -41,7 +41,7 @@ const saving = ref(false)
 const removing = ref(false)
 /** 编辑的产品已有设备：节点类型只读 */
 const nodeTypeLocked = ref(false)
-const form = reactive({ name: '', description: '', codec: 'standard-json', nodeType: 'DIRECT' as NodeType })
+const form = reactive({ name: '', description: '', codec: 'standard-json', nodeType: 'DIRECT' as NodeType, httpOfflineMinutes: 10 })
 
 /** 加载解码器列表，用于新建表单的下拉和列表里的显示名称。 */
 async function loadCodecs() {
@@ -64,6 +64,7 @@ function openCreate() {
   form.description = ''
   form.codec = 'standard-json'
   form.nodeType = 'DIRECT'
+  form.httpOfflineMinutes = 10
   nodeTypeLocked.value = false
   dialogVisible.value = true
 }
@@ -75,6 +76,7 @@ function openEdit(row: ProductView) {
   form.description = row.description ?? ''
   form.codec = row.codec
   form.nodeType = row.nodeType ?? 'DIRECT'
+  form.httpOfflineMinutes = row.httpOfflineMinutes ?? 10
   nodeTypeLocked.value = row.deviceCount > 0
   dialogVisible.value = true
 }
@@ -87,7 +89,11 @@ async function save() {
     return
   }
   saving.value = true
-  const req = { name: form.name.trim(), description: form.description.trim() || null }
+  const req = {
+    name: form.name.trim(),
+    description: form.description.trim() || null,
+    httpOfflineMinutes: form.httpOfflineMinutes ?? 10,
+  }
   try {
     if (editingKey.value) {
       // 已有设备的产品不传节点类型（服务端会以 409 NODE_TYPE_LOCKED 拒绝改变）
@@ -207,7 +213,7 @@ onMounted(() => {
       width="min(480px, 92vw)"
       :close-on-click-modal="false"
     >
-      <el-form :label-width="locale === 'en' ? '110px' : '80px'" @submit.prevent="save">
+      <el-form :label-width="locale === 'en' ? '130px' : '110px'" @submit.prevent="save">
         <el-form-item :label="$t('common.name')" required>
           <el-input v-model="form.name" maxlength="128" />
         </el-form-item>
@@ -221,6 +227,11 @@ onMounted(() => {
           </el-radio-group>
           <div v-if="nodeTypeLocked" class="cd-muted hint">{{ $t('product.list.nodeTypeLocked') }}</div>
           <div v-else class="cd-muted hint">{{ $t('product.list.nodeTypeHint') }}</div>
+        </el-form-item>
+        <el-form-item :label="$t('product.list.httpOffline')">
+          <el-input-number v-model="form.httpOfflineMinutes" data-test="http-offline" :min="1" :max="1440" :precision="0" />
+          <span class="cd-muted unit">{{ $t('product.list.minutes') }}</span>
+          <div class="cd-muted hint">{{ $t('product.list.httpOfflineHint') }}</div>
         </el-form-item>
         <el-form-item v-if="!editingKey" :label="$t('product.list.codec')">
           <el-select v-model="form.codec">
@@ -237,6 +248,9 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.unit {
+  margin-left: var(--cd-space-2);
+}
 .hint {
   flex-basis: 100%;
   line-height: 1.4;

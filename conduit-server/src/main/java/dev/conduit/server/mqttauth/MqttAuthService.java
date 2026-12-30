@@ -148,6 +148,19 @@ public class MqttAuthService {
     }
 
     /**
+     * 校验 HTTP 上报的设备密钥（V1.1-A），规则与计数同 MQTT 连接。
+     *
+     * @return 通过时为设备的产品 Key，否则为空；transport 自己的账号也视为不通过
+     */
+    public Optional<String> authenticateDevice(String deviceKey, String secret) {
+        Decision decision = authenticate(deviceKey, deviceKey, secret);
+        if (!decision.allow() || decision.superuser()) {
+            return Optional.empty();
+        }
+        return lookup.findForMqtt(deviceKey).map(DeviceIdentity::productKey);
+    }
+
+    /**
      * 缓存显示口令匹配待生效密钥：交给 {@link CredentialPromotion} 锁库复核。提升成功或库中当前密钥已是该口令时放行
      * （device_pending_secret）；库中不匹配或数据库不可用时拒绝（wrong_secret），设备按协议回退旧密钥。
      */

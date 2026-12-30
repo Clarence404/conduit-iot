@@ -25,6 +25,16 @@ export function buildConnectionInfo(productKey: string, deviceKey: string, host:
   }
 }
 
+/**
+ * HTTP 上报的 curl 示例（V1.1-A）：设备 Key 作用户名，密钥用占位文字（界面拿不到明文密钥）。
+ * @param url 上报地址
+ * @param secretText 密钥的占位文字（按当前语言）
+ */
+export function buildHttpExample(url: string, deviceKey: string, secretText: string): string {
+  const body = JSON.stringify({ ts: 1760400000000, params: { Ua: 220.1, Ia: 5.2 } })
+  return `curl -u "${deviceKey}:<${secretText}>" -H "Content-Type: application/json" \\\n  -d '${body}' \\\n  ${url}`
+}
+
 /** 无物模型信息时的数值显示：整数原样，小数最多保留 3 位（去掉多余的 0），布尔与文本转字符串。 */
 export function formatValue(value: number | string | boolean): string {
   if (typeof value === 'number') {

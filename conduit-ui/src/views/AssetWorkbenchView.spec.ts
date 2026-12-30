@@ -84,7 +84,7 @@ describe('AssetWorkbenchView', () => {
     vi.mocked(listAlarms).mockResolvedValue({ items: [], total: 2, page: 1, size: 1 })
     vi.mocked(deviceApi.list).mockResolvedValue({ items: [device('dk1')], total: 1, page: 1, size: 10 })
     vi.mocked(productApi.list).mockResolvedValue({
-      items: [{ productKey: 'pk1', name: '光伏逆变器', description: null, codec: 'standard-json', nodeType: 'DIRECT', propertyCount: 1, deviceCount: 1, onlineCount: 1, createdAt: '' }],
+      items: [{ productKey: 'pk1', name: '光伏逆变器', description: null, codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10, propertyCount: 1, deviceCount: 1, onlineCount: 1, createdAt: '' }],
       total: 1, page: 1, size: 100,
     })
     vi.mocked(thingModelApi.list).mockResolvedValue([
@@ -280,7 +280,7 @@ describe('AssetWorkbenchView', () => {
     setLocale('en', { persist: false })
     vi.mocked(organizationApi.tree).mockResolvedValue({ nodes: [{ type: 'PROJECT', code: 'p1', name: 'North', accessible: true, deviceCount: 1, directDeviceCount: 0, children: [{ type: 'SITE', code: 's1', name: 'East', accessible: true, deviceCount: 1, directDeviceCount: 1, children: [] }] }], nodeCount: 2 })
     vi.mocked(deviceApi.list).mockResolvedValue({ items: [{ ...device('dk1'), name: 'Inverter', siteName: 'East' }], total: 1, page: 1, size: 10 })
-    vi.mocked(productApi.list).mockResolvedValue({ items: [{ productKey: 'pk1', name: 'Inverters', description: null, codec: 'standard-json', nodeType: 'DIRECT', propertyCount: 1, deviceCount: 1, onlineCount: 1, createdAt: '' }], total: 1, page: 1, size: 100 })
+    vi.mocked(productApi.list).mockResolvedValue({ items: [{ productKey: 'pk1', name: 'Inverters', description: null, codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10, propertyCount: 1, deviceCount: 1, onlineCount: 1, createdAt: '' }], total: 1, page: 1, size: 100 })
     const { wrapper } = await mountView('/assets?node=SITE:s1')
     expect(wrapper.find('.page-header').text()).toContain('Assets')
     expect(wrapper.find('[data-test="node-header"]').text()).toContain('Site')

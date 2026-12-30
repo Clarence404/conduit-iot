@@ -77,7 +77,7 @@ describe('DevicesView', () => {
           productKey: 'pk1',
           name: '三相电表（演示）',
           description: null,
-          codec: 'standard-json', nodeType: 'DIRECT',
+          codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10,
           propertyCount: 8,
           deviceCount: 1,
           onlineCount: 1,
@@ -520,8 +520,8 @@ describe('DevicesView', () => {
   it('shows the access column: 直连 / 经网关 with a link to the gateway / 网关 (V0.4-D)', async () => {
     vi.mocked(productApi.list).mockResolvedValue({
       items: [
-        { productKey: 'pk1', name: '三相电表（演示）', description: null, codec: 'standard-json', nodeType: 'DIRECT', propertyCount: 1, deviceCount: 2, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' },
-        { productKey: 'pk-gw', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY', propertyCount: 0, deviceCount: 1, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' },
+        { productKey: 'pk1', name: '三相电表（演示）', description: null, codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10, propertyCount: 1, deviceCount: 2, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' },
+        { productKey: 'pk-gw', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY', httpOfflineMinutes: 10, propertyCount: 0, deviceCount: 1, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' },
       ],
       total: 2, page: 1, size: 100,
     })

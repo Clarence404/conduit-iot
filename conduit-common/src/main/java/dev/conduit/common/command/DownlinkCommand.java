@@ -34,7 +34,9 @@ public record DownlinkCommand(String commandId, String productKey, String device
         /** 固件升级通知（payload 含一次性下载令牌，禁止写日志）；transport 处理方式同 SHADOW，不写发送报告。 */
         OTA,
         /** 断开一批设备的 MQTT 连接（V0.8-D）：不发布消息，transport 调 EMQX 的管理接口，见 {@link DisconnectRequest}。 */
-        DISCONNECT
+        DISCONNECT,
+        /** 发给现场采集程序的配置、变更通知与试读请求（V1.1-B）；transport 处理方式同 SHADOW，不写发送报告。 */
+        COLLECTOR
     }
 
     /** 7 参构造：没有完整 topic（按后缀拼出，直连设备）。 */

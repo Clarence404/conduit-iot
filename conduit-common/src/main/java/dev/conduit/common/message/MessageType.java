@@ -21,5 +21,7 @@ public enum MessageType {
     /** 设备对凭据轮换的确认（up/credential），server 据此推进轮换；不发业务回执。 */
     CREDENTIAL_ACK,
     /** 设备上报的固件升级进度与结果（up/ota），server 据此推进升级；不发业务回执。 */
-    OTA
+    OTA,
+    /** 现场采集程序取配置、报告读取情况与试读结果（up/collector，V1.1-B）；不发业务回执。 */
+    COLLECTOR
 }

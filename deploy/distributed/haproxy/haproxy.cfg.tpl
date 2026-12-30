@@ -59,7 +59,23 @@ frontend api
     timeout client 30m
     timeout http-keep-alive 30m
     timeout http-request 30s
+    # 设备用 HTTP 上报（V1.1-A）：由三个 transport 接收，不经 server
+    use_backend ingest if { path_beg /api/v1/device-data }
     default_backend api
+
+backend ingest
+    mode http
+    balance leastconn
+    timeout server 20s
+    # 只看端口：EMQX 故障时 transport 的健康检查是 DOWN，但 HTTP 上报不受影响
+    default-server inter 2s fall 2 rise 2
+    # 连不上或回 503 时换一台重试一次；重复提交按设备与时间覆盖，没有影响
+    retry-on conn-failure empty-response 503
+    retries 1
+    option redispatch 1
+    server ingest1 __NODE1_ADDR__:__TRANSPORT_NODE_PORT__ check
+    server ingest2 __NODE2_ADDR__:__TRANSPORT_NODE_PORT__ check
+    server ingest3 __NODE3_ADDR__:__TRANSPORT_NODE_PORT__ check
 
 backend api
     mode http

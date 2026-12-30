@@ -27,7 +27,7 @@ import { EXPORT_MAX_ROWS, exportDevices } from '@/api/exports'
 import { useExport } from '@/composables/useExport'
 import { problemMessage } from '@/api/errors'
 import type { DeviceStatus, DeviceView, OrgRef, ProductView, SiteView } from '@/api/types'
-import { accessKind, hiddenGatewayText } from '@/utils/gateway'
+import { accessKind, hiddenGatewayText, isOnlineViaHttp } from '@/utils/gateway'
 import { t } from '@/i18n'
 import { confirmAction } from '@/utils/confirm'
 import { PAGE_SIZES } from '@/utils/pagination'
@@ -420,6 +420,7 @@ onMounted(() => {
                   <template v-else>{{ hiddenGatewayText() }}</template>
                 </template>
                 <template v-else-if="accessOf(row) === 'gateway'">{{ $t('device.list.accessGateway') }}</template>
+                <template v-else-if="isOnlineViaHttp(row.onlineVia)">{{ $t('deviceDetail.http') }}</template>
                 <template v-else>{{ $t('device.list.accessDirect') }}</template>
               </span>
             </template>

@@ -52,5 +52,7 @@ public enum DeadReason {
      * 网关批量报文（up/sub/*）拆分失败（V0.4-D spec 6.1）：非 JSON、devices 缺失 / 为空 / 超 200 个、条目缺 deviceKey 或
      * deviceKey 非法、报文超限。由 transport 直接写死信流（detail 为原因码），server 流水线不产生；列在这里使原因名集中可查。
      */
-    INVALID_GATEWAY_BATCH
+    INVALID_GATEWAY_BATCH,
+    /** 采集程序的报文（up/collector，V1.1-B）不合法：不是 JSON、method 未知、缺必需字段或过大。 */
+    INVALID_COLLECTOR
 }

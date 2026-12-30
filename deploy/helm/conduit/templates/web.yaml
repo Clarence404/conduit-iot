@@ -43,6 +43,8 @@ spec:
             # 镜像里写的域名解析地址是 Docker 的，集群里没有；改用集群注入的 server 服务地址（固定不变），不需要解析
             - name: CONDUIT_API_UPSTREAM
               value: http://$({{ $server | upper | replace "-" "_" }}_SERVICE_HOST):8080
+            - name: CONDUIT_INGEST_UPSTREAM
+              value: http://$({{ include "conduit.name" (list . "transport") | upper | replace "-" "_" }}_SERVICE_HOST):8081
           readinessProbe: { httpGet: { path: /, port: http }, periodSeconds: 5 }
           livenessProbe: { tcpSocket: { port: http }, periodSeconds: 10 }
           lifecycle: { preStop: { exec: { command: [sleep, "5"] } } }

@@ -107,4 +107,5 @@
 | 12-29 | V0.5-C：计算字段、群通知与告警升级 | [设计](specs/2026-12-29-conduit-v0.5c-computed-fields-notify-design.md) | [计划](plans/2026-12-29-conduit-v0.5c-computed-fields-notify.md) | 计算字段已实施；群通知与告警升级不做 | [报告](../test-reports/2026-12-29-v0.5c-computed-fields.md) |
 | 12-29 | V0.8-D：稳固性（加密接入、断开停用设备、在线状态核对、清理消费者） | [设计](specs/2026-12-29-conduit-v0.8d-hardening-design.md) | 见设计第 8 节 | 已实施，加密接入的开销未测 | [报告](../test-reports/2026-12-29-v0.8d-hardening.md) |
 | 12-29 | V1.1-B：Modbus 采集 | [设计](specs/2026-12-29-conduit-v1.1b-modbus-collector-design.md) | 见设计第 7 节 | 已实施，待真实设备验证 | [报告](../test-reports/2026-12-29-v1.1b-modbus-collector.md) |
+| 12-30 | V1.1-C：OPC UA 采集 | [设计](specs/2026-12-30-conduit-v1.1c-opcua-collector-design.md) | 见设计第 10 节 | 待审阅 | — |
 | 12-29 | V1.1-A：HTTP 上报 | [设计](specs/2026-12-29-conduit-v1.1a-http-uplink-design.md) | 见设计第 8 节 | 已实施；与 MQTT 同时压零丢失，延迟未达标待复测 | [报告](../test-reports/2026-12-29-v1.1a-http-uplink.md) |

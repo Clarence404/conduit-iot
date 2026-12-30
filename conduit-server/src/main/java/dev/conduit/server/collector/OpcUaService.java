@@ -328,7 +328,8 @@ public class OpcUaService {
     }
 
     private String ask(Device gateway, String method, java.util.function.Consumer<ObjectNode> fill) {
-        if (!collectors.supports(gateway.getDeviceKey(), "opcua")) {
+        // 不在线（含从没连上来过）时由 ask 说明，不误报成版本太旧
+        if (collectors.online(gateway.getDeviceKey()) && !collectors.supports(gateway.getDeviceKey(), "opcua")) {
             throw ApiException.conflict("COLLECTOR_TOO_OLD");
         }
         return collectors.ask(gateway, method, fill);

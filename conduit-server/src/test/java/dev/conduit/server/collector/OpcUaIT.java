@@ -200,6 +200,9 @@ class OpcUaIT extends IntegrationTestBase {
         saveAddress(id);
         String test = "{\"url\":\"opc.tcp://10.0.0.8\"}";
         call(post(base() + "/opcua-tests"), test).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_OFFLINE"));
+        presence.apply(gateway.deviceKey(), true, System.currentTimeMillis(), "10.0.0.1");
+        call(post(base() + "/opcua-tests"), test).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("COLLECTOR_TOO_OLD"));
         collectorOnline("");
         String testId = started(post(base() + "/opcua-tests"), test);

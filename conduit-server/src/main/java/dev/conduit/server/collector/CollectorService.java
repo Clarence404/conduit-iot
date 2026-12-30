@@ -381,7 +381,7 @@ public class CollectorService {
      * @return 编号，用 {@link #answer} 取结果
      */
     String ask(Device gateway, String method, java.util.function.Consumer<ObjectNode> fill) {
-        if (!presence.get(gateway.getDeviceKey()).map(Presence::reachable).orElse(false)) {
+        if (!online(gateway.getDeviceKey())) {
             throw ApiException.conflict("DEVICE_OFFLINE", "collector");
         }
         String id = "t-" + CommandIds.next().substring(CommandIds.PREFIX.length());
@@ -395,6 +395,10 @@ public class CollectorService {
             throw new IllegalStateException(e);
         }
         return id;
+    }
+
+    boolean online(String gatewayKey) {
+        return presence.get(gatewayKey).map(Presence::reachable).orElse(false);
     }
 
     /** 采集程序对某次请求的回复，还没有回复时为空对象。 */

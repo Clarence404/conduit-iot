@@ -118,7 +118,7 @@ export function parseAddressesCsv(text: string): { deviceKey: string; address: A
   )
 }
 
-function records(text: string, required: string[]): Record<string, string>[] {
+export function records(text: string, required: string[]): Record<string, string>[] {
   const rows = parseCsv(text)
   if (!rows || !rows.length) throw new Error(t('collector.csv.unreadable'))
   const parsed = csvRecords(rows, required)
@@ -137,9 +137,9 @@ function oneOf<T extends string>(value: string, allowed: readonly T[], index: nu
   return v
 }
 
-function number(value: string, index: number, column: string, optional: true): number | null
-function number(value: string, index: number, column: string, optional?: false): number
-function number(value: string, index: number, column: string, optional = false): number | null {
+export function number(value: string, index: number, column: string, optional: true): number | null
+export function number(value: string, index: number, column: string, optional?: false): number
+export function number(value: string, index: number, column: string, optional = false): number | null {
   if (value === '' && optional) return null
   const n = Number(value)
   if (value === '' || !Number.isFinite(n)) throw bad(index, column)

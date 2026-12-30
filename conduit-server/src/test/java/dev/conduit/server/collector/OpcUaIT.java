@@ -185,8 +185,10 @@ class OpcUaIT extends IntegrationTestBase {
                 .andExpect(jsonPath("$.opcuaServers[0].serverCertificate.fingerprint").value("cd"))
                 .andExpect(jsonPath("$.devices[0].opcua.nodeKey").value("Pump1"))
                 .andExpect(jsonPath("$.devices[0].address").doesNotExist())
-                .andExpect(jsonPath("$.devices[0].pointCount").value(2))
+                .andExpect(jsonPath("$.devices[0].pointCount").value(2)).andExpect(jsonPath("$.devices[0].method").value("OPCUA"))
                 .andExpect(jsonPath("$.devices[0].pointErrors.on").value("BAD_QUALITY"));
+        call(get("/api/v1/products/" + meter.productKey() + "/opcua-servers"), null)
+                .andExpect(jsonPath("$[?(@.id == " + id + ")].gatewayKey").value(gateway.deviceKey()));
         call(delete(base() + "/opcua-servers/" + id), null).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("OPCUA_SERVER_IN_USE"));
     }

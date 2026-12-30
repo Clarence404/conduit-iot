@@ -6,16 +6,19 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { collectorApi, type AddressSpec, type CollectedDevice, type CollectorView } from '@/api/collector'
+import { collectorApi, type AddressSpec, type CollectedDevice, type CollectorView, type OpcUaAddressSpec } from '@/api/collector'
 import { problemMessage } from '@/api/errors'
 import type { DeviceView } from '@/api/types'
 import { createVisiblePoller } from '@/composables/usePolling'
 import { t } from '@/i18n'
 import { downloadText } from '@/utils/download'
 import { addressesCsv, errorHint, errorText, parseAddressesCsv } from '@/utils/modbus'
+import { opcuaError, opcuaHint } from '@/utils/opcua'
 import RelativeTime from '../RelativeTime.vue'
 import AddressDialog from './AddressDialog.vue'
 import InstallGuideDialog from './InstallGuideDialog.vue'
+import OpcUaReadDialog from './OpcUaReadDialog.vue'
+import OpcUaServers from './OpcUaServers.vue'
 import TestReadDialog from './TestReadDialog.vue'
 
 const props = defineProps<{ device: DeviceView; canManage: boolean }>()
@@ -26,6 +29,8 @@ const installVisible = ref(false)
 const addressVisible = ref(false)
 const testVisible = ref(false)
 const testAddress = ref<AddressSpec>()
+const opcuaTestVisible = ref(false)
+const opcuaTestAddress = ref<OpcUaAddressSpec>()
 const selected = ref<CollectedDevice | null>(null)
 const fileInput = ref<HTMLInputElement>()
 
@@ -59,12 +64,21 @@ function result(d: CollectedDevice): { type: 'success' | 'warning' | 'danger' | 
   if (d.status !== 'ENABLED') return { type: 'info', text: t('collector.state.disabled') }
   if (!d.pointCount) return { type: 'warning', text: t('collector.state.noPoints') }
   if (!d.lastAt) return { type: 'info', text: t('collector.state.waiting') }
-  if (d.error) return { type: 'danger', text: errorText(d.error), hint: errorHint(d.error) }
+  if (d.error) {
+    return d.opcua ? { type: 'danger', text: opcuaError(d.error), hint: opcuaHint(d.error) } : { type: 'danger', text: errorText(d.error), hint: errorHint(d.error) }
+  }
   if (d.badPoints.length) {
-    return { type: 'warning', text: t('collector.state.badPoints', { count: d.badPoints.length }, d.badPoints.length), hint: d.badPoints.join(', ') }
+    return { type: 'warning', text: t('collector.state.badPoints', { count: d.badPoints.length }, d.badPoints.length), hint: badPoints(d) }
   }
   return { type: 'success', text: t('collector.state.ok') }
 }
+
+/** 读不了的测点；知道原因时带上 */
+function badPoints(d: CollectedDevice): string {
+  return d.badPoints.map((p) => (d.pointErrors[p] ? `${p}: ${d.opcua ? opcuaError(d.pointErrors[p]) : errorText(d.pointErrors[p])}` : p)).join(', ')
+}
+
+const serverName = (id: number) => view.value?.opcuaServers.find((s) => s.id === id)?.name ?? id
 
 function edit(d: CollectedDevice) {
   selected.value = d
@@ -77,8 +91,14 @@ function test(d: CollectedDevice, address?: AddressSpec) {
   testVisible.value = true
 }
 
+function testOpcua(d: CollectedDevice, address?: OpcUaAddressSpec) {
+  selected.value = d
+  opcuaTestAddress.value = address
+  opcuaTestVisible.value = true
+}
+
 function exportFile() {
-  downloadText(`modbus-${props.device.deviceKey}.csv`, addressesCsv(view.value?.devices ?? []))
+  downloadText(`modbus-${props.device.deviceKey}.csv`, addressesCsv((view.value?.devices ?? []).filter((d) => d.method !== 'OPCUA')))
 }
 
 /** 批量设置：导入后马上保存，有一行不对就一台都不改 */
@@ -138,6 +158,8 @@ function onBatch(command: string) {
       <el-alert v-if="view.tooLarge" type="error" :title="$t('collector.program.tooLarge')" :closable="false" show-icon class="alert" />
       <el-alert v-if="view.droppedBytes" type="warning" :title="$t('collector.program.dropped', { size: sizeText(view.droppedBytes) })" :closable="false" show-icon class="alert" />
 
+      <OpcUaServers v-if="canManage || view.opcuaServers.length" :gateway-key="device.deviceKey" :view="view" :can-manage="canManage" @saved="view = $event" @changed="load" />
+
       <el-table :data="view.devices" size="small" data-test="collector-table">
         <el-table-column :label="$t('collector.device')" min-width="190">
           <template #default="{ row }">
@@ -145,24 +167,25 @@ function onBatch(command: string) {
             <div class="cd-muted">{{ row.productName }}</div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('collector.address.column')" min-width="200">
+        <el-table-column :label="$t('collector.source')" min-width="230">
           <template #default="{ row }">
             <template v-if="row.address">
               {{ row.address.host }}:{{ row.address.port }}
-              <span v-if="row.address.framing === 'RTU_OVER_TCP'" class="cd-muted">{{ $t('collector.address.serial') }}</span>
+              <span class="cd-muted">· {{ $t('collector.unit', { unit: row.address.unitId }) }}</span>
+              <span v-if="row.address.framing === 'RTU_OVER_TCP'" class="cd-muted"> · {{ $t('collector.address.serial') }}</span>
+            </template>
+            <template v-else-if="row.opcua">
+              {{ serverName(row.opcua.serverId) }}<span v-if="row.opcua.nodeKey" class="cd-muted"> · {{ row.opcua.nodeKey }}</span>
             </template>
             <span v-else class="cd-muted">{{ $t('collector.address.none') }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('collector.address.unitId')" width="80">
-          <template #default="{ row }">{{ row.address?.unitId ?? '' }}</template>
-        </el-table-column>
         <el-table-column :label="$t('collector.address.intervalShort')" width="90">
-          <template #default="{ row }">{{ row.address ? $t('collector.address.every', { seconds: row.address.intervalSeconds }) : '' }}</template>
+          <template #default="{ row }">{{ row.address || row.opcua ? $t('collector.address.every', { seconds: (row.address ?? row.opcua).intervalSeconds }) : '' }}</template>
         </el-table-column>
         <el-table-column :label="$t('collector.lastRead')" min-width="240">
           <template #default="{ row }">
-            <template v-if="row.address">
+            <template v-if="row.address || row.opcua">
               <el-tooltip :content="result(row).hint ?? ''" :disabled="!result(row).hint">
                 <el-tag :type="result(row).type" size="small" disable-transitions>{{ result(row).text }}</el-tag>
               </el-tooltip>
@@ -174,8 +197,9 @@ function onBatch(command: string) {
         </el-table-column>
         <el-table-column v-if="canManage" :label="$t('common.actions')" width="150" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click="edit(row)">{{ row.address ? $t('common.edit') : $t('collector.address.set') }}</el-button>
+            <el-button link type="primary" @click="edit(row)">{{ row.address || row.opcua ? $t('common.edit') : $t('collector.address.set') }}</el-button>
             <el-button v-if="row.address && row.pointCount" link type="primary" @click="test(row)">{{ $t('collector.testRead.action') }}</el-button>
+            <el-button v-else-if="row.opcua && row.pointCount" link type="primary" @click="testOpcua(row)">{{ $t('collector.testRead.action') }}</el-button>
           </template>
         </el-table-column>
         <template #empty>
@@ -186,7 +210,8 @@ function onBatch(command: string) {
       </el-table>
     </template>
 
-    <AddressDialog v-model="addressVisible" :gateway-key="device.deviceKey" :device="selected" @saved="view = $event" @test="test(selected!, $event)" />
+    <AddressDialog v-model="addressVisible" :gateway-key="device.deviceKey" :device="selected" :servers="view?.opcuaServers" @saved="view = $event" @test="test(selected!, $event)" @test-opcua="testOpcua(selected!, $event)" />
+    <OpcUaReadDialog v-model="opcuaTestVisible" :gateway-key="device.deviceKey" :device="selected" :address="opcuaTestAddress" />
     <TestReadDialog v-model="testVisible" :gateway-key="device.deviceKey" :device="selected" :address="testAddress" />
     <InstallGuideDialog v-model="installVisible" :device="device" />
   </div>

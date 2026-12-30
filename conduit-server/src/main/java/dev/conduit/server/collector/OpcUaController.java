@@ -9,7 +9,9 @@ import dev.conduit.server.collector.OpcUaDtos.NodesView;
 import dev.conduit.server.collector.OpcUaDtos.OpcUaAddressesRequest;
 import dev.conduit.server.collector.OpcUaDtos.OpcUaReadRequest;
 import dev.conduit.server.collector.OpcUaDtos.ResultView;
+import dev.conduit.server.collector.OpcUaDtos.ServerOption;
 import dev.conduit.server.collector.OpcUaDtos.ServerSpec;
+import dev.conduit.server.product.ProductService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
@@ -25,6 +27,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 /**
  * OPC UA 采集接口（V1.1-C）。权限与 Modbus 相同：点表看 product.read、改 product.manage；其余看 device.read，
  * 改与试连、浏览、试读 device.manage。连接与运行情况随 {@code GET /devices/{gateway}/collector} 返回。
@@ -38,10 +42,12 @@ public class OpcUaController {
 
     private final OpcUaService service;
     private final CollectorService collectors;
+    private final ProductService products;
 
-    public OpcUaController(OpcUaService service, CollectorService collectors) {
+    public OpcUaController(OpcUaService service, CollectorService collectors, ProductService products) {
         this.service = service;
         this.collectors = collectors;
+        this.products = products;
     }
 
     /** 产品的 OPC UA 点表。 */
@@ -57,6 +63,13 @@ public class OpcUaController {
         NodesView view = new NodesView(service.replacePoints(productKey, request.points()));
         log.info("OPC UA points replaced: product={} count={} operator={}", productKey, view.points().size(), name(actor));
         return view;
+    }
+
+    /** 给产品配点表时可以浏览的连接。 */
+    @GetMapping("/api/v1/products/{productKey}/opcua-servers")
+    public List<ServerOption> serverOptions(@PathVariable String productKey) {
+        products.require(productKey);
+        return service.serverOptions();
     }
 
     /** 添加一个连接。 */

@@ -44,7 +44,7 @@ import PropertyDialog from '@/components/PropertyDialog.vue'
 import ThingModelImportDialog from '@/components/ThingModelImportDialog.vue'
 import ServiceListPanel from '@/components/ServiceListPanel.vue'
 import FirmwarePackagesPanel from '@/components/FirmwarePackagesPanel.vue'
-import PointTablePanel from '@/components/collector/PointTablePanel.vue'
+import PointsTab from '@/components/collector/PointsTab.vue'
 import ProductRulesPanel from '@/components/product/ProductRulesPanel.vue'
 
 const props = defineProps<{ productKey: string }>()
@@ -388,7 +388,7 @@ onMounted(() => {
         </el-tab-pane>
 
         <el-tab-pane v-if="product?.nodeType !== 'GATEWAY'" :label="$t('product.detail.tabPoints')" name="points">
-          <PointTablePanel v-if="activeTab === 'points'" :product-key="productKey" :properties="properties" :can-write="canWrite" />
+          <PointsTab v-if="activeTab === 'points'" :product-key="productKey" :properties="properties" :can-write="canWrite" />
         </el-tab-pane>
 
         <el-tab-pane :label="$t('product.detail.tabDevices')" name="devices">

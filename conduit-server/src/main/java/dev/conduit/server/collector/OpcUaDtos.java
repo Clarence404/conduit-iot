@@ -58,6 +58,10 @@ public final class OpcUaDtos {
                              long deviceCount, Boolean connected, String error, String detail, JsonNode serverCertificate) {
     }
 
+    /** 可以用来浏览选点的连接。 */
+    public record ServerOption(Long id, String name, String gatewayKey, String gatewayName) {
+    }
+
     /**
      * 一台设备的采集设置。
      *

@@ -24,11 +24,11 @@ const property = (identifier: string, dataType = 'DOUBLE', patch: Partial<Proper
 const PROPERTIES = [property('Ua', 'DOUBLE', { unit: 'V' }), property('on', 'BOOL'), property('note', 'TEXT'), property('sum', 'DOUBLE', { expression: 'Ua' })]
 const address = { host: '10.0.0.8', port: 502, framing: 'TCP' as const, unitId: 1, intervalSeconds: 60 }
 const device = (patch: Partial<CollectedDevice> = {}): CollectedDevice => ({
-  deviceKey: 'm1', name: '1 号配电柜', productKey: 'pk', productName: '电表', status: 'ENABLED', address, pointCount: 2, lastAt: Date.now(),
-  lastOkAt: Date.now(), error: null, badPoints: [], ...patch,
+  deviceKey: 'm1', name: '1 号配电柜', productKey: 'pk', productName: '电表', status: 'ENABLED', address, opcua: null, method: 'MODBUS', pointCount: 2, lastAt: Date.now(),
+  lastOkAt: Date.now(), error: null, badPoints: [], pointErrors: {}, ...patch,
 })
 const view = (patch: Partial<CollectorView> = {}): CollectorView => ({
-  version: 'v1', reportedVersion: 'v1', reportedAt: Date.now(), pendingBytes: 0, droppedBytes: 0, tooLarge: false, devices: [device()], ...patch,
+  version: 'v1', reportedVersion: 'v1', reportedAt: Date.now(), pendingBytes: 0, droppedBytes: 0, tooLarge: false, features: [], opcuaServers: [], devices: [device()], ...patch,
 })
 const gateway = { deviceKey: 'gw1', productKey: 'pk-gw', name: '网关', online: true } as DeviceView
 

@@ -194,11 +194,15 @@ public class CollectorService {
         Map<Long, Product> byProduct = productIds.isEmpty() ? Map.of() : products.selectBatchIds(productIds).stream()
                 .collect(Collectors.toMap(Product::getId, p -> p));
         Map<Long, Integer> counts = new HashMap<>();
+        Set<Long> opcuaProducts = new java.util.HashSet<>();
         if (!productIds.isEmpty()) {
             points.selectList(new LambdaQueryWrapper<ModbusPoint>().select(ModbusPoint::getProductId)
                     .in(ModbusPoint::getProductId, productIds)).forEach(p -> counts.merge(p.getProductId(), 1, Integer::sum));
             opcuaPoints.selectList(new LambdaQueryWrapper<OpcUaPoint>().select(OpcUaPoint::getProductId)
-                    .in(OpcUaPoint::getProductId, productIds)).forEach(p -> counts.merge(p.getProductId(), 1, Integer::sum));
+                    .in(OpcUaPoint::getProductId, productIds)).forEach(p -> {
+                counts.merge(p.getProductId(), 1, Integer::sum);
+                opcuaProducts.add(p.getProductId());
+            });
         }
         List<OpcUaServer> servers = opcuaServers.selectList(new LambdaQueryWrapper<OpcUaServer>()
                 .eq(OpcUaServer::getGatewayDeviceId, gateway.getId()).orderByAsc(OpcUaServer::getId));
@@ -222,7 +226,9 @@ public class CollectorService {
             n.path("pointErrors").fields().forEachRemaining(e -> reasons.put(e.getKey(), e.getValue().asText()));
             return new CollectedDevice(d.getDeviceKey(), d.getName(), product.getProductKey(), product.getName(),
                     d.getStatus(), a == null ? null : new AddressSpec(a.getHost(), a.getPort(), a.getFraming(),
-                    a.getUnitId(), a.getIntervalSeconds()), counts.getOrDefault(d.getProductId(), 0),
+                    a.getUnitId(), a.getIntervalSeconds()),
+                    opcuaProducts.contains(d.getProductId()) ? "OPCUA" : counts.containsKey(d.getProductId()) ? "MODBUS" : null,
+                    counts.getOrDefault(d.getProductId(), 0),
                     positive(n.path("lastAt")), positive(n.path("lastOkAt")), n.path("error").asText(null), bad, reasons,
                     o == null ? null : new OpcUaAddressSpec(o.getServerId(), o.getNodeKey(), o.getIntervalSeconds()));
         }).toList();

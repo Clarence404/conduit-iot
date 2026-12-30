@@ -78,6 +78,7 @@ public final class CollectorDtos {
      * 一台子设备的采集情况。
      *
      * @param address   没有配地址为 null
+     * @param method    所属产品的采集方式：MODBUS / OPCUA；还没有点表为 null
      * @param pointCount 所属产品点表的行数；0 时即使配了地址也不采集
      * @param lastAt    最近一次读取的时刻；没有读过为 null
      * @param lastOkAt  最近一次读到数据的时刻
@@ -87,7 +88,7 @@ public final class CollectorDtos {
      * @param opcua     OPC UA 的设置；没有为 null，与 address 至多一个有值
      */
     public record CollectedDevice(String deviceKey, String name, String productKey, String productName, String status,
-                                  AddressSpec address, int pointCount, Long lastAt, Long lastOkAt, String error,
+                                  AddressSpec address, String method, int pointCount, Long lastAt, Long lastOkAt, String error,
                                   List<String> badPoints, java.util.Map<String, String> pointErrors,
                                   OpcUaDtos.OpcUaAddressSpec opcua) {
     }

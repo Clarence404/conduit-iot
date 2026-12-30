@@ -6,12 +6,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.conduit.server.authorization.ScopeAccess;
 import dev.conduit.server.collector.OpcUaDtos.BrowseRequest;
 import dev.conduit.server.collector.OpcUaDtos.NodeSpec;
 import dev.conduit.server.collector.OpcUaDtos.OpcUaAddressSpec;
 import dev.conduit.server.collector.OpcUaDtos.OpcUaDeviceAddress;
 import dev.conduit.server.collector.OpcUaDtos.OpcUaReadRequest;
 import dev.conduit.server.collector.OpcUaDtos.ResultView;
+import dev.conduit.server.collector.OpcUaDtos.ServerOption;
 import dev.conduit.server.collector.OpcUaDtos.ServerSpec;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
@@ -130,6 +132,22 @@ public class OpcUaService {
     }
 
     // ---- 连接
+
+    /** 能用来浏览选点的连接：调用者有设备管理权限的网关上的，按网关与名称排序。 */
+    public List<ServerOption> serverOptions() {
+        List<OpcUaServer> all = servers.selectList(new LambdaQueryWrapper<OpcUaServer>()
+                .orderByAsc(OpcUaServer::getGatewayDeviceId).orderByAsc(OpcUaServer::getName));
+        if (all.isEmpty()) {
+            return List.of();
+        }
+        List<Long> gatewayIds = all.stream().map(OpcUaServer::getGatewayDeviceId).distinct().toList();
+        Map<Long, Device> gateways = ScopeAccess.withPermission("device.manage", () -> devices.selectBatchIds(gatewayIds))
+                .stream().collect(Collectors.toMap(Device::getId, Function.identity()));
+        return all.stream().filter(s -> gateways.containsKey(s.getGatewayDeviceId())).map(s -> {
+            Device g = gateways.get(s.getGatewayDeviceId());
+            return new ServerOption(s.getId(), s.getName(), g.getDeviceKey(), g.getName());
+        }).toList();
+    }
 
     /** 新建连接，返回编号。 */
     public long createServer(String gatewayKey, ServerSpec request) {

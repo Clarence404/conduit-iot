@@ -1,6 +1,7 @@
 package dev.conduit.server.transfer;
 
 import dev.conduit.server.collector.CollectorDtos.PointSpec;
+import dev.conduit.server.collector.OpcUaDtos.NodeSpec;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.conduit.server.thingmodel.ThingModelDtos.PropertyRequest;
@@ -22,8 +23,11 @@ public record ConfigFile(String format, Integer version, String exportedAt, Sour
                          List<ReportItem> reportSchedules) {
 
     public static final String FORMAT = "conduit-config";
-    /** 2：产品属性带计算字段的公式（V0.5-C）；3：产品带 HTTP 离线时长（V1.1-A）；4：产品带 Modbus 点表（V1.1-B）。 */
-    public static final int VERSION = 4;
+    /**
+     * 2：产品属性带计算字段的公式（V0.5-C）；3：产品带 HTTP 离线时长（V1.1-A）；4：产品带 Modbus 点表（V1.1-B）；
+     * 5：产品带 OPC UA 点表（V1.1-C）。
+     */
+    public static final int VERSION = 5;
 
     /** 来源租户的名称，只供人看。 */
     public record Source(String tenant) {
@@ -53,7 +57,7 @@ public record ConfigFile(String format, Integer version, String exportedAt, Sour
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ProductItem(String productKey, String name, String description, String codec, String nodeType,
                               Integer httpOfflineMinutes, List<PropertyRequest> properties, List<ServiceRequest> services,
-                              List<PointSpec> modbusPoints) {
+                              List<PointSpec> modbusPoints, List<NodeSpec> opcuaPoints) {
     }
 
     /** 告警规则；项目与站点都没有 = 该产品全部设备。{@code enabled} 为来源的启停状态。 */

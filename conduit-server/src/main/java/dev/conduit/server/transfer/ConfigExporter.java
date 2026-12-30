@@ -4,6 +4,10 @@ import dev.conduit.server.collector.CollectorDtos.PointSpec;
 import dev.conduit.server.collector.CollectorService;
 import dev.conduit.server.collector.ModbusPoint;
 import dev.conduit.server.collector.ModbusPointMapper;
+import dev.conduit.server.collector.OpcUaDtos.NodeSpec;
+import dev.conduit.server.collector.OpcUaPoint;
+import dev.conduit.server.collector.OpcUaPointMapper;
+import dev.conduit.server.collector.OpcUaService;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import dev.conduit.server.alarm.AlarmRuleEntity;
@@ -77,13 +81,15 @@ class ConfigExporter {
     private final Clock clock;
 
     private final ModbusPointMapper modbusPoints;
+    private final OpcUaPointMapper opcuaPoints;
 
     ConfigExporter(CustomerMapper customers, ProjectMapper projects, SiteMapper sites, AssetMapper assets,
                    AuthorizationService authorization, ProductMapper products, ProductPropertyMapper properties,
-                   ServiceDefinitionMapper services, ModbusPointMapper modbusPoints, AlarmRuleMapper rules, DashboardMapper dashboards,
+                   ServiceDefinitionMapper services, ModbusPointMapper modbusPoints, OpcUaPointMapper opcuaPoints, AlarmRuleMapper rules, DashboardMapper dashboards,
                    ReportScheduleMapper reports, TenantMapper tenants, Clock clock) {
         this.customers = customers;
         this.modbusPoints = modbusPoints;
+        this.opcuaPoints = opcuaPoints;
         this.projects = projects;
         this.sites = sites;
         this.assets = assets;
@@ -180,9 +186,14 @@ class ConfigExporter {
                         .in(ModbusPoint::getProductId, ids).orderByAsc(ModbusPoint::getId)).stream()
                 .collect(Collectors.groupingBy(ModbusPoint::getProductId,
                         Collectors.mapping(CollectorService::spec, Collectors.toList())));
+        Map<Long, List<NodeSpec>> nodes = opcuaPoints.selectList(new LambdaQueryWrapper<OpcUaPoint>()
+                        .in(OpcUaPoint::getProductId, ids).orderByAsc(OpcUaPoint::getId)).stream()
+                .collect(Collectors.groupingBy(OpcUaPoint::getProductId,
+                        Collectors.mapping(OpcUaService::spec, Collectors.toList())));
         return rows.stream().map(p -> new ProductItem(p.getProductKey(), p.getName(), p.getDescription(),
                 p.getCodec(), p.getNodeType(), p.getHttpOfflineMinutes(), props.getOrDefault(p.getId(), List.of()),
-                svcs.getOrDefault(p.getId(), List.of()), points.get(p.getId()))).toList();
+                svcs.getOrDefault(p.getId(), List.of()), points.get(p.getId()),
+                nodes.get(p.getId()))).toList();
     }
 
     private List<RuleItem> ruleItems(List<Product> productRows, Map<Long, String> projectCodes,

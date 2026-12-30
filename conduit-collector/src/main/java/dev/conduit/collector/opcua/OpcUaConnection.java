@@ -62,9 +62,12 @@ public final class OpcUaConnection implements Connection {
     private static final int LOGIN_TIMEOUT_SECONDS = 10;
     private static final long RETRY_MILLIS = 5000;
     private static final int DEFAULT_BATCH = 500;
-    /** 从强到弱；已淘汰的 Basic128Rsa15、Basic256 不用。 */
-    private static final List<SecurityPolicy> POLICIES = List.of(SecurityPolicy.Aes256_Sha256_RsaPss,
-            SecurityPolicy.Basic256Sha256, SecurityPolicy.Aes128_Sha256_RsaOaep);
+    /**
+     * 按先后选用。Basic256Sha256 各厂家都支持，所以排第一：实测 Aes256 与 asyncua 的服务器建不起安全通道。
+     * 已淘汰的 Basic128Rsa15、Basic256 不用。
+     */
+    private static final List<SecurityPolicy> POLICIES = List.of(SecurityPolicy.Basic256Sha256,
+            SecurityPolicy.Aes256_Sha256_RsaPss, SecurityPolicy.Aes128_Sha256_RsaOaep);
     private static final Logger log = LoggerFactory.getLogger(OpcUaConnection.class);
 
     private final Server server;

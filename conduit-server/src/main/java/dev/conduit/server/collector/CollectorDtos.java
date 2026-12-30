@@ -65,9 +65,13 @@ public final class CollectorDtos {
      * @param pendingBytes    现场还没发上来的数据量
      * @param droppedBytes    现场因存满丢掉的数据量
      * @param tooLarge        配置过大，发不下去：须减少测点或拆成多个网关
+     * @param program         采集程序的版本；V1.1-C 之前的程序不报，为 null
+     * @param features        采集程序支持的采集方式（modbus、opcua）
+     * @param opcuaServers    网关的 OPC UA 连接
      */
     public record CollectorView(String version, String reportedVersion, Long reportedAt, Long pendingBytes,
-                                Long droppedBytes, boolean tooLarge, List<CollectedDevice> devices) {
+                                Long droppedBytes, boolean tooLarge, List<CollectedDevice> devices, String program,
+                                List<String> features, List<OpcUaDtos.ServerView> opcuaServers) {
     }
 
     /**
@@ -79,10 +83,13 @@ public final class CollectorDtos {
      * @param lastOkAt  最近一次读到数据的时刻
      * @param error     最近一次失败的原因码，成功为 null
      * @param badPoints 读不了的测点
+     * @param pointErrors 读不了的测点 → 原因码；旧采集程序不报原因，为空
+     * @param opcua     OPC UA 的设置；没有为 null，与 address 至多一个有值
      */
     public record CollectedDevice(String deviceKey, String name, String productKey, String productName, String status,
                                   AddressSpec address, int pointCount, Long lastAt, Long lastOkAt, String error,
-                                  List<String> badPoints) {
+                                  List<String> badPoints, java.util.Map<String, String> pointErrors,
+                                  OpcUaDtos.OpcUaAddressSpec opcua) {
     }
 
     /** 试读：不给地址或测点时用已保存的。 */

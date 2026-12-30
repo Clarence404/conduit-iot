@@ -130,7 +130,7 @@ class ConfigTransferIT extends IntegrationTestBase {
         ok(sourceAdmin, "POST", "/products/" + productKey + "/properties",
                 "{\"identifier\":\"tempF\",\"name\":\"华氏温度\",\"dataType\":\"DOUBLE\",\"decimals\":1,\"expression\":\"temp * 1.8 + 32\"}");
         ObjectNode file = export(sourceAdmin, "");
-        assertThat(file.path("version").asInt()).isEqualTo(4);
+        assertThat(file.path("version").asInt()).isEqualTo(5);
         apply(targetAdmin, file, "KEEP", preview(targetAdmin, file, "KEEP"));
         assertThat(export(targetAdmin, "").toString()).contains("\"expression\":\"temp * 1.8 + 32\"");
         assertThat(actions(preview(targetAdmin, file, "OVERWRITE")).values()).containsOnly("UNCHANGED");
@@ -207,6 +207,24 @@ class ConfigTransferIT extends IntegrationTestBase {
         assertThat(item(preview(targetAdmin, file, "OVERWRITE"), "PRODUCT", "温控器").path("action").asText()).isEqualTo("PROBLEM");
     }
 
+    /** OPC UA 点表随产品迁移（V1.1-C）；目标的产品已有 Modbus 点表时这一项说明原因，不会两种都存。 */
+    @Test
+    void carriesOpcUaPoints() throws Exception {
+        ok(sourceAdmin, "PUT", "/products/" + productKey + "/opcua-points",
+                "{\"points\":[{\"property\":\"temp\",\"node\":\"ns=3;s={id}.T\",\"scale\":0.1}]}");
+        ObjectNode file = export(sourceAdmin, "");
+        assertThat(file.toString()).contains("\"opcuaPoints\":[{\"property\":\"temp\",\"node\":\"ns=3;s={id}.T\",\"scale\":0.1}]");
+        apply(targetAdmin, file, "KEEP", preview(targetAdmin, file, "KEEP"));
+        assertThat(export(targetAdmin, "").toString()).contains("\"opcuaPoints\":[{");
+        assertThat(actions(preview(targetAdmin, file, "OVERWRITE")).values()).containsOnly("UNCHANGED");
+
+        String key = export(targetAdmin, "").at("/products/0/productKey").asText();
+        ok(targetAdmin, "PUT", "/products/" + key + "/opcua-points", "{\"points\":[]}");
+        ok(targetAdmin, "PUT", "/products/" + key + "/modbus-points",
+                "{\"points\":[{\"property\":\"temp\",\"area\":\"HOLDING_REGISTER\",\"address\":0,\"dataType\":\"INT16\"}]}");
+        assertThat(item(preview(targetAdmin, file, "OVERWRITE"), "PRODUCT", "温控器").path("action").asText()).isEqualTo("PROBLEM");
+    }
+
     /** 预览之后有变化、没带摘要、文件不对时都不做任何改动。 */
     @Test
     void rejectsStaleAndInvalidFiles() throws Exception {
@@ -217,7 +235,7 @@ class ConfigTransferIT extends IntegrationTestBase {
                 409, "CONFIG_PREVIEW_STALE");
         assertThat(count("product", target)).isZero();
         expect(call(targetAdmin, "POST", "/config-import", body(file, "KEEP").toString()), 400, "INVALID_REQUEST");
-        ObjectNode newer = file.deepCopy().put("version", 5).put("futureField", 1);
+        ObjectNode newer = file.deepCopy().put("version", 6).put("futureField", 1);
         expect(call(targetAdmin, "POST", "/config-import/preview", body(newer, "KEEP").toString()), 400, "CONFIG_VERSION_UNSUPPORTED");
         expect(call(targetAdmin, "POST", "/config-import/preview", body(file.deepCopy().put("prodcts", 1), "KEEP").toString()), 400, "UNKNOWN_FIELD");
         expect(call(targetAdmin, "POST", "/config-import/preview", "{\"file\":{\"a\":1}}"), 400, "CONFIG_FILE_INVALID");

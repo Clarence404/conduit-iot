@@ -18,6 +18,11 @@
       <groupId>com.hivemq</groupId>
       <artifactId>hivemq-mqtt-client</artifactId>
     </dependency>
+    <!-- OPC UA 客户端（V1.1-C），EPL 2.0 -->
+    <dependency>
+      <groupId>org.eclipse.milo</groupId>
+      <artifactId>milo-sdk-client</artifactId>
+    </dependency>
     <dependency>
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>
@@ -30,6 +35,11 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.milo</groupId>
+      <artifactId>milo-sdk-server</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

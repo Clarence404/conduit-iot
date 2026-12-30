@@ -10,16 +10,20 @@ import java.util.List;
  * @param version  内容的摘要，平台与采集程序据此判断是否一致
  * @param products 用到的产品及其点表
  * @param devices  要采集的设备
+ * @param opcua    OPC UA 部分（V1.1-C），平台没有配置时为空
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
-public record CollectorConfig(String version, List<Product> products, List<Device> devices) {
+public record CollectorConfig(String version, List<Product> products, List<Device> devices,
+                              OpcUaConfig opcua) {
 
     /** 还没有取到配置。 */
-    public static final CollectorConfig EMPTY = new CollectorConfig(null, List.of(), List.of());
+    public static final CollectorConfig EMPTY = new CollectorConfig(null, List.of(), List.of(),
+            OpcUaConfig.EMPTY);
 
     public CollectorConfig {
         products = products == null ? List.of() : List.copyOf(products);
         devices = devices == null ? List.of() : List.copyOf(devices);
+        opcua = opcua == null ? OpcUaConfig.EMPTY : opcua;
     }
 
     /**

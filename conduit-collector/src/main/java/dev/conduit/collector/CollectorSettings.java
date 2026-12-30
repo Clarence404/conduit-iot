@@ -1,5 +1,7 @@
 package dev.conduit.collector;
 
+import dev.conduit.collector.opcua.Account;
+
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
@@ -8,8 +10,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 采集程序的本地设置（V1.1-B）：现场只需要填平台地址、网关 Key 与密钥。
@@ -25,9 +30,13 @@ import java.util.Properties;
  * @param dataDir    本地数据目录
  * @param maxBytes   没发出去的数据最多占多少
  * @param maxAge     最多留多久
+ * @param opcuaAccounts OPC UA 的登录账号，名称为大写；密码只留在现场（V1.1-C）
  */
 public record CollectorSettings(String host, int port, boolean tls, String caFile, String productKey, String deviceKey,
-                                String secret, Path dataDir, long maxBytes, Duration maxAge) {
+                                String secret, Path dataDir, long maxBytes, Duration maxAge,
+                                Map<String, Account> opcuaAccounts) {
+
+    private static final Pattern ACCOUNT = Pattern.compile("COLLECTOR_OPCUA_([A-Za-z0-9_]{1,32})_USERNAME");
 
     /** 读取设置；缺必填项时抛出说明缺哪一项的异常。 */
     public static CollectorSettings load(Path file, Map<String, String> env) throws IOException {
@@ -51,7 +60,20 @@ public record CollectorSettings(String host, int port, boolean tls, String caFil
                 required(values, "COLLECTOR_DEVICE_KEY"), required(values, "COLLECTOR_DEVICE_SECRET"),
                 Path.of(values.getOrDefault("COLLECTOR_DATA_DIR", "data")),
                 Long.parseLong(values.getOrDefault("COLLECTOR_MAX_DATA_MB", "1024")) * 1024 * 1024,
-                Duration.ofDays(Long.parseLong(values.getOrDefault("COLLECTOR_MAX_DATA_DAYS", "7"))));
+                Duration.ofDays(Long.parseLong(values.getOrDefault("COLLECTOR_MAX_DATA_DAYS", "7"))), accounts(values));
+    }
+
+    /** 成对的 COLLECTOR_OPCUA_名称_USERNAME 与 _PASSWORD。 */
+    private static Map<String, Account> accounts(Map<String, String> values) {
+        Map<String, Account> out = new HashMap<>();
+        values.forEach((k, v) -> {
+            Matcher m = ACCOUNT.matcher(k);
+            if (m.matches() && !v.isBlank()) {
+                out.put(m.group(1).toUpperCase(Locale.ROOT),
+                        new Account(v, values.getOrDefault("COLLECTOR_OPCUA_" + m.group(1) + "_PASSWORD", "")));
+            }
+        });
+        return Map.copyOf(out);
     }
 
     private static String required(Map<String, String> values, String key) {

@@ -67,7 +67,8 @@ public final class CollectorApplication {
             return true;
         };
         FileQueue queue = new FileQueue(s.dataDir().resolve("queue"), s.maxBytes(), s.maxAge());
-        Collector collector = new Collector(uplink, s.dataDir(), queue);
+        Collector collector = new Collector(uplink, s.dataDir(), queue,
+                Collector.drivers(s.dataDir(), s.deviceKey(), s.opcuaAccounts()));
         client.set(connect(s, prefix, collector, client));
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             collector.close();

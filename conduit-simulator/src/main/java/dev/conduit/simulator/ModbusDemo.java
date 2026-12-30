@@ -41,7 +41,8 @@ final class ModbusDemo {
                 try {
                     Path data = Files.createTempDirectory("collector-" + g.deviceKey());
                     CollectorApplication.run(new CollectorSettings(mqttHost, mqttPort, false, "", g.productKey(),
-                            g.deviceKey(), g.secret(), data, 64L * 1024 * 1024, Duration.ofDays(1)));
+                            g.deviceKey(), g.secret(), data, 64L * 1024 * 1024, Duration.ofDays(1),
+                            java.util.Map.of()));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 } catch (Exception e) {

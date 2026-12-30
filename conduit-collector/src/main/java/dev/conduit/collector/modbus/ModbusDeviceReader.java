@@ -1,11 +1,9 @@
-package dev.conduit.collector.poll;
+package dev.conduit.collector.modbus;
 
 import dev.conduit.collector.config.Point;
-import dev.conduit.collector.modbus.ModbusClient;
-import dev.conduit.collector.modbus.ModbusException;
-import dev.conduit.collector.modbus.PointDecoder;
-import dev.conduit.collector.modbus.ReadPlan;
 import dev.conduit.collector.modbus.ReadPlan.Block;
+import dev.conduit.collector.poll.ReadError;
+import dev.conduit.collector.poll.ReadResult;
 
 import java.io.IOException;
 import java.net.ConnectException;
@@ -19,35 +17,21 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * 读一台设备的全部测点（V1.1-B）。合成一次读的几个测点被设备以「地址不存在」拒绝时，改为逐个读，
+ * 读一台 Modbus 设备的全部测点（V1.1-B）。合成一次读的几个测点被设备以「地址不存在」拒绝时，改为逐个读，
  * 找出有问题的那个，之后一直逐个读这几个，不影响其他测点；配置更新后重新合并。
  */
-public final class DeviceReader {
-
-    /**
-     * 一次读取的结果。
-     *
-     * @param values     读到的值；没有有效读数的测点不出现
-     * @param pointErrors 读不了的测点与原因
-     * @param error      整台设备读取失败的原因，成功为 null
-     */
-    public record Result(Map<String, Object> values, Map<String, ReadError> pointErrors, ReadError error) {
-
-        static Result failed(ReadError error) {
-            return new Result(Map.of(), Map.of(), error);
-        }
-    }
+public final class ModbusDeviceReader {
 
     private final int unitId;
     private List<Block> plan;
 
-    public DeviceReader(int unitId, List<Point> points) {
+    public ModbusDeviceReader(int unitId, List<Point> points) {
         this.unitId = unitId;
         this.plan = ReadPlan.of(points);
     }
 
     /** 读一遍。 */
-    public Result read(ModbusClient client) {
+    public ReadResult read(ModbusClient client) {
         Map<String, Object> values = new LinkedHashMap<>();
         Map<String, ReadError> bad = new TreeMap<>();
         List<Block> next = new ArrayList<>();
@@ -79,10 +63,10 @@ public final class DeviceReader {
                 }
             }
         } catch (IOException e) {
-            return Result.failed(reason(e));
+            return ReadResult.failed(reason(e));
         }
         plan = List.copyOf(next);
-        return new Result(values, bad, !bad.isEmpty() && values.isEmpty() ? ReadError.BAD_ADDRESS : null);
+        return ReadResult.of(values, bad);
     }
 
     private void decode(Block block, ModbusClient client, Map<String, Object> values) throws IOException {

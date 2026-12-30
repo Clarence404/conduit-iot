@@ -656,6 +656,7 @@ const zhCN = {
   collector: {
     opcua: {
       security: { SIGN_AND_ENCRYPT: '签名并加密（推荐）', SIGN: '只签名', NONE: '不加密' },
+      securityShort: { SIGN_AND_ENCRYPT: '签名并加密', SIGN: '只签名', NONE: '不加密' },
       error: {
         CONNECT_FAILED: '连不上',
         TIMEOUT: '没有回应',
@@ -725,6 +726,7 @@ const zhCN = {
         test: '测试连接',
         testing: '正在连接…',
         ok: '连接成功：{name}',
+        okUnsaved: '连接成功：{name}。点「保存」后开始读取',
         confirmCertificate: '第一次连接，请确认服务器证书',
         changedCertificate: '服务器的证书与信任过的不同，请确认是同一台设备',
         trust: '信任这个证书',

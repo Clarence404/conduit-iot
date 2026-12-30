@@ -11,6 +11,8 @@ import { number, records } from './modbus'
 export const PLACEHOLDER = '{id}'
 export const SECURITIES: readonly OpcUaSecurity[] = ['SIGN_AND_ENCRYPT', 'SIGN', 'NONE']
 export const SECURITY_LABELS: Record<OpcUaSecurity, string> = lazyLabels(SECURITIES, 'collector.opcua.security')
+/** 列表里用的，不带「推荐」 */
+export const SECURITY_SHORT: Record<OpcUaSecurity, string> = lazyLabels(SECURITIES, 'collector.opcua.securityShort')
 export const DEFAULT_SERVER: ServerSpec = { name: '', url: 'opc.tcp://', security: 'SIGN_AND_ENCRYPT', account: null, fingerprint: null }
 
 const ERRORS = [

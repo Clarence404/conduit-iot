@@ -656,6 +656,7 @@ const en: MessageSchema = {
   collector: {
     opcua: {
       security: { SIGN_AND_ENCRYPT: 'Sign and encrypt (recommended)', SIGN: 'Sign only', NONE: 'No encryption' },
+      securityShort: { SIGN_AND_ENCRYPT: 'Sign and encrypt', SIGN: 'Sign only', NONE: 'No encryption' },
       error: {
         CONNECT_FAILED: 'Cannot connect',
         TIMEOUT: 'No reply',
@@ -725,6 +726,7 @@ const en: MessageSchema = {
         test: 'Test connection',
         testing: 'Connecting…',
         ok: 'Connected: {name}',
+        okUnsaved: 'Connected: {name}. Save the connection to start reading',
         confirmCertificate: 'First connection. Please confirm the server certificate',
         changedCertificate: 'The server certificate differs from the trusted one. Make sure it is the same device',
         trust: 'Trust this certificate',

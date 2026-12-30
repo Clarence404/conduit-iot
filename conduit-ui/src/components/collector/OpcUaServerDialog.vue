@@ -37,6 +37,9 @@ watch(
         done: true, error: s.error, detail: null, serverName: null, serverCertificate: s.serverCertificate, collectorCertificate: null,
         nodes: [], more: false, points: [],
       }
+    } else if (s?.error === 'SERVER_CERT_UNTRUSTED' || s?.error === 'SERVER_CERT_CHANGED') {
+      // 用户点的是「查看证书」：马上连一次取回证书，不用再点「测试连接」
+      void test()
     }
   },
   { immediate: true },
@@ -50,6 +53,8 @@ watch(
 )
 
 const accountKey = computed(() => `COLLECTOR_OPCUA_${(form.account || 'PLC1').toUpperCase()}`)
+/** 新连接，或刚信任了证书还没保存：测试成功后提醒还要保存 */
+const unsaved = computed(() => !props.server || form.fingerprint !== props.server.fingerprint)
 /** 等用户确认的服务器证书 */
 const toConfirm = computed<CertificateInfo | null>(() =>
   result.value && ['SERVER_CERT_UNTRUSTED', 'SERVER_CERT_CHANGED'].includes(result.value.error ?? '') ? result.value.serverCertificate : null,
@@ -138,7 +143,7 @@ async function save() {
       <p v-if="busy" class="cd-muted">{{ $t('collector.opcua.server.testing') }}</p>
       <el-alert v-else-if="problem" type="error" :title="problem" :closable="false" show-icon />
       <template v-else-if="result">
-        <el-alert v-if="!result.error" type="success" :title="$t('collector.opcua.server.ok', { name: result.serverName ?? form.url })" :closable="false" show-icon />
+        <el-alert v-if="!result.error" type="success" :title="$t(unsaved ? 'collector.opcua.server.okUnsaved' : 'collector.opcua.server.ok', { name: result.serverName ?? form.url })" :closable="false" show-icon />
         <div v-else-if="toConfirm" class="certificate">
           <div class="row">
             <strong>{{ result.error === 'SERVER_CERT_CHANGED' ? $t('collector.opcua.server.changedCertificate') : $t('collector.opcua.server.confirmCertificate') }}</strong>

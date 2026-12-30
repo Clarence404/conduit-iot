@@ -7,7 +7,7 @@ import { opcuaApi, type CollectorView, type ServerView } from '@/api/collector'
 import { problemMessage } from '@/api/errors'
 import { t } from '@/i18n'
 import { confirmAction } from '@/utils/confirm'
-import { opcuaError, opcuaHint, SECURITY_LABELS } from '@/utils/opcua'
+import { opcuaError, opcuaHint, SECURITY_SHORT } from '@/utils/opcua'
 import OpcUaServerDialog from './OpcUaServerDialog.vue'
 
 const props = defineProps<{ gatewayKey: string; view: CollectorView; canManage: boolean }>()
@@ -60,7 +60,7 @@ async function remove(s: ServerView) {
         <template #default="{ row }">
           {{ row.url }}
           <div class="cd-muted">
-            {{ SECURITY_LABELS[(row as ServerView).security] }} ·
+            {{ SECURITY_SHORT[(row as ServerView).security] }} ·
             {{ row.account ? $t('collector.opcua.servers.account', { name: row.account }) : $t('collector.opcua.servers.anonymous') }}
           </div>
         </template>

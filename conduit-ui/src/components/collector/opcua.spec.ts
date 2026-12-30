@@ -112,10 +112,20 @@ describe('OpcUaServerDialog', () => {
     click('信任这个证书')
     await settle()
     expect(vi.mocked(opcuaApi.startTest).mock.calls[1]![1]).toMatchObject({ fingerprint: certificate.fingerprint, account: 'plc1' })
-    expect(text()).toContain('连接成功：S7-1500')
+    expect(text()).toContain('连接成功：S7-1500。点「保存」后开始读取')
     click('保存')
     await flushPromises()
     expect(opcuaApi.saveServer).toHaveBeenCalledWith('gw1', expect.objectContaining({ name: '1号线 PLC', fingerprint: certificate.fingerprint }), 5)
+    wrapper.unmount()
+  })
+
+  it('fetches the certificate right away when opened from "View certificate"', async () => {
+    vi.mocked(opcuaApi.startTest).mockResolvedValue('t1')
+    vi.mocked(opcuaApi.result).mockResolvedValue(result({ error: 'SERVER_CERT_UNTRUSTED', serverCertificate: certificate }))
+    const wrapper = mount(OpcUaServerDialog, { props: { modelValue: true, gatewayKey: 'gw1', server: server({ fingerprint: null, error: 'SERVER_CERT_UNTRUSTED' }) }, ...options })
+    await settle()
+    expect(opcuaApi.startTest).toHaveBeenCalledTimes(1)
+    expect(text()).toContain('CN=PLC')
     wrapper.unmount()
   })
 

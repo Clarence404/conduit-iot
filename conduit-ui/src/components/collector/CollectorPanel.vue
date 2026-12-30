@@ -190,7 +190,7 @@ function onBatch(command: string) {
                 <el-tag :type="result(row).type" size="small" disable-transitions>{{ result(row).text }}</el-tag>
               </el-tooltip>
               <span v-if="row.lastAt" class="cd-muted when">
-                <template v-if="row.error">{{ $t('collector.lastOk') }} </template><RelativeTime :value="row.error ? row.lastOkAt : row.lastAt" />
+                <template v-if="row.error">{{ `${$t('collector.lastOk')} ` }}</template><RelativeTime :value="row.error ? row.lastOkAt : row.lastAt" />
               </span>
             </template>
           </template>

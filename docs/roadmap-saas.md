@@ -276,8 +276,8 @@ V0.4-D 明确**不做**（2026-12-14 定稿时决定，需要时另写 spec）�
   | 1 | HTTP 上报（已实施） | [设计](superpowers/specs/2026-12-29-conduit-v1.1a-http-uplink-design.md)；由 transport 接收，可一次多条，写入总线后才回复成功；只上报，不下发 |
   | 2 | Modbus（已实施，待真实设备验证） | [设计](superpowers/specs/2026-12-29-conduit-v1.1b-modbus-collector-design.md)；现场采集程序，读出后作为网关经 MQTT 上报，断网时本地缓存；先做网口（Modbus TCP），串口设备经串口服务器接入 |
   | 3 | OPC UA（已实施，待真实设备验证） | [设计](superpowers/specs/2026-12-30-conduit-v1.1c-opcua-collector-design.md)；同一个采集程序多一种读取方式，只读，可浏览选点 |
-  | 4 | CoAP、LwM2M、MQTT-SN | 用 EMQX 自带的协议网关（现有 5.10.5 已带，未启用；分布式部署的 5.8.9 要先确认） |
-  | 5 | 私有 TCP | 要有具体设备的报文格式才能定，没有时只留接口 |
+  | 4 | CoAP、LwM2M、MQTT-SN | [设计](superpowers/specs/2026-12-31-conduit-v1.1d-more-protocols-design.md)（待审阅）；用 EMQX 自带的协议网关（5.10.5 与 5.8.9 都带，未启用） |
+  | 5 | 私有 TCP | 同上设计第 7 节；要有具体设备的报文格式才实施 |
 
 - V1.2：规模提升到多集群和十万级并发连接，支持数据分层、冷热存储和区域部署。
 - V1.3：企业能力，包括 SSO/SAML/OIDC、SCIM、审批流、专属实例和更细粒度数据权限。

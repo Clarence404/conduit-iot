@@ -77,7 +77,7 @@ describe('DevicesView', () => {
           productKey: 'pk1',
           name: '三相电表（演示）',
           description: null,
-          codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10,
+          codec: 'standard-json', nodeType: 'DIRECT', protocol: 'MQTT', httpOfflineMinutes: 10,
           propertyCount: 8,
           deviceCount: 1,
           onlineCount: 1,
@@ -517,19 +517,19 @@ describe('DevicesView', () => {
     admin.wrapper.unmount()
   })
 
-  it('shows the access column: 直连 / 经网关 with a link to the gateway / 网关 (V0.4-D)', async () => {
+  it('shows the protocol in use, the gateway behind it and what needs attention', async () => {
     vi.mocked(productApi.list).mockResolvedValue({
       items: [
-        { productKey: 'pk1', name: '三相电表（演示）', description: null, codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10, propertyCount: 1, deviceCount: 2, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' },
-        { productKey: 'pk-gw', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY', httpOfflineMinutes: 10, propertyCount: 0, deviceCount: 1, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' },
+        { productKey: 'pk1', name: '三相电表（演示）', description: null, codec: 'standard-json', nodeType: 'DIRECT', protocol: 'MQTT', httpOfflineMinutes: 10, propertyCount: 1, deviceCount: 2, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' },
+        { productKey: 'pk-gw', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY', protocol: 'MQTT', httpOfflineMinutes: 10, propertyCount: 0, deviceCount: 1, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z' },
       ],
       total: 2, page: 1, size: 100,
     })
     vi.mocked(deviceApi.list).mockResolvedValue({
       items: [
-        device({ deviceKey: 'a', name: '直连表' }),
-        device({ deviceKey: 'b', name: '子表', gatewayKey: 'gw1', gatewayName: '1号网关', onlineVia: 'gateway:gw1' }),
-        device({ deviceKey: 'gw1', name: '1号网关', productKey: 'pk-gw' }),
+        device({ deviceKey: 'a', name: '直连表', protocol: 'MQTT', productProtocol: 'HTTP' }),
+        device({ deviceKey: 'b', name: '子表', gatewayKey: 'gw1', gatewayName: '1号网关', onlineVia: 'gateway:gw1', protocol: 'OPCUA', productProtocol: 'OPCUA' }),
+        device({ deviceKey: 'gw1', name: '1号网关', productKey: 'pk-gw', protocol: null, productProtocol: 'MQTT' }),
         // 网关不在调用者范围内：gatewayKey 为空、hasGateway 为 true
         device({ deviceKey: 'c', name: '范围外网关的子表', gatewayKey: null, hasGateway: true }),
       ],
@@ -538,7 +538,7 @@ describe('DevicesView', () => {
     const { wrapper } = await mountView()
 
     const cells = wrapper.findAll('[data-test="access-cell"]')
-    expect(cells.map((c) => c.text())).toEqual(['直连', '经网关 1号网关', '网关', '经网关（无权查看）'])
+    expect(cells.map((c) => c.text().replace(/\s+/g, ' '))).toEqual(['MQTT 产品设置为 HTTP', 'OPC UA 经网关 1号网关', 'MQTT 还没连过', 'MQTT 经网关（无权查看）'])
     expect(cells[3].find('a').exists()).toBe(false)
     const link = cells[1].find('a')
     expect(link.exists()).toBe(true)
@@ -551,6 +551,14 @@ describe('DevicesView', () => {
 
     expect(deviceApi.list).toHaveBeenCalledWith(expect.objectContaining({ access: 'GATEWAY' }))
     expect(router.currentRoute.value.query).toEqual({ access: 'GATEWAY' })
+    wrapper.unmount()
+  })
+
+  it('filters by protocol', async () => {
+    const { wrapper, router } = await mountView('/devices?protocol=OPCUA')
+
+    expect(deviceApi.list).toHaveBeenCalledWith(expect.objectContaining({ protocol: 'OPCUA' }))
+    expect(router.currentRoute.value.query).toEqual({ protocol: 'OPCUA' })
     wrapper.unmount()
   })
 
@@ -693,7 +701,7 @@ describe('DevicesView', () => {
     const header = wrapper.find('.el-table__header').text()
     expect(header).toContain('Firmware version')
     expect(header).toContain('Last report')
-    expect(wrapper.find('[data-test="access-cell"]').text()).toBe('Via gateway GW 1')
+    expect(wrapper.find('[data-test="access-cell"]').text()).toBe('MQTT Via gateway GW 1')
     const statusSelect = wrapper.findAllComponents({ name: 'ElSelect' }).find((s) => s.attributes('data-test') === 'filter-status')!
     const labels = statusSelect.findAllComponents({ name: 'ElOption' }).map((o) => o.props('label'))
     expect(labels).toEqual(['All', 'Enabled', 'Disabled', 'Retired'])

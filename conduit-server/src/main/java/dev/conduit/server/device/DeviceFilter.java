@@ -1,5 +1,6 @@
 package dev.conduit.server.device;
 
+import dev.conduit.server.product.AccessProtocol;
 import dev.conduit.server.web.ApiException;
 
 import java.util.Locale;
@@ -15,10 +16,11 @@ import java.util.Locale;
  * @param reported    最近上报情况；依赖 Redis
  * @param createdFrom 创建时间下界（毫秒，含）
  * @param createdTo   创建时间上界（毫秒，不含）
+ * @param protocol    接入协议（V1.1-D）：设备最近一次实际用的，从没连过的按产品上选的；依赖 Redis
  * @param access      接入方式（V0.4-D）：DIRECT 没有网关（直连，含网关设备自身）、GATEWAY 经网关接入（已绑定网关）
  */
 public record DeviceFilter(String productKey, String keyword, String status, Boolean online, Reported reported,
-                           Long createdFrom, Long createdTo, Access access) {
+                           Long createdFrom, Long createdTo, Access access, AccessProtocol protocol) {
 
     /** 接入方式筛选：DIRECT 未绑定网关，GATEWAY 已绑定网关。 */
     public enum Access {
@@ -28,7 +30,7 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
     /** V0.4-D 之前的 7 参构造（不筛选接入方式）。 */
     public DeviceFilter(String productKey, String keyword, String status, Boolean online, Reported reported,
                         Long createdFrom, Long createdTo) {
-        this(productKey, keyword, status, online, reported, createdFrom, createdTo, null);
+        this(productKey, keyword, status, online, reported, createdFrom, createdTo, null, null);
     }
 
     /** 最近上报分类：RECENT 为一小时内有上报，STALE 为有上报但已超过一小时，NEVER 为从未上报。 */
@@ -36,9 +38,9 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
         RECENT, STALE, NEVER
     }
 
-    /** 是否需要读取 Redis（online 或 reported 任一存在），决定走内存筛选路径还是纯数据库分页路径。 */
+    /** 是否需要读取 Redis（online、reported 或 protocol 任一存在），决定走内存筛选路径还是纯数据库分页路径。 */
     public boolean needsRedis() {
-        return online != null || reported != null;
+        return online != null || reported != null || protocol != null;
     }
 
     /**
@@ -49,7 +51,7 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
      */
     public static DeviceFilter parse(String productKey, String keyword, String status, String online,
                                      String reported, String createdFrom, String createdTo,
-                                     String access) {
+                                     String access, String protocol) {
         String st = blankToNull(status);
         if (st != null) {
             st = st.toUpperCase(Locale.ROOT);
@@ -89,10 +91,19 @@ public record DeviceFilter(String productKey, String keyword, String status, Boo
                 throw ApiException.badRequest("INVALID_REQUEST", "accessFilter");
             }
         }
+        AccessProtocol proto = null;
+        String protocolParam = blankToNull(protocol);
+        if (protocolParam != null) {
+            try {
+                proto = AccessProtocol.valueOf(protocolParam.toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                throw ApiException.badRequest("INVALID_REQUEST", "protocolFilter");
+            }
+        }
         if (from != null && to != null && from >= to) {
             throw ApiException.badRequest("INVALID_REQUEST", "createdRange");
         }
-        return new DeviceFilter(blankToNull(productKey), blankToNull(keyword), st, on, rep, from, to, acc);
+        return new DeviceFilter(blankToNull(productKey), blankToNull(keyword), st, on, rep, from, to, acc, proto);
     }
 
     /** 创建时间参数允许的最大毫秒值（9999-12-31T23:59:59.999Z），再大 PostgreSQL 无法表示，会变成 500。 */

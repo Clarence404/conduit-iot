@@ -2,6 +2,7 @@ package dev.conduit.server.collector;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -17,6 +18,7 @@ import dev.conduit.server.collector.OpcUaDtos.ServerOption;
 import dev.conduit.server.collector.OpcUaDtos.ServerSpec;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
+import dev.conduit.server.product.AccessProtocol;
 import dev.conduit.server.product.Product;
 import dev.conduit.server.product.ProductMapper;
 import dev.conduit.server.product.ProductService;
@@ -79,7 +81,7 @@ public class OpcUaService {
         return pointsOf(productService.require(productKey).getId()).stream().map(OpcUaService::spec).toList();
     }
 
-    /** 整份替换点表。 */
+    /** 整份替换点表；存了点表的产品，接入协议随之改为这一种。 */
     public List<NodeSpec> replacePoints(String productKey, List<NodeSpec> request) {
         Product product = productService.require(productKey);
         List<NodeSpec> specs = storePoints(product, request);
@@ -106,6 +108,10 @@ public class OpcUaService {
             }
             points.delete(new LambdaQueryWrapper<OpcUaPoint>().eq(OpcUaPoint::getProductId, product.getId()));
             checked.forEach(s -> points.insert(entity(product.getId(), s)));
+            if (!checked.isEmpty()) {
+                products.update(null, new LambdaUpdateWrapper<Product>().eq(Product::getId, product.getId())
+                        .set(Product::getProtocol, AccessProtocol.OPCUA.name()));
+            }
             return checked;
         });
     }

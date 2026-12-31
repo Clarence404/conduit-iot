@@ -38,11 +38,18 @@ describe('parseDeviceQuery', () => {
       status: 'DISABLED',
       reported: 'STALE',
       access: '',
+      protocol: '',
       siteCode: '',
       assetCode: '',
       createdFrom: 1000,
       createdTo: 2000,
     })
+  })
+
+  it('keeps either the protocol or the route, never both', () => {
+    expect(parseDeviceQuery({ protocol: 'OPCUA' }).protocol).toBe('OPCUA')
+    expect(parseDeviceQuery({ protocol: 'FTP' }).protocol).toBe('')
+    expect(parseDeviceQuery({ protocol: 'HTTP', access: 'GATEWAY' })).toMatchObject({ protocol: '', access: 'GATEWAY' })
   })
 
   it('ignores invalid enum values and takes the first of repeated keys', () => {

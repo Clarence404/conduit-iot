@@ -1,9 +1,10 @@
 /**
  * 设备列表筛选条件与路由 query 的互相转换（纯函数）：解析（非法值忽略）、序列化、接口参数、
  * 日期范围与毫秒时间戳互转、「更多筛选」中生效条件计数。
- * query 键：productKey、keyword、online、status、reported、access（V0.4-D）、siteCode / assetCode（V0.6-A，至多一个）、createdFrom、createdTo。另提供设备状态的名称（按当前语言）与标签样式（含 V0.4-B 已退役）。
+ * query 键：productKey、keyword、online、status、reported、access（V0.4-D）、protocol（V1.1-D）、siteCode / assetCode（V0.6-A，至多一个）、createdFrom、createdTo。另提供设备状态的名称（按当前语言）与标签样式（含 V0.4-B 已退役）。
  */
-import type { DeviceStatus } from '@/api/types'
+import type { AccessProtocol, DeviceStatus } from '@/api/types'
+import { COLLECTED_PROTOCOLS, DIRECT_PROTOCOLS } from './protocol'
 import type { TagType } from './commandStatus'
 import { t } from '@/i18n'
 
@@ -56,6 +57,8 @@ export interface DeviceFilters {
   status: StatusFilter
   reported: ReportedFilter
   access: AccessFilter
+  /** 接入协议（V1.1-D）；与 access 在同一个下拉里选，只会有一个 */
+  protocol: AccessProtocol | ''
   /** 站点 / 资产范围（V0.6-A）：两者至多一个非空；资产含后代资产的设备（服务端缺省 includeDescendants=true） */
   siteCode: string
   assetCode: string
@@ -71,6 +74,7 @@ export interface DeviceFilterParams {
   status?: DeviceStatus
   reported?: Exclude<ReportedFilter, ''>
   access?: Exclude<AccessFilter, ''>
+  protocol?: AccessProtocol
   siteCode?: string
   assetCode?: string
   createdFrom?: number
@@ -79,7 +83,7 @@ export interface DeviceFilterParams {
 
 /** 没有任何筛选的初始值 */
 export function emptyDeviceFilters(): DeviceFilters {
-  return { productKey: '', keyword: '', online: '', status: '', reported: '', access: '', siteCode: '', assetCode: '', createdFrom: null, createdTo: null }
+  return { productKey: '', keyword: '', online: '', status: '', reported: '', access: '', protocol: '', siteCode: '', assetCode: '', createdFrom: null, createdTo: null }
 }
 
 /** 取 query 值：数组取第一项，非字符串忽略 */
@@ -109,6 +113,8 @@ export function parseDeviceQuery(query: Record<string, unknown>): DeviceFilters 
   if (reported === 'RECENT' || reported === 'STALE' || reported === 'NEVER') f.reported = reported
   const access = first(query.access)
   if (access === 'DIRECT' || access === 'GATEWAY') f.access = access
+  const protocol = first(query.protocol) as AccessProtocol
+  if (!f.access && [...DIRECT_PROTOCOLS, ...COLLECTED_PROTOCOLS].includes(protocol)) f.protocol = protocol
   const siteCode = first(query.siteCode)
   const assetCode = first(query.assetCode)
   if (!(siteCode && assetCode)) {
@@ -133,6 +139,7 @@ export function toDeviceQuery(f: DeviceFilters): Record<string, string> {
   if (f.status) q.status = f.status
   if (f.reported) q.reported = f.reported
   if (f.access) q.access = f.access
+  if (f.protocol) q.protocol = f.protocol
   if (f.siteCode) q.siteCode = f.siteCode
   if (f.assetCode) q.assetCode = f.assetCode
   if (f.createdFrom !== null && f.createdTo !== null) {
@@ -151,6 +158,7 @@ export function toDeviceParams(f: DeviceFilters): DeviceFilterParams {
   if (f.status) p.status = f.status
   if (f.reported) p.reported = f.reported
   if (f.access) p.access = f.access
+  if (f.protocol) p.protocol = f.protocol
   if (f.siteCode) p.siteCode = f.siteCode
   if (f.assetCode) p.assetCode = f.assetCode
   if (f.createdFrom !== null && f.createdTo !== null) {
@@ -182,7 +190,7 @@ export function hiddenFilterCount(f: DeviceFilters): number {
 
 /** 是否有任何筛选生效（用于区分「没有设备」与「没有符合条件的设备」） */
 export function hasAnyFilter(f: DeviceFilters): boolean {
-  return Boolean(f.productKey || f.keyword || f.online || f.status || f.access || f.siteCode || f.assetCode) || hiddenFilterCount(f) > 0
+  return Boolean(f.productKey || f.keyword || f.online || f.status || f.access || f.protocol || f.siteCode || f.assetCode) || hiddenFilterCount(f) > 0
 }
 
 /** 两组筛选条件是否完全相同（按序列化结果比较） */

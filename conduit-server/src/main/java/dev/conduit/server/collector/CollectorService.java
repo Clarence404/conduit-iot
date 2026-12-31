@@ -1,6 +1,7 @@
 package dev.conduit.server.collector;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,6 +23,7 @@ import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.device.DeviceService;
 import dev.conduit.server.presence.Presence;
 import dev.conduit.server.presence.PresenceStore;
+import dev.conduit.server.product.AccessProtocol;
 import dev.conduit.server.product.Product;
 import dev.conduit.server.product.ProductMapper;
 import dev.conduit.server.product.ProductService;
@@ -101,7 +103,7 @@ public class CollectorService {
         return pointsOf(productService.require(productKey).getId()).stream().map(CollectorService::spec).toList();
     }
 
-    /** 整份替换点表。 */
+    /** 整份替换点表；存了点表的产品，接入协议随之改为这一种。 */
     public List<PointSpec> replacePoints(String productKey, List<PointSpec> request) {
         Product product = productService.require(productKey);
         List<PointSpec> specs = storePoints(product, request);
@@ -143,6 +145,10 @@ public class CollectorService {
             }
             points.delete(new LambdaQueryWrapper<ModbusPoint>().eq(ModbusPoint::getProductId, product.getId()));
             checked.forEach(s -> points.insert(entity(product.getId(), s)));
+            if (!checked.isEmpty()) {
+                products.update(null, new LambdaUpdateWrapper<Product>().eq(Product::getId, product.getId())
+                        .set(Product::getProtocol, AccessProtocol.MODBUS.name()));
+            }
             return checked;
         });
     }

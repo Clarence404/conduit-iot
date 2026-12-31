@@ -17,7 +17,7 @@ vi.mock('@/api/thingModel', () => ({ thingModelApi: { list: vi.fn() } }))
 vi.mock('@/api/telemetry', () => ({ telemetryApi: { latestBatch: vi.fn() } }))
 
 function product(productKey: string, name: string): ProductView {
-  return { productKey, name, description: null, codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10, propertyCount: 3, deviceCount: 2, onlineCount: 1, createdAt: '2026-12-01T00:00:00Z' }
+  return { productKey, name, description: null, codec: 'standard-json', nodeType: 'DIRECT', protocol: 'MQTT', httpOfflineMinutes: 10, propertyCount: 3, deviceCount: 2, onlineCount: 1, createdAt: '2026-12-01T00:00:00Z' }
 }
 const PRODUCTS = [product('pk1', '光伏逆变器'), product('pk2', '气象站')]
 

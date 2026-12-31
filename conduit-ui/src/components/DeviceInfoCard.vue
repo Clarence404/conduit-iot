@@ -2,7 +2,7 @@
 /**
  * 设备信息卡（设备详情页顶部）：图标、名称、在线状态、启用状态标签；下方一行为所属产品（链接）、设备 Key（可复制）、
  * 最后上报（相对时间）、创建日期；右侧「连接参数」「编辑」按钮分别发出 connection、edit；canEdit 为 false（只读身份、已退役设备）时不显示「编辑」。
- * V0.4-D：在线状态旁，经网关在线（onlineVia = gateway:… 或网关不可见时的 gateway）时标「经网关」，不带网关名与链接；信息行有「接入方式」：已绑定网关的子设备显示「经网关 X 接入」（X 链接到网关详情），用 HTTP 上报的显示「HTTP 上报」（V1.1-A），否则「直连」。
+ * V0.4-D：在线状态旁，经网关在线（onlineVia = gateway:… 或网关不可见时的 gateway）时标「经网关」，不带网关名与链接；信息行有「接入方式」：实际用的协议（V1.1-D），已绑定网关的另写「经网关 X 接入」（X 链接到网关详情）；与产品上选的不同时下方提示。
  * 状态标签含 V0.4-B 的「已退役」（灰色描边）；默认插槽 actions-extra 放在按钮区末尾（详情页的「更多」菜单）。
  */
 import { computed } from 'vue'
@@ -12,7 +12,8 @@ import type { DeviceView } from '@/api/types'
 import { copyText } from '@/utils/clipboard'
 import { deviceStatusMeta } from '@/utils/deviceFilters'
 import { formatDateTime } from '@/utils/format'
-import { hiddenGatewayText, isOnlineViaGateway, isOnlineViaHttp } from '@/utils/gateway'
+import { hiddenGatewayText, isOnlineViaGateway } from '@/utils/gateway'
+import { deviceProtocol, isCollected, protocolDiffers, protocolLabel } from '@/utils/protocol'
 import { t } from '@/i18n'
 import OnlineDot from './OnlineDot.vue'
 import RelativeTime from './RelativeTime.vue'
@@ -28,8 +29,9 @@ const createdDate = computed(() => formatDateTime(props.device.createdAt).slice(
 /** 经网关在线（而不是设备自己连 MQTT） */
 const viaGateway = computed(() => isOnlineViaGateway(props.device.onlineVia))
 
-/** 用 HTTP 上报：没有连接，不能下发 */
-const viaHttp = computed(() => isOnlineViaHttp(props.device.onlineVia))
+const protocol = computed(() => deviceProtocol(props.device))
+/** 由采集程序读取的设备自己不连平台，没有连接参数 */
+const connectable = computed(() => !isCollected(props.device.productProtocol))
 
 /** 复制设备 Key 到剪贴板并提示结果 */
 async function copyKey() {
@@ -64,14 +66,18 @@ async function copyKey() {
           <el-button link type="primary" :icon="DocumentCopy" :aria-label="$t('deviceDetail.copyKey')" @click="copyKey" />
         </span>
         <span data-test="access-info">
-          {{ $t('deviceDetail.accessPrefix') }}<i18n-t v-if="device.gatewayKey" keypath="deviceDetail.viaGatewayNamed" scope="global"><template #gateway><router-link :to="{ name: 'device-detail', params: { deviceKey: device.gatewayKey } }">{{ device.gatewayName ?? device.gatewayKey }}</router-link></template></i18n-t><template v-else-if="device.hasGateway">{{ hiddenGatewayText() }}</template><template v-else-if="viaHttp"><span :title="$t('deviceDetail.httpHint')">{{ $t('deviceDetail.http') }}</span></template><template v-else>{{ $t('deviceDetail.direct') }}</template>
+          {{ $t('deviceDetail.accessPrefix') }}{{ protocolLabel(protocol) }}<template v-if="device.gatewayKey || device.hasGateway">{{ $t('deviceDetail.accessSeparator') }}</template><i18n-t v-if="device.gatewayKey" keypath="deviceDetail.viaGatewayNamed" scope="global"><template #gateway><router-link :to="{ name: 'device-detail', params: { deviceKey: device.gatewayKey } }">{{ device.gatewayName ?? device.gatewayKey }}</router-link></template></i18n-t><template v-else-if="device.hasGateway">{{ hiddenGatewayText() }}</template>
         </span>
         <span>{{ $t('deviceDetail.lastReportPrefix') }}<RelativeTime :value="device.lastReportAt" /></span>
         <span>{{ $t('deviceDetail.createdPrefix', { date: createdDate }) }}</span>
       </div>
+      <p v-if="protocolDiffers(device)" class="note warn" data-test="protocol-differs">
+        {{ $t('deviceDetail.protocolDiffers', { actual: protocolLabel(device.protocol), chosen: protocolLabel(device.productProtocol) }) }}
+      </p>
+      <p v-if="protocol === 'HTTP'" class="note" data-test="protocol-limits">{{ $t('deviceDetail.httpHint') }}</p>
     </div>
     <div class="actions">
-      <el-button :icon="Connection" @click="emit('connection')">{{ $t('deviceDetail.connection') }}</el-button>
+      <el-button v-if="connectable" :icon="Connection" @click="emit('connection')">{{ $t('deviceDetail.connection') }}</el-button>
       <el-button v-if="canEdit" type="primary" :icon="Edit" @click="emit('edit')">{{ $t('common.edit') }}</el-button>
       <slot name="actions-extra" />
     </div>
@@ -79,6 +85,13 @@ async function copyKey() {
 </template>
 
 <style scoped>
+.note {
+  margin: var(--cd-space-2) 0 0;
+  color: var(--cd-text-muted);
+}
+.note.warn {
+  color: var(--el-color-warning-dark-2);
+}
 .info-card {
   display: flex;
   flex-wrap: wrap;

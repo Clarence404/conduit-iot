@@ -2,6 +2,10 @@ package dev.conduit.server.product;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import dev.conduit.server.collector.ModbusPoint;
+import dev.conduit.server.collector.ModbusPointMapper;
+import dev.conduit.server.collector.OpcUaPoint;
+import dev.conduit.server.collector.OpcUaPointMapper;
 import dev.conduit.server.device.Device;
 import dev.conduit.server.device.DeviceMapper;
 import dev.conduit.server.device.DeviceStats;
@@ -35,18 +39,23 @@ public class ProductService {
     private final DeviceMapper devices;
     private final ProductPropertyMapper properties;
     private final DeviceStats stats;
+    private final ModbusPointMapper modbusPoints;
+    private final OpcUaPointMapper opcuaPoints;
     private final DecoderRegistry decoders;
     private final ThingModelCache thingModels;
     private final KeyGenerator keys;
     private final Clock clock;
 
     public ProductService(ProductMapper products, DeviceMapper devices, ProductPropertyMapper properties,
-                          DeviceStats stats, DecoderRegistry decoders, ThingModelCache thingModels, KeyGenerator keys,
+                          DeviceStats stats, ModbusPointMapper modbusPoints, OpcUaPointMapper opcuaPoints,
+                          DecoderRegistry decoders, ThingModelCache thingModels, KeyGenerator keys,
                           Clock clock) {
         this.products = products;
         this.devices = devices;
         this.properties = properties;
         this.stats = stats;
+        this.modbusPoints = modbusPoints;
+        this.opcuaPoints = opcuaPoints;
         this.decoders = decoders;
         this.thingModels = thingModels;
         this.keys = keys;
@@ -71,6 +80,8 @@ public class ProductService {
         p.setDescription(request.description());
         p.setCodec(requireCodec(request.codec() == null ? StandardJsonDecoder.NAME : request.codec()));
         p.setNodeType(request.nodeType() == null ? Product.DIRECT : request.nodeType());
+        p.setProtocol(request.protocol() == null ? AccessProtocol.MQTT.name() : request.protocol());
+        requireGatewayUsesMqtt(p);
         p.setHttpOfflineMinutes(request.httpOfflineMinutes());
         products.insert(p);
         return ProductView.of(products.selectById(p.getId()), 0, NO_DEVICES);
@@ -99,7 +110,7 @@ public class ProductService {
 
     /**
      * 修改名称、描述（null 表示清空）；codec 为 null 时保持不变，不存在的解码器抛 400；nodeType 为 null 或与当前相同时保持不变，
-     * 要改变而产品下已有设备时抛 409 NODE_TYPE_LOCKED。修改后清除物模型缓存（缓存中含 codec）。
+     * 要改变而产品下已有设备时抛 409 NODE_TYPE_LOCKED；protocol 同样可省略，还有采集点表时不能改（409）。修改后清除物模型缓存（缓存中含 codec）。
      */
     public ProductView update(String productKey, SaveProductRequest request) {
         Product p = require(productKey);
@@ -115,6 +126,15 @@ public class ProductService {
             }
             p.setNodeType(request.nodeType());
         }
+        if (request.protocol() != null && !request.protocol().equals(p.getProtocol())) {
+            // 点表还在而协议已经改掉，采集程序会继续按旧点表读，页面上却看不到它
+            if (modbusPoints.exists(new LambdaQueryWrapper<ModbusPoint>().eq(ModbusPoint::getProductId, p.getId()))
+                    || opcuaPoints.exists(new LambdaQueryWrapper<OpcUaPoint>().eq(OpcUaPoint::getProductId, p.getId()))) {
+                throw ApiException.conflict("COLLECTION_METHOD_CONFLICT", "protocol");
+            }
+            p.setProtocol(request.protocol());
+        }
+        requireGatewayUsesMqtt(p);
         if (request.httpOfflineMinutes() != null) {
             p.setHttpOfflineMinutes(request.httpOfflineMinutes());
         }
@@ -146,6 +166,12 @@ public class ProductService {
             throw ApiException.notFound("PRODUCT_NOT_FOUND", "named", productKey);
         }
         return p;
+    }
+
+    private static void requireGatewayUsesMqtt(Product p) {
+        if (Product.GATEWAY.equals(p.getNodeType()) && !AccessProtocol.MQTT.name().equals(p.getProtocol())) {
+            throw ApiException.badRequest("INVALID_REQUEST", "gatewayProtocol").with("path", "protocol");
+        }
     }
 
     /** 单个产品的响应视图：属性数与设备计数各查一次。 */

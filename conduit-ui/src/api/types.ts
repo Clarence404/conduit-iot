@@ -50,12 +50,17 @@ export interface TokenResponse {
 /** 产品节点类型（V0.4-D）：DIRECT 直连设备（缺省）、GATEWAY 网关；产品下已有设备后不能修改 */
 export type NodeType = 'DIRECT' | 'GATEWAY'
 
+/** 接入协议（V1.1-D）：MODBUS、OPCUA 由现场采集程序读取，其余由设备自己连平台 */
+export type AccessProtocol = 'MQTT' | 'HTTP' | 'COAP' | 'LWM2M' | 'MODBUS' | 'OPCUA'
+
 export interface ProductView {
   productKey: string
   name: string
   description: string | null
   codec: string
   nodeType: NodeType
+  /** 产品上选的接入协议；网关固定为 MQTT */
+  protocol: AccessProtocol
   /** 用 HTTP 上报的设备多久没有上报算离线（分钟，V1.1-A） */
   httpOfflineMinutes: number
   propertyCount: number
@@ -71,6 +76,8 @@ export interface SaveProductRequest {
   codec?: string
   /** 节点类型；新建缺省 DIRECT，修改时不传则保持不变，已有设备的产品改变返回 409 NODE_TYPE_LOCKED */
   nodeType?: NodeType
+  /** 接入协议；新建缺省 MQTT，修改时不传则保持不变，还有采集点表时不能改（409） */
+  protocol?: AccessProtocol
   /** 用 HTTP 上报的设备多久没有上报算离线（分钟，1～1440）；新建缺省 10，修改时不传则保持不变 */
   httpOfflineMinutes?: number
 }
@@ -216,6 +223,10 @@ export interface DeviceView {
   gatewayName?: string | null
   /** 在线来源：direct（设备自己连 MQTT）或 gateway:{网关 deviceKey}（经网关）；离线或没有记录为 null（V0.4-D） */
   onlineVia?: string | null
+  /** 最近一次实际用的接入协议，离线后保留，从没连过为 null（V1.1-D） */
+  protocol?: AccessProtocol | null
+  /** 产品上选的接入协议（V1.1-D） */
+  productProtocol?: AccessProtocol
   /** 是否绑定了网关，不按授权范围过滤：为 true 而 gatewayKey 为空表示网关不在调用者范围内（V0.4-D） */
   hasGateway?: boolean
   /** 所属站点编码与名称（V0.6-A，列表按页批量取回：站点、资产各一次批量查询） */

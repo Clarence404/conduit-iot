@@ -25,9 +25,14 @@ describe('ConnectionDialog', () => {
     const text = document.body.textContent ?? ''
     expect(text).toContain('conduit/pk1/dk1/up/property')
     expect(text).toContain('设备密钥（创建或重置时显示）')
-    // HTTP 上报与网页同一入口，示例里不出现真实密钥
-    expect(text).toContain(`POST ${window.location.origin}/api/v1/device-data`)
-    expect(text).toContain('curl -u "dk1:<设备密钥>"')
+    expect(text).not.toContain('device-data')
+
+    // 只显示产品选的那一种。HTTP 上报与网页同一入口，示例里不出现真实密钥
+    await wrapper.setProps({ protocol: 'HTTP' })
+    const http = document.body.textContent ?? ''
+    expect(http).not.toContain('conduit/pk1/dk1/up/property')
+    expect(http).toContain(`POST ${window.location.origin}/api/v1/device-data`)
+    expect(http).toContain('curl -u "dk1:<设备密钥>"')
 
     const close = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === '关闭')
     close!.click()
@@ -71,7 +76,7 @@ describe('ConnectionDialog', () => {
     await settle()
 
     const text = document.body.textContent ?? ''
-    expect(document.body.querySelector('.el-dialog__title')!.textContent).toBe('Connection parameters')
+    expect(document.body.querySelector('.el-dialog__title')!.textContent).toBe('Connection parameters (MQTT)')
     expect(text).toContain('Device secret (shown only on creation or reset)')
     expect(text).toContain('Publish topic')
     expect(Array.from(document.body.querySelectorAll('button')).map((b) => b.textContent?.trim())).toContain('Close')

@@ -1,16 +1,17 @@
 <script setup lang="ts">
 /**
- * 连接参数对话框（设备信息卡的「连接参数」）：设备接入 MQTT 所需的地址、端口、clientId、username、上报 topic 与 payload 示例。
+ * 连接参数对话框（设备信息卡的「连接参数」）：只显示产品选的那种接入协议（V1.1-D）。MQTT 为地址、端口、clientId、username、上报 topic 与 payload 示例。
  * 密码是设备密钥，只在创建或重置时显示，这里不出现。地址与端口由服务端给出（部署方可能改过端口、打开加密或关掉明文口），
  * 打开对话框时读取；读取失败时地址用当前页面的主机名、端口按 1883 显示。
  */
 import { computed, ref, watch } from 'vue'
 import { t } from '@/i18n'
 import { getConnection } from '@/api/devices'
-import type { DeviceConnection } from '@/api/types'
+import type { AccessProtocol, DeviceConnection } from '@/api/types'
+import { protocolLabel } from '@/utils/protocol'
 import { buildConnectionInfo, buildHttpExample } from '@/utils/connection'
 
-const props = defineProps<{ modelValue: boolean; productKey: string; deviceKey: string }>()
+const props = defineProps<{ modelValue: boolean; productKey: string; deviceKey: string; protocol?: AccessProtocol }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
 const server = ref<DeviceConnection>({ host: null, port: 1883, tlsPort: null })
@@ -39,11 +40,11 @@ watch(
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="$t('device.connection.title')"
+    :title="$t('device.connection.titleOf', { protocol: protocolLabel(protocol) })"
     width="min(640px, 92vw)"
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
-    <h4 class="way first">{{ $t('device.connection.mqtt') }}</h4>
+    <template v-if="protocol !== 'HTTP'">
     <el-descriptions :column="1" border>
       <el-descriptions-item :label="$t('device.connection.address')">{{ info.host }}</el-descriptions-item>
       <el-descriptions-item v-if="server.tlsPort" :label="$t('device.connection.tlsPort')">{{ server.tlsPort }}</el-descriptions-item>
@@ -58,7 +59,8 @@ watch(
     </el-descriptions>
     <p class="label">{{ $t('device.connection.payloadExample') }}</p>
     <pre class="payload">{{ info.payloadExample }}</pre>
-    <h4 class="way">{{ $t('device.connection.http') }}</h4>
+    </template>
+    <template v-else>
     <p class="note">{{ $t('device.connection.httpNote') }}</p>
     <el-descriptions :column="1" border data-test="http-connection">
       <el-descriptions-item :label="$t('device.connection.httpUrl')">POST {{ httpUrl }}</el-descriptions-item>
@@ -66,6 +68,7 @@ watch(
     </el-descriptions>
     <p class="label">{{ $t('device.connection.httpExample') }}</p>
     <pre class="payload">{{ httpExample }}</pre>
+    </template>
     <template #footer>
       <el-button type="primary" @click="emit('update:modelValue', false)">{{ $t('common.close') }}</el-button>
     </template>
@@ -73,12 +76,6 @@ watch(
 </template>
 
 <style scoped>
-.way {
-  margin: var(--cd-space-4) 0 var(--cd-space-2);
-}
-.way.first {
-  margin-top: 0;
-}
 .note {
   margin: 0 0 var(--cd-space-2);
   color: var(--cd-text-muted);

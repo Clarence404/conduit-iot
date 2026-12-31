@@ -380,7 +380,7 @@ usePolling(loadLatest, 5000)
           />
         </el-tab-pane>
         <el-tab-pane v-if="canReadAlarm" :label="$t('deviceDetail.tabs.alarms')" name="alarms">
-          <DeviceAlarmsPanel v-if="activeTab === 'alarms'" :device-key="device.deviceKey" />
+          <DeviceAlarmsPanel v-if="activeTab === 'alarms'" :device-key="device.deviceKey" :protocol="device.productProtocol" />
         </el-tab-pane>
       </el-tabs>
     </div>

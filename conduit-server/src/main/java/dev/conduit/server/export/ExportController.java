@@ -73,6 +73,7 @@ public class ExportController {
                         @RequestParam(required = false) String createdFrom,
                         @RequestParam(required = false) String createdTo,
                         @RequestParam(required = false) String access,
+                        @RequestParam(required = false) String protocol,
                         @RequestParam(required = false) String projectCode,
                         @RequestParam(required = false) String siteCode,
                         @RequestParam(required = false) String assetCode,
@@ -82,7 +83,7 @@ public class ExportController {
                         HttpServletResponse response) {
         ZoneId zone = ExportSupport.zone(tz);
         DeviceFilter filter = DeviceFilter.parse(productKey, keyword, status, online, reported, createdFrom, createdTo,
-                access);
+                access, protocol);
         DeviceSort order = DeviceSort.parse(sort);
         OrganizationScope scope = scopes.resolve(projectCode, siteCode, assetCode, includeDescendants);
         try (ExportGate.Permit permit = gate.acquire()) {

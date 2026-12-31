@@ -21,11 +21,12 @@ import { deviceApi } from '@/api/devices'
 import { codecApi } from '@/api/codecs'
 import { thingModelApi } from '@/api/thingModel'
 import { problemMessage } from '@/api/errors'
-import type { CodecView, DeviceView, ProductView, PropertyView } from '@/api/types'
+import type { AccessProtocol, CodecView, DeviceView, ProductView, PropertyView } from '@/api/types'
 import { codecDisplayName } from '@/utils/thingModel'
 import { dataTypeLabel, formatRange } from '@/utils/thingModel'
 import { formatCount, formatDateTime } from '@/utils/format'
 import { nodeTypeLabel } from '@/utils/gateway'
+import { isCollected, isConnectionless, protocolLabel } from '@/utils/protocol'
 import { copyText } from '@/utils/clipboard'
 import { PAGE_SIZES, pageSlice } from '@/utils/pagination'
 import { t } from '@/i18n'
@@ -45,6 +46,7 @@ import ThingModelImportDialog from '@/components/ThingModelImportDialog.vue'
 import ServiceListPanel from '@/components/ServiceListPanel.vue'
 import FirmwarePackagesPanel from '@/components/FirmwarePackagesPanel.vue'
 import PointsTab from '@/components/collector/PointsTab.vue'
+import ProtocolPicker from '@/components/product/ProtocolPicker.vue'
 import ProductRulesPanel from '@/components/product/ProductRulesPanel.vue'
 
 const props = defineProps<{ productKey: string }>()
@@ -67,8 +69,8 @@ const activeTab = computed<ProductTab>({
   // 没有告警查看权限时 ?tab=rules 回到默认标签（该标签页不渲染，否则没有激活项）
   get: () => {
     const tab = tabFromQuery(route.query.tab)
-    // 网关产品不经 Modbus 采集，没有「采集点表」
-    if (tab === 'points' && product.value?.nodeType === 'GATEWAY') return 'basic'
+    // 只有经现场采集程序的产品有「采集点表」
+    if (tab === 'points' && product.value && !isCollected(product.value.protocol)) return 'basic'
     return tab === 'rules' && !canReadAlarm.value ? 'basic' : tab
   },
   set: (tab) => {
@@ -89,7 +91,7 @@ const properties = ref<PropertyView[]>([])
 const fetchingProperties = ref(false)
 // 属性加载失败：属性表空态显示「加载失败，点击重试」而不是引导新增
 const propertiesFailed = ref(false)
-const basic = reactive({ name: '', description: '', codec: '' })
+const basic = reactive({ name: '', description: '', codec: '', protocol: 'MQTT' as AccessProtocol, offlineMinutes: 10 })
 const savingBasic = ref(false)
 const dialogVisible = ref(false)
 const editing = ref<PropertyView | null>(null)
@@ -135,6 +137,8 @@ async function loadProduct() {
     basic.name = product.value.name
     basic.description = product.value.description ?? ''
     basic.codec = product.value.codec
+    basic.protocol = product.value.protocol ?? 'MQTT'
+    basic.offlineMinutes = product.value.httpOfflineMinutes ?? 10
     setName(product.value.name)
   } catch (e) {
     ElMessage.error(problemMessage(e))
@@ -204,6 +208,8 @@ async function saveBasic() {
       name: basic.name.trim(),
       description: basic.description.trim() || null,
       codec: basic.codec,
+      protocol: basic.protocol,
+      httpOfflineMinutes: basic.offlineMinutes ?? 10,
     })
     setName(product.value.name)
     ElMessage.success(t('common.saved'))
@@ -284,7 +290,7 @@ onMounted(() => {
       <template #subtitle>
         {{ $t('product.detail.keyLabel') }}<code>{{ productKey }}</code>
         <el-button link type="primary" :icon="DocumentCopy" @click="copyProductKey">{{ $t('common.copy') }}</el-button>
-        <span v-if="product" class="summary"> · {{ deviceSummary }}</span>
+        <span v-if="product" class="summary"> · {{ protocolLabel(product.protocol) }} · {{ deviceSummary }}</span>
         <el-tag v-if="product" data-test="node-type" class="node-type" :type="product.nodeType === 'GATEWAY' ? 'warning' : 'info'" size="small" disable-transitions>{{ nodeTypeLabel(product.nodeType) }}</el-tag>
       </template>
       <template v-if="canBatch" #actions>
@@ -305,6 +311,15 @@ onMounted(() => {
             <el-form-item :label="$t('product.list.nodeType')">
               <span data-test="node-type-text">{{ nodeTypeLabel(product?.nodeType) }}</span>
               <span class="cd-muted node-hint">{{ $t('product.detail.nodeTypeHint') }}</span>
+            </el-form-item>
+            <el-form-item :label="$t('product.protocol.label')">
+              <ProtocolPicker v-model="basic.protocol" :gateway="product?.nodeType === 'GATEWAY'" :disabled="!canWrite" />
+              <div v-if="product?.nodeType !== 'GATEWAY'" class="cd-muted hint">{{ $t('product.protocol.hint') }}</div>
+            </el-form-item>
+            <el-form-item v-if="product?.nodeType !== 'GATEWAY' && isConnectionless(basic.protocol)" :label="$t('product.list.httpOffline')">
+              <el-input-number v-model="basic.offlineMinutes" data-test="offline-minutes" :min="1" :max="1440" :precision="0" />
+              <span class="cd-muted node-hint">{{ $t('product.list.minutes') }}</span>
+              <div class="cd-muted hint">{{ $t('product.list.httpOfflineHint') }}</div>
             </el-form-item>
             <el-form-item :label="$t('product.list.codec')">
               <el-select v-model="basic.codec">
@@ -387,8 +402,8 @@ onMounted(() => {
           </el-tabs>
         </el-tab-pane>
 
-        <el-tab-pane v-if="product?.nodeType !== 'GATEWAY'" :label="$t('product.detail.tabPoints')" name="points">
-          <PointsTab v-if="activeTab === 'points'" :product-key="productKey" :properties="properties" :can-write="canWrite" />
+        <el-tab-pane v-if="isCollected(product?.protocol)" :label="$t('product.detail.tabPoints')" name="points">
+          <PointsTab v-if="activeTab === 'points' && product" :protocol="product.protocol" :product-key="productKey" :properties="properties" :can-write="canWrite" />
         </el-tab-pane>
 
         <el-tab-pane :label="$t('product.detail.tabDevices')" name="devices">
@@ -452,6 +467,11 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.hint {
+  flex-basis: 100%;
+  line-height: 1.4;
+  margin-top: var(--cd-space-1);
+}
 .basic {
   max-width: 560px;
 }

@@ -90,7 +90,7 @@ describe('DeviceDetailView', () => {
       productKey: 'pk1',
       name: '三相电表（演示）',
       description: null,
-      codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10,
+      codec: 'standard-json', nodeType: 'DIRECT', protocol: 'MQTT', httpOfflineMinutes: 10,
       propertyCount: 8,
       deviceCount: 100,
       onlineCount: 100,
@@ -474,7 +474,7 @@ describe('DeviceDetailView', () => {
 
   it('shows the 子设备 tab for a gateway device and mounts the panel with the write permission', async () => {
     vi.mocked(productApi.get).mockResolvedValue({
-      productKey: 'pk1', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY', httpOfflineMinutes: 10,
+      productKey: 'pk1', name: '配电房网关', description: null, codec: 'standard-json', nodeType: 'GATEWAY', protocol: 'MQTT', httpOfflineMinutes: 10,
       propertyCount: 0, deviceCount: 1, onlineCount: 1, createdAt: '2026-10-01T00:00:00Z',
     })
     const { wrapper } = await mountAt('/devices/dk1?tab=subdevices')
@@ -517,11 +517,12 @@ describe('DeviceDetailView', () => {
     wrapper.unmount()
   })
 
-  it('shows 直连 for a direct device and no 经网关 mark when it is online by itself', async () => {
-    vi.mocked(deviceApi.get).mockResolvedValue(device({ onlineVia: 'direct' }))
+  it('shows the protocol in use, and points out when the product is set to another one', async () => {
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ onlineVia: 'direct', protocol: 'MQTT', productProtocol: 'HTTP' }))
     const { wrapper } = await mountAt('/devices/dk1')
 
-    expect(wrapper.find('[data-test="access-info"]').text()).toContain('直连')
+    expect(wrapper.find('[data-test="access-info"]').text()).toContain('接入方式：MQTT')
+    expect(wrapper.find('[data-test="protocol-differs"]').text()).toContain('产品设置为 HTTP')
     expect(wrapper.find('[data-test="via-gateway"]').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -535,7 +536,7 @@ describe('DeviceDetailView', () => {
     expect(tabs).toEqual(expect.arrayContaining(['Latest values', 'History', 'Control', 'Shadow', 'Credentials', 'Firmware', 'Alarms']))
     const card = wrapper.find('.info-card').text()
     expect(card).toContain('Product: ')
-    expect(card).toContain('Access: Via gateway GW 1')
+    expect(card).toContain('Access: MQTT, Via gateway GW 1')
     expect(card).toContain('Last report: ')
     expect(card).toContain('Connection parameters')
     expect(wrapper.find('[data-test="via-gateway"]').text()).toBe('Via gateway')

@@ -180,15 +180,16 @@ describe('devices and reads', () => {
 })
 
 describe('point table', () => {
-  it('opens on the method in use and does not let the other one be filled in', async () => {
+  it('shows the point table of the protocol the product uses', async () => {
     vi.mocked(collectorApi.points).mockResolvedValue([])
     vi.mocked(opcuaApi.points).mockResolvedValue([{ property: 'press', node: 'ns=3;s={id}.P' }])
-    const wrapper = mount(PointsTab, { props: { productKey: 'pk', properties: PROPERTIES, canWrite: true }, ...options })
+    const wrapper = mount(PointsTab, { props: { protocol: 'OPCUA', productKey: 'pk', properties: PROPERTIES, canWrite: true }, ...options })
     await settle()
     expect(wrapper.find('[data-test="nodes-table"]').exists()).toBe(true)
-    await wrapper.findAll('[data-test="points-method"] input')[0]!.setValue(true)
+    await wrapper.setProps({ protocol: 'MODBUS' })
     await settle()
-    expect(wrapper.find('[data-test="points-blocked"]').text()).toContain('已有 OPC UA 点表')
+    expect(wrapper.find('[data-test="nodes-table"]').exists()).toBe(false)
+    expect(collectorApi.points).toHaveBeenCalledWith('pk')
     wrapper.unmount()
   })
 

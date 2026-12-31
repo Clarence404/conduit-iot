@@ -8,10 +8,13 @@ services:
       CONDUIT_COAP_PUBLIC_PORT: ${COAP_PORT:-5683}
 
   conduit-transport:
+    # 每秒 1,000 条 CoAP 时约用 510 MB，缺省的 512m 不够（2026-12-31 实测）
+    mem_limit: ${TRANSPORT_COAP_MEM_LIMIT:-768m}
     environment:
       CONDUIT_COAP_ENABLED: "true"
 
   conduit-transport-2:
+    mem_limit: ${TRANSPORT_COAP_MEM_LIMIT:-768m}
     environment:
       CONDUIT_COAP_ENABLED: "true"
 

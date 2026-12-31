@@ -83,6 +83,7 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.coap.yml
 已经打开加密接入的写成 `docker-compose.yml:docker-compose.tls.yml:docker-compose.coap.yml`，CoAP 随之多一个加密端口，用同一份证书。再执行 `docker compose up -d`，并在防火墙放行 **UDP** 5683（加密 5684）。要改端口就设 `COAP_PORT`、`COAP_TLS_PORT`。
 
 - 设备连网页所在的地址，由网页入口转给 transport。设备怎么上报见接入中心的「设备接入」4.5 节。
+- 每个 transport 的内存上限随之提到 768 MB，要改就设 `TRANSPORT_COAP_MEM_LIMIT`（`TRANSPORT_MEM_LIMIT` 此时不起作用）。
 - 不加密时设备密钥是明文，正式环境请同时打开加密接入。换证书后要重启 transport 才用上。
 
 ## OTA 固件升级配置

@@ -19,7 +19,7 @@ public record DeviceStatus(boolean online, int failures, long lastAt, long lastO
     /** 连续这么多次读不到才算离线。 */
     static final int OFFLINE_AFTER = 3;
 
-    DeviceStatus next(DeviceReader.Result r, long now) {
+    DeviceStatus next(ReadResult r, long now) {
         if (r.error() == null) {
             return new DeviceStatus(true, 0, now, now, null, r.pointErrors());
         }

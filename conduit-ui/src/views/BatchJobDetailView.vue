@@ -280,11 +280,13 @@ defineExpose({ stateFilter, search })
                 <div v-if="!row.deviceDeleted" class="cd-muted">{{ row.deviceKey }}</div>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('common.status')" :width="locale === 'en' ? 210 : 150">
+            <el-table-column :label="$t('common.status')" :width="locale === 'en' ? 130 : 110">
               <template #default="{ row }">
                 <el-tag :type="itemStateMeta(row.state).tagType" disable-transitions>{{ itemStateMeta(row.state).label }}</el-tag>
-                <el-tag v-if="row.waitingOnline" type="info" disable-transitions class="waiting">{{ $t('batch.detail.waiting') }}</el-tag>
               </template>
+            </el-table-column>
+            <el-table-column :label="$t('batch.detail.waiting')" :width="locale === 'en' ? 130 : 90">
+              <template #default="{ row }">{{ row.waitingOnline ? $t('common.yes') : '—' }}</template>
             </el-table-column>
             <el-table-column :label="$t('batch.detail.reason')" min-width="220">
               <template #default="{ row }">{{ itemReasonText(row.reason, row.detail, job.type) }}</template>
@@ -337,8 +339,5 @@ defineExpose({ stateFilter, search })
 }
 .filter-select {
   width: 140px;
-}
-.waiting {
-  margin-left: 6px;
 }
 </style>

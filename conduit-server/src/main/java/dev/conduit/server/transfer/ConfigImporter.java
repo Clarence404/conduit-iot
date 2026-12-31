@@ -1,6 +1,7 @@
 package dev.conduit.server.transfer;
 
 import dev.conduit.server.collector.CollectorService;
+import dev.conduit.server.collector.OpcUaService;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -140,16 +141,18 @@ class ConfigImporter {
     private final TransactionTemplate savepoint;
 
     private final CollectorService collectors;
+    private final OpcUaService opcua;
 
     ConfigImporter(ConfigExporter exporter, OrganizationService organization, AuthorizationService authorization,
                    ProductService products, ProductMapper productMapper, ProductLookupMapper productLookup,
-                   CollectorService collectors, ThingModelService thingModels, ThingModelCache thingModelCache, ServiceDefinitionService services,
+                   CollectorService collectors, OpcUaService opcua, ThingModelService thingModels, ThingModelCache thingModelCache, ServiceDefinitionService services,
                    AlarmRuleService rules, AlarmRuleMapper ruleMapper, DashboardService dashboards,
                    DashboardMapper dashboardMapper, ReportScheduleService reports, ReportScheduleMapper reportMapper,
                    DeviceMapper devices, AppUserMapper users, TenantMapper tenants, Validator validator, ObjectMapper json,
                    SqlSessionTemplate session, PlatformTransactionManager transactions) {
         this.exporter = exporter;
         this.collectors = collectors;
+        this.opcua = opcua;
         this.organization = organization;
         this.authorization = authorization;
         this.products = products;
@@ -438,7 +441,8 @@ class ConfigImporter {
                             || p.httpOfflineMinutes().equals(current.httpOfflineMinutes()))
                     && texts(current.properties()).containsAll(texts(p.properties()))
                     && texts(current.services()).containsAll(texts(p.services()))
-                    && texts(current.modbusPoints()).containsAll(texts(p.modbusPoints()));
+                    && texts(current.modbusPoints()).containsAll(texts(p.modbusPoints()))
+                    && texts(current.opcuaPoints()).containsAll(texts(p.opcuaPoints()));
             String[] key = {current == null ? null : current.productKey()};
             List<LocalizedMessage> notes = new ArrayList<>();
             if (current == null && !keep && p.productKey() != null) {
@@ -474,6 +478,9 @@ class ConfigImporter {
             }
             if (!list(p.modbusPoints()).isEmpty()) {
                 collectors.mergePoints(key, p.modbusPoints());
+            }
+            if (!list(p.opcuaPoints()).isEmpty()) {
+                opcua.mergePoints(key, p.opcuaPoints());
             }
         }
 

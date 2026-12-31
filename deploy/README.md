@@ -20,7 +20,7 @@
 |---|---|---|
 | [`backup/`](backup/) | 各部署共用的自动备份与恢复脚本，随部署自动启用 | [README](backup/README.md) |
 | [`monitoring/`](monitoring/) | 各部署共用的运维告警：规则、邮件模板与处理手册，随部署自动启用 | [README](monitoring/README.md) |
-| [`collector/`](collector/) | 装在现场的 Modbus 采集程序：启动脚本、配置示例与打包脚本，不随平台部署 | [README](collector/README.md) |
+| [`collector/`](collector/) | 装在现场的采集程序（Modbus / OPC UA）：启动脚本、配置示例与打包脚本，不随平台部署 | [README](collector/README.md) |
 | [`demo/`](demo/) | 演示数据初始化脚本，经正式 API 造数据，可重复执行 | [README](demo/README.md) |
 | [`package.sh`](package.sh) | 在开发机从当前提交打出独立部署包 `target/conduit-standalone-<短提交>.tar.gz`（宿主机无外网时用） | 见脚本头注释 |
 

@@ -17,7 +17,7 @@ public final class StatusBoard {
     private boolean changed;
 
     /** 记下一次读取。 */
-    public synchronized Change update(String deviceKey, DeviceReader.Result r, long now) {
+    public synchronized Change update(String deviceKey, ReadResult r, long now) {
         DeviceStatus before = statuses.get(deviceKey);
         if (before == null) {
             // 配置已换、旧的轮询线程迟到的结果

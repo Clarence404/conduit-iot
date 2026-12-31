@@ -10,16 +10,14 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.core.JsonGenerator;
 import dev.conduit.collector.config.CollectorConfig;
-import dev.conduit.collector.config.CollectorConfig.Device;
-import dev.conduit.collector.config.Point;
-import dev.conduit.collector.modbus.ModbusClient;
-import dev.conduit.collector.modbus.PointDecoder;
-import dev.conduit.collector.modbus.ReadPlan;
-import dev.conduit.collector.poll.DeviceReader;
+import dev.conduit.collector.config.OpcUaConfig;
+import dev.conduit.collector.modbus.ModbusDriver;
+import dev.conduit.collector.opcua.Account;
+import dev.conduit.collector.opcua.OpcUaDriver;
 import dev.conduit.collector.poll.DeviceStatus;
-import dev.conduit.collector.poll.EndpointPoller;
-import dev.conduit.collector.poll.EndpointPoller.Endpoint;
-import dev.conduit.collector.poll.ReadError;
+import dev.conduit.collector.poll.Driver;
+import dev.conduit.collector.poll.PollTask;
+import dev.conduit.collector.poll.ReadResult;
 import dev.conduit.collector.poll.StatusBoard;
 import dev.conduit.collector.store.FileQueue;
 import org.slf4j.Logger;
@@ -27,21 +25,18 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 /**
- * 采集程序的核心（V1.1-B，不含 MQTT 连接）：按平台下发的配置轮询设备，读到的数据先写本地再发给平台，
+ * 采集程序的核心（V1.1-B，不含 MQTT 连接）：按平台下发的配置轮询设备（怎么读由各 {@link Driver} 负责），读到的数据先写本地再发给平台，
  * 平台确认后才删；向平台报告每台设备的读取情况；执行试读。
  *
  * <p>配置同样存在本地：平台连不上时重启，仍按上次的配置继续采集。
@@ -62,8 +57,12 @@ public final class Collector implements AutoCloseable {
     private final Path configFile;
     private final FileQueue queue;
     private final StatusBoard board = new StatusBoard();
-    private final Map<Endpoint, EndpointPoller> pollers = new HashMap<>();
+    private final List<Driver> drivers;
     private final String batchPrefix = "c-" + Long.toString(System.currentTimeMillis(), 36) + "-";
+    /** 报给平台的程序版本与支持的采集方式，平台据此判断要不要升级采集程序。 */
+    private static final String VERSION = "1.1";
+    private static final List<String> FEATURES = List.of("modbus", "opcua");
+    private String reportedServers = "";
     private CollectorConfig config = CollectorConfig.EMPTY;
     private Map<String, String> codecs = Map.of();
     private boolean connected;
@@ -74,8 +73,10 @@ public final class Collector implements AutoCloseable {
 
     /**
      * @param dataDir 本地数据目录：没发出去的数据与配置
+     * @param drivers 各种采集方式，见 {@link #drivers}
      */
-    public Collector(Uplink uplink, Path dataDir, FileQueue queue) {
+    public Collector(Uplink uplink, Path dataDir, FileQueue queue, List<Driver> drivers) {
+        this.drivers = List.copyOf(drivers);
         this.uplink = uplink;
         this.queue = queue;
         this.configFile = dataDir.resolve("config.json");
@@ -86,6 +87,16 @@ public final class Collector implements AutoCloseable {
                 log.warn("Cannot read the saved configuration, waiting for the platform: {}", e.getMessage());
             }
         }
+    }
+
+    /**
+     * 本程序支持的全部采集方式。
+     *
+     * @param gatewayKey 网关的 Key
+     * @param accounts   现场配置的 OPC UA 账号
+     */
+    public static List<Driver> drivers(Path dataDir, String gatewayKey, Map<String, Account> accounts) {
+        return List.of(new ModbusDriver(JSON), new OpcUaDriver(JSON, dataDir, gatewayKey, accounts));
     }
 
     // ---- 平台连接
@@ -130,8 +141,11 @@ public final class Collector implements AutoCloseable {
                 switch (root.path("method").asText()) {
                     case "config" -> received(root);
                     case "changed" -> requestConfig();
-                    case "read" -> testRead(root);
-                    default -> log.debug("Ignoring collector method {}", root.path("method").asText());
+                    default -> {
+                        if (drivers.stream().noneMatch(d -> d.request(root, r -> uplink.publish("up/collector", bytes(r))))) {
+                            log.debug("Ignoring collector method {}", root.path("method").asText());
+                        }
+                    }
                 }
             }
             default -> log.debug("Ignoring {}", suffix);
@@ -161,46 +175,31 @@ public final class Collector implements AutoCloseable {
             log.warn("Cannot save the configuration locally: {}", e.toString());
         }
         List<String> removed = board.online().stream()
-                .filter(k -> next.devices().stream().noneMatch(d -> d.deviceKey().equals(k))).toList();
+                .filter(k -> !deviceKeys(next).contains(k)).toList();
         apply(next);
         presence("up/sub/logout", removed);
         reportStatus(true);
     }
 
     private void apply(CollectorConfig next) {
-        pollers.values().forEach(EndpointPoller::close);
-        pollers.clear();
         config = next;
-        Map<String, List<Point>> points = new HashMap<>();
         Map<String, String> formats = new HashMap<>();
-        next.products().forEach(p -> {
-            points.put(p.productKey(), p.points());
-            formats.put(p.productKey(), p.codec());
-        });
+        next.products().forEach(p -> formats.put(p.productKey(), p.codec()));
+        next.opcua().products().forEach(p -> formats.put(p.productKey(), p.codec()));
         codecs = formats;
-        board.keepOnly(next.devices().stream().map(Device::deviceKey).toList());
-        Map<Endpoint, List<Device>> byEndpoint = new LinkedHashMap<>();
-        for (Device d : next.devices()) {
-            if (!points.getOrDefault(d.productKey(), List.of()).isEmpty()) {
-                byEndpoint.computeIfAbsent(endpoint(d), e -> new ArrayList<>()).add(d);
-            }
-        }
-        byEndpoint.forEach((endpoint, devices) -> {
-            EndpointPoller poller = new EndpointPoller(endpoint, devices, d -> points.get(d.productKey()), this::onRead);
-            pollers.put(endpoint, poller);
-            poller.start();
-        });
-        log.info("Using configuration {}: {} devices at {} addresses", next.version(), next.devices().size(),
-                byEndpoint.size());
+        board.keepOnly(deviceKeys(next));
+        drivers.forEach(d -> d.apply(next, this::onRead));
+        log.info("Using configuration {}: {} devices", next.version(), deviceKeys(next).size());
     }
 
-    private static Endpoint endpoint(Device d) {
-        return new Endpoint(d.host(), d.port(), d.framing() == null ? CollectorConfig.Framing.TCP : d.framing());
+    private static List<String> deviceKeys(CollectorConfig c) {
+        return Stream.concat(c.devices().stream().map(CollectorConfig.Device::deviceKey),
+                c.opcua().devices().stream().map(OpcUaConfig.Device::deviceKey)).toList();
     }
 
     // ---- 数据
 
-    private void onRead(Device device, long at, DeviceReader.Result r) {
+    private void onRead(PollTask<?> device, long at, ReadResult r) {
         if (!r.values().isEmpty()) {
             ObjectNode entry = JSON.createObjectNode().put("deviceKey", device.deviceKey()).put("ts", at);
             ObjectNode target = "flat-json".equals(codecs.get(device.productKey())) ? entry : entry.putObject("params");
@@ -278,12 +277,21 @@ public final class Collector implements AutoCloseable {
 
     /** 报告读取情况。 */
     public synchronized void reportStatus(boolean force) {
-        if (!connected || !force && !board.changed()) {
+        if (!connected) {
+            return;
+        }
+        ObjectNode running = JSON.createObjectNode();
+        drivers.forEach(d -> d.report(running));
+        String servers = running.toString();
+        if (!force && !board.changed() && servers.equals(reportedServers)) {
             return;
         }
         ObjectNode body = JSON.createObjectNode().put("method", "status");
         body.put("version", config.version());
         body.put("pendingBytes", queue.pendingBytes()).put("droppedBytes", queue.droppedBytes());
+        body.put("program", VERSION);
+        FEATURES.forEach(body.putArray("features")::add);
+        body.setAll(running);
         ArrayNode items = body.putArray("devices");
         board.snapshot().forEach((key, s) -> {
             ObjectNode n = items.addObject().put("deviceKey", key).put("online", s.online()).put("lastAt", s.lastAt());
@@ -295,72 +303,17 @@ public final class Collector implements AutoCloseable {
             }
             if (!s.pointErrors().isEmpty()) {
                 ArrayNode bad = n.putArray("badPoints");
-                s.pointErrors().keySet().forEach(bad::add);
+                ObjectNode reasons = n.putObject("pointErrors");
+                s.pointErrors().forEach((point, error) -> {
+                    bad.add(point);
+                    reasons.put(point, error.name());
+                });
             }
         });
         if (uplink.publish("up/collector", bytes(body))) {
             board.reported();
+            reportedServers = servers;
         }
-    }
-
-    // ---- 试读
-
-    /** 按请求里的地址与测点读一次，逐个返回原始值与换算后的值，不影响正在用的配置，也不上报数据。 */
-    private void testRead(JsonNode root) {
-        String id = root.path("id").asText();
-        Device device;
-        List<Point> points;
-        try {
-            device = JSON.treeToValue(root.path("device"), Device.class);
-            points = List.of(JSON.treeToValue(root.path("points"), Point[].class));
-        } catch (JsonProcessingException | RuntimeException e) {
-            log.warn("Cannot understand the test read request: {}", e.getMessage());
-            return;
-        }
-        Consumer<ModbusClient> task = client -> uplink.publish("up/collector", bytes(testRead(id, device, points, client)));
-        EndpointPoller poller;
-        synchronized (this) {
-            poller = pollers.get(endpoint(device));
-        }
-        if (poller != null) {
-            poller.submit(task);
-        } else {
-            Thread.ofVirtual().name("test-read").start(() -> {
-                Endpoint e = endpoint(device);
-                try (ModbusClient client = new ModbusClient(e.host(), e.port(), e.framing(), 3000)) {
-                    task.accept(client);
-                }
-            });
-        }
-    }
-
-    private static ObjectNode testRead(String id, Device device, List<Point> points, ModbusClient client) {
-        ObjectNode body = JSON.createObjectNode().put("method", "readResult").put("id", id);
-        ArrayNode items = body.putArray("points");
-        ReadError fatal = null;
-        for (ReadPlan.Block b : ReadPlan.single(points)) {
-            Point p = b.points().getFirst();
-            ObjectNode n = items.addObject().put("property", p.property());
-            if (fatal != null) {
-                n.put("error", fatal.name());
-                continue;
-            }
-            try {
-                byte[] data = client.read(device.unitId(), b.area(), b.address(), b.count());
-                n.put("hex", HexFormat.ofDelimiter(" ").withUpperCase().formatHex(data));
-                BigDecimal raw = PointDecoder.raw(p, data, b.address());
-                if (raw != null) {
-                    n.put("raw", raw);
-                    n.set("value", JSON.valueToTree(PointDecoder.decode(p, data, b.address())));
-                }
-            } catch (IOException e) {
-                ReadError error = DeviceReader.reason(e);
-                n.put("error", error.name());
-                // 设备读不通就不逐个等超时了
-                fatal = error == ReadError.BAD_ADDRESS ? null : error;
-            }
-        }
-        return body;
     }
 
     private static byte[] bytes(JsonNode node) {
@@ -378,8 +331,7 @@ public final class Collector implements AutoCloseable {
 
     @Override
     public synchronized void close() {
-        pollers.values().forEach(EndpointPoller::close);
-        pollers.clear();
+        drivers.forEach(Driver::close);
     }
 
     /** 供测试查看某台设备的读取情况。 */

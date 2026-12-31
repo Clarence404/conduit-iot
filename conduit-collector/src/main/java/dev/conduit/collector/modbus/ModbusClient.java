@@ -2,8 +2,8 @@ package dev.conduit.collector.modbus;
 
 import dev.conduit.collector.config.CollectorConfig.Framing;
 import dev.conduit.collector.config.Point.Area;
+import dev.conduit.collector.poll.Connection;
 
-import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -14,7 +14,7 @@ import java.net.Socket;
  * 任何读写错误或对不上的应答都关掉连接、下次重连：RTU 没有事务号，留着旧连接会把迟到的应答当成下一次的结果。
  * 不是线程安全的，同一地址由一个线程使用。
  */
-public final class ModbusClient implements Closeable {
+public final class ModbusClient implements Connection {
 
     /** 一次最多读的寄存器数与位数（协议规定）。 */
     public static final int MAX_REGISTERS = 125;

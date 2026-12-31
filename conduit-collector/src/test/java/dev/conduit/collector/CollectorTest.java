@@ -50,7 +50,7 @@ class CollectorTest {
                 throw new AssertionError("not JSON", e);
             }
             return true;
-        }, dir, queue);
+        }, dir, queue, Collector.drivers(dir, "gw-1", Map.of()));
     }
 
     @AfterEach

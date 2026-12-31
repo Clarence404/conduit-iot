@@ -19,6 +19,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -38,15 +39,22 @@ public class CollectorConfigs {
     private final ProductPropertyMapper properties;
     private final ModbusPointMapper points;
     private final ModbusAddressMapper addresses;
+    private final OpcUaServerMapper opcuaServers;
+    private final OpcUaPointMapper opcuaPoints;
+    private final OpcUaAddressMapper opcuaAddresses;
     private final ObjectMapper json;
 
     public CollectorConfigs(DeviceMapper devices, ProductMapper products, ProductPropertyMapper properties,
-                            ModbusPointMapper points, ModbusAddressMapper addresses, ObjectMapper json) {
+                            ModbusPointMapper points, ModbusAddressMapper addresses, OpcUaServerMapper opcuaServers,
+                            OpcUaPointMapper opcuaPoints, OpcUaAddressMapper opcuaAddresses, ObjectMapper json) {
         this.devices = devices;
         this.products = products;
         this.properties = properties;
         this.points = points;
         this.addresses = addresses;
+        this.opcuaServers = opcuaServers;
+        this.opcuaPoints = opcuaPoints;
+        this.opcuaAddresses = opcuaAddresses;
         this.json = json;
     }
 
@@ -85,11 +93,7 @@ public class CollectorConfigs {
             Map<Long, List<ModbusPoint>> pointsOf = points.selectList(new LambdaQueryWrapper<ModbusPoint>()
                             .in(ModbusPoint::getProductId, productIds).orderByAsc(ModbusPoint::getId)).stream()
                     .collect(Collectors.groupingBy(ModbusPoint::getProductId));
-            Map<Long, Map<String, String>> types = new HashMap<>();
-            properties.selectList(new LambdaQueryWrapper<ProductProperty>()
-                            .in(ProductProperty::getProductId, productIds))
-                    .forEach(p -> types.computeIfAbsent(p.getProductId(), k -> new HashMap<>())
-                            .put(p.getIdentifier(), p.getDataType().name()));
+            Map<Long, Map<String, String>> types = types(productIds);
             for (Long id : productIds) {
                 Product product = byId.get(id);
                 ObjectNode n = productNodes.addObject().put("productKey", product.getProductKey())
@@ -105,9 +109,90 @@ public class CollectorConfigs {
             address(deviceNodes.addObject().put("deviceKey", d.getDeviceKey())
                     .put("productKey", byId.get(d.getProductId()).getProductKey()), a);
         }
+        opcua(doc, gatewayId, children);
         String version = digest(text(doc));
         doc.put("version", version);
         return new Config(version, text(doc));
+    }
+
+    /** 产品 → 测点 → 类型。 */
+    private Map<Long, Map<String, String>> types(List<Long> productIds) {
+        Map<Long, Map<String, String>> types = new HashMap<>();
+        properties.selectList(new LambdaQueryWrapper<ProductProperty>().in(ProductProperty::getProductId, productIds))
+                .forEach(p -> types.computeIfAbsent(p.getProductId(), k -> new HashMap<>())
+                        .put(p.getIdentifier(), p.getDataType().name()));
+        return types;
+    }
+
+    /** OPC UA 部分（V1.1-C）：没有设备在用时整段不写，旧采集程序的配置版本因此不变。 */
+    private void opcua(ObjectNode doc, long gatewayId, List<Device> children) {
+        Map<Long, OpcUaServer> servers = opcuaServers.selectList(new LambdaQueryWrapper<OpcUaServer>()
+                        .eq(OpcUaServer::getGatewayDeviceId, gatewayId).orderByAsc(OpcUaServer::getId)).stream()
+                .collect(Collectors.toMap(OpcUaServer::getId, s -> s, (a, b) -> a, LinkedHashMap::new));
+        if (servers.isEmpty() || children.isEmpty()) {
+            return;
+        }
+        // 设备改绑过网关时，原来的连接不属于这个网关，当作没有设置
+        Map<Long, OpcUaAddress> byDevice = opcuaAddresses.selectBatchIds(children.stream().map(Device::getId).toList())
+                .stream().filter(a -> servers.containsKey(a.getServerId()))
+                .collect(Collectors.toMap(OpcUaAddress::getDeviceId, a -> a));
+        List<Device> collected = children.stream().filter(d -> byDevice.containsKey(d.getId())).toList();
+        if (collected.isEmpty()) {
+            return;
+        }
+        ObjectNode root = doc.putObject("opcua");
+        ArrayNode serverNodes = root.putArray("servers");
+        servers.values().stream().filter(s -> byDevice.values().stream().anyMatch(a -> a.getServerId().equals(s.getId())))
+                .forEach(s -> serverNodes.add(server(s)));
+        List<Long> productIds = collected.stream().map(Device::getProductId).distinct().sorted().toList();
+        Map<Long, Product> byId = products.selectBatchIds(productIds).stream()
+                .collect(Collectors.toMap(Product::getId, p -> p));
+        Map<Long, List<OpcUaPoint>> pointsOf = opcuaPoints.selectList(new LambdaQueryWrapper<OpcUaPoint>()
+                        .in(OpcUaPoint::getProductId, productIds).orderByAsc(OpcUaPoint::getId)).stream()
+                .collect(Collectors.groupingBy(OpcUaPoint::getProductId));
+        Map<Long, Map<String, String>> types = types(productIds);
+        ArrayNode productNodes = root.putArray("products");
+        for (Long id : productIds) {
+            ArrayNode list = productNodes.addObject().put("productKey", byId.get(id).getProductKey())
+                    .put("codec", byId.get(id).getCodec()).putArray("points");
+            pointsOf.getOrDefault(id, List.of())
+                    .forEach(p -> list.add(point(p, types.getOrDefault(id, Map.of()).get(p.getProperty()))));
+        }
+        ArrayNode deviceNodes = root.putArray("devices");
+        for (Device d : collected) {
+            OpcUaAddress a = byDevice.get(d.getId());
+            ObjectNode n = deviceNodes.addObject().put("deviceKey", d.getDeviceKey())
+                    .put("productKey", byId.get(d.getProductId()).getProductKey()).put("server", a.getServerId());
+            if (a.getNodeKey() != null) {
+                n.put("nodeKey", a.getNodeKey());
+            }
+            n.put("intervalSeconds", a.getIntervalSeconds());
+        }
+    }
+
+    /** 一个连接，写成采集程序读的样子。 */
+    ObjectNode server(OpcUaServer s) {
+        ObjectNode n = json.createObjectNode().put("id", s.getId()).put("url", s.getUrl()).put("security", s.getSecurity());
+        if (s.getAccount() != null) {
+            n.put("account", s.getAccount());
+        }
+        if (s.getFingerprint() != null) {
+            n.put("fingerprint", s.getFingerprint());
+        }
+        return n;
+    }
+
+    /** OPC UA 点表的一行。 */
+    ObjectNode point(OpcUaPoint p, String propertyType) {
+        ObjectNode n = json.createObjectNode().put("property", p.getProperty()).put("propertyType", propertyType)
+                .put("node", p.getNode());
+        if (p.getScale() != null) {
+            n.put("scale", p.getScale().stripTrailingZeros());
+        }
+        if (p.getOffsetValue() != null) {
+            n.put("offset", p.getOffsetValue().stripTrailingZeros());
+        }
+        return n;
     }
 
     /** 点表的一行，写成采集程序读的样子；没有值的字段不写。 */

@@ -23,6 +23,8 @@
 
   <!-- 级别可用系统属性或环境变量 CONDUIT_LOG_LEVEL 覆盖，本地运行配置设为 DEBUG -->
   <logger name="dev.conduit" level="${CONDUIT_LOG_LEVEL:-INFO}"/>
+  <!-- OPC UA 库把证书没被信任这类预料之中的失败也打成 ERROR -->
+  <logger name="org.eclipse.milo" level="OFF"/>
 
   <root level="INFO">
     <appender-ref ref="CONSOLE"/>

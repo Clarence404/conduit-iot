@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 产品详情「采集点表」标签（V1.1-B，?tab=points）：每个测点从哪个寄存器读、怎么换算。
+ * Modbus 点表（V1.1-B）：每个测点从哪个寄存器读、怎么换算。
  * 直接在表格里改，最后一起保存（整份替换）；有没保存的修改时显示保存条。CSV 导入只填进表格，确认后才保存。
  * 只读身份看到的是文字而不是输入框。测点下拉只列能采集的（不含文本与计算字段）。
  */
@@ -18,6 +18,7 @@ import {
 } from '@/utils/modbus'
 
 const props = defineProps<{ productKey: string; properties: PropertyView[]; canWrite: boolean }>()
+const emit = defineEmits<{ saved: [count: number] }>()
 
 /** 表格里的一行；key 只用来区分行 */
 type Row = PointSpec & { key: number }
@@ -84,6 +85,7 @@ async function save() {
     const points = await collectorApi.savePoints(props.productKey, current.value)
     show(points)
     saved.value = JSON.stringify(points.map(normalizePoint))
+    emit('saved', points.length)
     ElMessage.success(t('collector.points.saved'))
   } catch (e) {
     ElMessage.error(problemMessage(e))

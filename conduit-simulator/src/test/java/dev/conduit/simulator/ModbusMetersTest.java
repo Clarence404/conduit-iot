@@ -6,7 +6,8 @@ import dev.conduit.collector.config.Point.Area;
 import dev.conduit.collector.config.Point.ByteOrder;
 import dev.conduit.collector.config.Point.Type;
 import dev.conduit.collector.modbus.ModbusClient;
-import dev.conduit.collector.poll.DeviceReader;
+import dev.conduit.collector.modbus.ModbusDeviceReader;
+import dev.conduit.collector.poll.ReadResult;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -32,13 +33,13 @@ class ModbusMetersTest {
         ModbusMeters meters = new ModbusMeters(0);
         meters.start();
         try (ModbusClient client = new ModbusClient("127.0.0.1", meters.port(), Framing.TCP, 3000)) {
-            DeviceReader.Result ok = new DeviceReader(1, POINTS).read(client);
+            ReadResult ok = new ModbusDeviceReader(1, POINTS).read(client);
             assertThat(ok.error()).isNull();
             assertThat(ok.pointErrors()).isEmpty();
             assertThat(((BigDecimal) ok.values().get("Ua")).doubleValue()).isBetween(216.0, 224.0);
             assertThat(((BigDecimal) ok.values().get("P")).doubleValue()).isBetween(10.0, 30.0);
             assertThat(ok.values().get("switchOn")).isInstanceOf(Boolean.class);
-            DeviceReader.Result partial = new DeviceReader(2, POINTS).read(client);
+            ReadResult partial = new ModbusDeviceReader(2, POINTS).read(client);
             assertThat(partial.error()).isNull();
             assertThat(partial.values()).hasSize(4);
             assertThat(partial.pointErrors()).containsOnlyKeys("switchOn");

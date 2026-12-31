@@ -216,7 +216,7 @@ describe('AlarmListView', () => {
     expect(tenantAlarmAssignees).toHaveBeenLastCalledWith(undefined)
   })
 
-  it('shows the assignee column and the manual close tag', async () => {
+  it('shows the assignee column and the manual close column', async () => {
     vi.mocked(listAlarms).mockResolvedValue(
       alarmPage([
         alarm({ id: 1 }),
@@ -229,8 +229,7 @@ describe('AlarmListView', () => {
     const { wrapper } = await mountView()
     const cells = wrapper.findAll('[data-test="assignee-cell"]').map((c) => c.text())
     expect(cells).toEqual(['—', '运维小王', '—'])
-    const tags = wrapper.findAll('tbody tr').map((r) => r.find('[data-test="manual-tag"]').exists())
-    expect(tags).toEqual([false, true, false])
+    expect(wrapper.findAll('[data-test="manual-cell"]').map((c) => c.text())).toEqual(['—', '是', '—'])
   })
 
   it('shows batch handling only after selection', async () => {
@@ -350,12 +349,12 @@ describe('AlarmListView in English', () => {
     const statusWidth = (w: Awaited<ReturnType<typeof mountView>>['wrapper']) =>
       w.findAllComponents({ name: 'ElTableColumn' }).find((c) => c.props('label') === w.vm.$t('common.status'))?.props('width')
     const { wrapper } = await mountView()
-    expect(statusWidth(wrapper)).toBe(200)
+    expect(statusWidth(wrapper)).toBe(130)
     expect(wrapper.findComponent(ElSelect).classes()).toContain('wide')
     wrapper.unmount()
     setLocale('zh-CN', { persist: false })
     const zh = (await mountView()).wrapper
-    expect(statusWidth(zh)).toBe(110)
+    expect(statusWidth(zh)).toBe(100)
     expect(zh.findComponent(ElSelect).classes()).not.toContain('wide')
   })
 

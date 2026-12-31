@@ -86,7 +86,7 @@ describe('UsersView', () => {
     expect(text).toContain('租户管理员')
     expect(text).toContain('只读用户')
     expect(text).toContain('禁用')
-    expect(text).toContain('待改密码')
+    expect(text).toContain('待修改')
     wrapper.unmount()
   })
 
@@ -178,7 +178,7 @@ describe('UsersView', () => {
     const text = wrapper.find('.el-table').text()
     expect(text).toContain('Read-only user')
     expect(text).toContain('Disabled')
-    expect(text).toContain('Password change pending')
+    expect(text).toContain('Change pending')
     expect(rowButtons(wrapper, 0)).toEqual(['Permissions', 'Edit', 'Reset password', 'Enable', 'Delete'])
     expect(wrapper.text()).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
     wrapper.unmount()

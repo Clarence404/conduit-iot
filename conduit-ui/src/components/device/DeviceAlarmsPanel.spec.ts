@@ -1,6 +1,6 @@
 /**
  * DeviceAlarmsPanel 组件测试：只查询该设备的告警（含已关闭），可见时每 10 秒刷新，空状态说明，详情链接，
- * 手工关闭标签只看「已关闭且有手工关闭人」（V0.6-B）。
+ * 手工关闭列只看「已关闭且有手工关闭人」（V0.6-B）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -58,7 +58,7 @@ describe('DeviceAlarmsPanel', () => {
       ]),
     )
     const { wrapper } = await mountPanel()
-    expect(wrapper.findAll('[data-test="manual-tag"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-test="manual-cell"]').map((c) => c.text())).toEqual(['是', '—'])
   })
 
   it('links to the alarm detail', async () => {

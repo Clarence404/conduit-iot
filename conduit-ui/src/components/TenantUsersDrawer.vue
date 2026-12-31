@@ -86,10 +86,15 @@ async function savePassword(password: string) {
           <el-tag :type="row.role === 'TENANT_ADMIN' ? 'primary' : 'info'" size="small">{{ roleLabel(row.role) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column :label="$t('common.status')" width="170">
+      <el-table-column :label="$t('common.status')" width="100">
         <template #default="{ row }">
           <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">{{ statusLabel(row.status) }}</el-tag>
-          <el-tag v-if="row.mustChangePassword" type="warning" size="small" class="flag">{{ $t('userAdmin.pendingPassword') }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column :label="$t('userAdmin.passwordColumn')" width="140">
+        <template #default="{ row }">
+          <el-tag v-if="row.mustChangePassword" type="warning" size="small">{{ $t('userAdmin.pendingPassword') }}</el-tag>
+          <template v-else>{{ $t('userAdmin.passwordSet') }}</template>
         </template>
       </el-table-column>
       <el-table-column :label="$t('common.createdAt')" width="170">
@@ -111,7 +116,4 @@ async function savePassword(password: string) {
 </template>
 
 <style scoped>
-.flag {
-  margin-left: var(--cd-space-1);
-}
 </style>

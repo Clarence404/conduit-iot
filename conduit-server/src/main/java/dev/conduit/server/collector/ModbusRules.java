@@ -85,7 +85,7 @@ final class ModbusRules {
     }
 
     /** 位数离谱的数字会让每次换算都很慢，也不可能是真的倍率。 */
-    private static boolean extreme(java.math.BigDecimal v) {
+    static boolean extreme(java.math.BigDecimal v) {
         return v.precision() > 20 || Math.abs(v.scale()) > 20;
     }
 

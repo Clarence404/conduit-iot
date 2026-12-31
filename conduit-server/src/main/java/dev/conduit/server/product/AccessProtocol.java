@@ -36,6 +36,9 @@ public enum AccessProtocol {
         if (PresenceStore.VIA_HTTP.equals(via)) {
             return HTTP;
         }
+        if (PresenceStore.VIA_COAP.equals(via)) {
+            return COAP;
+        }
         return PresenceStore.gatewayKeyOf(via) != null && product.collected() ? product : MQTT;
     }
 }

@@ -137,7 +137,8 @@ public class RuntimeDecoder {
             return skip(id, m.deviceKey(), SkipReason.DEVICE_DISABLED);
         }
         String gw = GatewayBinding.gatewayKey(m);
-        String via = UplinkVia.isHttp(m) ? PresenceStore.VIA_HTTP
+        // HTTP 与 CoAP 在规则里算同一种来源：设备换着用时，超时离线仍要对得上
+        String via = UplinkVia.connectionless(m) != null ? PresenceStore.VIA_HTTP
                 : gw == null ? PresenceStore.VIA_DIRECT : PresenceStore.viaGateway(gw);
         if (m.type() == MessageType.PROPERTY) {
             try {

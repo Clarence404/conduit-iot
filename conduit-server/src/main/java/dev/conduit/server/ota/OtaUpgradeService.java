@@ -182,7 +182,7 @@ public class OtaUpgradeService {
         if (!state.map(Presence::online).orElse(false)) {
             return new Attempt(new UpgradeOutcome(UpgradeOutcome.Kind.OFFLINE, null), null);
         }
-        if (state.get().viaHttp()) {
+        if (state.get().connectionless()) {
             throw ApiException.conflict("DEVICE_HTTP_ONLY");
         }
         // 子设备经网关在线（V0.4-D spec 8）：本期不支持经网关升级固件；直连在线照常

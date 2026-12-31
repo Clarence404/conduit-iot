@@ -9,12 +9,12 @@ import { t } from '@/i18n'
 import { getConnection } from '@/api/devices'
 import type { AccessProtocol, DeviceConnection } from '@/api/types'
 import { protocolLabel } from '@/utils/protocol'
-import { buildConnectionInfo, buildHttpExample } from '@/utils/connection'
+import { buildCoapInfo, buildConnectionInfo, buildHttpExample } from '@/utils/connection'
 
 const props = defineProps<{ modelValue: boolean; productKey: string; deviceKey: string; protocol?: AccessProtocol }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
-const server = ref<DeviceConnection>({ host: null, port: 1883, tlsPort: null })
+const server = ref<DeviceConnection>({ host: null, port: 1883, tlsPort: null, coapPort: null, coapTlsPort: null })
 const info = computed(() =>
   buildConnectionInfo(props.productKey, props.deviceKey, server.value.host ?? window.location.hostname),
 )
@@ -22,6 +22,14 @@ const info = computed(() =>
 /** HTTP 上报的地址：经网页入口转到接入服务，因此与当前页面同一地址 */
 const httpUrl = `${window.location.origin}/api/v1/device-data`
 const httpExample = computed(() => buildHttpExample(httpUrl, props.deviceKey, t('device.connection.secretPlaceholder')))
+
+/** CoAP 与网页同一主机；有加密端口时示例用加密的 */
+const coap = computed(() => {
+  const { coapPort, coapTlsPort } = server.value
+  if (!coapPort) return null
+  const base = coapTlsPort ? `coaps://${window.location.hostname}:${coapTlsPort}` : `coap://${window.location.hostname}:${coapPort}`
+  return buildCoapInfo(base, props.deviceKey, t('device.connection.secretPlaceholder'))
+})
 
 watch(
   () => [props.modelValue, props.deviceKey] as const,
@@ -44,7 +52,20 @@ watch(
     width="min(640px, 92vw)"
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
-    <template v-if="protocol !== 'HTTP'">
+    <template v-if="protocol === 'COAP'">
+      <el-alert v-if="!coap" type="info" :title="$t('device.connection.coapOff')" :closable="false" show-icon data-test="coap-off" />
+      <template v-else>
+        <p class="note">{{ $t('device.connection.coapNote') }}</p>
+        <el-descriptions :column="1" border data-test="coap-connection">
+          <el-descriptions-item :label="$t('device.connection.httpUrl')">POST {{ coap.url }}</el-descriptions-item>
+          <el-descriptions-item v-if="server.coapTlsPort" :label="$t('device.connection.plainPort')">{{ server.coapPort }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('device.connection.coapReply')">{{ $t('device.connection.coapReplyValue') }}</el-descriptions-item>
+        </el-descriptions>
+        <p class="label">{{ $t('device.connection.httpExample') }}</p>
+        <pre class="payload">{{ coap.example }}</pre>
+      </template>
+    </template>
+    <template v-else-if="protocol !== 'HTTP'">
     <el-descriptions :column="1" border>
       <el-descriptions-item :label="$t('device.connection.address')">{{ info.host }}</el-descriptions-item>
       <el-descriptions-item v-if="server.tlsPort" :label="$t('device.connection.tlsPort')">{{ server.tlsPort }}</el-descriptions-item>

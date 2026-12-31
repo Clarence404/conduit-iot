@@ -617,6 +617,10 @@ const zhCN = {
       httpAuthValue: 'HTTP Basic，用户名是设备 Key，密码是设备密钥',
       httpExample: '示例',
       secretPlaceholder: '设备密钥',
+      coapOff: '平台没有打开 CoAP，请联系部署人员',
+      coapNote: '每次请求都带设备 Key 和密钥，不用登录；只能上报，不能接收指令。',
+      coapReply: '平台回复',
+      coapReplyValue: '2.04 已保存；4.00 内容有误，不要重发；5.03 或没有回复，原样重发',
     },
     secret: {
       title: '设备密钥',
@@ -974,7 +978,7 @@ const zhCN = {
     viaGatewayNamed: '经网关 {gateway} 接入',
     accessSeparator: '，',
     protocolDiffers: '设备实际用 {actual} 接入，产品设置为 {chosen}。数据正常接收；如果本来就该这样，请修改产品的接入协议。',
-    httpHint: '用 HTTP 上报，没有连接：不能下发指令、升级固件或轮换密钥',
+    httpHint: '用 {protocol} 上报，没有连接：不能下发指令、升级固件或轮换密钥',
     lastReportPrefix: '最后上报：',
     createdPrefix: '创建日期：{date}',
     connection: '连接参数',
@@ -1937,7 +1941,7 @@ const zhCN = {
       OTA_NOT_CONFIGURED: '未配置固件下载地址',
       PACKAGE_DELETED: '固件包已删除',
       SUB_DEVICE_VIA_GATEWAY: '子设备经网关接入，不支持此操作',
-      DEVICE_HTTP_ONLY: '设备用 HTTP 上报，不能下发',
+      DEVICE_HTTP_ONLY: '设备用 HTTP 或 CoAP 上报，不能下发',
     },
     rotateReason: {
       REJECTED: '设备拒绝',

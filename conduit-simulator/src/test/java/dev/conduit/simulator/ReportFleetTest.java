@@ -14,13 +14,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** HTTP 上报的演示设备：成功才删、失败留到下次合并发送、休眠时只采不发。 */
-class HttpFleetTest {
+class ReportFleetTest {
 
     private HttpServer server;
     private volatile int status = 200;
     private final List<String> bodies = new CopyOnWriteArrayList<>();
     private final List<String> auth = new CopyOnWriteArrayList<>();
-    private HttpFleet fleet;
+    private ReportFleet fleet;
 
     @BeforeEach
     void start() throws Exception {
@@ -32,7 +32,7 @@ class HttpFleetTest {
             e.close();
         });
         server.start();
-        fleet = new HttpFleet("http://127.0.0.1:" + server.getAddress().getPort(), 3);
+        fleet = ReportFleet.http("http://127.0.0.1:" + server.getAddress().getPort(), 3);
     }
 
     @AfterEach
@@ -41,14 +41,14 @@ class HttpFleetTest {
         server.stop(0);
     }
 
-    private static HttpFleet.Device device(boolean sleeper) {
-        return new HttpFleet.Device(new SimulatedDevice(new DeviceCredentials("pk", "dev-1", "s"),
+    private static ReportFleet.Device device(boolean sleeper) {
+        return new ReportFleet.Device(new SimulatedDevice(new DeviceCredentials("pk", "dev-1", "s"),
                 PayloadFormat.STANDARD, (ts, seconds) -> Map.of("t", ts)), sleeper);
     }
 
     @Test
     void keepsUnsentReadingsAndSendsThemTogether() {
-        HttpFleet.Device d = device(false);
+        ReportFleet.Device d = device(false);
         status = 503;
         for (int i = 1; i <= 4; i++) {
             fleet.tick(d, i);
@@ -65,7 +65,7 @@ class HttpFleetTest {
 
     @Test
     void sleepingDeviceReportsEverythingAfterWaking() {
-        HttpFleet.Device d = device(true);
+        ReportFleet.Device d = device(true);
         fleet.tick(d, 15 * 60_000L);
         assertThat(bodies).isEmpty();
         fleet.tick(d, 20 * 60_000L);
@@ -75,7 +75,7 @@ class HttpFleetTest {
 
     @Test
     void dropsWhatThePlatformCannotRead() {
-        HttpFleet.Device d = device(false);
+        ReportFleet.Device d = device(false);
         status = 400;
         fleet.tick(d, 1);
         assertThat(d.pending).isEmpty();

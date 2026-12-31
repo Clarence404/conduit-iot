@@ -34,6 +34,15 @@
       <groupId>com.hivemq</groupId>
       <artifactId>hivemq-mqtt-client</artifactId>
     </dependency>
+    <!-- CoAP 上报（V1.1-D）：报文收发、分块与 DTLS，EPL 2.0 / EDL 1.0 -->
+    <dependency>
+      <groupId>org.eclipse.californium</groupId>
+      <artifactId>californium-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.californium</groupId>
+      <artifactId>scandium</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>org.springframework.boot</groupId>

@@ -19,7 +19,13 @@ services:
     environment:
       CONDUIT_AUTH_COOKIE_SECURE: "true"
       CONDUIT_MQTT_PUBLIC_TLS_PORT: ${DIST_MQTT_TLS_PORT:-8883}
+      CONDUIT_COAP_PUBLIC_TLS_PORT: ${COAP_TLS_PORT:-5684}
       CONDUIT_TLS_CHECK_ENDPOINTS: ${VIP:?VIP is required}:${DIST_MQTT_TLS_PORT:-8883},${VIP}:${DIST_WEB_TLS_PORT:-443}
+
+  # CoAP 打开时（docker-compose.coap.yml）用同一份证书加密
+  conduit-transport:
+    volumes:
+      - ${TLS_DIR:?TLS_DIR is required}:/certs:ro
 
   conduit-web:
     environment:

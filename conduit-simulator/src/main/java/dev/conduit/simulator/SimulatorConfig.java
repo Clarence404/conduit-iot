@@ -37,6 +37,7 @@ import java.util.Set;
  *                          容器内设 {@code http://conduit-web}），已去掉末尾的 /
  * @param gatewaysEnabled   是否模拟网关（{@code SIM_GATEWAYS_ENABLED}，缺省 true，V0.4-D）：开启时网关产品的设备按网关连接、
  *                          代报名下子设备；关闭时不模拟网关，子设备各自直连
+ * @param coapUrl           「土壤墒情仪（CoAP）」上报的地址（{@code SIM_COAP_URL}，如 coap://conduit-ingest:5683），缺省空表示不模拟它们
  * @param httpUrl           「环境监测仪（HTTP）」上报的地址（{@code SIM_HTTP_URL}，缺省本机 transport），空表示不模拟它们，
  *                          已去掉末尾的 /
  */
@@ -48,7 +49,7 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
                               TenantFilter tenants, int maxDevicesPerProduct,
                               Duration ackTimeout, int maxPending, Set<String> excludedProducts,
                               int intermittentDevicesPerProduct, String firmwareVersion, String otaUrlBase,
-                              boolean gatewaysEnabled, String httpUrl) {
+                              boolean gatewaysEnabled, String httpUrl, String coapUrl) {
 
     public SimulatorConfig {
         excludedProducts = Set.copyOf(excludedProducts);
@@ -106,7 +107,8 @@ public record SimulatorConfig(URI apiUrl, String adminUsername, String adminPass
                 firmwareVersion(env.getOrDefault("SIM_FIRMWARE_VERSION", "1.0.0").trim()),
                 urlBase(env.getOrDefault("SIM_OTA_URL_BASE", "").trim()),
                 bool(env, "SIM_GATEWAYS_ENABLED", true),
-                urlBase(env.getOrDefault("SIM_HTTP_URL", "http://localhost:8081").trim()));
+                urlBase(env.getOrDefault("SIM_HTTP_URL", "http://localhost:8081").trim()),
+                env.getOrDefault("SIM_COAP_URL", "").trim());
     }
 
     /** 是否模拟各租户的产品：平台管理员密码非空时才开启。 */

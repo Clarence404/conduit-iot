@@ -20,8 +20,18 @@ services:
       # 登录 Cookie 只经加密连接发送
       CONDUIT_AUTH_COOKIE_SECURE: "true"
       CONDUIT_MQTT_PUBLIC_TLS_PORT: ${MQTT_TLS_PORT:-8883}
+      CONDUIT_COAP_PUBLIC_TLS_PORT: ${COAP_TLS_PORT:-5684}
       # 从这两个地址取正在使用的证书，14 天内到期时告警
       CONDUIT_TLS_CHECK_ENDPOINTS: emqx:8883,conduit-web:443
+
+  # CoAP 打开时（docker-compose.coap.yml）用同一份证书加密
+  conduit-transport:
+    volumes:
+      - ${TLS_DIR:?TLS_DIR is required}:/certs:ro
+
+  conduit-transport-2:
+    volumes:
+      - ${TLS_DIR}:/certs:ro
 
   conduit-web:
     environment:

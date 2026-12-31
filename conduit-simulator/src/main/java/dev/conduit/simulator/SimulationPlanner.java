@@ -29,13 +29,15 @@ public final class SimulationPlanner {
      * @param devices  各自直连的设备
      * @param gateways 网关（名下子设备由网关代报）
      * @param http     用 HTTP 上报的设备
+     * @param coap     用 CoAP 上报的设备
      * @param collectors 运行采集程序的网关
      */
     public record SimulationPlan(List<SimulatedDevice> devices, List<SimulatedGateway> gateways,
-                                 List<SimulatedDevice> http, List<DeviceCredentials> collectors) {
+                                 List<SimulatedDevice> http, List<SimulatedDevice> coap,
+                                 List<DeviceCredentials> collectors) {
 
         /** 什么也不模拟。 */
-        static final SimulationPlan EMPTY = new SimulationPlan(List.of(), List.of(), List.of(), List.of());
+        static final SimulationPlan EMPTY = new SimulationPlan(List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     /**
@@ -79,9 +81,11 @@ public final class SimulationPlanner {
                 config.maxDevicesPerProduct(), demoProductKeys, config.excludedProducts(), config.gatewaysEnabled());
         List<SimulatedDevice> devices = new ArrayList<>();
         List<SimulatedDevice> http = new ArrayList<>();
+        List<SimulatedDevice> coap = new ArrayList<>();
         for (TenantDiscovery.DiscoveredProduct product : discovery.products()) {
-            if (HttpFleet.PRODUCT.equals(product.productName())) {
-                product.devices().forEach(d -> http.add(new SimulatedDevice(d, product.format(),
+            boolean overCoap = ReportFleet.COAP_PRODUCT.equals(product.productName());
+            if (overCoap || ReportFleet.HTTP_PRODUCT.equals(product.productName())) {
+                product.devices().forEach(d -> (overCoap ? coap : http).add(new SimulatedDevice(d, product.format(),
                         new ThingModelReadingSource(product.properties(), d.deviceKey(), zone))));
                 continue;
             }
@@ -117,7 +121,7 @@ public final class SimulationPlanner {
         List<DeviceCredentials> collectors = discovery.gateways().stream()
                 .filter(g -> CollectorDemo.PRODUCT.equals(g.productName())).map(TenantDiscovery.DiscoveredGateway::credentials).toList();
         return new SimulationPlan(devices, gateways(discovery.gateways().stream()
-                .filter(g -> !CollectorDemo.PRODUCT.equals(g.productName())).toList(), config, zone), http, collectors);
+                .filter(g -> !CollectorDemo.PRODUCT.equals(g.productName())).toList(), config, zone), http, coap, collectors);
     }
 
     /**

@@ -13,7 +13,7 @@ import { copyText } from '@/utils/clipboard'
 import { deviceStatusMeta } from '@/utils/deviceFilters'
 import { formatDateTime } from '@/utils/format'
 import { hiddenGatewayText, isOnlineViaGateway } from '@/utils/gateway'
-import { deviceProtocol, isCollected, protocolDiffers, protocolLabel } from '@/utils/protocol'
+import { deviceProtocol, isCollected, isConnectionless, protocolDiffers, protocolLabel } from '@/utils/protocol'
 import { t } from '@/i18n'
 import OnlineDot from './OnlineDot.vue'
 import RelativeTime from './RelativeTime.vue'
@@ -74,7 +74,7 @@ async function copyKey() {
       <p v-if="protocolDiffers(device)" class="note warn" data-test="protocol-differs">
         {{ $t('deviceDetail.protocolDiffers', { actual: protocolLabel(device.protocol), chosen: protocolLabel(device.productProtocol) }) }}
       </p>
-      <p v-if="protocol === 'HTTP'" class="note" data-test="protocol-limits">{{ $t('deviceDetail.httpHint') }}</p>
+      <p v-if="isConnectionless(protocol)" class="note" data-test="protocol-limits">{{ $t('deviceDetail.httpHint', { protocol: protocolLabel(protocol) }) }}</p>
     </div>
     <div class="actions">
       <el-button v-if="connectable" :icon="Connection" @click="emit('connection')">{{ $t('deviceDetail.connection') }}</el-button>

@@ -54,7 +54,10 @@ public class PresenceStore {
     /** 在线来源：设备用 HTTP 上报（V1.1-A）。没有连接，超过产品设置的时间没有上报即离线，不能下发。 */
     public static final String VIA_HTTP = UplinkVia.HTTP;
 
-    /** HTTP 设备的离线时刻（zset：成员为设备 Key，分值为毫秒），每次上报推后，到期由 {@link HttpPresenceSweeper} 处理。 */
+    /** 在线来源：设备用 CoAP 上报（V1.1-D），规则与 HTTP 相同。 */
+    public static final String VIA_COAP = UplinkVia.COAP;
+
+    /** HTTP 与 CoAP 设备的离线时刻（zset：成员为设备 Key，分值为毫秒），每次上报推后，到期由 {@link HttpPresenceSweeper} 处理。 */
     static final String HTTP_DEADLINES = "conduit:presence:http";
 
     /** 在线来源：经网关（网关 deviceKey 为 gwDk）。 */
@@ -79,8 +82,8 @@ public class PresenceStore {
      * 一台设备在一批数据里的最新接收时间与来源。
      *
      * @param ts  数据接收时间（毫秒，transport 时钟）
-     * @param via 数据来源：{@link #VIA_DIRECT}、{@link #viaGateway} 或 {@link #VIA_HTTP}
-     * @param offlineAt 到这时还没有新的上报就算离线（毫秒），只用于 HTTP；其他来源为 0
+     * @param via 数据来源：{@link #VIA_DIRECT}、{@link #viaGateway}、{@link #VIA_HTTP} 或 {@link #VIA_COAP}
+     * @param offlineAt 到这时还没有新的上报就算离线（毫秒），只用于 HTTP 与 CoAP；其他来源为 0
      */
     public record DataSeen(long ts, String via, long offlineAt) {
 

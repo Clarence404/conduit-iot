@@ -56,9 +56,13 @@ class HttpPresenceIT extends IntegrationTestBase {
     }
 
     private void report(TestDevice d, long receivedAt) {
+        report(d, receivedAt, "http");
+    }
+
+    private void report(TestDevice d, long receivedAt, String via) {
         bus.publish(new RawMessage(d.productKey(), d.deviceKey(), MessageType.PROPERTY,
                 ("{\"ts\":" + receivedAt + ",\"params\":{\"t\":1.5}}").getBytes(StandardCharsets.UTF_8), receivedAt,
-                Map.of("via", "http")));
+                Map.of("via", via)));
         drain();
     }
 
@@ -86,6 +90,23 @@ class HttpPresenceIT extends IntegrationTestBase {
         report(quick, now);
         assertThat(state(quick).online()).isTrue();
         assertThat(sweeper.sweep()).isZero();
+    }
+
+    /** CoAP 与 HTTP 规则相同；换着用时跟着改，不会停在旧的那种。 */
+    @Test
+    void coapDevicesFollowTheSameRules() throws Exception {
+        TestDevice d = createDevice(defaultTenantId(), "ENABLED");
+        report(d, now - 12 * 60_000);
+        report(d, now - 11 * 60_000, "coap");
+        assertThat(state(d).via()).isEqualTo("coap");
+        mvc.perform(get("/api/v1/devices/{dk}", d.deviceKey()).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(jsonPath("$.protocol").value("COAP"));
+        mvc.perform(post("/api/v1/devices/{dk}/credential-rotations", d.deviceKey())
+                        .header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DEVICE_HTTP_ONLY"));
+        assertThat(sweeper.sweep()).isEqualTo(1);
+        drain();
+        assertThat(state(d).online()).isFalse();
     }
 
     /** 期间改用 MQTT 连上：以连接为准，HTTP 的超时不能把它改成离线。 */

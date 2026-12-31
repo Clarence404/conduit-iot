@@ -120,8 +120,8 @@ public class HttpPresenceSweeper {
                 long at = rows.get(i).getScore().longValue();
                 handled.add(rows.get(i).getValue());
                 handled.add(Long.toString(at));
-                if ("true".equals(states.get(i)[0]) && PresenceStore.VIA_HTTP.equals(states.get(i)[1])) {
-                    messages.add(offline(rows.get(i).getValue(), at));
+                if ("true".equals(states.get(i)[0]) && UplinkVia.isConnectionless(states.get(i)[1])) {
+                    messages.add(offline(rows.get(i).getValue(), at, states.get(i)[1]));
                 }
             }
             // 先写消息再移除：中途退出时下次重来，重复的下线不生效
@@ -139,14 +139,14 @@ public class HttpPresenceSweeper {
             }
         }
         if (offline > 0) {
-            log.info("{} HTTP device(s) went offline: no report within the configured time", offline);
+            log.info("{} HTTP/CoAP device(s) went offline: no report within the configured time", offline);
         }
         return offline;
     }
 
-    private static RawMessage offline(String deviceKey, long at) {
+    private static RawMessage offline(String deviceKey, long at, String via) {
         return new RawMessage(null, deviceKey, MessageType.PRESENCE_DISCONNECTED,
                 ("{\"disconnected_at\":" + at + "}").getBytes(StandardCharsets.UTF_8), at,
-                Map.of(UplinkVia.ATTRIBUTE, UplinkVia.HTTP, "source", "http-timeout"));
+                Map.of(UplinkVia.ATTRIBUTE, via, "source", "http-timeout"));
     }
 }

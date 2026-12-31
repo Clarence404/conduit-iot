@@ -541,7 +541,7 @@ public class BatchJobRound {
                     offline.add(item.getId());
                     continue;
                 }
-                if (online != null && online.get(item.getDeviceKey()).viaHttp()) {
+                if (online != null && online.get(item.getDeviceKey()).connectionless()) {
                     // 只用 HTTP 上报的设备没有连接，等多久都发不下去：直接结束，占一个名额、不耗令牌
                     if (slots > 0) {
                         finishPending(job, owner, item,

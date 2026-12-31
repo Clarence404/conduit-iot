@@ -617,6 +617,10 @@ const en: MessageSchema = {
       httpAuthValue: 'HTTP Basic: the username is the device key, the password is the device secret',
       httpExample: 'Example',
       secretPlaceholder: 'device-secret',
+      coapOff: 'CoAP is not enabled on this platform; ask whoever deployed it',
+      coapNote: 'Every request carries the device key and secret, no login needed; reporting only, commands cannot be received.',
+      coapReply: 'Reply',
+      coapReplyValue: '2.04 stored; 4.00 bad content, do not resend; 5.03 or no reply, send the same data again',
     },
     secret: {
       title: 'Device secret',
@@ -974,7 +978,7 @@ const en: MessageSchema = {
     viaGatewayNamed: 'Via gateway {gateway}',
     accessSeparator: ', ',
     protocolDiffers: 'The device actually uses {actual}, while the product is set to {chosen}. Data is accepted as usual; if this is intended, change the access protocol of the product.',
-    httpHint: 'Reports over HTTP without a connection: commands, firmware upgrades and secret rotation cannot be sent',
+    httpHint: 'Reports over {protocol} without a connection: commands, firmware upgrades and secret rotation cannot be sent',
     lastReportPrefix: 'Last report: ',
     createdPrefix: 'Created: {date}',
     connection: 'Connection parameters',
@@ -1937,7 +1941,7 @@ const en: MessageSchema = {
       OTA_NOT_CONFIGURED: 'Firmware download URL is not configured',
       PACKAGE_DELETED: 'Firmware package deleted',
       SUB_DEVICE_VIA_GATEWAY: 'The sub-device connects via a gateway; this operation is not supported',
-      DEVICE_HTTP_ONLY: 'The device reports over HTTP; nothing can be sent to it',
+      DEVICE_HTTP_ONLY: 'The device reports over HTTP or CoAP; nothing can be sent to it',
     },
     rotateReason: {
       REJECTED: 'Rejected by the device',

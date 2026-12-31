@@ -1,0 +1,24 @@
+# 打开 CoAP 上报（V1.1-D）。用法：在 .env 里加
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.coap.yml
+# 同时打开加密接入时：COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml:docker-compose.coap.yml
+# 然后 docker compose up -d，并在防火墙放行 UDP 5683（加密 5684）。不加密时设备密钥是明文，正式环境请同时打开加密接入
+services:
+  conduit-server:
+    environment:
+      CONDUIT_COAP_PUBLIC_PORT: ${COAP_PORT:-5683}
+
+  conduit-transport:
+    environment:
+      CONDUIT_COAP_ENABLED: "true"
+
+  conduit-web:
+    environment:
+      CONDUIT_COAP_UPSTREAM: conduit-transport
+    ports:
+      # 设备连 VIP：VIP 在哪台，就由哪台的网页入口交给本机的 transport
+      - "${COAP_PORT:-5683}:5683/udp"
+      - "${COAP_TLS_PORT:-5684}:5684/udp"
+
+  simulator:
+    environment:
+      SIM_COAP_URL: coap://${VIP:?VIP is required}:${COAP_PORT:-5683}

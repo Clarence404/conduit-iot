@@ -1021,4 +1021,7 @@ export interface DeviceConnection {
   host: string | null
   port: number | null
   tlsPort: number | null
+  /** CoAP 端口（V1.1-D），地址与网页相同；null 表示部署方没有打开 */
+  coapPort: number | null
+  coapTlsPort: number | null
 }

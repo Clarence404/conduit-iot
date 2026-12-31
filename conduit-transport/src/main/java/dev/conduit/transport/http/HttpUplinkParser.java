@@ -15,18 +15,18 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 把 HTTP 上报的正文拆成与 MQTT 上报同形的消息（纯函数，V1.1-A）。只看外层结构，不判断时间和测点：
+ * 把 HTTP、CoAP 上报的正文拆成与 MQTT 上报同形的消息（纯函数，V1.1-A）。只看外层结构，不判断时间和测点：
  * 那些由 server 按产品检查，与 MQTT 相同。
  */
-final class HttpUplinkParser {
+public final class HttpUplinkParser {
 
     /** 正文上限，解压后也按它算。 */
-    static final int MAX_BODY_BYTES = 256 * 1024;
+    public static final int MAX_BODY_BYTES = 256 * 1024;
     /** 一次最多的条数。 */
     static final int MAX_ITEMS = 200;
 
     /** 数组里一条不能用的内容：第几条（从 0 开始）与原因。 */
-    record Rejected(int index, String reason) {
+    public record Rejected(int index, String reason) {
     }
 
     /**
@@ -34,7 +34,7 @@ final class HttpUplinkParser {
      * @param rejected 不能用的条目
      * @param error    整个正文不能用的原因；能用时为 null
      */
-    record Parsed(List<RawMessage> messages, List<Rejected> rejected, String error) {
+    public record Parsed(List<RawMessage> messages, List<Rejected> rejected, String error) {
 
         static Parsed invalid(String error) {
             return new Parsed(List.of(), List.of(), error);
@@ -44,15 +44,20 @@ final class HttpUplinkParser {
     private HttpUplinkParser() {
     }
 
-    /** 设备报自己的数据：正文是一个对象，或对象数组。 */
+    /** 设备用 HTTP 报自己的数据。 */
     static Parsed own(String productKey, String deviceKey, byte[] body, long receivedAt) {
+        return own(productKey, deviceKey, body, receivedAt, UplinkVia.HTTP);
+    }
+
+    /** 设备报自己的数据：正文是一个对象，或对象数组。{@code via} 见 {@link UplinkVia}。 */
+    public static Parsed own(String productKey, String deviceKey, byte[] body, long receivedAt, String via) {
         JsonNode root;
         try {
             root = GatewayBatchSplitter.JSON.readTree(body);
         } catch (IOException e) {
             return Parsed.invalid("INVALID_JSON");
         }
-        Map<String, String> attributes = Map.of(UplinkVia.ATTRIBUTE, UplinkVia.HTTP);
+        Map<String, String> attributes = Map.of(UplinkVia.ATTRIBUTE, via);
         if (root != null && root.isObject()) {
             return new Parsed(List.of(new RawMessage(productKey, deviceKey, MessageType.PROPERTY, body, receivedAt,
                     attributes)), List.of(), null);

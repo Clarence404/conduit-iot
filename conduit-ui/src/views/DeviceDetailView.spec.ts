@@ -332,6 +332,13 @@ describe('DeviceDetailView', () => {
     wrapper.unmount()
   })
 
+  it('shows the connection parameters of the protocol the product uses', async () => {
+    vi.mocked(deviceApi.get).mockResolvedValue(device({ protocol: null, productProtocol: 'HTTP' }))
+    const { wrapper } = await mountAt('/devices/dk1')
+    expect(wrapper.findComponent({ name: 'ConnectionDialog' }).props('protocol')).toBe('HTTP')
+    wrapper.unmount()
+  })
+
   it('hides 编辑 from a viewer but keeps the connection parameters', async () => {
     const { wrapper } = await mountAt('/devices/dk1', { role: 'TENANT_VIEWER' })
 

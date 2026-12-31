@@ -13,7 +13,7 @@
 | `ladder.py` | 阶梯压测：逐档加设备、按守恒与稳定性判据自动判定；支持多台电脑一起发压 |
 | `capacity_test.py` | 容量测试：逐级加压，找积压不增长的最大稳态速率 |
 | `tb_bench.py` | ThingsBoard 对照压测：建设备、复用 ladder 发压、数 `ts_kv` 行、采样容器指标（见下文「与 ThingsBoard 对照」） |
-| `http_bench.py` | HTTP 上报压测（V1.1-A）：N 台设备按固定间隔 POST，没收到 200 就按原 `ts` 重发，最后核对入库条数 |
+| `http_bench.py` | HTTP（V1.1-A）与 CoAP（V1.1-D，`--base coap://…`）上报压测：N 台设备按固定间隔 POST，没收到 200 就按原 `ts` 重发，最后核对入库条数 |
 | `remote.py` | 压测机远程助手：SSH 执行、上传、查 Prometheus、数 InfluxDB 行数、数 EMQX 日志 |
 | `config.example.json` | 配置模板 |
 | `LOADGEN.md` | 发压器的设计说明（为什么是多进程） |

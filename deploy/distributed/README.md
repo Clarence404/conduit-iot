@@ -305,6 +305,19 @@ keepalived 为抢占模式（失败降优先级与 `nopreempt` 不能同时生�
 - **到期提醒**：14 天内到期时发告警邮件。
 - **没有覆盖的**：加密只管设备到平台、浏览器到平台这两段。在 HAProxy 上解密，之后到各服务是明文，走三台之间的内网。
 
+### CoAP 上报
+
+给电池供电、经 NB-IoT 联网的设备用，默认关闭。在 `.env` 里加：
+
+```
+COMPOSE_FILE=docker-compose.yml:docker-compose.coap.yml
+```
+
+已经打开加密接入的写成 `docker-compose.yml:docker-compose.tls.yml:docker-compose.coap.yml`，CoAP 随之多一个加密端口，用同一份证书。再执行 `docker compose up -d`，并在防火墙放行 **UDP** 5683（加密 5684）。要改端口就设 `COAP_PORT`、`COAP_TLS_PORT`。
+
+- 三台都要改。设备连 VIP，由 VIP 所在那台的网页入口交给本机的 transport，因此同一时刻只有一台在接 CoAP；换机后设备下一次上报自动恢复。设备怎么上报见接入中心的「设备接入」4.5 节。
+- 不加密时设备密钥是明文，正式环境请同时打开加密接入。换证书后要重启 transport 才用上。
+
 ## 7. 吞吐对比与并存
 
 **吞吐对比（1 节点对 3 节点）**

@@ -380,12 +380,12 @@ usePolling(loadLatest, 5000)
           />
         </el-tab-pane>
         <el-tab-pane v-if="canReadAlarm" :label="$t('deviceDetail.tabs.alarms')" name="alarms">
-          <DeviceAlarmsPanel v-if="activeTab === 'alarms'" :device-key="device.deviceKey" :protocol="device.productProtocol" />
+          <DeviceAlarmsPanel v-if="activeTab === 'alarms'" :device-key="device.deviceKey" />
         </el-tab-pane>
       </el-tabs>
     </div>
 
-    <ConnectionDialog v-model="connectionVisible" :product-key="device.productKey" :device-key="device.deviceKey" />
+    <ConnectionDialog v-model="connectionVisible" :product-key="device.productKey" :device-key="device.deviceKey" :protocol="device.productProtocol" />
     <RetireDeviceDialog v-model="retireVisible" :device-key="device.deviceKey" :device-name="device.name" @retired="onRetired" />
 
     <el-dialog v-model="editVisible" :title="$t('deviceDetail.editTitle')" width="min(440px, 92vw)" :close-on-click-modal="false">

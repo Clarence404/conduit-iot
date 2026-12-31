@@ -4,6 +4,9 @@ import org.eclipse.californium.core.CoapClient;
 import org.eclipse.californium.core.CoapResponse;
 import org.eclipse.californium.core.coap.CoAP.ResponseCode;
 import org.eclipse.californium.core.coap.MediaTypeRegistry;
+import org.eclipse.californium.core.config.CoapConfig;
+import org.eclipse.californium.core.network.CoapEndpoint;
+import org.eclipse.californium.elements.config.Configuration;
 import org.eclipse.californium.elements.exception.ConnectorException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -193,7 +196,14 @@ public final class ReportFleet implements AutoCloseable {
 
     /** CoAP：2.04 已保存，4.00 内容不能用，其他稍后重发。丢包重传与分块由库处理。 */
     private static final class CoapSender implements Sender {
+        static {
+            // 不先登记，库会去工作目录找配置文件并报错
+            CoapConfig.register();
+        }
+
         private final String url;
+        private final CoapEndpoint endpoint = CoapEndpoint.builder()
+                .setConfiguration(Configuration.createStandardWithoutFile()).build();
 
         CoapSender(String baseUrl) {
             this.url = baseUrl + "/device-data";
@@ -202,6 +212,7 @@ public final class ReportFleet implements AutoCloseable {
         @Override
         public Outcome send(String deviceKey, String secret, String body) throws IOException {
             CoapClient client = new CoapClient(url + "?key=" + deviceKey + "&secret=" + secret);
+            client.setEndpoint(endpoint);
             client.setTimeout(20_000L);
             try {
                 CoapResponse response = client.post(body, MediaTypeRegistry.APPLICATION_JSON);

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""HTTP 上报压测（V1.1-A）：N 台设备各按固定间隔 POST 一条，统计状态码与时延，最后核对入库条数。
+"""HTTP（V1.1-A）与 CoAP（V1.1-D）上报压测：N 台设备各按固定间隔 POST 一条，统计状态码与时延，最后核对入库条数。
 
 只用标准库的 asyncio。缺省每条请求新建连接（真实设备多半如此），--keep-alive 改为复用连接、测接收端本身的上限。
 没收到 200 的按同样的 ts 重发，最多 --retries 次，与接入说明对设备的要求一致。
 与大量 MQTT 连接同时压时从另一台机器发：Windows 上已有 2.5 万条连接时新建连接很慢，量到的是发压端的时延。
 
     python http_bench.py --base http://<平台地址> --devices 5000 --interval 10 --seconds 600 --offset 40000
+    python http_bench.py --base coap://<平台地址>:5683 --devices 5000 --interval 10 --seconds 300
 """
 import argparse
 import asyncio
@@ -67,6 +68,57 @@ async def post(args, device, body, pool, timeout):
             conn[1].close()
 
 
+class Once(asyncio.DatagramProtocol):
+    """收到第一个带结果的回复即完成；空的确认（稍后另发结果）只停止重传。"""
+
+    def __init__(self):
+        self.done = asyncio.get_running_loop().create_future()
+        self.seen = False
+
+    def datagram_received(self, data, addr):
+        self.seen = True
+        if len(data) >= 4 and data[1] and not self.done.done():
+            self.done.set_result(data)
+
+
+async def post_coap(args, device, body, timeout):
+    """用新的 UDP 端口发一次（与睡醒的设备一样），没有回音时 2～3 秒后重传、间隔翻倍。返回对应的 HTTP 状态码，超时为 0。"""
+    packet = b'\x42\x02' + random.randbytes(4) + device['options'] + b'\xff' + body
+    transport, once = await asyncio.get_running_loop().create_datagram_endpoint(
+        Once, remote_addr=(args.host, args.port))
+    try:
+        async with asyncio.timeout(timeout):
+            wait = 2 + random.random()
+            while True:
+                if not once.seen:
+                    transport.sendto(packet)
+                try:
+                    data = await asyncio.wait_for(asyncio.shield(once.done), wait)
+                    break
+                except asyncio.TimeoutError:
+                    wait *= 2
+                    args.retransmitted += 1
+        if data[0] >> 4 & 3 == 0:
+            transport.sendto(b'\x60\x00' + data[2:4])
+        code = (data[1] >> 5) * 100 + (data[1] & 31)
+        return 200 if code == 204 else code
+    except (OSError, asyncio.TimeoutError):
+        return 0
+    finally:
+        transport.close()
+
+
+def coap_options(device):
+    """路径 device-data 与两个查询参数，按 CoAP 的选项格式编码。"""
+    out, last = b'', 0
+    for number, value in ((11, 'device-data'), (15, 'key=' + device['deviceKey']), (15, 'secret=' + device['secret'])):
+        v = value.encode()
+        size = bytes([len(v)]) if len(v) < 13 else b'\x0d' + bytes([len(v) - 13])
+        out += bytes([(number - last) << 4 | size[0]]) + size[1:] + v
+        last = number
+    return out
+
+
 async def device_loop(args, device, start, end, stats, pool):
     """一台设备：首条在一个周期内错开，之后按固定节奏；上一条没完成时跳过的计入 late。"""
     due = start + random.random() * args.interval
@@ -76,7 +128,7 @@ async def device_loop(args, device, start, end, stats, pool):
         stats.sent += 1
         for attempt in range(args.retries + 1):
             began = time.perf_counter()
-            status = await post(args, device, body, pool, 20)
+            status = await (post_coap(args, device, body, 20) if args.coap else post(args, device, body, pool, 20))
             stats.status[status] += 1
             if status == 200:
                 stats.acked += 1
@@ -96,10 +148,12 @@ async def device_loop(args, device, start, end, stats, pool):
 
 async def main(args):
     url = urlparse(args.base)
-    args.host, args.port = url.hostname, url.port or 80
+    args.coap, args.retransmitted = url.scheme == 'coap', 0
+    args.host, args.port = url.hostname, url.port or (5683 if args.coap else 80)
     devices = json.loads((HERE / 'devices.json').read_text(encoding='utf-8'))[args.offset:args.offset + args.devices]
     for d in devices:
         d['auth'] = 'Basic ' + base64.b64encode(f'{d["deviceKey"]}:{d["secret"]}'.encode()).decode()
+        d['options'] = coap_options(d)
     stats, pool, start = Stats(), [], time.time() + 1
     end = start + args.seconds
     tasks = [asyncio.create_task(device_loop(args, d, start, end, stats, pool)) for d in devices]
@@ -115,6 +169,8 @@ async def main(args):
               'status': {str(k): v for k, v in stats.status.items()},
               'ackedPerSecond': round(stats.acked / args.seconds, 1),
               'p50Ms': round(lat[len(lat) // 2], 1), 'p99Ms': round(lat[int(len(lat) * 0.99)], 1), 'maxMs': round(lat[-1], 1)}
+    if args.coap:
+        result['retransmitted'] = args.retransmitted
     if not args.no_check:
         import remote
         await asyncio.sleep(20)

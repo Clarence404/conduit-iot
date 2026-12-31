@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * CoAP 服务（V1.1-D）：不加密端口总是监听；证书与私钥文件都在时另开 DTLS 端口，只验证平台、不要求设备有证书。
@@ -49,6 +50,7 @@ public final class CoapUplinkServer implements SmartLifecycle {
     static {
         CoapConfig.register();
         DtlsConfig.register();
+        SameRequestDeduplicator.install();
     }
 
     private static final Logger log = LoggerFactory.getLogger(CoapUplinkServer.class);
@@ -86,6 +88,11 @@ public final class CoapUplinkServer implements SmartLifecycle {
     public synchronized void start() {
         Configuration config = Configuration.createStandardWithoutFile();
         config.set(CoapConfig.MAX_RESOURCE_BODY_SIZE, HttpUplinkParser.MAX_BODY_BYTES);
+        // 为识别重传而记住每个请求的时间，缺省 247 秒：每秒几百个请求就会占满内存，连带停掉 MQTT。
+        // 设备重传最多持续约 30 秒；更晚的重复按时刻覆盖，无害
+        config.set(CoapConfig.EXCHANGE_LIFETIME, 30, TimeUnit.SECONDS);
+        config.set(CoapConfig.MARK_AND_SWEEP_INTERVAL, 5, TimeUnit.SECONDS);
+        config.set(CoapConfig.BLOCKWISE_STATUS_LIFETIME, 60, TimeUnit.SECONDS);
         workers = Executors.newVirtualThreadPerTaskExecutor();
         timer = Executors.newSingleThreadScheduledExecutor(
                 Thread.ofPlatform().name("coap-timer").daemon().factory());

@@ -11,7 +11,9 @@ import org.eclipse.californium.core.CoapClient;
 import org.eclipse.californium.core.CoapResponse;
 import org.eclipse.californium.core.coap.CoAP.ResponseCode;
 import org.eclipse.californium.core.coap.MediaTypeRegistry;
+import org.eclipse.californium.core.coap.Request;
 import org.eclipse.californium.core.network.CoapEndpoint;
+import org.eclipse.californium.core.network.serialization.UdpDataSerializer;
 import org.eclipse.californium.elements.config.Configuration;
 import org.eclipse.californium.elements.util.SslContextUtil;
 import org.eclipse.californium.scandium.DTLSConnector;
@@ -26,6 +28,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.InputStream;
+import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
@@ -177,6 +180,31 @@ class CoapUplinkServerTest {
         busDelay = 2500;
         assertThat(post("dev1", "good", ONE).getCode()).isEqualTo(ResponseCode.CHANGED);
         assertThat(written).hasSize(1);
+    }
+
+    /**
+     * 经 NAT 或转发上来时，不同设备会先后用到同一个来源端口，16 位的消息编号也可能碰巧相同：内容不同就是新的一条，
+     * 不能当成重传、只回「成功」却不保存（2026-12-31 压测 15 万条里丢过 1 条）。真正的重传仍只写一次。
+     */
+    @Test
+    void doesNotMistakeAnotherDeviceForARetransmission() throws Exception {
+        start(8, Duration.ofSeconds(3));
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.setSoTimeout(3000);
+            for (String key : List.of("dev1", "dev2", "dev2")) {
+                Request request = Request.newPost();
+                request.setURI("coap://127.0.0.1:" + port + "/device-data?key=" + key + "&secret=good");
+                request.setMID(77);
+                request.setToken(new byte[]{1, 2});
+                request.setPayload(ONE);
+                byte[] packet = new UdpDataSerializer().serializeRequest(request).getBytes();
+                socket.send(new DatagramPacket(packet, packet.length, new InetSocketAddress("127.0.0.1", port)));
+                byte[] reply = new byte[64];
+                socket.receive(new DatagramPacket(reply, reply.length));
+                assertThat(reply[1]).as(key).isEqualTo((byte) 0x44);
+            }
+        }
+        assertThat(written).extracting(RawMessage::deviceKey).containsExactly("dev1", "dev2");
     }
 
     /** 没有说明页和资源清单：小请求换不来大回复。 */

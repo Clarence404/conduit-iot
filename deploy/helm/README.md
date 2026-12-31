@@ -48,6 +48,7 @@ k3s 的安装见[官方文档](https://docs.k3s.io/installation)。没有外网�
 | 能升级固件 | `server.otaDownloadBaseUrl`，填设备能访问的网页地址 |
 | 发告警邮件 | `smtp.host`、`smtp.port`、`smtp.from`；密码放在口令 Secret 的 `smtp-password` |
 | 用域名和 HTTPS | `web.ingress.*`，证书 Secret 填 `web.ingress.tlsSecret`。只从域名访问时把 `web.service.type` 改为 `ClusterIP`，否则 30090 仍能明文打开、但登录后会掉线 |
+| CoAP 上报 | 设 `transport.coap.enabled=true`，设备连 UDP 30683；填 `transport.coap.tlsSecret` 后另有加密端口 30684。这个部署方式下 CoAP 没有实际跑过 |
 | 设备加密接入 | 先 `kubectl -n conduit create secret tls conduit-tls --cert=tls.crt --key=tls.key`，再设 `emqx.tlsSecret=conduit-tls`，设备连 30884。更新 Secret 后几分钟内新连接就用新证书 |
 | 用云上的数据库 | `postgresql.enabled=false`，填 `postgresql.external.*`；Redis、InfluxDB、EMQX 同理 |
 | 数据放到指定机器 | `postgresql.nodeSelector` 等四项，**k3s 自带存储时必须想好**：数据在哪台建的，以后就固定在哪台 |

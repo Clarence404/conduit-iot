@@ -130,6 +130,19 @@ Redis 中的值不是正整数（写错）时 transport 记 ERROR 并保持当�
 - **到期提醒**：14 天内到期时发告警邮件。
 - **没有覆盖的**：加密只管设备到平台、浏览器到平台这两段。EMQX 主机回调应用主机时带着设备密钥，仍是明文，两台必须在同一个可信内网里。
 
+## CoAP 上报
+
+给电池供电、经 NB-IoT 联网的设备用，默认关闭。在**应用主机**的 `.env` 里加：
+
+```
+COMPOSE_FILE=docker-compose.yml:docker-compose.coap.yml
+```
+
+已经打开加密接入的写成 `docker-compose.yml:docker-compose.tls.yml:docker-compose.coap.yml`，CoAP 随之多一个加密端口，用同一份证书。再执行 `docker compose up -d`，并在防火墙放行 **UDP** 5683（加密 5684）。要改端口就设 `COAP_PORT`、`COAP_TLS_PORT`。
+
+- 设备连网页所在的地址，由网页入口转给 transport。设备怎么上报见接入中心的「设备接入」4.5 节。
+- 不加密时设备密钥是明文，正式环境请同时打开加密接入。换证书后要重启 transport 才用上。
+
 ## OTA 固件升级配置
 
 - **`CONDUIT_OTA_DOWNLOAD_BASE_URL`** 是写进升级通知的下载地址前缀，必须是**设备能访问到的 web 入口**（如 `http://<主机>:8090`），下载地址为它 + `/api/v1/ota/download/<升级 id>`。拆分部署中 web 入口在**应用主机**，不是 EMQX 主机：设备要能访问应用主机的 web 端口。**部署包不兜底**：未设置时发起升级返回 503 `OTA_NOT_CONFIGURED`，批量升级在创建与预览时同样返回 503（不建任务）；若任务创建后去掉了该配置，之后开始的设备记 FAILED(`OTA_NOT_CONFIGURED`)。演示模拟器在容器内经 `http://conduit-web` 下载，但发起升级同样需要设置此值。

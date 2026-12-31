@@ -86,6 +86,7 @@ async function copyKey() {
 
 <style scoped>
 .note {
+  font-size: 13px;
   margin: var(--cd-space-2) 0 0;
   color: var(--cd-text-muted);
 }

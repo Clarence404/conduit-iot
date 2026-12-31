@@ -1,6 +1,13 @@
 package dev.conduit.simulator;
 
 import com.sun.net.httpserver.HttpServer;
+import org.eclipse.californium.core.CoapResource;
+import org.eclipse.californium.core.CoapServer;
+import org.eclipse.californium.core.coap.CoAP.ResponseCode;
+import org.eclipse.californium.core.config.CoapConfig;
+import org.eclipse.californium.core.network.CoapEndpoint;
+import org.eclipse.californium.core.server.resources.CoapExchange;
+import org.eclipse.californium.elements.config.Configuration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,10 +17,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** HTTP 上报的演示设备：成功才删、失败留到下次合并发送、休眠时只采不发。 */
+/** HTTP、CoAP 上报的演示设备：成功才删、失败留到下次合并发送、休眠时只采不发。 */
 class ReportFleetTest {
 
     private HttpServer server;
@@ -80,5 +88,35 @@ class ReportFleetTest {
         fleet.tick(d, 1);
         assertThat(d.pending).isEmpty();
         assertThat(bodies.getFirst()).startsWith("{");
+    }
+
+    /** 用 CoAP 发：身份在地址里，2.04 才删，5.03 留着。 */
+    @Test
+    void reportsOverCoap() throws Exception {
+        CoapConfig.register();
+        AtomicReference<ResponseCode> answer = new AtomicReference<>(ResponseCode.SERVICE_UNAVAILABLE);
+        CoapServer coap = new CoapServer(Configuration.createStandardWithoutFile());
+        coap.addEndpoint(CoapEndpoint.builder().setConfiguration(Configuration.createStandardWithoutFile())
+                .setInetSocketAddress(new InetSocketAddress("127.0.0.1", 0)).build());
+        coap.add(new CoapResource("device-data") {
+            @Override
+            public void handlePOST(CoapExchange exchange) {
+                auth.add(exchange.getQueryParameter("key") + "/" + exchange.getQueryParameter("secret"));
+                exchange.respond(answer.get());
+            }
+        });
+        coap.start();
+        try (ReportFleet overCoap = ReportFleet.coap("coap://127.0.0.1:"
+                + coap.getEndpoints().getFirst().getAddress().getPort(), 3)) {
+            ReportFleet.Device d = device(false);
+            overCoap.tick(d, 1);
+            assertThat(d.pending).hasSize(1);
+            answer.set(ResponseCode.CHANGED);
+            overCoap.tick(d, 2);
+            assertThat(d.pending).isEmpty();
+            assertThat(auth).containsOnly("dev-1/s");
+        } finally {
+            coap.destroy();
+        }
     }
 }

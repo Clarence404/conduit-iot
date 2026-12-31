@@ -66,9 +66,11 @@ public final class SimulatorApplication {
             // 网关（V0.4-D）在自己的守护线程上运行，与直连设备并行；直连模拟结束（或异常）时一并断开
             try (GatewayFleet gateways = new GatewayFleet(config.mqttHost(), config.mqttPort(), config.ackTimeout(),
                     config.maxPending());
-                 HttpFleet http = new HttpFleet(config.httpUrl(), config.maxPending())) {
+                 ReportFleet http = ReportFleet.http(config.httpUrl(), config.maxPending());
+                 ReportFleet coap = ReportFleet.coap(config.coapUrl(), config.maxPending())) {
                 gateways.start(plan.gateways());
                 http.start(plan.http());
+                coap.start(plan.coap());
                 CollectorDemo.start(plan.collectors(), config.mqttHost(), config.mqttPort());
                 new DeviceSimulator(config.mqttHost(), config.mqttPort(), config.interval(), config.messagesPerDevice(),
                         DeviceSimulator.DEFAULT_COMPLETION_TIMEOUT, format, true, config.ackTimeout(),

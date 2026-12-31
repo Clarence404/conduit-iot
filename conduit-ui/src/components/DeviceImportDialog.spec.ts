@@ -22,7 +22,7 @@ vi.mock('element-plus', async (importOriginal) => {
 })
 
 const products: ProductView[] = [
-  { productKey: 'pk1', name: '光伏逆变器', description: null, codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10, propertyCount: 2, deviceCount: 10, onlineCount: 8, createdAt: '2026-12-01T00:00:00Z' },
+  { productKey: 'pk1', name: '光伏逆变器', description: null, codec: 'standard-json', nodeType: 'DIRECT', protocol: 'MQTT', httpOfflineMinutes: 10, propertyCount: 2, deviceCount: 10, onlineCount: 8, createdAt: '2026-12-01T00:00:00Z' },
 ]
 
 const okPreview: ImportPreview = {

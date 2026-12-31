@@ -27,7 +27,7 @@ public record ConfigFile(String format, Integer version, String exportedAt, Sour
      * 2：产品属性带计算字段的公式（V0.5-C）；3：产品带 HTTP 离线时长（V1.1-A）；4：产品带 Modbus 点表（V1.1-B）；
      * 5：产品带 OPC UA 点表（V1.1-C）。
      */
-    public static final int VERSION = 5;
+    public static final int VERSION = 6;
 
     /** 来源租户的名称，只供人看。 */
     public record Source(String tenant) {
@@ -56,7 +56,7 @@ public record ConfigFile(String format, Integer version, String exportedAt, Sour
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ProductItem(String productKey, String name, String description, String codec, String nodeType,
-                              Integer httpOfflineMinutes, List<PropertyRequest> properties, List<ServiceRequest> services,
+                              Integer httpOfflineMinutes, String protocol, List<PropertyRequest> properties, List<ServiceRequest> services,
                               List<PointSpec> modbusPoints, List<NodeSpec> opcuaPoints) {
     }
 

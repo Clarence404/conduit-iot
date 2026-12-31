@@ -19,7 +19,7 @@ function product(patch: Partial<ProductView> = {}): ProductView {
     productKey: 'pk1',
     name: '三相电表（演示）',
     description: null,
-    codec: 'standard-json', nodeType: 'DIRECT', httpOfflineMinutes: 10,
+    codec: 'standard-json', nodeType: 'DIRECT', protocol: 'MQTT', httpOfflineMinutes: 10,
     propertyCount: 7,
     deviceCount: 3,
     onlineCount: 2,
@@ -171,6 +171,28 @@ describe('ProductsView', () => {
     vm.form.httpOfflineMinutes = 60
     await vm.save()
     expect(productApi.create).toHaveBeenLastCalledWith(expect.objectContaining({ httpOfflineMinutes: 60 }))
+    wrapper.unmount()
+  })
+
+  it('picks the protocol from cards and shows only the settings it needs; gateways stay on MQTT', async () => {
+    vi.mocked(productApi.create).mockResolvedValue(product())
+    const { wrapper } = await mountView()
+    const vm = wrapper.vm as unknown as { openCreate: () => void; form: { name: string; nodeType: string }; save: () => Promise<void> }
+    vm.openCreate()
+    vm.form.name = '水位计'
+    await settle()
+    const find = (s: string) => document.querySelector<HTMLElement>(s)
+    expect(find('[data-test="http-offline"]')).toBeNull()
+    find('[data-test="protocol-HTTP"]')!.click()
+    await settle()
+    expect(find('[data-test="http-offline"]')).not.toBeNull()
+    await vm.save()
+    expect(productApi.create).toHaveBeenLastCalledWith(expect.objectContaining({ protocol: 'HTTP' }))
+    vm.openCreate()
+    vm.form.name = '网关'
+    vm.form.nodeType = 'GATEWAY'
+    await settle()
+    expect(find('[data-test="protocol-gateway"]')).not.toBeNull()
     wrapper.unmount()
   })
 

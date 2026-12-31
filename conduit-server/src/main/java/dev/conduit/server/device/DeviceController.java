@@ -71,6 +71,7 @@ public class DeviceController {
                                      @RequestParam(required = false) String createdFrom,
                                      @RequestParam(required = false) String createdTo,
                                      @RequestParam(required = false) String access,
+                                     @RequestParam(required = false) String protocol,
                                      @RequestParam(required = false) String projectCode,
                                      @RequestParam(required = false) String siteCode,
                                      @RequestParam(required = false) String assetCode,
@@ -78,7 +79,7 @@ public class DeviceController {
                                      @RequestParam(required = false) String sort,
                                      @RequestParam(defaultValue = "1") @Min(value = 1, message = "{validation.min1}") int page,
                                      @RequestParam(defaultValue = "10") @Min(value = 1, message = "{validation.min1}") @Max(value = 100, message = "{validation.max100}") int size) {
-        DeviceFilter filter = DeviceFilter.parse(productKey, keyword, status, online, reported, createdFrom, createdTo, access);
+        DeviceFilter filter = DeviceFilter.parse(productKey, keyword, status, online, reported, createdFrom, createdTo, access, protocol);
         DeviceSort order = DeviceSort.parse(sort);
         return service.list(filter, scopes.resolve(projectCode, siteCode, assetCode, includeDescendants), order, page, size);
     }

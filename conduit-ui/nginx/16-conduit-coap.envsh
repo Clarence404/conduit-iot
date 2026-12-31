@@ -1,0 +1,6 @@
+# CoAP 上报的转发（V1.1-D）。CONDUIT_COAP_UPSTREAM 为 transport 的名字（解析出全部实例），空表示没有打开
+rm -f /etc/nginx/stream.d/conduit-coap.conf
+if [ -n "${CONDUIT_COAP_UPSTREAM:-}" ]; then
+  mkdir -p /etc/nginx/stream.d
+  sed "s/__CONDUIT_COAP_UPSTREAM__/$CONDUIT_COAP_UPSTREAM/" /etc/nginx/conduit/conduit-coap.conf > /etc/nginx/stream.d/conduit-coap.conf
+fi

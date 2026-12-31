@@ -18,7 +18,7 @@ Once connected, every message flows along the path shown below. The MQTT PUBACK 
 
 Devices do not need to report going online or offline themselves: the platform updates the online status automatically from MQTT connect and disconnect events.
 
-Platform commands travel in the opposite direction: the platform sends the command to the device over MQTT, and the device's execution reply returns to the platform on an uplink topic; see section 6. The device shadow (desired properties) uses the same downlink path; while a device is offline the platform stores the desired values and sends them once it comes online; see section 7. Online secret rotation likewise delivers the encrypted new secret to the device over the downlink path; see section 8. For an OTA firmware upgrade, the platform sends an upgrade notification over the downlink path and the device then downloads the firmware over HTTP from the platform's web entry point; see section 9. Devices that cannot connect to MQTT themselves can be attached to a gateway, which reports in batches on their behalf and forwards commands and shadows; see section 10. Devices that only need to report data and cannot keep a connection open can use HTTP; see 4.4.
+Platform commands travel in the opposite direction: the platform sends the command to the device over MQTT, and the device's execution reply returns to the platform on an uplink topic; see section 6. The device shadow (desired properties) uses the same downlink path; while a device is offline the platform stores the desired values and sends them once it comes online; see section 7. Online secret rotation likewise delivers the encrypted new secret to the device over the downlink path; see section 8. For an OTA firmware upgrade, the platform sends an upgrade notification over the downlink path and the device then downloads the firmware over HTTP from the platform's web entry point; see section 9. Devices that cannot connect to MQTT themselves can be attached to a gateway, which reports in batches on their behalf and forwards commands and shadows; see section 10. Devices that only need to report data and cannot keep a connection open can use HTTP or CoAP, see 4.4 and 4.5.
 
 ## 2. Preparation: products and devices
 
@@ -157,8 +157,33 @@ Authentication is HTTP Basic: the username is the deviceKey and the password is 
 - Keep the local copy until a 200 arrives, and send it together with new data as one array next time. Keep `ts` unchanged when resending; only one copy is stored for the same time.
 - Include the device's own `ts` in every report. This matters most when backfilling: without it, the time at which the platform received the data is used.
 - Content problems such as undefined properties or mismatched types still return 200, and the invalid properties are recorded as rejected data, as with MQTT.
-- The online status depends on how long the device has not reported: it goes offline after the product's "HTTP offline time" (10 minutes by default, 1 to 1440 minutes), which should be more than twice the reporting interval. If the same device also connects over MQTT, the connection takes precedence.
+- The online status depends on how long the device has not reported: it goes offline after the time set as "Offline after" on the product (10 minutes by default, 1 to 1440 minutes), which should be more than twice the reporting interval. If the same device also connects over MQTT, the connection takes precedence.
 - The device secret is sent with every request, so use an `https` address. After a secret reset, the old secret may still be accepted for up to about 1 minute.
+
+### 4.5 Reporting over CoAP
+
+Battery-powered devices connected through NB-IoT often use CoAP, which runs over UDP and has small messages. The rules are the same as for HTTP reporting in 4.4: **it only reports data and cannot receive commands**. Every request carries the device key and secret, no login is needed, and a device can send as soon as it wakes up. CoAP has to be enabled when the platform is deployed; the address and port are shown under "Connection parameters" on the device page.
+
+```bash
+coap-client -m post -t application/json \
+  -e '{"ts":1760400000000,"params":{"temp":23.5,"humidity":61}}' \
+  "coap://<platform-address>:5683/device-data?key=<deviceKey>&secret=<device-secret>"
+```
+
+The body is the same as for `POST /api/v1/device-data`: one report, or an array of up to 200. Bodies larger than one message use the standard block-wise transfer (Block1), up to 256 KB in total.
+
+| Reply | Meaning | What the device should do |
+|---|---|---|
+| 2.04 | Durably received by the platform. Normally there is no body; when some reports are unusable, `rejected` in the body lists their index and the reason | Delete the local copy |
+| 4.00 | The whole body is unusable | Do not resend; fix the format |
+| 4.01 | The key or secret is wrong, or the device is disabled or retired | Stop reporting and check the configuration |
+| 4.13 | The body is too large | Split it into smaller requests |
+| 4.29 | Too fast: requests beyond 10 per second from the same device may be refused | Wait as told by `Max-Age`, then send again |
+| 5.03 or no reply | The platform cannot accept data at the moment, or a message was lost | Resend unchanged after a while |
+
+- Use CON (confirmable) messages, so that the CoAP library retransmits lost ones. Using a new local port for each report is safer: when one instance of the platform stops, a new port is moved to another instance right away.
+- Keep `ts` unchanged when resending; only one copy is stored for the same time. The offline rule is the same as in 4.4.
+- **Encryption**: when encrypted access is enabled on the platform, use `coaps://<platform-address>:5684` (DTLS 1.2; the device has to trust the platform's certificate and needs none of its own). Without encryption the secret is sent in plain text. The first handshake message (ClientHello) must not be split over several UDP packets; when testing with openssl, add `-mtu 1400`.
 
 ## 5. Thing model
 
@@ -1025,4 +1050,4 @@ A PUBACK does not prove that the message has durably entered the platform. The d
 - Bulk import supports only CSV (not Excel), with at most 1000 rows per import on an all-or-nothing basis, and desired values cannot be preset during import. Dynamic registration, claiming of factory identities and X.509 certificate authentication are not supported.
 - OTA supports only full-package upgrades (no delta packages) and one upgradable firmware per device (no separate firmware for individual modules). The platform does not verify signatures or manage signing keys. Selecting devices by firmware version, maintenance windows and scheduled upgrades are not supported. A lost notification is not resent automatically (the result is recorded as unknown after 2 minutes, and the upgrade can be started again). A single package is limited to 64 MiB, and scenarios in which very large numbers of devices download large files at the same time are not suitable for now (to be improved in later versions).
 - OTA downloads go through the platform's web entry point, and the device must be able to reach the download address configured on the platform. The token only prevents unauthorized downloads and is no substitute for transport encryption; firmware integrity relies on the device verifying the SHA-256 and the signature.
-- MQTT (directly or through a gateway) and HTTP reporting (4.4, reporting only) are supported; devices that only speak Modbus and OPC UA servers are read by the on-site collector (10.11 and 10.12, read-only). CoAP and other protocols are planned for later versions.
+- MQTT (directly or through a gateway) and HTTP and CoAP reporting (4.4 and 4.5, reporting only) are supported; devices that only speak Modbus and OPC UA servers are read by the on-site collector (10.11 and 10.12, read-only). LwM2M and other protocols are planned for later versions.

@@ -34,6 +34,10 @@ transport:
   replicas: 2
   resources: { requests: { cpu: 100m, memory: 350Mi }, limits: { memory: 512Mi } }
   poolSize: 16                  # MQTT 身份数，装好后只能按手册调大
+  coap:                         # CoAP 上报（UDP），设备直接连这个服务
+    enabled: false
+    tlsSecret: ""               # 存放证书的 Secret，填了就多开加密端口 5684
+    service: { type: NodePort, nodePort: 30683, tlsNodePort: 30684, annotations: {} }
   extraEnv: []
 
 web:

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 产品列表页：服务端分页（useTable，默认每页 10 条）；支持新建、编辑、删除产品，行内按钮可直接进入产品详情的各个标签页，
- * 「设备（在线/总数）」点击进入产品详情的设备标签。首次加载显示骨架屏；没有产品时引导新建，加载失败时改为「加载失败，点击重试」。新建时可选解码器，编辑时不能改。「节点类型」（V0.4-D）为直连设备 / 网关单选，产品下已有设备后只读并提示；列表以标签显示类型。只读身份（usePermission().canWrite 为 false）看不到新建、编辑、删除。
+ * 「设备（在线/总数）」点击进入产品详情的设备标签。首次加载显示骨架屏；没有产品时引导新建，加载失败时改为「加载失败，点击重试」。新建时可选解码器，编辑时不能改。「接入协议」（V1.1-D）用卡片选择，不保持连接的协议才显示离线时长。「节点类型」（V0.4-D）为直连设备 / 网关单选，产品下已有设备后只读并提示；列表以标签显示类型。只读身份（usePermission().canWrite 为 false）看不到新建、编辑、删除。
  */
 
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -11,10 +11,11 @@ import { Plus } from '@element-plus/icons-vue'
 import { productApi } from '@/api/products'
 import { codecApi } from '@/api/codecs'
 import { problemMessage } from '@/api/errors'
-import type { CodecView, NodeType, ProductView } from '@/api/types'
+import type { AccessProtocol, CodecView, NodeType, ProductView, SaveProductRequest } from '@/api/types'
 import { formatCount, formatDateTime } from '@/utils/format'
 import { codecDisplayName, codecLabel } from '@/utils/thingModel'
 import { nodeTypeLabel } from '@/utils/gateway'
+import { isCollected, isConnectionless, protocolLabel } from '@/utils/protocol'
 import { PAGE_SIZES } from '@/utils/pagination'
 import { t, useLocaleRef } from '@/i18n'
 import { confirmAction } from '@/utils/confirm'
@@ -22,6 +23,7 @@ import { tabQuery, type ProductTab } from '@/utils/productTabs'
 import { useTable } from '@/composables/useTable'
 import { usePermission } from '@/composables/usePermission'
 import PageHeader from '@/components/PageHeader.vue'
+import ProtocolPicker from '@/components/product/ProtocolPicker.vue'
 
 /** 英文文字更长：部分列宽与表单标签宽在英文界面下加宽（中文布局不变） */
 const locale = useLocaleRef()
@@ -41,7 +43,7 @@ const saving = ref(false)
 const removing = ref(false)
 /** 编辑的产品已有设备：节点类型只读 */
 const nodeTypeLocked = ref(false)
-const form = reactive({ name: '', description: '', codec: 'standard-json', nodeType: 'DIRECT' as NodeType, httpOfflineMinutes: 10 })
+const form = reactive({ name: '', description: '', codec: 'standard-json', nodeType: 'DIRECT' as NodeType, protocol: 'MQTT' as AccessProtocol, httpOfflineMinutes: 10 })
 
 /** 加载解码器列表，用于新建表单的下拉和列表里的显示名称。 */
 async function loadCodecs() {
@@ -64,6 +66,7 @@ function openCreate() {
   form.description = ''
   form.codec = 'standard-json'
   form.nodeType = 'DIRECT'
+  form.protocol = 'MQTT'
   form.httpOfflineMinutes = 10
   nodeTypeLocked.value = false
   dialogVisible.value = true
@@ -76,6 +79,7 @@ function openEdit(row: ProductView) {
   form.description = row.description ?? ''
   form.codec = row.codec
   form.nodeType = row.nodeType ?? 'DIRECT'
+  form.protocol = row.protocol ?? 'MQTT'
   form.httpOfflineMinutes = row.httpOfflineMinutes ?? 10
   nodeTypeLocked.value = row.deviceCount > 0
   dialogVisible.value = true
@@ -89,9 +93,10 @@ async function save() {
     return
   }
   saving.value = true
-  const req = {
+  const req: SaveProductRequest = {
     name: form.name.trim(),
     description: form.description.trim() || null,
+    protocol: form.nodeType === 'GATEWAY' ? 'MQTT' : form.protocol,
     httpOfflineMinutes: form.httpOfflineMinutes ?? 10,
   }
   try {
@@ -161,6 +166,9 @@ onMounted(() => {
               <el-tag data-test="node-type" :type="row.nodeType === 'GATEWAY' ? 'warning' : 'info'" size="small" disable-transitions>{{ nodeTypeLabel(row.nodeType) }}</el-tag>
             </template>
           </el-table-column>
+          <el-table-column :label="$t('product.protocol.label')" :width="locale === 'en' ? 140 : 100">
+            <template #default="{ row }"><span data-test="protocol">{{ protocolLabel(row.protocol) }}</span></template>
+          </el-table-column>
           <el-table-column :label="$t('product.list.codec')" width="120">
             <template #default="{ row }">{{ codecLabel(codecs, row.codec) }}</template>
           </el-table-column>
@@ -210,7 +218,7 @@ onMounted(() => {
     <el-dialog
       v-model="dialogVisible"
       :title="editingKey ? $t('product.list.edit') : $t('product.list.create')"
-      width="min(480px, 92vw)"
+      width="min(640px, 92vw)"
       :close-on-click-modal="false"
     >
       <el-form :label-width="locale === 'en' ? '130px' : '110px'" @submit.prevent="save">
@@ -228,7 +236,11 @@ onMounted(() => {
           <div v-if="nodeTypeLocked" class="cd-muted hint">{{ $t('product.list.nodeTypeLocked') }}</div>
           <div v-else class="cd-muted hint">{{ $t('product.list.nodeTypeHint') }}</div>
         </el-form-item>
-        <el-form-item :label="$t('product.list.httpOffline')">
+        <el-form-item :label="$t('product.protocol.label')">
+          <ProtocolPicker v-model="form.protocol" :gateway="form.nodeType === 'GATEWAY'" />
+          <div v-if="form.nodeType !== 'GATEWAY' && isCollected(form.protocol)" class="cd-muted hint">{{ $t('product.protocol.collectedHint') }}</div>
+        </el-form-item>
+        <el-form-item v-if="form.nodeType !== 'GATEWAY' && isConnectionless(form.protocol)" :label="$t('product.list.httpOffline')">
           <el-input-number v-model="form.httpOfflineMinutes" data-test="http-offline" :min="1" :max="1440" :precision="0" />
           <span class="cd-muted unit">{{ $t('product.list.minutes') }}</span>
           <div class="cd-muted hint">{{ $t('product.list.httpOfflineHint') }}</div>

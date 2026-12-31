@@ -66,6 +66,9 @@ spec:
             {{- include "conduit.secretEnv" (list . "SIM_PLATFORM_PASSWORD" "platform-admin-password") | nindent 12 }}
             - { name: MQTT_HOST, value: {{ .Values.emqx.enabled | ternary (printf "%s-mqtt" (include "conduit.name" (list . "emqx"))) .Values.emqx.external.host | quote }} }
             - { name: SIM_HTTP_URL, value: "http://{{ include "conduit.name" (list . "transport") }}:8081" }
+            {{- if .Values.transport.coap.enabled }}
+            - { name: SIM_COAP_URL, value: "coap://{{ include "conduit.name" (list . "transport") }}-coap:5683" }
+            {{- end }}
             - { name: SIM_TENANTS, value: {{ .Values.demo.tenants | quote }} }
             - { name: SIM_MAX_DEVICES_PER_PRODUCT, value: {{ .Values.demo.maxDevicesPerProduct | quote }} }
             - { name: SIM_INTERVAL_MS, value: {{ .Values.demo.intervalMs | quote }} }

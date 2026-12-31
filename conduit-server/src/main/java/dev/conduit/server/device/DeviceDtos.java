@@ -1,5 +1,6 @@
 package dev.conduit.server.device;
 
+import dev.conduit.server.product.AccessProtocol;
 import dev.conduit.server.credential.CredentialDtos.ActiveRotationView;
 import dev.conduit.server.ota.OtaDtos.ActiveUpgradeView;
 import jakarta.validation.constraints.NotBlank;
@@ -45,6 +46,8 @@ public final class DeviceDtos {
      * @param siteName 所属站点名称（V0.6-A），同 siteCode
      * @param assetCode 所挂资产编码（V0.6-A）；直接挂在站点上的设备为 null
      * @param assetName 所挂资产名称（V0.6-A），同 assetCode
+     * @param protocol 最近一次实际用的接入协议（V1.1-D），离线后保留，从没连过为 null
+     * @param productProtocol 产品上选的接入协议（V1.1-D）
      */
     public record DeviceView(String deviceKey, String name, String productKey, String status,
                              boolean online, Long lastReportAt, OffsetDateTime createdAt, java.util.Set<String> permissions,
@@ -52,7 +55,8 @@ public final class DeviceDtos {
                              String firmwareVersion, OffsetDateTime firmwareChangedAt,
                              ActiveUpgradeView activeUpgrade,
                              String gatewayKey, String gatewayName, String onlineVia, boolean hasGateway,
-                             String siteCode, String siteName, String assetCode, String assetName) {
+                             String siteCode, String siteName, String assetCode, String assetName,
+                             AccessProtocol protocol, AccessProtocol productProtocol) {
 
         /** 不带 hasGateway 的构造：按 gatewayKey 是否为空推断（调用方没有范围外网关的情况）。 */
         public DeviceView(String deviceKey, String name, String productKey, String status,
@@ -62,7 +66,7 @@ public final class DeviceDtos {
                           ActiveUpgradeView activeUpgrade, String gatewayKey, String gatewayName, String onlineVia) {
             this(deviceKey, name, productKey, status, online, lastReportAt, createdAt, permissions, secretUpdatedAt,
                     activeRotation, firmwareVersion, firmwareChangedAt, activeUpgrade, gatewayKey, gatewayName, onlineVia,
-                    gatewayKey != null, null, null, null, null);
+                    gatewayKey != null, null, null, null, null, null, null);
         }
 
         /** 不带在线来源的构造（网关信息之后加入 onlineVia 前的形态）。 */

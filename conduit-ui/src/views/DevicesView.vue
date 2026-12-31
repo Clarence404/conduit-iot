@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 设备列表页：筛选栏（主行：关键字、产品、在线状态、启用状态；「更多筛选」：最后上报、创建时间；回车即查询）+ 服务端分页（useTable，默认每页 10 条）；在线状态用圆点，启用状态用标签，
- * 「接入方式」列（V0.4-D）：直连 / 经网关 <网关名，链接到网关详情> / 网关（所属产品是网关产品），筛选栏有同名下拉（access）。
+ * 「接入方式」列：实际用的协议（V1.1-D，没连过的显示产品选的），第二行写经哪台网关（链接到网关详情）、与产品设置不同或还没连过；筛选栏有同名下拉（protocol / access）。
  * 「站点 / 资产」列（V0.6-A）：「站点名 / 资产名」，不挂资产只显示站点；筛选栏「站点 / 资产」用共享树形选择 OrgTreeSelect（只可选站点或资产），
  * 选站点含其全部资产的设备，选资产含后代资产的设备，同步到 query 的 siteCode / assetCode（至多一个）。
  * 最后上报显示相对时间，「固件版本」列显示设备最近上报的固件版本（V0.4-C，未上报为「—」）。支持新建设备、批量导入（V0.4-B，DeviceImportDialog）、启用/禁用、删除（只读身份看不到这些操作），行内可跳到设备详情与所属产品。
@@ -26,8 +26,9 @@ import { canManageBatch, canRead } from '@/utils/permissions'
 import { EXPORT_MAX_ROWS, exportDevices } from '@/api/exports'
 import { useExport } from '@/composables/useExport'
 import { problemMessage } from '@/api/errors'
-import type { DeviceStatus, DeviceView, OrgRef, ProductView, SiteView } from '@/api/types'
-import { accessKind, hiddenGatewayText, isOnlineViaHttp } from '@/utils/gateway'
+import type { AccessProtocol, DeviceStatus, DeviceView, OrgRef, ProductView, SiteView } from '@/api/types'
+import { hiddenGatewayText } from '@/utils/gateway'
+import { COLLECTED_PROTOCOLS, deviceProtocol, DIRECT_PROTOCOLS, protocolDiffers, protocolLabel } from '@/utils/protocol'
 import { t } from '@/i18n'
 import { confirmAction } from '@/utils/confirm'
 import { PAGE_SIZES } from '@/utils/pagination'
@@ -79,13 +80,17 @@ const sites = ref<SiteView[]>([])
 
 const products = ref<ProductView[]>([])
 const productNames = computed(() => new Map(products.value.map((p) => [p.productKey, p.name])))
-const gatewayProductKeys = computed(() => new Set(products.value.filter((p) => p.nodeType === 'GATEWAY').map((p) => p.productKey)))
-/** 设备的接入方式：直连 / 经网关 / 网关 */
-function accessOf(row: DeviceView) {
-  return accessKind(row, gatewayProductKeys.value.has(row.productKey))
-}
 // 筛选栏里正在编辑的输入；点「查询」才复制到 applied。进入页面时从路由 query 还原（非法值忽略）
 const filters = reactive(parseDeviceQuery(route.query))
+/** 「接入方式」一个下拉两类选项：按协议，或按直连 / 经网关 */
+const accessChoice = computed<string>({
+  get: () => filters.protocol || filters.access,
+  set: (v) => {
+    const byRoute = v === 'DIRECT' || v === 'GATEWAY'
+    filters.access = byRoute ? v : ''
+    filters.protocol = byRoute ? '' : (v as AccessProtocol | '')
+  },
+})
 // 最近一次查询所用的筛选条件：翻页、刷新、空态与新建默认产品都读它
 const applied = reactive(parseDeviceQuery(route.query))
 const filtered = computed(() => hasAnyFilter(applied))
@@ -353,10 +358,15 @@ onMounted(() => {
           </el-select>
         </el-form-item>
         <el-form-item :label="$t('device.list.access')">
-          <el-select v-model="filters.access" class="short-select" data-test="filter-access">
+          <el-select v-model="accessChoice" class="short-select" data-test="filter-access">
             <el-option :label="$t('common.all')" value="" />
-            <el-option :label="$t('device.list.accessDirect')" value="DIRECT" />
-            <el-option :label="$t('device.list.accessViaGateway')" value="GATEWAY" />
+            <el-option-group :label="$t('product.protocol.label')">
+              <el-option v-for="p in [...DIRECT_PROTOCOLS, ...COLLECTED_PROTOCOLS]" :key="p" :label="protocolLabel(p)" :value="p" />
+            </el-option-group>
+            <el-option-group :label="$t('device.list.accessRoute')">
+              <el-option :label="$t('device.list.accessDirect')" value="DIRECT" />
+              <el-option :label="$t('device.list.accessViaGateway')" value="GATEWAY" />
+            </el-option-group>
           </el-select>
         </el-form-item>
         <el-form-item :label="$t('device.list.status')">
@@ -411,18 +421,16 @@ onMounted(() => {
           </el-table-column>
           <el-table-column :label="$t('device.list.access')" width="150">
             <template #default="{ row }">
-              <span data-test="access-cell">
-                <template v-if="accessOf(row) === 'sub'">
-                  <template v-if="row.gatewayKey">
-                    {{ $t('device.list.accessViaGateway') }}
-                    <router-link :to="{ name: 'device-detail', params: { deviceKey: row.gatewayKey } }">{{ row.gatewayName ?? row.gatewayKey }}</router-link>
-                  </template>
-                  <template v-else>{{ hiddenGatewayText() }}</template>
-                </template>
-                <template v-else-if="accessOf(row) === 'gateway'">{{ $t('device.list.accessGateway') }}</template>
-                <template v-else-if="isOnlineViaHttp(row.onlineVia)">{{ $t('deviceDetail.http') }}</template>
-                <template v-else>{{ $t('device.list.accessDirect') }}</template>
-              </span>
+              <div data-test="access-cell">
+                {{ protocolLabel(deviceProtocol(row)) }}
+                <div v-if="row.gatewayKey" class="cd-muted">
+                  {{ $t('device.list.accessViaGateway') }}
+                  <router-link :to="{ name: 'device-detail', params: { deviceKey: row.gatewayKey } }">{{ row.gatewayName ?? row.gatewayKey }}</router-link>
+                </div>
+                <div v-else-if="row.hasGateway" class="cd-muted">{{ hiddenGatewayText() }}</div>
+                <div v-else-if="protocolDiffers(row)" class="differs">{{ $t('device.list.protocolDiffers', { protocol: protocolLabel(row.productProtocol) }) }}</div>
+                <div v-else-if="row.protocol === null" class="cd-muted">{{ $t('device.list.neverConnected') }}</div>
+              </div>
             </template>
           </el-table-column>
           <el-table-column :label="$t('device.list.status')" width="90">
@@ -514,6 +522,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.differs {
+  font-size: 12px;
+  color: var(--el-color-warning-dark-2);
+}
 .product-select {
   width: 180px;
 }

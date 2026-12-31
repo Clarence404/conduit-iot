@@ -27,27 +27,9 @@ export function isOnlineViaGateway(onlineVia: string | null | undefined): boolea
   return onlineVia === 'gateway' || onlineViaGateway(onlineVia) !== null
 }
 
-/** 是否用 HTTP 上报在线（V1.1-A）：没有连接，平台不能向它下发 */
-export function isOnlineViaHttp(onlineVia: string | null | undefined): boolean {
-  return onlineVia === 'http'
-}
-
 /** 产品节点类型的名称（按当前语言） */
 export function nodeTypeLabel(nodeType: NodeType | string | null | undefined): string {
   return t(nodeType === 'GATEWAY' ? 'product.enums.nodeType.GATEWAY' : 'product.enums.nodeType.DIRECT')
-}
-
-/** 设备接入方式：已绑定网关为 sub（经网关）；网关产品的设备为 gateway；其余为 direct */
-export type AccessKind = 'direct' | 'sub' | 'gateway'
-
-/**
- * 判断设备的接入方式。
- * @param device 设备视图（gatewayKey 非空或 hasGateway 为 true 即经网关；后者在网关不在调用者范围内时 gatewayKey 为空）
- * @param isGatewayProduct 设备所属产品是否为网关产品（调用方由产品列表得出，未知时传 false）
- */
-export function accessKind(device: Pick<DeviceView, 'gatewayKey' | 'hasGateway'>, isGatewayProduct: boolean): AccessKind {
-  if (device.gatewayKey || device.hasGateway) return 'sub'
-  return isGatewayProduct ? 'gateway' : 'direct'
 }
 
 /** 经网关但网关不在调用者授权范围内（只知道有网关，不知道是哪台）时的说明（按当前语言） */

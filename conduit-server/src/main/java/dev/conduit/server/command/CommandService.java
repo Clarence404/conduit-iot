@@ -179,7 +179,7 @@ public class CommandService {
         if (!state.map(Presence::online).orElse(false)) {
             return new Attempt(IssueOutcome.of(IssueOutcome.Kind.OFFLINE), null, null);
         }
-        if (state.get().viaHttp()) {
+        if (state.get().connectionless()) {
             throw ApiException.conflict("DEVICE_HTTP_ONLY");
         }
         String productKey = productKey(device);

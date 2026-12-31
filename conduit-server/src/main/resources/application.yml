@@ -145,6 +145,10 @@ conduit:
     public-host: ${CONDUIT_MQTT_PUBLIC_HOST:}
     public-port: ${CONDUIT_MQTT_PUBLIC_PORT:1883}
     public-tls-port: ${CONDUIT_MQTT_PUBLIC_TLS_PORT:}
+  # CoAP 端口（V1.1-D），地址与网页相同；空表示没有打开
+  coap:
+    public-port: ${CONDUIT_COAP_PUBLIC_PORT:}
+    public-tls-port: ${CONDUIT_COAP_PUBLIC_TLS_PORT:}
   # 每小时从这些地址（主机:端口，逗号分隔）取正在使用的证书，导出到期时间供监控告警；空表示不检查
   tls:
     check-endpoints: ${CONDUIT_TLS_CHECK_ENDPOINTS:}

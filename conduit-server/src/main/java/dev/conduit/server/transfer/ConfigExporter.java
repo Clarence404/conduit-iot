@@ -191,7 +191,7 @@ class ConfigExporter {
                 .collect(Collectors.groupingBy(OpcUaPoint::getProductId,
                         Collectors.mapping(OpcUaService::spec, Collectors.toList())));
         return rows.stream().map(p -> new ProductItem(p.getProductKey(), p.getName(), p.getDescription(),
-                p.getCodec(), p.getNodeType(), p.getHttpOfflineMinutes(), props.getOrDefault(p.getId(), List.of()),
+                p.getCodec(), p.getNodeType(), p.getHttpOfflineMinutes(), p.getProtocol(), props.getOrDefault(p.getId(), List.of()),
                 svcs.getOrDefault(p.getId(), List.of()), points.get(p.getId()),
                 nodes.get(p.getId()))).toList();
     }

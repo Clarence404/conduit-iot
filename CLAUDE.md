@@ -58,7 +58,7 @@
 5. 网关（V0.4-D）在自己的 `up/sub/*` 上批量代报子设备：transport 只拆外层结构，把一条报文拆成每台子设备一条、按子设备 deviceKey 写入其所属的流（带 `gateway` 属性），整组写成功才回 PUBACK；server 与规则运行时逐条校验绑定后按子设备身份同路处理。
 6. 告警处理器（V0.5-B）是规则运行时里的三个处理器（阈值持续、离线超时、按日累计），开启 / 恢复告警经副作用事务写 PostgreSQL（效果键行 → 告警 → 时间线 → 发件箱行），从不直接发邮件；server 内的发件箱发送器认领待发行、按（规则，设备）10 分钟合并后经 SMTP 发出，清理任务恢复不再适用的告警。
 
-7. 不方便用 MQTT 的设备经 web 入口以 HTTP 上报（V1.1-A）：入口把 `/api/v1/device-data` 这一个路径转给 transport，transport 向 server 校验设备密钥（结果缓存 1 分钟）后写同一批上行流，写成功才回 200；只上报、不下发。
+7. 不方便用 MQTT 的设备经 web 入口以 HTTP 上报（V1.1-A）：入口把 `/api/v1/device-data` 这一个路径转给 transport，transport 向 server 校验设备密钥（结果缓存 1 分钟）后写同一批上行流，写成功才回 200；只上报、不下发。CoAP 上报（V1.1-D，缺省关闭）同此，入口把 UDP 转给 transport。
 
 **下行链路**（设备指令，V0.4-A1）
 1. REST 接口写指令记录（PENDING），事务提交后写 Redis 下行流 `conduit:stream:down`。
@@ -90,7 +90,7 @@
 | 模块 | 职责 |
 |---|---|
 | `conduit-common` | `MessageBus` 接口与 Redis Streams 实现（按设备分流写入、多流读取与按流确认）、槽哈希 `BusSlots`、总线布局 `BusLayout` / `BusLayoutHolder`、租约配额 `Shares`、协议无关的 `RawMessage`；下行流 `DownlinkBus`（指令 / 影子 / 凭据 / OTA / 断开五种条目，可带完整 topic `fullTopic`）与发送报告 `CommandDispatch`；设备 Key 规则 `DeviceKeyRules`（server 与 transport 共用）、网关报文死信 `recordRawDead` |
-| `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批、按布局分流写入总线，每 2 秒刷新布局并登记已切换；拆分网关批量报文 `up/sub/*`（每台子设备一条、整组写入后 PUBACK 与回执 `down/sub/ack`，坏报文进死信 `INVALID_GATEWAY_BATCH`）；消费下行流、经已连接的身份发布设备指令（条目带 `fullTopic` 时照它发布）、影子文档、加密的新密钥（`down/credential`）与升级通知（`down/ota`），识别轮换确认 `up/credential` 与固件版本 / 升级进度 `up/ota`；经 EMQX REST API 监控本实例持有的会话；接收设备的 HTTP 上报（`http` 包，V1.1-A）；不做业务解析 |
+| `conduit-transport` | 协议接入层，身份池多活：所有实例同时工作，经 Redis 租约分摊 K 个 MQTT 身份（默认 16），每个身份一条内存持久会话连接，经 EMQX 只供它使用的内部监听器（1884）以共享订阅分摊投递；实例内各连接合批、按布局分流写入总线，每 2 秒刷新布局并登记已切换；拆分网关批量报文 `up/sub/*`（每台子设备一条、整组写入后 PUBACK 与回执 `down/sub/ack`，坏报文进死信 `INVALID_GATEWAY_BATCH`）；消费下行流、经已连接的身份发布设备指令（条目带 `fullTopic` 时照它发布）、影子文档、加密的新密钥（`down/credential`）与升级通知（`down/ota`），识别轮换确认 `up/credential` 与固件版本 / 升级进度 `up/ota`；经 EMQX REST API 监控本实例持有的会话；接收设备的 HTTP（`http` 包，V1.1-A）与 CoAP（`coap` 包，V1.1-D）上报；不做业务解析 |
 | `conduit-server` | EMQX 鉴权回调、总线消费流水线（解码 → 物模型校验 → 时序库 / 最新值）、REST API、多租户与用户、邀请 / 会话、租户内组织与设备归属、物模型服务与设备指令（下发、状态改写、超时清扫）、设备影子（期望值、同步状态、上线补发、退避重发清扫）；批量任务（创建 / 圈选 / 控制接口与租约执行器，复用单设备指令、影子与轮换逻辑，结果跟踪）；设备批量导入、在线轮换密钥（加密下发、鉴权时提升、过期清扫）与退役；OTA 固件升级（固件包上传与分块存储、单台升级与取消、令牌鉴权的 HTTP 固件下载、进度与版本处理、超时清扫，批量升级）；网关与子设备（节点类型、绑定接口与导入、流水线与规则运行时的绑定校验、在线来源 `via`、网关掉线级联、指令与影子经网关路由）；总线布局服务（初始化、封口、删除旧流）与规则运行时（流租约、按槽状态与存档、换主与交接、自检处理器、平台接口）；规则与告警（规则接口与规则缓存、三个告警处理器、效果键恰好一次写库、告警查询与确认、清理任务、邮件发件箱发送与合并、收件人计算、用户告警邮箱）；资产工作台与仪表盘（组织树、设备与告警的范围筛选、批量调整归属、多设备最新值、范围设备统计、仪表盘增删改查与布局校验，范围判断经 `ScopeAccess`）；告警处理（指派与候选人、评论、手工关闭与重新打开、指派邮件，`AlarmWorkflowService`）与 CSV 导出（设备、告警、单设备历史，`export` 包）；报表计划（计划增删改查与启停、立即运行、定时入队、按负责人权限生成三类 CSV 报表、附件邮件发送与重试、运行文件下载，`report` 包）；开放 API（密钥创建 / 吊销 / 列表与调用记录接口、密钥认证过滤器 `ApiKeyAuthFilter` 与开放清单 `OpenApiCatalog`、Redis 每秒限流、调用审计异步写入与保留清理、按清单过滤的 OpenAPI 文档，`apikey` 包）；平台密钥（`PlatformApiCatalog` 登记表、`PlatformApiKeyAuthenticator`、管理接口与平台接口文档，同在 `apikey` 包）；事件推送（管理接口、出站地址检查、签名、发送器与上下线处理器，`webhook` 包）；数据转发（随规则运行时存档取数、待发批次、HTTP / Kafka / MQTT 发送器与管理接口，`forward` 包）；错误目录与本地化（`web` 包：`ApiException` 码 + 目录键 + 参数、`ErrorMessages` 按 `Accept-Language` 从 `i18n/messages_*.properties` 生成 `detail`、`GlobalExceptionHandler`、过滤器层共用的 `ProblemWriter`、`ConduitLocaleResolver`、逐行说明 `LocalizedMessage`，国际化 A） |
 | `conduit-simulator` | 演示设备模拟器与可靠上报参考实现：自动建演示产品 / 设备，按物模型上报；收到业务回执才删待确认消息，超时重发、队列满背压；响应平台指令（按 id 去重）、设备影子（按版本应用）、在线轮换密钥（解密、确认、新密钥重连、失败回退）与 OTA 升级（连上即上报版本、HTTP 下载校验、报进度、重连上报新版本）；间歇在线设备演示离线补发；演示网关（login、每 60 秒批量代报名下电表、处理经网关的指令与影子、间歇离线演示级联）；一台变压器温控器周期越限演示阈值告警 |
 | `conduit-collector` | 现场的采集程序（V1.1-B Modbus、V1.1-C OPC UA），不依赖其他模块：按平台下发的点表与地址轮询 Modbus TCP / 串口透传设备与 OPC UA 服务器，以网关身份经 MQTT 上报；没确认的数据存本地文件，断网后补传；上报读取情况、执行试读、试连与浏览。安装包与手册在 `deploy/collector/` |
@@ -490,6 +490,14 @@
 - 不能下发：指令、轮换、OTA 409 `DEVICE_HTTP_ONLY`，批量 SKIPPED 同码；影子照常保存，按离线处理（`Presence.reachable()`）。**新增下发功能时用 `reachable()` 判断，不要只看 `online()`**。
 - web 的上游 `CONDUIT_INGEST_UPSTREAM`（同网络别名 `conduit-ingest`；分布式经 VIP 由 HAProxy 分给三台；Kubernetes 为 transport 的 Service），连不上或 503 换一个重试一次。
 
+**接入协议与 CoAP 上报**（V1.1-D，2026-12-31，`2026-12-31-conduit-v1.1d-more-protocols-design.md`）
+- 产品 `protocol`（V45）选「打算用什么」，只决定界面显示哪些设置，**不拦截设备**；设备视图 `protocol` 为最近一次实际用的（由在线状态的 `via` 得出，离线后保留），`productProtocol` 为产品上选的，不同时界面提示。网关固定 MQTT；存了点表即改为那一种，点表没清空不能改。
+- CoAP 由 transport 直接接收（Californium），`POST /device-data?key=&secret=`，**不用 EMQX 的 CoAP 网关**：没正常退出的设备再次登录会被它拒绝，不断重试就一直连不上（实测）。与 HTTP 共用校验、解析、合批，写入总线才回 2.04。
+- HTTP 与 CoAP 统称没有连接的接入方式，判断一律用 `UplinkVia.isConnectionless`；规则运行时里两者算同一来源。不能下发，错误码沿用 `DEVICE_HTTP_ONLY`。
+- `EXCHANGE_LIFETIME` 必须保持 30 秒左右，缺省 247 秒会撑满内存、连带停掉 MQTT；不得恢复说明页与 `.well-known/core`（放大攻击）。
+- 认重传必须连内容一起比（`SameRequestDeduplicator`）：库缺省只看来源端口与 16 位编号，经 NAT 转发时会把别的设备的数据当成重传、回了成功却不保存（压测实测）。升级 Californium 后这项测试必须通过。
+- web 容器的 nginx `stream` 转发 UDP，`reuseport` 与按来源哈希都不能去掉（分块与 DTLS 会话只在一个实例里）。缺省关闭，叠加 `docker-compose.coap.yml` 打开；换证书后要重启 transport。
+
 **Modbus 采集**（V1.1-B，2026-12-29，`2026-12-29-conduit-v1.1b-modbus-collector-design.md`；模块 `conduit-collector`，server 的 `collector` 包）
 - 采集程序就是一台网关：上报、上下线全用现有的 `up/sub/*`，只多一对 topic `up/collector`（`get` / `status` / `readResult`）与 `down/collector`（`config` / `changed` / `read`），下行条目种类 `COLLECTOR`，处理同 SHADOW。
 - 点表 `modbus_point` 属于产品（一个测点一行，随测点删除），地址 `modbus_address` 属于子设备。**配置版本是内容的摘要，不另外存**：绑定、停用、改物模型等任何改动都会让版本变化。修改后发 `changed`，采集程序另外每分钟自己比对，因此通知可以丢。
@@ -524,6 +532,7 @@
 - Flyway V38：两种三相电表与光伏逆变器共 5 个计算字段（演示属性数因此为 43）；V37 只含表结构。
 - Flyway V42：华东电力的 Modbus 采集网关 `demo-collector-01` 与 4 台模拟电表（演示产品数因此为 12、设备数 188、属性数 51）；V41 只含表结构。
 - Flyway V44：同一台采集网关下 4 台「循环水泵（OPC UA）」与 2 个连接（演示产品数因此为 13、设备数 192、属性数 55）；V43 只含表结构。
+- Flyway V46：华南水务「土壤墒情仪（CoAP）」与 3 台设备（演示产品数因此为 14、设备数 195、属性数 58）；V45 为产品接入协议。
 - Flyway V40：华南水务「环境监测仪（HTTP）」与 3 台设备，模拟器以 HTTP 每分钟上报，最后一台每 20 分钟休眠 10 分钟（演示产品数因此为 10、设备数 183、属性数 46）；V39 只含表结构。
 - Flyway V30：3 个演示租户各一条报表计划（华东「每日告警汇总」、西北「光伏逆变器周报」、华南「每日设备状态」），一律以停用、`NO_OWNER` 创建（见「报表计划」）；V29 只含表结构。
 
@@ -1318,7 +1327,7 @@
 
 **配置迁移**（V0.7-C，2026-12-25 由「配置导入导出」改名，界面与文档一律用新名、接口路径不变；`2026-12-25-conduit-v0.7c-config-transfer-design.md`；包 `dev.conduit.server.transfer`；接口说明 `docs/guides/zh/open-api.md` 第 13 节）
 - 「系统管理 → 配置迁移」（`/config-transfer`），接口 `GET /api/v1/config-export`、`POST /api/v1/config-import/preview`、`POST /api/v1/config-import`；权限点 `config.transfer`（租户级，项目管理员不开放，所有者定），另须有所选内容各自的权限。API 密钥可用、但不能带角色（防扩权），只读密钥可导出与预览。
-- 一个 JSON 文件（`conduit-config`，版本 4，能读旧版本）：组织、自定义角色、产品（含物模型与服务）、告警规则、仪表盘、报表计划；对象之间只用编码、产品 Key、名称引用，**不含设备、用户、密钥、邮箱与收件人**。新增可配置的业务对象时考虑是否加进来；改结构要加大版本并能读旧版本。
+- 一个 JSON 文件（`conduit-config`，版本 6，能读旧版本）：组织、自定义角色、产品（含物模型与服务）、告警规则、仪表盘、报表计划；对象之间只用编码、产品 Key、名称引用，**不含设备、用户、密钥、邮箱与收件人**。新增可配置的业务对象时考虑是否加进来；改结构要加大版本并能读旧版本。
 - **预览与导入是同一段代码**：一个租户事务里真做一遍，每项一个保存点，预览最后撤销；导入须带预览的摘要，不同则 409 `CONFIG_PREVIEW_STALE`。逐项调用业务服务，不直接写表。保存点退回后要清 MyBatis 一级缓存；事务内物模型经 `ThingModelCache.withLookup` 直读，提交后再清缓存。
 - 只新建和更新、从不删除。对应方式：编码；产品先 Key 后名称；规则按产品 + 名称；仪表盘与报表按名称。产品 Key 全平台唯一，被占用时生成新的并替换规则、仪表盘、报表里的引用。
 - 新规则缺省停用、新报表一律停用；覆盖时保留目标里的启停状态、告警邮箱与收件人。
@@ -1652,6 +1661,7 @@ V0.3 分为 6 个子项目：A 租户隔离、B 组织与 RBAC、C 租户生命�
 - 2026-12-29 V0.8-D 稳固性：加密接入、断开停用设备、在线状态与 EMQX 核对、清理无用消费者。所有者同意加密缺省关闭、transport 的 EMQX 密钥改为管理员角色（同时从 Prometheus 去掉）；断开经下行流交给 transport，server 不持有 EMQX 凭据；在线状态不用「多久没数据就算离线」，因为上报间隔各不相同（`2026-12-29-conduit-v0.8d-hardening-design.md`、`docs/test-reports/2026-12-29-v0.8d-hardening.md`）。
 - 2026-12-29 V1.1-B Modbus 采集：所有者决定点表在平台上配（不放在现场文件里）、先只读、用模拟设备验收；采集程序复用网关协议，不新建接入通道（`2026-12-29-conduit-v1.1b-modbus-collector-design.md`）。
 - 2026-12-29 V1.1-A HTTP 上报：所有者否定由 server 接收，定为 transport 接收，经 web 入口转发；离线时长缺省 10 分钟、按产品可改（业界参照 ThingsBoard 缺省 10 分钟）；只上报不下发，不做长轮询取指令，不用 API 密钥代设备上报；实测一个 transport 约 2,400 条/秒（`2026-12-29-conduit-v1.1a-http-uplink-design.md`、`docs/test-reports/2026-12-29-v1.1a-http-uplink.md`）。
+- 2026-12-31 V1.1-D 接入协议与 CoAP：所有者定产品选协议、设备显示实际用的、不同只提示不拦截；CoAP 原定用 EMQX 网关，实测重启的设备登录不上，改由 transport 接收、第一版只上报；顺序为 CoAP → LwM2M，MQTT-SN 与私有 TCP 等客户或报文（`2026-12-31-conduit-v1.1d-more-protocols-design.md`、`docs/test-reports/2026-12-31-v1.1d-coap-uplink.md`）。
 - 2026-12-30 V1.1-C OPC UA 采集：所有者定用定时读而不是订阅、PLC 密码留在现场配置文件；用现成的 Milo 库（加密与编码复杂，不自己写），不做 OPC DA；算法实施中由「最强」改为优先 Basic256Sha256（`2026-12-30-conduit-v1.1c-opcua-collector-design.md`）。
 - 2026-12-28 历史数据小时汇总：7 天、30 天曲线提速。汇总与标记放时序库（不放 PostgreSQL：恢复备份要一起回去，且量大会撑大整库备份），补传登记放 Redis；不换收费版时序库、不靠加大缓存（`2026-12-28-conduit-history-rollup-design.md`、`docs/test-reports/2026-12-28-history-rollup.md`）。
 - 2026-12-23 V0.7-A 终审修复：认证过滤器绑定租户后的每一步都在 `try` 内、`TenantContext` 无条件清理、审计异常不掩盖业务异常；租户限流计数只在密钥未超自身上限时才加一（狂刷的密钥不饿死同租户其他密钥）；权限网关与 Spring Security 的 401 / 403 / 404 统一带码（`UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND`，异常自带的码优先）；最后使用时间按认证查询读到的 `last_used_at` 跳过、只在放行后更新；限流器对任何运行时异常放行；YAML 文档变体对密钥 403（`docs/test-reports/2026-12-23-v0.7a-open-api.md`「终审修复」）。

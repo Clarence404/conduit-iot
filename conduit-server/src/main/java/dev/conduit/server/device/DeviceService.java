@@ -29,6 +29,7 @@ import dev.conduit.server.organization.OrganizationService;
 import dev.conduit.server.organization.Site;
 import dev.conduit.server.organization.SiteMapper;
 import dev.conduit.server.presence.PresenceStore;
+import dev.conduit.server.product.AccessProtocol;
 import dev.conduit.server.product.Product;
 import dev.conduit.server.product.ProductMapper;
 import dev.conduit.server.product.ProductService;
@@ -276,8 +277,10 @@ public class DeviceService {
      * @throws ApiException 503「在线状态暂不可用」：Redis 不可用
      */
     private RedisFiltered redisFiltered(DeviceFilter filter, LambdaQueryWrapper<Device> query) {
-        query.select(Device::getId, Device::getDeviceKey);
+        query.select(Device::getId, Device::getDeviceKey, Device::getProductId);
         List<Device> rows = devices.selectList(query);
+        Map<Long, AccessProtocol> protocols = filter.protocol() == null || rows.isEmpty() ? Map.of()
+                : protocolsOf(products.selectBatchIds(rows.stream().map(Device::getProductId).distinct().toList()));
         List<String> deviceKeys = rows.stream().map(Device::getDeviceKey).toList();
 
         // 在线状态与最近上报都读：筛选用其一，页面视图直接复用这两份结果，不再二次读取 Redis
@@ -296,6 +299,13 @@ public class DeviceService {
             if (filter.online() != null) {
                 Presence p = presenceByDevice.get(d.getDeviceKey());
                 if ((p != null && p.online()) != filter.online()) {
+                    return false;
+                }
+            }
+            if (filter.protocol() != null) {
+                AccessProtocol chosen = protocols.get(d.getProductId());
+                AccessProtocol actual = AccessProtocol.actual(presenceByDevice.get(d.getDeviceKey()), chosen);
+                if (filter.protocol() != (actual == null ? chosen : actual)) {
                     return false;
                 }
             }
@@ -616,8 +626,10 @@ public class DeviceService {
         if (list.isEmpty()) {
             return List.of();
         }
-        Map<Long, String> productKeys = products.selectBatchIds(list.stream().map(Device::getProductId).distinct().toList())
-                .stream().collect(Collectors.toMap(Product::getId, Product::getProductKey));
+        List<Product> productRows = products.selectBatchIds(list.stream().map(Device::getProductId).distinct().toList());
+        Map<Long, String> productKeys = productRows.stream()
+                .collect(Collectors.toMap(Product::getId, Product::getProductKey));
+        Map<Long, AccessProtocol> protocols = protocolsOf(productRows);
         // 进行中的轮换与固件升级：整页各一次查询
         List<Long> ids = list.stream().map(Device::getId).toList();
         Map<Long, ActiveRotationView> rotations = activeRotations.findActive(ids);
@@ -651,8 +663,13 @@ public class DeviceService {
                     visibleOnlineVia(p, gateway),
                     d.getGatewayDeviceId() != null,
                     site == null ? null : site.getCode(), site == null ? null : site.getName(),
-                    asset == null ? null : asset.getCode(), asset == null ? null : asset.getName());
+                    asset == null ? null : asset.getCode(), asset == null ? null : asset.getName(),
+                    AccessProtocol.actual(p, protocols.get(d.getProductId())), protocols.get(d.getProductId()));
         }).toList();
+    }
+
+    private static Map<Long, AccessProtocol> protocolsOf(List<Product> rows) {
+        return rows.stream().collect(Collectors.toMap(Product::getId, p -> AccessProtocol.valueOf(p.getProtocol())));
     }
 
     /**

@@ -35,6 +35,16 @@ export function buildHttpExample(url: string, deviceKey: string, secretText: str
   return `curl -u "${deviceKey}:<${secretText}>" -H "Content-Type: application/json" \\\n  -d '${body}' \\\n  ${url}`
 }
 
+/**
+ * CoAP 上报的地址与 coap-client（libcoap）示例（V1.1-D）。
+ * @param server 协议与主机端口，如 coap://主机:5683
+ */
+export function buildCoapInfo(server: string, deviceKey: string, secretText: string): { url: string; example: string } {
+  const url = `${server}/device-data?key=${deviceKey}&secret=<${secretText}>`
+  const body = JSON.stringify({ ts: 1760400000000, params: { temp: 23.5, humidity: 61 } })
+  return { url, example: `coap-client -m post -t application/json \\\n  -e '${body}' \\\n  "${url}"` }
+}
+
 /** 无物模型信息时的数值显示：整数原样，小数最多保留 3 位（去掉多余的 0），布尔与文本转字符串。 */
 export function formatValue(value: number | string | boolean): string {
   if (typeof value === 'number') {

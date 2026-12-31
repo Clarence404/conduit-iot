@@ -936,22 +936,23 @@ public class PipelineProcessor {
         return later.ts() >= earlier.ts() ? later : earlier;
     }
 
-    /** 一条属性数据对设备在线状态的影响；HTTP 上报另按产品设置算出离线时刻（V1.1-A）。 */
+    /** 一条属性数据对设备在线状态的影响；HTTP、CoAP 上报另按产品设置算出离线时刻（V1.1-A）。 */
     private static DataSeen seen(RawMessage message, String deviceKey, Map<String, DeviceIdentity> known) {
         long at = message.receivedAt();
-        if (!UplinkVia.isHttp(message)) {
+        String connectionless = UplinkVia.connectionless(message);
+        if (connectionless == null) {
             return new DataSeen(at, via(message));
         }
         DeviceIdentity identity = known == null ? null : known.get(deviceKey);
         long offlineAfter = identity != null ? identity.httpOfflineMillis()
                 : 60_000L * DeviceIdentity.DEFAULT_HTTP_OFFLINE_MINUTES;
-        return new DataSeen(at, PresenceStore.VIA_HTTP, at + offlineAfter);
+        return new DataSeen(at, connectionless, at + offlineAfter);
     }
 
     /** 网关用 HTTP 代报时，网关没有连接，只能靠这次请求知道它还在。 */
     private static GatewaySeen gatewaySeen(RawMessage message, Map<String, DeviceIdentity> known) {
         String gatewayKey = GatewayBinding.gatewayKey(message);
-        return gatewayKey == null || !UplinkVia.isHttp(message) ? null
+        return gatewayKey == null || UplinkVia.connectionless(message) == null ? null
                 : new GatewaySeen(gatewayKey, seen(message, gatewayKey, known));
     }
 

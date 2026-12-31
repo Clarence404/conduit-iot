@@ -70,6 +70,13 @@ spec:
             - { name: CONDUIT_TLS_CHECK_ENDPOINTS, value: "{{ include "conduit.name" (list . "emqx") }}:8883" }
             {{- end }}
             {{- end }}
+            {{- with .Values.transport.coap }}{{ if .enabled }}
+            {{- $exposed := ne .service.type "ClusterIP" }}
+            - { name: CONDUIT_COAP_PUBLIC_PORT, value: {{ and $exposed .service.nodePort | default 5683 | int | quote }} }
+            {{- if .tlsSecret }}
+            - { name: CONDUIT_COAP_PUBLIC_TLS_PORT, value: {{ and $exposed .service.tlsNodePort | default 5684 | int | quote }} }
+            {{- end }}
+            {{- end }}{{ end }}
             - { name: CONDUIT_API_TENANT_RATE_LIMIT, value: {{ .Values.server.apiTenantRateLimit | quote }} }
             - { name: CONDUIT_PUSH_ALLOWED_NETWORKS, value: {{ .Values.server.pushAllowedNetworks | quote }} }
             - { name: CONDUIT_FORWARD_MAX_BACKLOG, value: {{ .Values.server.forwardMaxBacklog | quote }} }

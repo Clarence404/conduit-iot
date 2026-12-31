@@ -9,7 +9,7 @@
 --   * data，已离线          → 仅当 ts > since + 宽限期 才置在线并令 since = ts（宽限期内的在途数据不复活设备）
 --   * event                 → 仅当 ts >= since 才生效；例外：当前记录 source = data 时 since 来自另一时钟，不可信，事件总是生效。
 --                             上线事件 clientIp 为空时保留原有 IP；下线事件按传入值写入。
--- via 规则：上线（事件或数据）生效时写入自己的 via（数据已在线时不动 via）；
+-- via 规则：上线（事件或数据）生效时写入自己的 via（数据已在线时不动 via；只有 http 与 coap 互换例外：两者都没有断开事件，不改就会一直停在旧的那种）；
 --   下线事件仅当记录已离线、或记录的 via 等于事件的 via 时才生效，否则忽略（直连断开不下线网关会话，反之亦然）。
 -- 返回 1 表示改变了状态，0 表示被忽略或无变化。
 local rec = redis.call('HMGET', KEYS[1], 'since', 'online', 'source', 'lastSeen', 'via')
@@ -26,6 +26,9 @@ if ARGV[4] == 'data' then
   if curOnline == 'true' then
     if not curLastSeen or tonumber(curLastSeen) < ts then
       redis.call('HSET', KEYS[1], 'lastSeen', ARGV[2])
+      if via ~= curVia and (via == 'http' or via == 'coap') and (curVia == 'http' or curVia == 'coap') then
+        redis.call('HSET', KEYS[1], 'via', via)
+      end
     end
     return 0
   end

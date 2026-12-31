@@ -431,7 +431,7 @@ class ConfigImporter {
             boolean keep = p.productKey() != null && PRODUCT_KEY.matcher(p.productKey()).matches()
                     && !takenKeys.contains(p.productKey());
             SaveProductRequest r = new SaveProductRequest(p.name(), blankToNull(p.description()), p.codec(),
-                    p.nodeType(), p.httpOfflineMinutes());
+                    p.nodeType(), p.httpOfflineMinutes(), p.protocol());
             // 目标里多出来的属性与服务保留，因此只看文件里的是否都一样
             boolean same = current != null && Objects.equals(current.name(), p.name())
                     && Objects.equals(blankToNull(current.description()), blankToNull(p.description()))
@@ -439,6 +439,7 @@ class ConfigImporter {
                     && (p.nodeType() == null || p.nodeType().equals(current.nodeType()))
                     && (p.httpOfflineMinutes() == null
                             || p.httpOfflineMinutes().equals(current.httpOfflineMinutes()))
+                    && (p.protocol() == null || p.protocol().equals(current.protocol()))
                     && texts(current.properties()).containsAll(texts(p.properties()))
                     && texts(current.services()).containsAll(texts(p.services()))
                     && texts(current.modbusPoints()).containsAll(texts(p.modbusPoints()))

@@ -26,7 +26,7 @@ import java.io.IOException;
 @Component
 public class DeviceStatusGenerator implements ReportGenerator {
 
-    private static final DeviceFilter NO_FILTER = DeviceFilter.parse(null, null, null, null, null, null, null, null);
+    private static final DeviceFilter NO_FILTER = DeviceFilter.parse(null, null, null, null, null, null, null, null, null);
 
     private final DeviceService devices;
     private final DeviceExporter exporter;

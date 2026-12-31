@@ -1,7 +1,7 @@
 /** gateway 工具测试（V0.4-D）：子设备容量、在线来源解析、节点类型与接入方式、错误码中文 */
 import { describe, expect, it } from 'vitest'
 import { setLocale } from '@/i18n'
-import { accessKind, gatewayErrorText, gatewayHidden, hiddenGatewayText, isOnlineViaGateway, MAX_SUB_DEVICES, nodeTypeLabel, onlineViaGateway, remainingCapacity } from './gateway'
+import { gatewayErrorText, gatewayHidden, hiddenGatewayText, isOnlineViaGateway, MAX_SUB_DEVICES, nodeTypeLabel, onlineViaGateway, remainingCapacity } from './gateway'
 
 describe('gateway helpers', () => {
   it('computes the remaining capacity and never goes negative', () => {
@@ -28,16 +28,10 @@ describe('gateway helpers', () => {
     expect(onlineViaGateway('gateway')).toBeNull()
   })
 
-  it('labels node types and access kinds', () => {
+  it('labels node types', () => {
     expect(nodeTypeLabel('GATEWAY')).toBe('网关')
     expect(nodeTypeLabel('DIRECT')).toBe('直连设备')
     expect(nodeTypeLabel(undefined)).toBe('直连设备')
-    expect(accessKind({ gatewayKey: 'gw1' }, false)).toBe('sub')
-    expect(accessKind({ gatewayKey: null }, true)).toBe('gateway')
-    expect(accessKind({}, false)).toBe('direct')
-    // 网关不在调用者范围内：gatewayKey 为空但 hasGateway 为 true，仍是经网关
-    expect(accessKind({ gatewayKey: null, hasGateway: true }, false)).toBe('sub')
-    expect(accessKind({ gatewayKey: null, hasGateway: false }, false)).toBe('direct')
   })
 
   it('tells a hidden gateway apart from a direct device', () => {

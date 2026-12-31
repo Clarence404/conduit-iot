@@ -1,5 +1,7 @@
 package dev.conduit.server.presence;
 
+import dev.conduit.common.message.UplinkVia;
+
 /**
  * 设备在线状态快照（存于 Redis，由 EMQX 上下线事件与设备上报数据共同维护，见 {@link PresenceStore}）。
  *
@@ -18,13 +20,13 @@ public record Presence(boolean online, long since, String clientIp, String via) 
         this(online, since, clientIp, PresenceStore.VIA_DIRECT);
     }
 
-    /** 能否下发：在线，且不是只用 HTTP 上报的设备（它没有连接，平台找不到它）。 */
+    /** 能否下发：在线，且不是用 HTTP、CoAP 上报的设备（它没有连接，平台找不到它）。 */
     public boolean reachable() {
-        return online && !viaHttp();
+        return online && !connectionless();
     }
 
-    /** 是否用 HTTP 上报。 */
-    public boolean viaHttp() {
-        return PresenceStore.VIA_HTTP.equals(via);
+    /** 是否用 HTTP 或 CoAP 上报，没有连接。 */
+    public boolean connectionless() {
+        return UplinkVia.isConnectionless(via);
     }
 }

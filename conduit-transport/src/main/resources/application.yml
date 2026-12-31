@@ -94,6 +94,16 @@ conduit:
       max-concurrent: 256
       max-per-second: 10
 
+    # CoAP 上报（V1.1-D）：设备经网页入口的 UDP 转发到这里。缺省关闭；校验密钥沿用上面 http 的设置
+    coap:
+      enabled: ${CONDUIT_COAP_ENABLED:false}
+      port: 5683
+      # 证书与私钥都在时才监听（DTLS 1.2），与 MQTT、网页用同一份
+      tls-port: 5684
+      certificate: ${CONDUIT_COAP_CERTIFICATE:/certs/tls.crt}
+      private-key: ${CONDUIT_COAP_PRIVATE_KEY:/certs/tls.key}
+      max-concurrent: 256
+
     # 经 EMQX REST API 观察自己的会话：丢弃、队列水位、会话进程内存与投递停滞。
     # 2026-10-28 定位的楔死故障中所有既有信号都是绿的，这里是唯一能发现它的地方。
     monitor:
@@ -125,6 +135,9 @@ management:
 
 # 日志写入文件：目录由 CONDUIT_LOG_DIR 指定（默认工作目录下 logs），按天 + 按大小滚动，控制台输出保持不变
 logging:
+  level:
+    # 每个 DTLS 会话都记 INFO，量大且看不出问题
+    org.eclipse.californium: warn
   file:
     name: ${CONDUIT_LOG_DIR:logs}/${spring.application.name}.log
   logback:

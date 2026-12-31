@@ -385,7 +385,7 @@ usePolling(loadLatest, 5000)
       </el-tabs>
     </div>
 
-    <ConnectionDialog v-model="connectionVisible" :product-key="device.productKey" :device-key="device.deviceKey" />
+    <ConnectionDialog v-model="connectionVisible" :product-key="device.productKey" :device-key="device.deviceKey" :protocol="device.productProtocol" />
     <RetireDeviceDialog v-model="retireVisible" :device-key="device.deviceKey" :device-name="device.name" @retired="onRetired" />
 
     <el-dialog v-model="editVisible" :title="$t('deviceDetail.editTitle')" width="min(440px, 92vw)" :close-on-click-modal="false">

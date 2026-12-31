@@ -26,8 +26,11 @@ FROM nginx:1.27.4-alpine
 # 模板由 nginx 官方入口脚本在启动时渲染到 conf.d；只替换 CONDUIT_ 开头的变量，保留 $host 等 nginx 变量
 COPY conduit-ui/nginx/default.conf.template conduit-ui/nginx/locations.inc.template /etc/nginx/templates/
 # 加密入口（可选）：设 CONDUIT_HTTPS_PORT 并把证书挂到 /certs
-COPY conduit-ui/nginx/conduit-tls.conf /etc/nginx/conduit/
-COPY --chmod=755 conduit-ui/nginx/15-conduit-tls.envsh /docker-entrypoint.d/
+COPY conduit-ui/nginx/conduit-tls.conf conduit-ui/nginx/conduit-coap.conf /etc/nginx/conduit/
+COPY --chmod=755 conduit-ui/nginx/15-conduit-tls.envsh conduit-ui/nginx/16-conduit-coap.envsh /docker-entrypoint.d/
+# CoAP 上报（可选，设 CONDUIT_COAP_UPSTREAM）走 stream；每台设备占两个连接，缺省的 1024 不够用
+RUN printf '\nworker_rlimit_nofile 65536;\nstream {\n    include /etc/nginx/stream.d/*.conf;\n}\n' >> /etc/nginx/nginx.conf \
+ && sed -i 's/worker_connections *1024;/worker_connections 16384;/' /etc/nginx/nginx.conf && mkdir -p /etc/nginx/stream.d
 # API 上游：缺省为同网络的 conduit-server；分布式部署改为 HAProxy VIP，如 http://192.0.2.10:8091
 ENV CONDUIT_API_UPSTREAM=http://conduit-server:8080
 # 设备 HTTP 上报的上游：同网络内全部 transport 共用的别名；分布式部署同样指向 VIP

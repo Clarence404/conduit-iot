@@ -59,5 +59,5 @@ export const deviceApi = {
 
 /** 设备的 MQTT 连接参数：地址与端口由部署方配置。 */
 export async function getConnection(deviceKey: string): Promise<DeviceConnection> {
-  return (await http.get<DeviceConnection>(`/devices/${encodeURIComponent(deviceKey)}/connection`)).data
+  return (await http.get<DeviceConnection>(`/api/v1/devices/${encodeURIComponent(deviceKey)}/connection`)).data
 }
